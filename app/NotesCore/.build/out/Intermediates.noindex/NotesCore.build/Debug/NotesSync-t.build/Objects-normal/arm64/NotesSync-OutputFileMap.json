@@ -6,6 +6,16 @@
     "pch" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/NotesSync-primary-Bridging-header.pch",
     "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/NotesSync-primary.swiftdeps"
   },
+  "/Volumes/projects/notes/app/NotesCore/Sources/NotesSync/LocalStore.swift" : {
+    "const-values" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/LocalStore.swiftconstvalues",
+    "dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/LocalStore.d",
+    "diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/LocalStore.dia",
+    "index-unit-output-path" : "/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/LocalStore.o",
+    "llvm-bc" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/LocalStore.bc",
+    "object" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/LocalStore.o",
+    "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/LocalStore.swiftdeps",
+    "swiftmodule" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/LocalStore~partial.swiftmodule"
+  },
   "/Volumes/projects/notes/app/NotesCore/Sources/NotesSync/NotesSync.swift" : {
     "const-values" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/NotesSync.swiftconstvalues",
     "dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/NotesSync.d",
@@ -15,5 +25,15 @@
     "object" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/NotesSync.o",
     "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/NotesSync.swiftdeps",
     "swiftmodule" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/NotesSync~partial.swiftmodule"
+  },
+  "/Volumes/projects/notes/app/NotesCore/Sources/NotesSync/Sync.swift" : {
+    "const-values" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/Sync.swiftconstvalues",
+    "dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/Sync.d",
+    "diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/Sync.dia",
+    "index-unit-output-path" : "/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/Sync.o",
+    "llvm-bc" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/Sync.bc",
+    "object" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/Sync.o",
+    "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/Sync.swiftdeps",
+    "swiftmodule" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesSync-t.build/Objects-normal/arm64/Sync~partial.swiftmodule"
   }
 }
