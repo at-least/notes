@@ -1,0 +1,13 @@
+name: notes
+services:
+  notes:
+    build: ../server
+    init: true
+    # /srv/notes is owned by newlix (uid 1000 on lab) so the NAS pull's host
+    # sqlite3 can read the WAL database, as it does /srv/muse.db.
+    user: "1000:1000"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - /srv/notes:/data
