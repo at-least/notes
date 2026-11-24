@@ -55,6 +55,12 @@ extension NotesCrypto {
         return try unseal(chosen, secret: secret, kind: kind, iterations: keyring.iterations)
     }
 
+    /// The key_id carried in a keyring blob, for the staleness check every
+    /// sync does before push (PLAN.md, Stale key).
+    public static func keyringKeyID(_ keyringData: Data) throws -> String {
+        try KeyringBlob(decoded: keyringData).keyID
+    }
+
     /// Change Password (and the forgot-password path): unwraps with the given
     /// secret — the wrong one throws and nothing is produced — then replaces
     /// only wraps.password with a new salt and sealed box. Other devices are
