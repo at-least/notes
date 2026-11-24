@@ -1,4 +1,0 @@
-module NotesStore {
-header "NotesStore-Swift.h"
-export *
-}

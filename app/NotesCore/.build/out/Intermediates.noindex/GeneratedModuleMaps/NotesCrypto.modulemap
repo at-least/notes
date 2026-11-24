@@ -1,4 +1,0 @@
-module NotesCrypto {
-header "NotesCrypto-Swift.h"
-export *
-}

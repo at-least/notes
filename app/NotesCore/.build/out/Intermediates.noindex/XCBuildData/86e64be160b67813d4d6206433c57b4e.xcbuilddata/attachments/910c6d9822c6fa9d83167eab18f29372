@@ -1,4 +1,0 @@
-module NotesSync {
-header "NotesSync-Swift.h"
-export *
-}
