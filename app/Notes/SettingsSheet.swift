@@ -1,10 +1,10 @@
-import NotesCrypto
 import SwiftUI
 
 /// Change Password (current password or recovery code, new password twice)
-/// and the sync status (PLAN.md, App).
+/// and the sync status (PLAN.md, App). Plain VStack, not Form — see
+/// SetupView for why.
 struct SettingsSheet: View {
-    @Environment(AppModel.self) private var model
+    let model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var currentSecret = ""
     @State private var newPassword = ""
@@ -17,26 +17,20 @@ struct SettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Sync") {
-                    if let status = model.statusText {
-                        Text(status)
-                    } else {
-                        Text("Synced")
-                    }
-                }
-                Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Sync")
+                        .font(.headline)
+                    Text(model.statusText ?? "Synced")
+                    Text("Change Password")
+                        .font(.headline)
                     TextField("Current password or recovery code", text: $currentSecret)
                     SecureField("New password (at least 12 characters)", text: $newPassword)
                     SecureField("New password again", text: $confirmedPassword)
-                } header: {
-                    Text("Change Password")
-                } footer: {
                     if !confirmedPassword.isEmpty && newPassword != confirmedPassword {
                         Text("Passwords do not match.")
+                            .foregroundStyle(.secondary)
                     }
-                }
-                Section {
                     Button("Change Password") {
                         Task {
                             if let error = await model.changePassword(
@@ -51,8 +45,12 @@ struct SettingsSheet: View {
                     .disabled(!inputIsValid || model.isWorking)
                     if let errorMessage {
                         Text(errorMessage)
+                            .foregroundStyle(.secondary)
                     }
                 }
+                .padding(24)
+                .frame(maxWidth: 480, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             .navigationTitle("Settings")
             .toolbar {

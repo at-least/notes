@@ -4,7 +4,7 @@ import SwiftUI
 /// The note list (newest first, local search, New Note, swipe to delete)
 /// and the plain-text Markdown editor (PLAN.md, App).
 struct ContentView: View {
-    @Environment(AppModel.self) private var model
+    let model: AppModel
     @State private var showsSettings = false
 
     var body: some View {
@@ -47,6 +47,13 @@ struct ContentView: View {
                     model.textChanged(id: note.id, to: text)
                 }
                 .id(note.id)
+                .toolbar {
+                    ToolbarItem {
+                        Button("Delete", role: .destructive) {
+                            model.deleteSelected()
+                        }
+                    }
+                }
             } else {
                 ContentUnavailableView(
                     "No Note Selected",
@@ -56,7 +63,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showsSettings) {
-            SettingsSheet()
+            SettingsSheet(model: model)
         }
     }
 }

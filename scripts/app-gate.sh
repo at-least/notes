@@ -1,7 +1,7 @@
 #!/bin/bash
 # App gate, on the mini (PLAN.md stage 5): NotesCore tests, then the app
-# target builds for macOS and for the project's own simulator. UI tests
-# arrive after the data layer lands.
+# target builds for macOS and for the project's own simulator, then the UI
+# tests run on both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,5 +30,11 @@ fi
 
 echo "== xcodebuild build, simulator notes ($DEVICE_ID)"
 xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" build
+
+echo "== xcodebuild test, simulator notes ($DEVICE_ID)"
+xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" test
+
+echo "== xcodebuild test, macOS (UI tests; the wrapper holds the screen lock)"
+xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination 'platform=macOS' test
 
 echo "app gate: OK"

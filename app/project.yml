@@ -21,7 +21,7 @@ targets:
       - package: NotesCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes
+        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notesapp
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "6.0"
@@ -34,7 +34,7 @@ targets:
       properties:
         CFBundleDisplayName: Notes
         UILaunchScreen: {}
-  Notes_macOS:
+  Notes:
     type: application
     platform: macOS
     sources:
@@ -43,7 +43,8 @@ targets:
       - package: NotesCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes
+        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notesapp
+        PRODUCT_NAME: Notes
         SWIFT_VERSION: "6.0"
         CODE_SIGN_IDENTITY: "-"
         CURRENT_PROJECT_VERSION: 1
@@ -52,18 +53,49 @@ targets:
       path: Notes/Info.plist
       properties:
         CFBundleDisplayName: Notes
+  NotesUITests_iOS:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Notes_iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes.uitests
+        TEST_TARGET_NAME: Notes_iOS
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Automatic
+  NotesUITests_macOS:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Notes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes.uitests
+        TEST_TARGET_NAME: Notes
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_IDENTITY: "-"
 schemes:
-  # One scheme per platform, so a macOS destination never evaluates
-  # Notes_iOS (which would demand device signing).
+  # One scheme per platform, so the iOS destination never evaluates the
+  # macOS target and the other way around.
   Notes-macOS:
     build:
       targets:
-        Notes_macOS: all
-    run:
-      config: Debug
+        Notes: all
+    test:
+      targets:
+        - NotesUITests_macOS
   Notes-iOS:
     build:
       targets:
         Notes_iOS: all
-    run:
-      config: Debug
+    test:
+      targets:
+        - NotesUITests_iOS
