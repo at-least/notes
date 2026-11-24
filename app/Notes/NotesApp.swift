@@ -1,5 +1,9 @@
 import SwiftUI
 
+#if canImport(AppKit)
+import AppKit
+#endif
+
 @main
 struct NotesApp: App {
     @State private var model = AppModel()
@@ -55,8 +59,6 @@ struct AppRootView: View {
                     }
                 case .setup:
                     SetupView(model: model)
-                case .setupRecovery(let recoveryCode):
-                    RecoveryCodeView(model: model, recoveryCode: recoveryCode)
                 case .unlock:
                     UnlockView(model: model)
                 case .ready:
@@ -64,6 +66,22 @@ struct AppRootView: View {
                 }
             }
             .task { await model.start() }
+            #if canImport(AppKit)
+            .onAppear {
+                // A UI test spawns the app without system focus and synthesized
+                // keystrokes then find no keyboard focus; the app pulls itself
+                // to the front (an app may always activate itself). One attempt
+                // races the test's first click, so retry until active.
+                if ProcessInfo.processInfo.arguments.contains("-uitest-fake-api") {
+                    func activate() {
+                        if NSApp.isActive { return }
+                        NSApp.activate(ignoringOtherApps: true)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { activate() }
+                    }
+                    activate()
+                }
+            }
+            #endif
         }
     }
 }

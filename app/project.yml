@@ -29,6 +29,9 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CURRENT_PROJECT_VERSION: 1
         MARKETING_VERSION: "1.0"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
     info:
       path: Notes/Info.plist
       properties:
@@ -49,6 +52,9 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         CURRENT_PROJECT_VERSION: 1
         MARKETING_VERSION: "1.0"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
     info:
       path: Notes/Info.plist
       properties:
