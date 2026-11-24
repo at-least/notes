@@ -67,6 +67,10 @@ final class AppModel {
 
     /// App launch. The Keychain key short-circuits the server check.
     func start() async {
+        // macOS 27.2: swapping the scene content before the window's first
+        // paint drops the window entirely. Hold the checking spinner until
+        // the window is up, then flip.
+        try? await Task.sleep(for: .seconds(1))
         guard case .checking = phase else { return }
         if MasterKeychain.load() != nil {
             await enterReady()
@@ -227,7 +231,16 @@ final class AppModel {
     }
 
     func deleteNote(at offsets: IndexSet) {
-        let ids = offsets.map { visibleNotes[$0].id }
+        delete(ids: offsets.map { visibleNotes[$0].id })
+    }
+
+    /// The Delete toolbar item in the editor (both platforms).
+    func deleteSelected() {
+        guard let id = selectedNoteID else { return }
+        delete(ids: [id])
+    }
+
+    private func delete(ids: [String]) {
         for id in ids {
             do {
                 try store?.deleteNote(id: id, now: nowMs())
@@ -296,12 +309,30 @@ final class AppModel {
     }
 
     private func makeAPI() -> NotesAPI {
-        URLSessionNotesAPI(baseURL: serverURL)
+        #if DEBUG
+        if UITestHooks.fakeAPIRequested {
+            // The temp store directory keys the fake's persisted state too.
+            guard let directory = UITestHooks.tempStoreDirectory() else {
+                fatalError("\(UITestHooks.fakeAPIFlag) needs \(UITestHooks.tempStoreFlag) <path>")
+            }
+            return FakeServerAPI(directory: directory)
+        }
+        #endif
+        return URLSessionNotesAPI(baseURL: serverURL)
     }
 
     private func makeStore() -> LocalStore {
+        #if DEBUG
+        if let uiTestDirectory = UITestHooks.tempStoreDirectory() {
+            return store(at: uiTestDirectory)
+        }
+        #endif
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Notes", isDirectory: true)
+        return store(at: directory)
+    }
+
+    private func store(at directory: URL) -> LocalStore {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             return try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))

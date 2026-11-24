@@ -5,7 +5,16 @@ import Security
 /// The master key's 32 bytes in this device's Keychain (PLAN.md, Crypto).
 /// Never synced, never in iCloud Keychain.
 enum MasterKeychain {
-    private static let service = "com.newlix.notes"
+    /// UI tests point this at a per-test suffix (UITestHooks) so they never
+    /// touch the real master key.
+    private static let service: String = {
+        #if DEBUG
+        if let suffix = UITestHooks.keychainServiceSuffix {
+            return "com.newlix.notes" + suffix
+        }
+        #endif
+        return "com.newlix.notes"
+    }()
     private static let account = "master-key"
 
     static func load() -> SymmetricKey? {
