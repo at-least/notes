@@ -24,67 +24,40 @@ import Testing
     }
 }
 
-@Test func keyringUnlocksWithPasswordAndRecoveryCode() throws {
+@Test func keyringUnlocksWithPassword() throws {
     let masterKey = NotesCrypto.generateMasterKey()
-    let recoveryCode = NotesCrypto.makeRecoveryCode()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "correct horse battery", recoveryCode: recoveryCode)
-    let fromPassword = try NotesCrypto.unwrapKeyring(keyring, secret: "correct horse battery", kind: .password)
-    let fromRecovery = try NotesCrypto.unwrapKeyring(keyring, secret: recoveryCode, kind: .recovery)
-    #expect(fromPassword.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
-    #expect(fromRecovery.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
+    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "correct horse battery")
+    let unlocked = try NotesCrypto.unwrapKeyring(keyring, password: "correct horse battery")
+    #expect(unlocked.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
 }
 
-@Test func wrongSecretFails() throws {
+@Test func wrongPasswordFails() throws {
     let keyring = try NotesCrypto.makeKeyring(
-        masterKey: NotesCrypto.generateMasterKey(), password: "right password", recoveryCode: NotesCrypto.makeRecoveryCode()
+        masterKey: NotesCrypto.generateMasterKey(), password: "right password"
     )
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.unwrapKeyring(keyring, secret: "wrong password", kind: .password)
-    }
-    #expect(throws: NotesCrypto.Error.self) {
-        try NotesCrypto.unwrapKeyring(keyring, secret: NotesCrypto.makeRecoveryCode(), kind: .recovery)
-    }
-    // A password wrap opened as recovery fails: the authenticated data differs.
-    #expect(throws: NotesCrypto.Error.self) {
-        try NotesCrypto.unwrapKeyring(keyring, secret: "right password", kind: .recovery)
+        try NotesCrypto.unwrapKeyring(keyring, password: "wrong password")
     }
 }
 
 @Test func changePasswordKeepsMasterKeyAndDropsOldPassword() throws {
     let masterKey = NotesCrypto.generateMasterKey()
-    let recoveryCode = NotesCrypto.makeRecoveryCode()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "old password 12", recoveryCode: recoveryCode)
+    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "old password 12")
     let changed = try NotesCrypto.changePassword(
-        keyring, unlockSecret: recoveryCode, kind: .recovery, newPassword: "new password 34"
+        keyring, currentPassword: "old password 12", newPassword: "new password 34"
     )
-    let unlockedAfterChange = try NotesCrypto.unwrapKeyring(changed, secret: "new password 34", kind: .password)
-    #expect(unlockedAfterChange.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
-    #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.unwrapKeyring(changed, secret: "old password 12", kind: .password)
-    }
-    // The recovery wrap is untouched: the old recovery code still opens it.
-    let recovered = try NotesCrypto.unwrapKeyring(changed, secret: recoveryCode, kind: .recovery)
-    #expect(recovered.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
-    // Wrong unlock secret produces nothing.
-    #expect(throws: NotesCrypto.Error.self) {
-        try NotesCrypto.changePassword(keyring, unlockSecret: "nope", kind: .password, newPassword: "x 12345678")
-    }
-}
-
-@Test func recoveryCodeInputIgnoresCaseSpacesDashes() throws {
-    let masterKey = NotesCrypto.generateMasterKey()
-    let recoveryCode = NotesCrypto.makeRecoveryCode()
-    #expect(recoveryCode.count == 39) // 32 characters in 8 groups of 4 + 7 spaces
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "p 12345678", recoveryCode: recoveryCode)
-    let sloppy = recoveryCode.lowercased().replacingOccurrences(of: " ", with: "-")
-    let unlocked = try NotesCrypto.unwrapKeyring(keyring, secret: sloppy, kind: .recovery)
+    let unlocked = try NotesCrypto.unwrapKeyring(changed, password: "new password 34")
     #expect(unlocked.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
-    #expect(throws: NotesCrypto.Error.badRecoveryCode) {
-        try NotesCrypto.recoveryCodeBytes(from: "too short")
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unwrapKeyring(changed, password: "old password 12")
+    }
+    // The wrong current password produces nothing.
+    #expect(throws: NotesCrypto.Error.self) {
+        try NotesCrypto.changePassword(keyring, currentPassword: "nope", newPassword: "x 12345678")
     }
 }
 
-@Test func keyIDMatchesKeyNotAnythingElse() throws {
+@Test func keyIDMatchesKeyNotAnythingElse() {
     let key = NotesCrypto.generateMasterKey()
     let keyID = NotesCrypto.keyID(for: key)
     let same = NotesCrypto.keyID(for: key)

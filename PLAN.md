@@ -140,24 +140,26 @@ Any other path or method is 404 or 405 from `http.ServeMux` patterns (`"GET /v1/
 
 ```
 password ──PBKDF2──> wrapping key ──AES-GCM──> master key (random 256-bit, fixed) ──AES-GCM──> each note
-recovery code ─PBKDF2─> wrapping key ──AES-GCM──┘
 ```
 
 - **Note blob**: byte `0x01` (format version) followed by `AES.GCM.SealedBox.combined` (nonce, ciphertext, tag).
   Plaintext is the note's Markdown text in UTF-8; the title is its first non-empty line, derived in the app.
   Authenticated data: `"notes/v1/note/" + id`, so the server cannot move a blob to another note.
 - **Keyring blob** (JSON; opaque to the server):
-  `{"format":1, "key_id", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}, "recovery":{"salt","sealed"}}}`.
+  `{"format":1, "key_id", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
   `key_id` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
   device tell that its Keychain key is not the current one without trying to decrypt a note.
   Each `sealed` is the combined AES-GCM box of the master key's 32 bytes; salt is 16 random bytes; authenticated
-  data `"notes/v1/keyring/password"` or `"notes/v1/keyring/recovery"`. Unwrapping reads `iterations` from the blob,
+  data `"notes/v1/keyring/password"`. Unwrapping reads `iterations` from the blob,
   so a later raise needs no format change.
 - **KDF**: PBKDF2-HMAC-SHA256 via `CCKeyDerivationPBKDF`, 600,000 iterations, 32-byte output. Rejected: Argon2id
-  (OWASP's first choice) needs a vendored C library; PBKDF2 at the OWASP figure needs none. The wrapped key sits in
-  NAS snapshots for a year, so the minimum password length is 12 characters.
-- **Recovery code**: 20 random bytes as Crockford base32, 32 characters, shown in groups of 4. Input ignores case,
-  spaces and dashes.
+  (OWASP's first choice) needs a vendored C library; PBKDF2 at the OWASP figure needs none. No minimum password
+  length: the user chose any password they like (2026-11-25); the only rule is non-empty, because an empty password
+  leaves the notes effectively unencrypted. A short password weakens the offline brute-force resistance the KDF
+  provides; that trade is the user's to make.
+- **No recovery code** (user 2026-11-25: 「就直接忘了密碼就打不開就好」): the password is the only wrap. A
+  forgotten password means the notes stay encrypted; every copy of the keyring blob, in backups included, is
+  equally unreadable. Rejected: keeping a recovery wrap — two secrets to record outweighs one recovery path.
 - **Keychain**: the master key's 32 bytes, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
   `kSecAttrSynchronizable` false.
 
@@ -165,16 +167,14 @@ recovery code ─PBKDF2─> wrapping key ──AES-GCM──┘
 
 - **Setup screen**: `GET /v1/keyring`. 404 → first device; 200 → another device; anything else → "Connect to your
   tailnet to set up Notes."
-- **First device**: password twice → generate master key, recovery code, both wraps → show the recovery code until
-  the user taps "I Saved It" → `PUT /v1/keyring` base 0 → store the master key in the Keychain. The code is shown
-  before the PUT so a crash cannot leave a recovery wrap nobody saw. On 409 another device won: discard the generated
-  key and show the unlock screen.
-- **Another device**: password or recovery code → unwrap → Keychain.
-- **Change Password** (also the forgot-password path): the current password or the recovery code, then the new
-  password twice → unwrap the master key with what was given (wrong → "That password is incorrect.", nothing sent) →
-  replace only `wraps.password` with a new 16-byte salt and a new sealed box → `PUT /v1/keyring` with the version
-  read. On 409: "Your password was changed on another device." and nothing else. Other devices are unaffected: they
-  hold the master key.
+- **First device**: password twice → generate master key and the wrap → `PUT /v1/keyring` base 0 → store the master
+  key in the Keychain. On 409 another device won: show the unlock screen.
+- **Another device**: password → unwrap → Keychain.
+- **Change Password**: the current password, then the new password twice → unwrap the master key with the current
+  one (wrong → "That password is incorrect.", nothing sent) → replace `wraps.password` with a new 16-byte salt and a
+  new sealed box → `PUT /v1/keyring` with the version read. On 409: "Your password was changed on another device."
+  and nothing else. Other devices are unaffected: they hold the master key. A forgotten password has no path back;
+  the keyring can only be replaced by wiping the notes (out of v1).
 - **Stale key**: every sync first `GET /v1/keyring`. If its `key_id` differs from the Keychain key's, delete the
   Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty notes upload after unlock.
 - Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
@@ -273,9 +273,8 @@ Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3
    `muse-db-pull` (`/srv/notes/notes.db` → `/vault/notes`), with `zfs create vault/notes` and a zrepl snapshot entry.
    Gate: from the mini, `curl -fsS https://notes.least.at/healthz` prints `ok`, and `dsvc check` on lab passes.
 3. **NotesCore crypto**. Tests: note round trip; a blob under another id fails to open; keyring create and unlock
-   with the password and with the recovery code; wrong password fails; change password keeps the same master key and
-   the old password stops working; Change Password with the recovery code works; recovery code input with lowercase,
-   spaces and dashes unlocks; `key_id` is equal for the same master key and differs for another.
+   with the password; wrong password fails; change password keeps the same master key and the old password stops
+   working; `key_id` is equal for the same master key and differs for another.
 4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. Unit tests use a fake `NotesAPI`
    that applies the server contract above. Cases: offline edits queue and upload in one sync; an edit during upload
    stays dirty; a pull arriving while the user types does not overwrite (sync guard); each row of the conflict

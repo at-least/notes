@@ -18,8 +18,7 @@ func tempStoreURL(_ name: String) -> URL {
 
 func makeKeyringData(key: SymmetricKey) throws -> Data {
     try NotesCrypto.makeKeyring(
-        masterKey: key, password: "test password 12",
-        recoveryCode: NotesCrypto.makeRecoveryCode(), iterations: 100
+        masterKey: key, password: "test password 12", iterations: 100
     )
 }
 

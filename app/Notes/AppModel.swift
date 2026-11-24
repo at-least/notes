@@ -14,10 +14,7 @@ enum Phase {
     case noConnection
     /// The server has no keyring: this is the first device.
     case setup
-    /// The recovery code generated for the new keyring, shown until saved.
-    case setupRecovery(String)
-    /// The server has a keyring: this device unlocks with the password or
-    /// the recovery code.
+    /// The server has a keyring: this device unlocks with the password.
     case unlock(KeyringResponse)
     case ready
 }
@@ -38,9 +35,6 @@ final class AppModel {
 
     private var store: LocalStore?
     private var sync: Sync?
-    /// The key generated during first-device setup, held until the user
-    /// confirms the recovery code is saved and the PUT succeeds.
-    private var pendingSetup: (key: SymmetricKey, keyring: Data)?
     private var debouncedSync: Task<Void, Never>?
 
     var selectedNote: Note? {
@@ -100,9 +94,9 @@ final class AppModel {
 
     // MARK: First-device setup
 
-    /// Generates the master key and recovery code and builds the keyring
-    /// (two PBKDF2 runs, off the main actor). Next: the recovery code
-    /// screen, then confirmRecoverySaved.
+    /// Generates the master key, builds the keyring, uploads it, stores the
+    /// key in the Keychain (PLAN.md, First device). The password is the only
+    /// way in; forgotten means the notes stay encrypted.
     func beginSetup(password: String) async {
         isWorking = true
         defer { isWorking = false }
@@ -110,34 +104,14 @@ final class AppModel {
         do {
             let (key, keyring) = try await runCrypto {
                 let masterKey = NotesCrypto.generateMasterKey()
-                let recoveryCode = NotesCrypto.makeRecoveryCode()
-                let blob = try NotesCrypto.makeKeyring(
-                    masterKey: masterKey, password: password, recoveryCode: recoveryCode
-                )
+                let blob = try NotesCrypto.makeKeyring(masterKey: masterKey, password: password)
                 return (masterKey, blob)
             }
-            pendingSetup = (key, keyring)
-            // The code is shown before the PUT so a crash cannot leave a
-            // recovery wrap nobody saw (PLAN.md, First device).
-            phase = .setupRecovery(NotesCrypto.makeRecoveryCode())
-        } catch {
-            actionError = "Notes could not set up encryption."
-        }
-    }
-
-    func confirmRecoverySaved() async {
-        guard let pending = pendingSetup else { return }
-        isWorking = true
-        defer { isWorking = false }
-        actionError = nil
-        do {
-            _ = try await makeAPI().putKeyring(baseVersion: 0, blob: pending.keyring)
-            MasterKeychain.save(pending.key)
-            pendingSetup = nil
+            _ = try await makeAPI().putKeyring(baseVersion: 0, blob: keyring)
+            MasterKeychain.save(key)
             await enterReady()
         } catch NotesAPIError.conflictKeyring {
-            // Another device won: discard the generated key, show unlock.
-            pendingSetup = nil
+            // Another device won: show unlock instead.
             await checkServerKeyring()
         } catch {
             actionError = "Connect to your tailnet to set up Notes."
@@ -146,9 +120,8 @@ final class AppModel {
 
     // MARK: Unlock
 
-    /// The password and the recovery code both unwrap the keyring; the app
-    /// tries the password first, then the code (PLAN.md, Another device).
-    func unlock(with secret: String) async {
+    /// The password unwraps the keyring (PLAN.md, Another device).
+    func unlock(with password: String) async {
         guard case .unlock(let keyring) = phase else { return }
         isWorking = true
         defer { isWorking = false }
@@ -157,10 +130,7 @@ final class AppModel {
         let masterKey: SymmetricKey?
         do {
             masterKey = try await runCrypto {
-                if let key = try? NotesCrypto.unwrapKeyring(blob, secret: secret, kind: .password) {
-                    return key
-                }
-                return try? NotesCrypto.unwrapKeyring(blob, secret: secret, kind: .recovery)
+                try NotesCrypto.unwrapKeyring(blob, password: password)
             }
         } catch {
             masterKey = nil
@@ -175,9 +145,9 @@ final class AppModel {
 
     // MARK: Change Password
 
-    /// Returns the error message, or nil on success. Wrong secret sends
-    /// nothing (PLAN.md, Change Password).
-    func changePassword(secret: String, newPassword: String) async -> String? {
+    /// Returns the error message, or nil on success. The wrong password
+    /// sends nothing (PLAN.md, Change Password).
+    func changePassword(currentPassword: String, newPassword: String) async -> String? {
         isWorking = true
         defer { isWorking = false }
         let api = makeAPI()
@@ -187,13 +157,8 @@ final class AppModel {
             }
             let blob = keyring.blob
             let updated = try await runCrypto {
-                if let replaced = try? NotesCrypto.changePassword(
-                    blob, unlockSecret: secret, kind: .password, newPassword: newPassword
-                ) {
-                    return replaced
-                }
-                return try NotesCrypto.changePassword(
-                    blob, unlockSecret: secret, kind: .recovery, newPassword: newPassword
+                try NotesCrypto.changePassword(
+                    blob, currentPassword: currentPassword, newPassword: newPassword
                 )
             }
             _ = try await api.putKeyring(baseVersion: keyring.version, blob: updated)

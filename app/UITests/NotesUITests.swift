@@ -6,6 +6,7 @@ import XCTest
 /// directory, so nothing touches notes.least.at or the real master key.
 final class NotesUITests: XCTestCase {
     private static let password = "bridge lantern cactus"
+    private static let bundleID = "com.newlix.notesapp"
 
     private var tempDirectory: URL!
 
@@ -18,6 +19,14 @@ final class NotesUITests: XCTestCase {
 
     override func tearDown() {
         super.tearDown()
+        #if os(macOS)
+        // Never leave an app instance behind: the next launch would adopt it
+        // (see spawnApp).
+        for running in NSWorkspace.shared.runningApplications
+        where running.bundleIdentifier == Self.bundleID {
+            running.terminate()
+        }
+        #endif
         // Keep the directory on failure: the fake server's file is the first
         // place to look when a relaunch test loses its data.
         if testRun?.failureCount == 0 {
@@ -27,7 +36,24 @@ final class NotesUITests: XCTestCase {
         }
     }
 
+    /// Launches the app hermetically and returns it for querying. macOS
+    /// exec's the binary directly: the XCUITest launch never attaches a
+    /// window scene on this machine, and NSWorkspace openApplication drops
+    /// configuration.arguments — measured 2026-11-25, which once pointed a
+    /// test at the real server. The app pulls itself to the front on launch
+    /// (NotesApp's -uitest hook).
     private func launchApp() -> XCUIApplication {
+        #if os(macOS)
+        spawnProcess()
+        let app = XCUIApplication(bundleIdentifier: Self.bundleID)
+        XCTAssertTrue(app.waitForExistence(timeout: 30), "spawned app did not appear")
+        // The test runner holds the frontmost slot between tests; the app's
+        // own retrying activation races it. activate() is the authoritative
+        // handover the synthesized events require.
+        app.activate()
+        sleep(2) // the app's own activation and first paint
+        return app
+        #else
         let app = XCUIApplication()
         app.launchArguments = [
             "-uitest-fake-api",
@@ -35,33 +61,96 @@ final class NotesUITests: XCTestCase {
         ]
         app.launch()
         return app
+        #endif
     }
 
-    /// Password twice, recovery screen, "I Saved It", then the list. Every
-    /// test starts here because the app has no data without the setup flow.
+    #if os(macOS)
+    /// A leftover instance would be adopted by XCUIApplication(bundleIdentifier:),
+    /// with the wrong temp directory and server, so nothing may be alive.
+    private func spawnProcess() {
+        for running in NSWorkspace.shared.runningApplications
+        where running.bundleIdentifier == Self.bundleID {
+            running.terminate()
+        }
+        for _ in 0..<50 where NSWorkspace.shared.runningApplications.contains(where: {
+            $0.bundleIdentifier == Self.bundleID
+        }) {
+            usleep(100_000)
+        }
+        let runner = Bundle(for: NotesUITests.self).bundleURL // PlugIns/NotesUITests_macOS.xctest
+        let products = runner
+            .deletingLastPathComponent() // Contents/PlugIns
+            .deletingLastPathComponent() // Runner.app/Contents
+            .deletingLastPathComponent() // Runner.app
+            .deletingLastPathComponent() // Products/Debug
+        let binary = products
+            .appendingPathComponent("Notes.app")
+            .appendingPathComponent("Contents/MacOS/Notes")
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["-uitest-fake-api", "-uitest-temp-store", tempDirectory.path]
+        do {
+            try process.run()
+        } catch {
+            XCTFail("could not launch \(binary.path): \(error)")
+        }
+    }
+    #endif
+
+    /// Password twice, then the list (no recovery code: the password is the
+    /// only way in, user 2026-11-25). Every test starts here because the app
+    /// has no data without the setup flow.
     private func setUpThroughSetupFlow() -> XCUIApplication {
         let app = launchApp()
 
         let firstPassword = app.secureTextFields.element(boundBy: 0)
         XCTAssertTrue(firstPassword.waitForExistence(timeout: 30), "setup screen did not appear\n\(app.debugDescription)")
-        firstPassword.tap()
+        click(firstPassword)
         firstPassword.typeText(Self.password)
         let secondPassword = app.secureTextFields.element(boundBy: 1)
-        secondPassword.tap()
+        click(secondPassword)
         secondPassword.typeText(Self.password)
-        app.buttons["Continue"].tap()
+        click(app.buttons["Continue"])
 
         XCTAssertTrue(
-            app.buttons["I Saved It"].waitForExistence(timeout: 30),
-            "recovery code screen did not appear"
-        )
-        app.buttons["I Saved It"].tap()
-
-        XCTAssertTrue(
-            app.buttons["New Note"].waitForExistence(timeout: 30),
+            listAppeared(app, timeout: 30),
             "note list did not appear after setup"
         )
         return app
+    }
+
+    /// click on macOS (press(forDuration:) has a stricter foreground gate),
+    /// tap on iOS.
+    private func click(_ element: XCUIElement) {
+        #if os(macOS)
+        element.click()
+        #else
+        element.tap()
+        #endif
+    }
+
+    /// The list is up when New Note exists — directly, or behind the toolbar
+    /// overflow popup: a narrow window hides it there (measured on a 900 pt
+    /// window, macOS 27.2).
+    private func listAppeared(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        if app.buttons["New Note"].waitForExistence(timeout: timeout) { return true }
+        return app.popUpButtons["more toolbar items"].waitForExistence(timeout: 5)
+    }
+
+    /// Clicks New Note, opening the toolbar overflow popup when the button
+    /// is hidden in it.
+    private func tapNewNote(_ app: XCUIApplication) {
+        let newNote = app.buttons["New Note"]
+        if newNote.waitForExistence(timeout: 5) {
+            click(newNote)
+            return
+        }
+        let more = app.popUpButtons["more toolbar items"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5), "New Note is nowhere: neither the toolbar nor its overflow")
+        click(more)
+        let item = app.menuItems["New Note"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "New Note not in the toolbar overflow menu")
+        click(item)
     }
 
     /// On iPhone the editor pushes over the list; on macOS both panes are
@@ -71,14 +160,14 @@ final class NotesUITests: XCTestCase {
         if back.exists {
             back.tap()
         }
-        XCTAssertTrue(app.buttons["New Note"].waitForExistence(timeout: 10), "list did not reappear")
+        XCTAssertTrue(listAppeared(app, timeout: 10), "list did not reappear")
     }
 
     private func createNote(_ app: XCUIApplication, text: String) -> XCUIElement {
-        app.buttons["New Note"].tap()
+        tapNewNote(app)
         let editor = app.textViews.firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not appear")
-        editor.tap()
+        click(editor)
         editor.typeText(text)
         return editor
     }
@@ -89,7 +178,7 @@ final class NotesUITests: XCTestCase {
         row.tap()
         let editor = app.textViews.firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not open")
-        editor.tap()
+        click(editor)
         return editor
     }
 

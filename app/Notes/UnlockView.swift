@@ -1,15 +1,15 @@
 import SwiftUI
 
-/// Another device: the password or the recovery code unwraps the keyring
-/// and goes into the Keychain (PLAN.md, Another device). Plain VStack, not
-/// Form — see SetupView for why.
+/// Another device: the password unwraps the keyring and goes into the
+/// Keychain (PLAN.md, Another device). Plain VStack, not Form — see
+/// SetupView for why.
 struct UnlockView: View {
     let model: AppModel
-    @State private var secret = ""
+    @State private var password = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            TextField("Password or recovery code", text: $secret)
+            SecureField("Password", text: $password)
             if let error = model.actionError {
                 Text(error)
                     .foregroundStyle(.secondary)
@@ -18,9 +18,9 @@ struct UnlockView: View {
                 ProgressView()
             }
             Button("Unlock") {
-                Task { await model.unlock(with: secret) }
+                Task { await model.unlock(with: password) }
             }
-            .disabled(secret.isEmpty || model.isWorking)
+            .disabled(password.isEmpty || model.isWorking)
         }
         .padding(32)
         .frame(maxWidth: 400)

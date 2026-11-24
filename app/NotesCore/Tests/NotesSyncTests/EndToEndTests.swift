@@ -63,8 +63,7 @@ import Testing
     let api = URLSessionNotesAPI(baseURL: baseURL)
     let key = NotesCrypto.generateMasterKey()
     let keyringData = try NotesCrypto.makeKeyring(
-        masterKey: key, password: "e2e password 12",
-        recoveryCode: NotesCrypto.makeRecoveryCode(), iterations: 100
+        masterKey: key, password: "e2e password 12", iterations: 100
     )
     #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == 1)
 
