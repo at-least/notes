@@ -18,6 +18,11 @@ public struct NoteRow: Codable, Sendable, Equatable {
         self.blob = blob
         self.updatedAt = updatedAt
     }
+
+    enum CodingKeys: String, CodingKey {
+        case id, version, seq, deleted, blob
+        case updatedAt = "updated_at"
+    }
 }
 
 public struct ChangesResponse: Codable, Sendable {
@@ -25,20 +30,37 @@ public struct ChangesResponse: Codable, Sendable {
     public let notes: [NoteRow]
     public let next: Int
     public let more: Bool
+
+    public init(epoch: String, notes: [NoteRow], next: Int, more: Bool) {
+        self.epoch = epoch
+        self.notes = notes
+        self.next = next
+        self.more = more
+    }
 }
 
 public struct PutNoteResponse: Codable, Sendable {
     public let version: Int
     public let seq: Int
+
+    public init(version: Int, seq: Int) {
+        self.version = version
+        self.seq = seq
+    }
 }
 
 /// nil blob is the 404 before first setup.
 public struct KeyringResponse: Codable, Sendable {
     public let version: Int
     public let blob: Data
+
+    public init(version: Int, blob: Data) {
+        self.version = version
+        self.blob = blob
+    }
 }
 
-public enum NotesAPIError: Error, Sendable {
+public enum NotesAPIError: Error, Sendable, Equatable {
     /// PUT note 409; note is null when baseVersion > 0 and the note is gone
     /// (server database restored).
     case conflict(note: NoteRow?)

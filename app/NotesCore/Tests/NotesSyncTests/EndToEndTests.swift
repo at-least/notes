@@ -1,0 +1,123 @@
+import CryptoKit
+import Foundation
+import NotesAPI
+import NotesCrypto
+import NotesSync
+import Testing
+
+/// End-to-end: a real Go server on lab, two Sync instances with separate
+/// LocalStores talking plain HTTP to it. Run with NOTES_E2E=1; without it the
+/// test returns immediately so the ordinary gate stays hermetic.
+@Test func twoDevicesSyncThroughLabServer() async throws {
+    guard ProcessInfo.processInfo.environment["NOTES_E2E"] == "1" else { return }
+
+    let runID = UUID().uuidString.prefix(8)
+    let remote = "/tmp/notes-e2e-\(runID)"
+    let log = "/tmp/notes-e2e-\(runID).log"
+    var serverPID: String?
+
+    var port = 0
+    for candidate in stride(from: 24_000, to: 25_000, by: 7) {
+        // A port is taken when the probe to it succeeds.
+        if (try? runCommand("/usr/bin/ssh", ["lab", "exec 3<>/dev/tcp/127.0.0.1/\(candidate)"], label: "port probe")) == nil {
+            port = candidate
+            break
+        }
+    }
+    try #require(port > 0, "no free port found on lab")
+
+    defer {
+        let kill = serverPID.map { "kill \($0) 2>/dev/null;" } ?? ""
+        try? runCommand("/usr/bin/ssh", ["lab", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
+    }
+
+    try runCommand(
+        "/usr/bin/rsync", ["-a", "--delete", "/Volumes/projects/notes/server/", "lab:\(remote)/"], label: "rsync"
+    )
+    try runCommand("/usr/bin/ssh", ["lab", "cd \(remote) && go build -o notes-server ."], label: "go build")
+    // The exec form matters: `cd … && nohup … &` backgrounds the whole list,
+    // so a bash subshell holds the ssh channel's stdout while it waits for
+    // the server and the ssh client never returns. With exec the subshell
+    // becomes the server itself (its fds fully redirected) and ssh closes at
+    // once.
+    let started = try runCommand(
+        "/usr/bin/ssh",
+        ["lab", "( exec \(remote)/notes-server -db \(remote)/notes.db -addr 192.0.2.1:\(port) >\(log) 2>&1 </dev/null ) & echo $!"],
+        label: "start server"
+    )
+    serverPID = started.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    let baseURL = try #require(URL(string: "http://192.0.2.1:\(port)"))
+    var up = false
+    for _ in 0..<30 {
+        if (try? runCommand(
+            "/usr/bin/curl", ["-fsS", "-m", "2", baseURL.appendingPathComponent("healthz").absoluteString], label: "healthz"
+        )) != nil {
+            up = true
+            break
+        }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+    }
+    try #require(up, "the server did not come up on port \(port)")
+
+    let api = URLSessionNotesAPI(baseURL: baseURL)
+    let key = NotesCrypto.generateMasterKey()
+    let keyringData = try NotesCrypto.makeKeyring(
+        masterKey: key, password: "e2e password 12",
+        recoveryCode: NotesCrypto.makeRecoveryCode(), iterations: 100
+    )
+    #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == 1)
+
+    func client() throws -> (store: LocalStore, sync: Sync) {
+        let store = try LocalStore(path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))
+        return (store, Sync(store: store, api: api, masterKey: { key }))
+    }
+    let deviceA = try client()
+    let deviceB = try client()
+
+    // Edit on A, sync, appears on B.
+    let id = UUID().uuidString.lowercased()
+    try deviceA.store.createNote(id: id, text: "hello from A", now: 1)
+    #expect(await deviceA.sync.syncNow() == .synced)
+    #expect(await deviceB.sync.syncNow() == .synced)
+    #expect(try deviceB.store.notes().map(\.text) == ["hello from A"])
+
+    // Both edit the same note offline, both sync: a conflict copy on both.
+    try deviceA.store.setText(id: id, text: "A text", now: 2)
+    try deviceB.store.setText(id: id, text: "B text", now: 3)
+    #expect(await deviceA.sync.syncNow() == .synced)  // A wins the race
+    #expect(await deviceB.sync.syncNow() == .waiting(2))  // conflict copy created, B text stays dirty
+    #expect(await deviceB.sync.syncNow() == .synced)
+    #expect(await deviceA.sync.syncNow() == .synced)
+
+    let textsA = Set(try deviceA.store.notes().map(\.text))
+    let textsB = Set(try deviceB.store.notes().map(\.text))
+    #expect(textsA == textsB)
+    #expect(textsA.contains("B text"))
+    #expect(textsA.contains { $0.hasPrefix("Conflict copy, ") && $0.contains("A text") })
+}
+
+private struct CommandError: Error {
+    let label: String
+    let status: Int32
+    let output: String
+}
+
+@discardableResult
+private func runCommand(_ launchPath: String, _ arguments: [String], label: String) throws -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: launchPath)
+    process.arguments = arguments
+    let stdout = Pipe()
+    let stderr = Pipe()
+    process.standardOutput = stdout
+    process.standardError = stderr
+    try process.run()
+    let out = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+        throw CommandError(label: label, status: process.terminationStatus, output: err + out)
+    }
+    return out
+}
