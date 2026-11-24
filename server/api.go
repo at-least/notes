@@ -62,7 +62,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, "ok")
+	w.Write([]byte("ok\n"))
 }
 
 func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
