@@ -1,0 +1,69 @@
+name: Notes
+options:
+  bundleIdPrefix: com.newlix
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+packages:
+  NotesCore:
+    path: NotesCore
+targets:
+  # Two explicit targets: xcodegen's platform-list split left the iOS one
+  # on iphoneos only, so a simulator destination demanded a provisioning
+  # profile.
+  Notes_iOS:
+    type: application
+    platform: iOS
+    sources:
+      - Notes
+    dependencies:
+      - package: NotesCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Automatic
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "1.0"
+    info:
+      path: Notes/Info.plist
+      properties:
+        CFBundleDisplayName: Notes
+        UILaunchScreen: {}
+  Notes_macOS:
+    type: application
+    platform: macOS
+    sources:
+      - Notes
+    dependencies:
+      - package: NotesCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_IDENTITY: "-"
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "1.0"
+    info:
+      path: Notes/Info.plist
+      properties:
+        CFBundleDisplayName: Notes
+schemes:
+  # One scheme per platform, so a macOS destination never evaluates
+  # Notes_iOS (which would demand device signing).
+  Notes-macOS:
+    build:
+      targets:
+        Notes_macOS: all
+    run:
+      config: Debug
+  Notes-iOS:
+    build:
+      targets:
+        Notes_iOS: all
+    run:
+      config: Debug
