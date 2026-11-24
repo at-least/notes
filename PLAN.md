@@ -1,0 +1,299 @@
+# Notes: architecture and implementation plan
+
+A Markdown note app for one person (the user), native on macOS and iOS, readable and writable offline, end-to-end
+encrypted, synced through a small Go server on lab. This file is the implementer's brief: build it stage by stage, in
+order, and commit at the end of each stage with its gate in the `Gate:` trailer (global CLAUDE.md, "Commits").
+
+## User decisions (2026-11-24)
+
+These are settled; do not reopen them in code or in questions.
+
+- One user only. No accounts, no sharing.
+- Native SwiftUI apps for macOS and iOS. No web client, no Android.
+- No iCloud of any kind (iCloud Drive, CloudKit, iCloud Keychain).
+- Offline reading and offline writing on every device.
+- End-to-end encryption: lab, the NAS and offsite backups hold only ciphertext.
+- The password can be changed.
+
+## Assumptions
+
+| Assumption | Status |
+|---|---|
+| Total notes fit on every device (thousands, text only) | guessed |
+| No images or attachments in v1 | guessed |
+| Every client is on the user's tailnet when it syncs | stated by user (Tailscale-only access), measured: `lab.taila1fb2c.ts.net` and `iphone-se-gen-2.taila1fb2c.ts.net` are on it |
+| CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
+| CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
+| OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
+| lab has Go 1.27.4 and Docker Compose v5.8.0; port 8790 is free | measured 2026-11-24 |
+| `modernc.org/sqlite` (pure Go) works in a `CGO_ENABLED=0` static image | guessed; stage 1 proves it |
+
+## Architecture
+
+```
+ iPhone app ─┐  local SQLite: plaintext, Data Protection       lab
+             │                                    ┌──────────────────────────────────────────┐
+             ├── HTTPS, tailnet only ────────────>│ caddy (native) notes.least.at            │
+ Mac app ────┘  NotesCore: crypto, store, sync    │   └─> 127.0.0.1:8790 notes (Docker, dsvc) │
+                                                  │         └─> /srv/notes/notes.db (ciphertext)│
+                                                  └──────────────────────────────────────────┘
+                                                        │ hourly: VACUUM INTO, rsync
+                                                        ▼
+                                                  NAS vault/notes ─> zrepl snapshots
+```
+
+- The server stores opaque blobs plus the metadata sync needs: id, version, deleted, seq. It never sees a key or
+  plaintext, so it has no auth of its own: the tailnet is its boundary, the same as ferry in the Caddyfile.
+- Each client keeps every note locally in plaintext, in its app container (iOS Data Protection; FileVault on the
+  Mac). Search runs locally. Encryption happens at the network boundary in `NotesCore`.
+- Conflicts are detected by compare-and-set on `version` and resolved on the client by keeping both texts. Rejected:
+  CRDTs (Automerge, Yjs). One user rarely conflicts, and a CRDT ties the stored format to a library.
+
+## Repository layout
+
+One repo, cloned on the mini and on lab. Go work happens on lab, Swift work on the mini (global CLAUDE.md, "Where
+work happens").
+
+```
+README.md               human-facing; first line per global CLAUDE.md
+PLAN.md                 this file
+server/                 Go module `notes/server`
+  main.go               flags: -db, -addr
+  store.go              SQLite schema and queries
+  api.go                HTTP handlers
+  *_test.go
+  Dockerfile
+docker/compose.yaml     name: notes
+scripts/server-gate.sh  run on lab
+scripts/app-gate.sh     run on the mini
+app/
+  project.yml           xcodegen; one multiplatform app target "Notes" (iOS 26, macOS 26)
+  Notes/                SwiftUI sources
+  NotesCore/            Swift package: Crypto, LocalStore, API, Sync; no UI, no third-party dependency
+```
+
+## Server contract
+
+JSON over HTTPS at `https://notes.least.at`. Blobs are standard base64 (Go `[]byte` and Swift `Data` JSON defaults).
+`deleted` is a JSON bool. Ids are lowercase UUIDs created by clients (`UUID().uuidString.lowercased()`); an id not
+matching `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400. Every request body is at most 4 MiB
+(`http.MaxBytesReader`); larger is 413.
+
+Flags: `-addr` default `:8790` (all interfaces: the compose publish maps to it), `-db` default `/data/notes.db`.
+At process start the server makes `epoch`, 16 random bytes as hex. A database restored from the NAS is only served
+after a restart, so a new epoch tells every client that seqs may have gone backwards.
+
+### Schema
+
+```sql
+CREATE TABLE notes (
+  id         TEXT PRIMARY KEY,
+  version    INTEGER NOT NULL,          -- 1 on create, +1 on every write
+  seq        INTEGER NOT NULL UNIQUE,   -- global change counter; max(seq)+1 inside the write transaction
+  deleted    INTEGER NOT NULL,          -- 0/1
+  blob       BLOB,                      -- NULL exactly when deleted = 1
+  updated_at INTEGER NOT NULL           -- unix ms, server clock
+);
+CREATE TABLE revisions (                -- append-only; write-only in v1, restored by hand with sqlite3. Kept
+                                        -- because hourly snapshots miss edits made within the hour.
+  note_id    TEXT NOT NULL,
+  version    INTEGER NOT NULL,
+  deleted    INTEGER NOT NULL,
+  blob       BLOB,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (note_id, version)
+);
+CREATE TABLE keyring (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  version    INTEGER NOT NULL,
+  blob       BLOB NOT NULL
+);
+```
+
+Open with `journal_mode=WAL`, `busy_timeout=5000`, and one `*sql.DB` with `SetMaxOpenConns(1)`: writes are
+serialized, so `max(seq)+1` cannot race.
+
+### Endpoints
+
+`GET /healthz` → 200 `ok`.
+
+A note row in responses is `{"id","version","seq","deleted","blob","updated_at"}`; deleted rows have `"blob": null`.
+
+`GET /v1/changes?since=<seq>&limit=<n>`: `since` is required, an integer ≥ 0, else 400. `limit` defaults to 500 and
+is clamped to 1…500. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
+
+`PUT /v1/notes/{id}` body `{"base_version":<int ≥ 0>, "deleted":<bool>, "blob":<base64 or null>}`
+- `blob` is null exactly when `deleted` is true; anything else is 400.
+- `base_version` 0 means create. Accepted when the note does not exist.
+- Otherwise accepted when `base_version` equals the stored version.
+- Accepted → write the row with `version+1` (1 on create) and a new `seq`, append a `revisions` row, all in one
+  transaction; 200 `{"version","seq"}`.
+- Rejected → 409 `{"current": row}`, or `{"current": null}` when `base_version > 0` and the note does not exist.
+
+`GET /v1/keyring` → 200 `{"version","blob"}`, or 404 before first setup.
+`PUT /v1/keyring` body `{"base_version","blob"}` → same compare-and-set rule as notes (0 = create); 200 `{"version"}`
+or 409 `{"current":{"version","blob"}}`.
+
+Any other path or method is 404 or 405 from `http.ServeMux` patterns (`"GET /v1/changes"`, …).
+
+## Crypto (NotesCore/Crypto)
+
+```
+password ──PBKDF2──> wrapping key ──AES-GCM──> master key (random 256-bit, fixed) ──AES-GCM──> each note
+recovery code ─PBKDF2─> wrapping key ──AES-GCM──┘
+```
+
+- **Note blob**: byte `0x01` (format version) followed by `AES.GCM.SealedBox.combined` (nonce, ciphertext, tag).
+  Plaintext is the note's Markdown text in UTF-8; the title is its first non-empty line, derived in the app.
+  Authenticated data: `"notes/v1/note/" + id`, so the server cannot move a blob to another note.
+- **Keyring blob** (JSON; opaque to the server):
+  `{"format":1, "key_id", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}, "recovery":{"salt","sealed"}}}`.
+  `key_id` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
+  device tell that its Keychain key is not the current one without trying to decrypt a note.
+  Each `sealed` is the combined AES-GCM box of the master key's 32 bytes; salt is 16 random bytes; authenticated
+  data `"notes/v1/keyring/password"` or `"notes/v1/keyring/recovery"`. Unwrapping reads `iterations` from the blob,
+  so a later raise needs no format change.
+- **KDF**: PBKDF2-HMAC-SHA256 via `CCKeyDerivationPBKDF`, 600,000 iterations, 32-byte output. Rejected: Argon2id
+  (OWASP's first choice) needs a vendored C library; PBKDF2 at the OWASP figure needs none. The wrapped key sits in
+  NAS snapshots for a year, so the minimum password length is 12 characters.
+- **Recovery code**: 20 random bytes as Crockford base32, 32 characters, shown in groups of 4. Input ignores case,
+  spaces and dashes.
+- **Keychain**: the master key's 32 bytes, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
+  `kSecAttrSynchronizable` false.
+
+### Flows
+
+- **Setup screen**: `GET /v1/keyring`. 404 → first device; 200 → another device; anything else → "Connect to your
+  tailnet to set up Notes."
+- **First device**: password twice → generate master key, recovery code, both wraps → show the recovery code until
+  the user taps "I Saved It" → `PUT /v1/keyring` base 0 → store the master key in the Keychain. The code is shown
+  before the PUT so a crash cannot leave a recovery wrap nobody saw. On 409 another device won: discard the generated
+  key and show the unlock screen.
+- **Another device**: password or recovery code → unwrap → Keychain.
+- **Change Password** (also the forgot-password path): the current password or the recovery code, then the new
+  password twice → unwrap the master key with what was given (wrong → "That password is incorrect.", nothing sent) →
+  replace only `wraps.password` with a new 16-byte salt and a new sealed box → `PUT /v1/keyring` with the version
+  read. On 409: "Your password was changed on another device." and nothing else. Other devices are unaffected: they
+  hold the master key.
+- **Stale key**: every sync first `GET /v1/keyring`. If its `key_id` differs from the Keychain key's, delete the
+  Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty notes upload after unlock.
+- Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
+  password and an old keyring from a NAS snapshot; rotation is the answer to that and will use the format byte.
+
+## Client store and sync (NotesCore/LocalStore, NotesCore/Sync)
+
+System SQLite through `import SQLite3`, in the app container; no third-party dependency.
+
+```sql
+CREATE TABLE notes (
+  id           TEXT PRIMARY KEY,
+  text         TEXT NOT NULL,
+  deleted      INTEGER NOT NULL,
+  base_version INTEGER NOT NULL,   -- server version this text was based on; 0 = never uploaded
+  local_rev    INTEGER NOT NULL,   -- +1 on every local edit
+  synced_rev   INTEGER NOT NULL,   -- local_rev at the last accepted upload; dirty when local_rev > synced_rev
+  updated_at   INTEGER NOT NULL    -- unix ms, local clock, for list order
+);
+CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "cursor" = last applied seq, "epoch"
+```
+
+**Editing**: the editor writes to the store on every change (`local_rev += 1`, `updated_at = now`), so the store
+always holds what is on screen. Only the sync trigger waits 2 s. Deleting a note with `base_version = 0` removes
+the local row; otherwise it sets `deleted = 1` and `local_rev += 1`.
+
+**Sync guard**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND local_rev = ?`
+with the `local_rev` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
+next sync handles it. This is the only protection against sync overwriting typing, so it applies to every rule below.
+
+`Sync` is an actor; one sync runs at a time. A sync is: keyring check (see Stale key), push, then pull.
+
+**Push**: for each dirty note, remember `local_rev`, encrypt, `PUT` with `base_version`.
+- 200: `base_version = version`, `synced_rev = remembered local_rev`; if the note is deleted, remove the local row.
+  An edit made during the upload stays dirty.
+- 409, `current` decrypts to exactly what was sent (same text and deleted flag): the earlier attempt was accepted and
+  its response lost. Treat it as 200 with `current.version`.
+- 409, `current` is null, or `current.version < base_version` (the server database was restored): set
+  `base_version` to `current.version` (0 when null); the note stays dirty and goes up on the next sync.
+- Other 409: resolve by this table, then continue with the next note.
+- 400 or 413 on one note: mark it failed in memory, show "A note could not sync.", continue with the next note.
+- Network error or 5xx: end the sync; nothing is lost, the next trigger retries.
+- A blob that fails to decrypt ends the sync with "A note could not be decrypted." and does not move `cursor`.
+
+| Local | Server (`current`) | Result |
+|---|---|---|
+| edited | edited | The original note keeps the local text: `base_version = current.version`, stays dirty. A new note (new id, base 0, dirty, `updated_at` = current's) holds the server text under the line `Conflict copy, <yyyy-MM-dd HH:mm local time>` and a blank line. |
+| edited | deleted | Local text wins: `base_version = current.version`, stays dirty; next push undeletes it. |
+| deleted | edited | Server text wins: take it, not deleted, not dirty. |
+| deleted | deleted | Remove the local row. |
+
+The table never produces a loop: the conflict copy is a new note with base 0, which the server accepts.
+
+**Pull**: if `epoch` in the response differs from the stored one, this is a full resync: restart from `cursor = 0`,
+and remember every id the pull returns. `GET /v1/changes?since=cursor` until `more` is false; one local transaction
+per page, saving `cursor = next` and `epoch` in it. Per row:
+- local note dirty → skip; its push resolves it.
+- local note clean and `row.version < base_version` (server restored) → keep the local text, set
+  `base_version = row.version`, mark dirty.
+- row deleted → remove the local row.
+- otherwise → decrypt, overwrite `text`, `base_version = row.version`, `updated_at = row.updated_at`.
+After a full resync, every clean local note with `base_version > 0` whose id the pull did not return was lost in the
+restore: set `base_version = 0` and mark it dirty, so the next push re-creates it.
+
+**When**: app launch, app becomes active, 2 s after the last edit, and pull-to-refresh.
+
+**Status** in the list toolbar: "Synced"; "3 notes waiting to sync"; "Offline" when the last request failed with a
+`URLError`.
+
+## App (app/Notes)
+
+- Server URL is a constant, `https://notes.least.at`. No setting.
+- Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
+  first, local search with `LIKE`, New Note, swipe to delete) and a plain-text Markdown editor, and a Settings sheet
+  with Change Password and the sync status.
+- v1 edits Markdown as plain text; rendering is out of v1.
+
+## Stages
+
+Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3–6 on the mini.
+
+1. **Server** (`server/`). Schema, handlers, `main.go`. Tests with `httptest` and a temp database, one per rule:
+   create; create on an existing id → 409; update; stale base → 409 with `current`; base > 0 on a missing id → 409
+   with `current: null`; delete makes `blob` null; blob/deleted mismatch → 400; uppercase or malformed id → 400;
+   missing `since` → 400; revisions row per write; `changes` paging over 1,200 writes with `limit=500`; two servers on
+   one database report different `epoch`; keyring 404, create, compare-and-set; body over 4 MiB → 413.
+   Gate `scripts/server-gate.sh`: `gofmt -l .` empty, `go vet ./...`, `go tool staticcheck ./...`,
+   `go test -count=1 ./...`.
+2. **Deploy**. `server/Dockerfile` (static `CGO_ENABLED=0` build, distroless or scratch), `docker/compose.yaml`
+   (`name: notes`, publish `127.0.0.1:8790:8790`, volume `/srv/notes:/data`, `user: "1000:1000"`,
+   `restart: unless-stopped`; `/srv/notes` owned by newlix, uid 1000 on lab, so the NAS pull's host `sqlite3` can
+   read the WAL database, as it does `/srv/muse.db`), a line in
+   dotfiles `compose/services.txt`, a `notes.least.at` block in dotfiles `config/caddy/Caddyfile` copying ferry's.
+   User steps (they hold the secrets; the NAS is reached from the air only): a Cloudflare DNS record
+   `notes.least.at → 100.88.226.90`, not proxied; a `notes-db-pull` entry in dotfiles `nixos/nas/pull.nix` copying
+   `muse-db-pull` (`/srv/notes/notes.db` → `/vault/notes`), with `zfs create vault/notes` and a zrepl snapshot entry.
+   Gate: from the mini, `curl -fsS https://notes.least.at/healthz` prints `ok`, and `dsvc check` on lab passes.
+3. **NotesCore crypto**. Tests: note round trip; a blob under another id fails to open; keyring create and unlock
+   with the password and with the recovery code; wrong password fails; change password keeps the same master key and
+   the old password stops working; Change Password with the recovery code works; recovery code input with lowercase,
+   spaces and dashes unlocks; `key_id` is equal for the same master key and differs for another.
+4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. Unit tests use a fake `NotesAPI`
+   that applies the server contract above. Cases: offline edits queue and upload in one sync; an edit during upload
+   stays dirty; a pull arriving while the user types does not overwrite (sync guard); each row of the conflict
+   table; a lost 200 (server accepted, client retries) makes no conflict copy; pull skips dirty notes; paging; the
+   cursor survives reopening the store; a new epoch with a restored, older server re-uploads the newer local notes;
+   a never-uploaded note deleted locally sends nothing; a changed `key_id` stops sync and asks to unlock.
+   End-to-end test: the gate rsyncs `server/` to `/tmp/notes-e2e-<run id>/` on lab, starts
+   `go run . -db /tmp/notes-e2e-<run id>/notes.db -addr 100.88.226.90:<free port>` there over ssh, runs two `Sync` instances with separate stores against it (edit on A, sync, appears on B; both
+   edit offline, both sync, a conflict copy exists on both), then stops the server and removes the directory.
+5. **App**. xcodegen project, one multiplatform target. The project's own simulator device:
+   `xcrun simctl create notes "iPhone 17 Pro" <runtime>`, passed by id. UI tests: first-device setup, create a note,
+   edit it, delete it.
+   Gate `scripts/app-gate.sh`: `swift test` in `NotesCore`, then `xcodebuild` (never `/usr/bin/xcodebuild`) test on the
+   macOS destination and on the `notes` simulator.
+6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
+   time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
+   Mac. Record the observed times in the stage's commit message.
+
+## Out of v1
+
+Images and attachments, Markdown rendering, master-key rotation, sharing, a web client, Face ID app lock.
