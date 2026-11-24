@@ -1,0 +1,29 @@
+{
+  "" : {
+    "diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI-primary.dia",
+    "emit-module-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI-primary-emit-module.dia",
+    "pch" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI-primary.swiftdeps"
+  },
+  "/Volumes/projects/notes/app/NotesCore/Sources/NotesAPI/NotesAPI.swift" : {
+    "const-values" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI.swiftconstvalues",
+    "dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI.d",
+    "diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI.dia",
+    "index-unit-output-path" : "/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI.o",
+    "llvm-bc" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI.bc",
+    "object" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI.o",
+    "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI.swiftdeps",
+    "swiftmodule" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/NotesAPI~partial.swiftmodule"
+  },
+  "/Volumes/projects/notes/app/NotesCore/Sources/NotesAPI/URLSessionNotesAPI.swift" : {
+    "const-values" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/URLSessionNotesAPI.swiftconstvalues",
+    "dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/URLSessionNotesAPI.d",
+    "diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/URLSessionNotesAPI.dia",
+    "index-unit-output-path" : "/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/URLSessionNotesAPI.o",
+    "llvm-bc" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/URLSessionNotesAPI.bc",
+    "object" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/URLSessionNotesAPI.o",
+    "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/URLSessionNotesAPI.swiftdeps",
+    "swiftmodule" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesAPI-t.build/Objects-normal/arm64/URLSessionNotesAPI~partial.swiftmodule"
+  }
+}

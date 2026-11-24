@@ -6,10 +6,11 @@ let package = Package(
     platforms: [.macOS(.v26), .iOS(.v26)],
     targets: [
         .target(name: "NotesCrypto"),
-        .target(name: "NotesStore", dependencies: ["NotesCrypto"]),
         .target(name: "NotesAPI"),
-        .target(name: "NotesSync", dependencies: ["NotesCrypto", "NotesStore", "NotesAPI"]),
+        // LocalStore and Sync stay in one target: the sync rules touch store
+        // internals (baseVersion, localRev, cursor) that must not be public.
+        .target(name: "NotesSync", dependencies: ["NotesCrypto", "NotesAPI"]),
         .testTarget(name: "NotesCryptoTests", dependencies: ["NotesCrypto"]),
-        .testTarget(name: "NotesStoreTests", dependencies: ["NotesStore", "NotesSync"]),
+        .testTarget(name: "NotesSyncTests", dependencies: ["NotesSync", "NotesAPI"]),
     ]
 )
