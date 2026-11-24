@@ -1,0 +1,358 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *Store) {
+	t.Helper()
+	if dbPath == "" {
+		dbPath = filepath.Join(t.TempDir(), "notes.db")
+	}
+	store, err := openStore(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { store.close() })
+	epoch := make([]byte, 16)
+	if _, err := rand.Read(epoch); err != nil {
+		t.Fatalf("make epoch: %v", err)
+	}
+	ts := httptest.NewServer((&server{store: store, epoch: hex.EncodeToString(epoch)}).routes())
+	t.Cleanup(ts.Close)
+	return ts, store
+}
+
+// client is a thin JSON-over-HTTP helper for the tests.
+type client struct {
+	t  *testing.T
+	ts *httptest.Server
+}
+
+func (c client) do(method, path string, body any) (int, map[string]any) {
+	c.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			c.t.Fatalf("marshal body: %v", err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, c.ts.URL+path, reader)
+	if err != nil {
+		c.t.Fatalf("new request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatalf("read body: %v", err)
+	}
+	var parsed map[string]any
+	if len(raw) > 0 && raw[0] == '{' {
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			c.t.Fatalf("unmarshal %q: %v", raw, err)
+		}
+	}
+	return resp.StatusCode, parsed
+}
+
+// blobOf makes the blob value for a request body: json.Marshal base64-encodes
+// a []byte once, which is exactly the wire format the plan specifies.
+func blobOf(s string) []byte { return []byte(s) }
+
+const (
+	noteA = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
+	noteB = "0b79ec50-2222-4fbd-8654-4566a6b1a222"
+)
+
+func TestCreate(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{
+		"base_version": 0, "deleted": false, "blob": blobOf("hello"),
+	})
+	if status != 200 || body["version"] != float64(1) || body["seq"] != float64(1) {
+		t.Fatalf("create: status %d body %v", status, body)
+	}
+	// A create bumps seq; a second create must not reuse it.
+	status, body = c.do("PUT", "/v1/notes/"+noteB, map[string]any{
+		"base_version": 0, "deleted": false, "blob": blobOf("world"),
+	})
+	if status != 200 || body["seq"] != float64(2) {
+		t.Fatalf("second create: status %d body %v", status, body)
+	}
+}
+
+func TestCreateOnExistingIDConflicts(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
+	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v2")})
+	if status != 409 {
+		t.Fatalf("status %d, want 409", status)
+	}
+	current := body["current"].(map[string]any)
+	if current["version"] != float64(1) || current["seq"] != float64(1) || current["deleted"] != false {
+		t.Fatalf("current: %v", current)
+	}
+	if string(current["blob"].(string)) == "" || current["blob"].(string) == "null" {
+		t.Fatalf("current blob: %v", current["blob"])
+	}
+}
+
+func TestUpdateAndStaleBase(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
+	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
+	if status != 200 || body["version"] != float64(2) || body["seq"] != float64(2) {
+		t.Fatalf("update: status %d body %v", status, body)
+	}
+	// base 1 is now stale; the conflict must carry the server's current blob.
+	status, body = c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v3")})
+	if status != 409 {
+		t.Fatalf("stale: status %d", status)
+	}
+	current := body["current"].(map[string]any)
+	if current["version"] != float64(2) {
+		t.Fatalf("current version: %v", current["version"])
+	}
+	got, err := base64.StdEncoding.DecodeString(current["blob"].(string))
+	if err != nil || string(got) != "v2" {
+		t.Fatalf("current blob: %q err %v", current["blob"], err)
+	}
+}
+
+func TestUpdateMissingNoteConflictsWithNullCurrent(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 3, "deleted": false, "blob": blobOf("x")})
+	if status != 409 {
+		t.Fatalf("status %d", status)
+	}
+	if body["current"] != nil {
+		t.Fatalf("current: %v, want null", body["current"])
+	}
+}
+
+func TestDeleteMakesBlobNull(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
+	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": true, "blob": nil})
+	if status != 200 {
+		t.Fatalf("delete: status %d", status)
+	}
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d", status)
+	}
+	notes := body["notes"].([]any)
+	if len(notes) != 1 {
+		t.Fatalf("notes: %v", notes)
+	}
+	n := notes[0].(map[string]any)
+	if n["deleted"] != true || n["blob"] != nil || n["version"] != float64(2) {
+		t.Fatalf("deleted row: %v", n)
+	}
+	if n["updated_at"] == nil {
+		t.Fatalf("updated_at missing: %v", n)
+	}
+}
+
+func TestBlobDeletedMismatchIs400(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	for _, req := range []map[string]any{
+		{"base_version": 0, "deleted": false, "blob": nil},
+		{"base_version": 0, "deleted": true, "blob": blobOf("x")},
+	} {
+		status, _ := c.do("PUT", "/v1/notes/"+noteA, req)
+		if status != 400 {
+			t.Fatalf("mismatch %v: status %d", req, status)
+		}
+	}
+}
+
+func TestBadIDsAre400(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	for _, id := range []string{
+		strings.ToUpper(noteA), "short", noteA[:35], "not-a-uuid",
+	} {
+		status, _ := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
+		if status != 400 {
+			t.Fatalf("id %q: status %d, want 400", id, status)
+		}
+	}
+}
+
+func TestChangesRequiresSince(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	for _, q := range []string{"/v1/changes", "/v1/changes?since=-1", "/v1/changes?since=abc", "/v1/changes?since=1&limit=0x"} {
+		status, _ := c.do("GET", q, nil)
+		if status != 400 {
+			t.Fatalf("%s: status %d, want 400", q, status)
+		}
+	}
+}
+
+func TestRevisionPerWrite(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 2, "deleted": true, "blob": nil})
+	var count int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM revisions WHERE note_id = ?`, noteA).Scan(&count); err != nil {
+		t.Fatalf("count revisions: %v", err)
+	}
+	if count != 3 {
+		t.Fatalf("%d revisions, want 3", count)
+	}
+	var deleted int
+	var blob []byte
+	if err := store.db.QueryRow(
+		`SELECT deleted, blob FROM revisions WHERE note_id = ? AND version = 3`, noteA,
+	).Scan(&deleted, &blob); err != nil {
+		t.Fatalf("read revision 3: %v", err)
+	}
+	if deleted != 1 || blob != nil {
+		t.Fatalf("revision 3: deleted %d blob %v", deleted, blob)
+	}
+}
+
+func TestChangesPaging(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	for i := 0; i < 1200; i++ {
+		id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
+		status, _ := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
+		if status != 200 {
+			t.Fatalf("create %d: status %d", i, status)
+		}
+	}
+	var since float64
+	total := 0
+	for page := 0; ; page++ {
+		if page > 5 {
+			t.Fatal("paging did not end")
+		}
+		status, body := c.do("GET", fmt.Sprintf("/v1/changes?since=%v", since), nil)
+		if status != 200 {
+			t.Fatalf("page %d: status %d", page, status)
+		}
+		notes := body["notes"].([]any)
+		if len(notes) > 500 {
+			t.Fatalf("page %d has %d notes", page, len(notes))
+		}
+		total += len(notes)
+		since = body["next"].(float64)
+		if body["more"] != true {
+			break
+		}
+	}
+	if total != 1200 {
+		t.Fatalf("total %d, want 1200", total)
+	}
+	// limit is clamped to 500.
+	status, body := c.do("GET", "/v1/changes?since=0&limit=501", nil)
+	if status != 200 || len(body["notes"].([]any)) != 500 {
+		t.Fatalf("clamp: status %d", status)
+	}
+	status, body = c.do("GET", "/v1/changes?since=0&limit=5", nil)
+	if status != 200 || len(body["notes"].([]any)) != 5 || body["more"] != true {
+		t.Fatalf("limit=5: status %d", status)
+	}
+}
+
+func TestEpochChangesOnRestart(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "notes.db")
+	ts1, _ := newTestServer(t, dbPath)
+	first := client{t, ts1}
+	_, body := first.do("GET", "/v1/changes?since=0", nil)
+	epoch1 := body["epoch"].(string)
+	if epoch1 == "" {
+		t.Fatal("empty epoch")
+	}
+	ts2, _ := newTestServer(t, dbPath)
+	second := client{t, ts2}
+	_, body = second.do("GET", "/v1/changes?since=0", nil)
+	if body["epoch"].(string) == epoch1 {
+		t.Fatal("epoch did not change across restarts on the same database")
+	}
+}
+
+func TestKeyring(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, _ := c.do("GET", "/v1/keyring", nil)
+	if status != 404 {
+		t.Fatalf("empty keyring: status %d, want 404", status)
+	}
+	status, _ = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
+	if status != 200 {
+		t.Fatalf("create keyring: status %d", status)
+	}
+	// base 0 again conflicts with the existing row.
+	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("again")})
+	if status != 409 {
+		t.Fatalf("recreate: status %d", status)
+	}
+	current := body["current"].(map[string]any)
+	if current["version"] != float64(1) {
+		t.Fatalf("current: %v", current)
+	}
+	status, body = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 1, "blob": blobOf("rotated")})
+	if status != 200 || body["version"] != float64(2) {
+		t.Fatalf("rotate: status %d body %v", status, body)
+	}
+	status, body = c.do("GET", "/v1/keyring", nil)
+	if status != 200 || body["version"] != float64(2) {
+		t.Fatalf("get: status %d body %v", status, body)
+	}
+	got, err := base64.StdEncoding.DecodeString(body["blob"].(string))
+	if err != nil || string(got) != "rotated" {
+		t.Fatalf("blob: %v err %v", body["blob"], err)
+	}
+}
+
+func TestBodyOver4MiBIs413(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	huge := blobOf(strings.Repeat("x", 5<<20))
+	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": huge})
+	if status != 413 {
+		t.Fatalf("status %d, want 413", status)
+	}
+}
+
+func TestWrongMethodAndPath(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, _ := c.do("POST", "/v1/notes/"+noteA, map[string]any{})
+	if status != 405 {
+		t.Fatalf("POST note: status %d, want 405", status)
+	}
+	status, _ = c.do("GET", "/v1/nope", nil)
+	if status != 404 {
+		t.Fatalf("unknown path: status %d, want 404", status)
+	}
+}
