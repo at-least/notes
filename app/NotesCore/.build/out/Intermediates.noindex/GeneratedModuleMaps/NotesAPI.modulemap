@@ -1,4 +1,0 @@
-module NotesAPI {
-header "NotesAPI-Swift.h"
-export *
-}
