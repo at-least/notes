@@ -1,0 +1,29 @@
+{
+  "" : {
+    "diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests-primary.dia",
+    "emit-module-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests-primary-emit-module.dia",
+    "pch" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests-primary.swiftdeps"
+  },
+  "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/DerivedSources/test_entry_point.swift" : {
+    "const-values" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/test_entry_point.swiftconstvalues",
+    "dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/test_entry_point.d",
+    "diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/test_entry_point.dia",
+    "index-unit-output-path" : "/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/test_entry_point.o",
+    "llvm-bc" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/test_entry_point.bc",
+    "object" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/test_entry_point.o",
+    "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/test_entry_point.swiftdeps",
+    "swiftmodule" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/test_entry_point~partial.swiftmodule"
+  },
+  "/Volumes/projects/notes/app/NotesCore/Tests/NotesStoreTests/NotesStoreTests.swift" : {
+    "const-values" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests.swiftconstvalues",
+    "dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests.d",
+    "diagnostics" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests.dia",
+    "index-unit-output-path" : "/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests.o",
+    "llvm-bc" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests.bc",
+    "object" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests.o",
+    "swift-dependencies" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests.swiftdeps",
+    "swiftmodule" : "/Volumes/projects/notes/app/NotesCore/.build/out/Intermediates.noindex/NotesCore.build/Debug/NotesStoreTests-p.build/Objects-normal/arm64/NotesStoreTests~partial.swiftmodule"
+  }
+}
