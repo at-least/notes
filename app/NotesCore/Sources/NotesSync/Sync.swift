@@ -6,17 +6,14 @@ import NotesCrypto
 public enum SyncStatus: Equatable, Sendable {
     case idle
     case synced
-    /// N dirty notes are waiting.
     case waiting(Int)
-    /// The last request failed on the network.
     case offline
     /// The server's key_id differs from the Keychain key.
     case needsUnlock
-    /// A note could not sync or could not be decrypted.
     case failed(String)
 }
 
-/// Push, then pull, one sync at a time (PLAN.md, Client store and sync).
+/// Push, then pull, one sync at a time.
 public actor Sync {
     private let store: LocalStore
     private let api: NotesAPI
@@ -29,18 +26,16 @@ public actor Sync {
         case decryptFailed
     }
 
-    /// - Parameters:
-    ///   - masterKey: Returns the master key from the Keychain, or nil before
-    ///     first unlock. Sync reads it on every run so a changed key_id stops
-    ///     the run.
+    /// - Parameter masterKey: Returns the Keychain master key, or nil before
+    ///   first unlock. Read on every run, so a changed key_id stops the run.
     public init(store: LocalStore, api: NotesAPI, masterKey: @escaping @Sendable () async throws -> SymmetricKey?) {
         self.store = store
         self.api = api
         self.masterKey = masterKey
     }
 
-    /// Runs push, then pull, and updates the status. Safe to call from any
-    /// trigger; concurrent calls collapse into the running one.
+    /// Safe to call from any trigger; concurrent calls collapse into the
+    /// running one.
     @discardableResult
     public func syncNow() async -> SyncStatus {
         if isSyncing {
@@ -61,10 +56,10 @@ public actor Sync {
             return .failed("Sync failed.")
         }
         do {
-            // Stale key (PLAN.md): the keyring's key_id tells whether the
-            // Keychain key is the current one without decrypting a note. The
-            // Keychain item itself is deleted by the app on .needsUnlock;
-            // local plaintext stays and dirty notes upload after unlock.
+            // Stale key: the keyring's key_id tells whether the Keychain key
+            // is the current one without decrypting a note. The app deletes
+            // the Keychain item on .needsUnlock; local plaintext stays and
+            // dirty notes upload after unlock.
             guard let keyring = try await api.getKeyring() else { return .needsUnlock }
             let serverKeyID = try? NotesCrypto.keyringKeyID(keyring.blob)
             guard serverKeyID == NotesCrypto.keyID(for: key) else { return .needsUnlock }
@@ -100,8 +95,8 @@ public actor Sync {
 
     // MARK: push
 
-    /// Returns how many notes failed with 400 or 413 (marked failed in
-    /// memory; the sync continues with the next note).
+    /// Returns how many notes failed with 400 or 413; the sync continues
+    /// with the next note.
     private func push(key: SymmetricKey) async throws -> Int {
         var failedNotes = 0
         for note in try store.dirtyNotes() {
@@ -116,8 +111,7 @@ public actor Sync {
                 case .badRequest, .tooLarge:
                     failedNotes += 1
                 case .network, .serverError, .badResponse, .conflictKeyring:
-                    // Network error or 5xx ends the sync; nothing is lost, the
-                    // next trigger retries.
+                    // Nothing is lost; the next trigger retries.
                     throw error
                 }
             }
@@ -127,8 +121,8 @@ public actor Sync {
 
     private func resolvePushConflict(note: Note, current: NoteRow?, key: SymmetricKey) throws {
         guard let current else {
-            // base_version > 0 and the note is gone: the server database was
-            // restored. Rebase on nothing; the note goes up again as a create.
+            // The server database was restored: rebase on nothing, the push
+            // goes up again as a create.
             try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: 0)
             return
         }

@@ -2,11 +2,8 @@ import CryptoKit
 import Foundation
 import Security
 
-/// The master key's 32 bytes in this device's Keychain (PLAN.md, Crypto).
-/// Never synced, never in iCloud Keychain.
+/// The master key in this device's Keychain.
 enum MasterKeychain {
-    /// UI tests point this at a per-test suffix (UITestHooks) so they never
-    /// touch the real master key.
     private static let service: String = {
         #if DEBUG
         if let suffix = UITestHooks.keychainServiceSuffix {

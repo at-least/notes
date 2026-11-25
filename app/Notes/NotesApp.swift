@@ -34,9 +34,8 @@ struct NotesApp: App {
 
 // The model goes down by constructor, not by @Environment: on macOS 27.2 a
 // scene whose view tree reads an @Observable out of the environment never
-// gets its window (no window, no error, every launch; minimal repro in the
-// stage log). @Observable tracks reads through the plain reference the same
-// way, so nothing else changes.
+// gets its window (no window, no error, every launch). @Observable tracks
+// reads through the plain reference the same way, so nothing else changes.
 struct AppRootView: View {
     let model: AppModel
 

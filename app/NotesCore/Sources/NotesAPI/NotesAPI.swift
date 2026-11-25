@@ -1,7 +1,7 @@
 import Foundation
 
-/// One note row as the server reports it (PLAN.md, Server contract). `blob`
-/// is null exactly when `deleted` is true.
+/// One server note row. Contract: `blob` is null exactly when `deleted` is
+/// true.
 public struct NoteRow: Decodable, Sendable, Equatable {
     public let id: String
     public let version: Int
@@ -60,8 +60,8 @@ public struct KeyringResponse: Decodable, Sendable {
 }
 
 public enum NotesAPIError: Error, Sendable, Equatable {
-    /// PUT note 409; note is null when baseVersion > 0 and the note is gone
-    /// (server database restored).
+    /// PUT note 409. The current row is null when the note is gone but
+    /// baseVersion was positive (server database restored).
     case conflict(note: NoteRow?)
     /// PUT keyring 409: another device changed the password.
     case conflictKeyring(version: Int, blob: Data)
@@ -72,13 +72,12 @@ public enum NotesAPIError: Error, Sendable, Equatable {
     case badResponse
 }
 
-/// The server contract (PLAN.md). URLSessionNotesAPI is the real client; the
-/// sync tests drive a fake that applies the same rules.
+/// The server contract. URLSessionNotesAPI is the real client; the sync
+/// tests drive a fake that applies the same rules.
 public protocol NotesAPI: Sendable {
     func changes(since: Int, limit: Int) async throws -> ChangesResponse
     func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> PutNoteResponse
-    /// nil means the keyring is not set up yet (404): this is the first device.
+    /// nil: the keyring is not set up yet — this is the first device.
     func getKeyring() async throws -> KeyringResponse?
-    /// Returns the new version; 409 throws conflictKeyring.
     func putKeyring(baseVersion: Int, blob: Data) async throws -> Int
 }

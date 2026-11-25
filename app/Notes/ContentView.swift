@@ -1,8 +1,6 @@
 import NotesSync
 import SwiftUI
 
-/// The note list (newest first, local search, New Note, swipe to delete)
-/// and the plain-text Markdown editor (PLAN.md, App).
 struct ContentView: View {
     let model: AppModel
     @State private var showsSettings = false
@@ -33,7 +31,6 @@ struct ContentView: View {
             .refreshable { await model.syncNow() }
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
-                // Attention only: a healthy sync shows nothing here.
                 if let attention = model.attentionText {
                     Text(attention)
                         .font(.footnote)
@@ -90,8 +87,8 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            // A never-uploaded note is only removed locally (PLAN.md, Editing);
-            // every other deletion marks the note and syncs.
+            // A never-uploaded note is only removed locally: the message is
+            // approximate for it.
             Text("This note is marked deleted and syncs to every device.")
         }
     }
@@ -134,7 +131,6 @@ struct NoteRowView: View {
         note.text.split(whereSeparator: \.isNewline)
     }
 
-    /// The title is the note's first non-empty line (PLAN.md, Crypto).
     private var title: String {
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)

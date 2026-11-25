@@ -26,8 +26,8 @@ private func columnInt(_ stmt: OpaquePointer, _ index: Int32) -> Int {
     Int(sqlite3_column_int64(stmt, index))
 }
 
-/// One note as the client keeps it (PLAN.md, Client store). `isDirty` means
-/// an accepted upload has not caught up with the last local edit.
+/// One note as the client keeps it. `isDirty` means an accepted upload has
+/// not caught up with the last local edit.
 public struct Note: Identifiable, Sendable, Equatable {
     public let id: String
     public let text: String
@@ -58,9 +58,9 @@ private struct Connection: @unchecked Sendable {
     let handle: OpaquePointer
 }
 
-/// The local SQLite store (PLAN.md schema). Writes made by sync on existing
-/// rows must use the compare-and-set helpers that check localRev; every other
-/// caller uses the editor-facing API.
+/// The local SQLite store. Writes made by sync on existing rows must use the
+/// compare-and-set helpers that check localRev; every other caller uses the
+/// editor-facing API.
 public final class LocalStore: Sendable {
     private static let noteColumns = "id, text, deleted, base_version, local_rev, synced_rev, updated_at"
 
@@ -93,7 +93,6 @@ public final class LocalStore: Sendable {
 
     // MARK: editor-facing API
 
-    /// Not-deleted notes, newest first.
     public func notes() throws -> [Note] {
         try rows(
             "SELECT \(Self.noteColumns) FROM notes WHERE deleted = 0 ORDER BY updated_at DESC",
@@ -109,7 +108,6 @@ public final class LocalStore: Sendable {
         ).first
     }
 
-    /// Editor-facing: inserts with baseVersion 0, dirty.
     public func createNote(id: String, text: String, now: Int) throws {
         try update(
             "INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, 0, 0, 1, 0, ?)",
@@ -121,7 +119,6 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Editor-facing: the store always holds what is on screen.
     public func setText(id: String, text: String, now: Int) throws {
         let changed = try update(
             "UPDATE notes SET text = ?, updated_at = ?, local_rev = local_rev + 1 WHERE id = ?",
@@ -136,7 +133,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// Editor-facing: baseVersion 0 removes the row; otherwise a tombstone.
     public func deleteNote(id: String, now: Int) throws {
         try transaction {
             guard let note = try self.note(id: id) else {
@@ -176,7 +172,7 @@ public final class LocalStore: Sendable {
     }
 
     /// Push 200: accepted at `version`. A delete whose note was not edited
-    /// during the upload removes the row; an edit keeps it dirty.
+    /// during the upload removes the row.
     func pushAccepted(id: String, rememberedRev: Int, version: Int) throws {
         try transaction {
             let changed = try self.update(
@@ -240,9 +236,8 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Pull of a not-deleted row onto a clean local row. This branch only runs
-    /// for not-deleted rows, so it also undeletes a locally deleted row the
-    /// server has since brought back.
+    /// Pull onto a clean local row; also reaches a locally deleted row the
+    /// server has since brought back, undeleting it.
     func pullOverwrite(id: String, rememberedRev: Int, text: String, version: Int, updatedAt: Int) throws {
         try update(
             "UPDATE notes SET text = ?, deleted = 0, base_version = ?, updated_at = ? WHERE id = ? AND local_rev = ?",
@@ -256,7 +251,6 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Pull of a not-deleted row the client does not have: insert clean.
     func pullInsert(id: String, text: String, version: Int, updatedAt: Int) throws {
         try update(
             "INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, 0, ?, 1, 1, ?)",
@@ -284,8 +278,8 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Full resync: a clean uploaded note the pull never returned was lost in
-    /// the restore; base 0 and dirty so the next push re-creates it.
+    /// Lost in a server restore: base 0 and dirty, so the next push
+    /// re-creates it.
     func recreateAfterRestore(id: String, rememberedRev: Int) throws {
         try update(
             "UPDATE notes SET base_version = 0, synced_rev = local_rev - 1 WHERE id = ? AND local_rev = ?",
@@ -296,8 +290,8 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// A conflict copy: a new note (new id, base 0, dirty) holding the server
-    /// text; the server accepts it as a create, so the table never loops.
+    /// A conflict copy holding the server text; the server accepts it as a
+    /// create, so the table never loops.
     func insertConflictCopy(id: String, text: String, updatedAt: Int) throws {
         try update(
             "INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, 0, 0, 1, 0, ?)",

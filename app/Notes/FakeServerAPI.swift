@@ -2,9 +2,9 @@ import Foundation
 import NotesAPI
 
 #if DEBUG
-/// The server contract of PLAN.md applied in process for UI tests, ported
-/// from NotesCore's FakeNotesAPI. State persists to a JSON file in the
-/// test's temp directory, so a relaunch keeps the server state too.
+/// The server contract applied in process for UI tests. State persists to a
+/// JSON file in the test's temp directory, so a relaunch keeps the server
+/// state too.
 actor FakeServerAPI: NotesAPI {
     private struct Row: Codable {
         var version: Int
@@ -32,8 +32,7 @@ actor FakeServerAPI: NotesAPI {
         }
     }
 
-    /// The fake holds test-only state; a failed write ends the test loudly
-    /// anyway, so a failed save surfaces instead of hiding.
+    /// A failed write ends the test loudly: surface it instead of hiding.
     private func save() throws {
         let data = try JSONEncoder().encode(state)
         try data.write(to: fileURL, options: .atomic)

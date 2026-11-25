@@ -32,7 +32,6 @@ func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
 	return ts, store
 }
 
-// client is a thin JSON-over-HTTP helper for the tests.
 type client struct {
 	t  *testing.T
 	ts *httptest.Server
@@ -70,8 +69,7 @@ func (c client) do(method, path string, body any) (int, map[string]any) {
 	return resp.StatusCode, parsed
 }
 
-// blobOf makes the blob value for a request body: json.Marshal base64-encodes
-// a []byte once, which is exactly the wire format the plan specifies.
+// json.Marshal base64-encodes []byte, which is exactly the wire format the plan specifies.
 func blobOf(s string) []byte { return []byte(s) }
 
 const (
@@ -88,7 +86,6 @@ func TestCreate(t *testing.T) {
 	if status != 200 || body["version"] != float64(1) || body["seq"] != float64(1) {
 		t.Fatalf("create: status %d body %v", status, body)
 	}
-	// A create bumps seq; a second create must not reuse it.
 	status, body = c.do("PUT", "/v1/notes/"+noteB, map[string]any{
 		"base_version": 0, "deleted": false, "blob": blobOf("world"),
 	})
@@ -122,7 +119,6 @@ func TestUpdateAndStaleBase(t *testing.T) {
 	if status != 200 || body["version"] != float64(2) || body["seq"] != float64(2) {
 		t.Fatalf("update: status %d body %v", status, body)
 	}
-	// base 1 is now stale; the conflict must carry the server's current blob.
 	status, body = c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v3")})
 	if status != 409 {
 		t.Fatalf("stale: status %d", status)
@@ -270,7 +266,6 @@ func TestChangesPaging(t *testing.T) {
 	if total != 1200 {
 		t.Fatalf("total %d, want 1200", total)
 	}
-	// limit is clamped to 500.
 	status, body := c.do("GET", "/v1/changes?since=0&limit=501", nil)
 	if status != 200 || len(body["notes"].([]any)) != 500 {
 		t.Fatalf("clamp: status %d", status)
@@ -309,7 +304,6 @@ func TestKeyring(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("create keyring: status %d", status)
 	}
-	// base 0 again conflicts with the existing row.
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("again")})
 	if status != 409 {
 		t.Fatalf("recreate: status %d", status)

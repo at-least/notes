@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// Change Password: the current password, then the new password twice
-/// (PLAN.md, Change Password). Plain VStack, not Form — see SetupView
-/// for why.
+/// Plain VStack, not Form — see SetupView for why.
 struct SettingsSheet: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss

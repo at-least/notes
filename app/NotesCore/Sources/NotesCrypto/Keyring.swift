@@ -17,11 +17,8 @@ struct KeyringBlob: Codable {
 }
 
 extension NotesCrypto {
-    /// Builds the keyring blob the server stores (opaque to it): the master
-    /// key sealed with the password. The password is the only way in —
-    /// forgotten means the notes stay encrypted (user 2026-11-25, no
-    /// recovery code). 600,000 iterations is OWASP's minimum for
-    /// PBKDF2-HMAC-SHA256; the count travels inside the blob.
+    /// The password is the only way in: forgotten means the notes stay
+    /// encrypted (user 2026-11-25, no recovery code).
     public static func makeKeyring(
         masterKey: SymmetricKey, password: String,
         iterations: Int = 600_000
@@ -37,18 +34,12 @@ extension NotesCrypto {
         ).encoded()
     }
 
-    /// Unwraps the master key with the password. Throws authenticationFailed
-    /// when the password is wrong or the blob was tampered with; the caller
-    /// treats both the same way.
     public static func unwrapKeyring(_ keyringData: Data, password: String) throws -> SymmetricKey {
         let keyring = try KeyringBlob(decoded: keyringData)
         return try unseal(keyring.wraps.password, password: password, iterations: keyring.iterations)
     }
 
-    /// Change Password: unwraps with the current password — the wrong one
-    /// throws and nothing is produced — then replaces the wrap with a new
-    /// salt and sealed box. Other devices are unaffected: they hold the
-    /// master key (PLAN.md, Change Password).
+    /// Other devices keep working: they hold the same master key.
     public static func changePassword(
         _ keyringData: Data, currentPassword: String, newPassword: String,
         iterations: Int = 600_000
@@ -69,7 +60,6 @@ extension NotesCrypto {
         return try updated.encoded()
     }
 
-    /// The keyring's key_id, for the stale-key check that runs before a sync.
     public static func keyringKeyID(_ keyringData: Data) throws -> String {
         try KeyringBlob(decoded: keyringData).keyID
     }
