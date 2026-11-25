@@ -8,13 +8,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Store serializes every access through one connection: writes cannot race,
+// store serializes every access through one connection: writes cannot race,
 // so max(seq)+1 inside the write transaction is safe without a separate lock.
-type Store struct {
+type store struct {
 	db *sql.DB
 }
 
-func openStore(path string) (*Store, error) {
+func openStore(path string) (*store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
@@ -55,10 +55,10 @@ CREATE TABLE IF NOT EXISTS keyring (
 		db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &store{db: db}, nil
 }
 
-func (s *Store) close() error { return s.db.Close() }
+func (s *store) close() error { return s.db.Close() }
 
 type noteRow struct {
 	ID        string `json:"id"`
@@ -97,8 +97,8 @@ type writeResult struct {
 	current  *noteRow
 }
 
-func (s *Store) putNote(id string, base int64, deleted bool, blob []byte, now int64) (writeResult, error) {
-	var deletedInt int
+func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now int64) (writeResult, error) {
+	var deletedInt int64
 	if deleted {
 		deletedInt = 1
 	}
@@ -160,17 +160,17 @@ func nextSeq(tx *sql.Tx) (int64, error) {
 	return seq, nil
 }
 
-func insertRevision(tx *sql.Tx, id string, version int64, deleted int, blob []byte, now int64) error {
+func insertRevision(tx *sql.Tx, id string, version int64, deleted int64, blob []byte, now int64) error {
 	if _, err := tx.Exec(
 		`INSERT INTO revisions (note_id, version, deleted, blob, created_at) VALUES (?, ?, ?, ?, ?)`,
-		id, version, int64(deleted), blob, now,
+		id, version, deleted, blob, now,
 	); err != nil {
 		return fmt.Errorf("insert revision: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) changes(since int64, limit int) ([]noteRow, error) {
+func (s *store) changes(since int64, limit int) ([]noteRow, error) {
 	rows, err := s.db.Query(
 		`SELECT `+noteColumns+` FROM notes WHERE seq > ? ORDER BY seq LIMIT ?`, since, limit,
 	)
@@ -194,18 +194,27 @@ type keyringRow struct {
 	Blob    []byte `json:"blob"`
 }
 
-func (s *Store) getKeyring() (*keyringRow, error) {
+// readKeyring reads the single keyring row from the database or, inside a
+// write, from the transaction; sql.ErrNoRows (wrapped) means not set up yet.
+func readKeyring(q interface {
+	QueryRow(query string, args ...any) *sql.Row
+}) (*keyringRow, error) {
 	var k keyringRow
-	var blob []byte
-	err := s.db.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &blob)
+	if err := q.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &k.Blob); err != nil {
+		return nil, fmt.Errorf("read keyring: %w", err)
+	}
+	return &k, nil
+}
+
+func (s *store) getKeyring() (*keyringRow, error) {
+	k, err := readKeyring(s.db)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read keyring: %w", err)
+		return nil, err
 	}
-	k.Blob = blob
-	return &k, nil
+	return k, nil
 }
 
 type keyringResult struct {
@@ -214,14 +223,14 @@ type keyringResult struct {
 	current  *keyringRow
 }
 
-func (s *Store) putKeyring(base int64, blob []byte) (keyringResult, error) {
+func (s *store) putKeyring(base int64, blob []byte) (keyringResult, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return keyringResult{}, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback()
 
-	stored, err := getKeyringTx(tx)
+	stored, err := readKeyring(tx)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if base != 0 {
@@ -232,7 +241,7 @@ func (s *Store) putKeyring(base int64, blob []byte) (keyringResult, error) {
 		}
 		return keyringResult{version: 1}, tx.Commit()
 	case err != nil:
-		return keyringResult{}, fmt.Errorf("read keyring: %w", err)
+		return keyringResult{}, err
 	}
 	if base == 0 || base != stored.Version {
 		return keyringResult{conflict: true, current: stored}, tx.Commit()
@@ -242,15 +251,4 @@ func (s *Store) putKeyring(base int64, blob []byte) (keyringResult, error) {
 		return keyringResult{}, fmt.Errorf("update keyring: %w", err)
 	}
 	return keyringResult{version: version}, tx.Commit()
-}
-
-func getKeyringTx(tx *sql.Tx) (*keyringRow, error) {
-	var k keyringRow
-	var blob []byte
-	err := tx.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &blob)
-	if err != nil {
-		return nil, err
-	}
-	k.Blob = blob
-	return &k, nil
 }

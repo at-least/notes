@@ -19,13 +19,21 @@ func main() {
 	if err != nil {
 		log.Fatalf("open %s: %v", *dbPath, err)
 	}
-	epoch := make([]byte, 16)
-	if _, err := rand.Read(epoch); err != nil {
+	epoch, err := newEpoch()
+	if err != nil {
 		log.Fatalf("make epoch: %v", err)
 	}
 	// A fresh epoch on every start tells clients that seqs may have gone
 	// backwards (a database restored from backup): they resync from 0.
-	server := &server{store: store, epoch: hex.EncodeToString(epoch)}
+	server := &server{store: store, epoch: epoch}
 	log.Printf("listening on %s", *addr)
 	log.Fatal(http.ListenAndServe(*addr, server.routes()))
+}
+
+func newEpoch() (string, error) {
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
 }

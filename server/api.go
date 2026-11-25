@@ -12,12 +12,14 @@ import (
 
 const maxBodyBytes = 4 << 20 // 4 MiB
 
+const changesLimit = 500 // default and maximum for /v1/changes
+
 // Clients create lowercase UUIDs; anything else in the path is a client bug,
 // rejected before it can enter the database.
 var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type server struct {
-	store *Store
+	store *store
 	epoch string
 }
 
@@ -76,14 +78,14 @@ func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "since must be a non-negative integer")
 		return
 	}
-	limit := 500
+	limit := changesLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "limit must be an integer")
 			return
 		}
-		limit = min(max(n, 1), 500)
+		limit = min(max(n, 1), changesLimit)
 	}
 	notes, err := s.store.changes(since, limit)
 	if err != nil {
