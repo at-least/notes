@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-public enum LocalStoreError: Error {
+enum LocalStoreError: Error {
     case sqlite(String)
     /// An editor-facing call named a row that does not exist.
     case unexpectedState(String)
@@ -30,16 +30,17 @@ private func columnInt(_ stmt: OpaquePointer, _ index: Int32) -> Int {
 /// an accepted upload has not caught up with the last local edit.
 public struct Note: Identifiable, Sendable, Equatable {
     public let id: String
-    public var text: String
-    public let deleted: Bool
-    public let baseVersion: Int
-    public let localRev: Int
-    public let syncedRev: Int
+    public let text: String
     public let updatedAt: Int
 
     public var isDirty: Bool { localRev > syncedRev }
 
-    public init(id: String, text: String, deleted: Bool, baseVersion: Int, localRev: Int, syncedRev: Int, updatedAt: Int) {
+    let deleted: Bool
+    let baseVersion: Int
+    let localRev: Int
+    let syncedRev: Int
+
+    init(id: String, text: String, deleted: Bool, baseVersion: Int, localRev: Int, syncedRev: Int, updatedAt: Int) {
         self.id = id
         self.text = text
         self.deleted = deleted
