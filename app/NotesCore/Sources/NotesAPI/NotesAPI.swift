@@ -2,7 +2,7 @@ import Foundation
 
 /// One note row as the server reports it (PLAN.md, Server contract). `blob`
 /// is null exactly when `deleted` is true.
-public struct NoteRow: Codable, Sendable, Equatable {
+public struct NoteRow: Decodable, Sendable, Equatable {
     public let id: String
     public let version: Int
     public let seq: Int
@@ -25,7 +25,7 @@ public struct NoteRow: Codable, Sendable, Equatable {
     }
 }
 
-public struct ChangesResponse: Codable, Sendable {
+public struct ChangesResponse: Decodable, Sendable {
     public let epoch: String
     public let notes: [NoteRow]
     public let next: Int
@@ -39,7 +39,7 @@ public struct ChangesResponse: Codable, Sendable {
     }
 }
 
-public struct PutNoteResponse: Codable, Sendable {
+public struct PutNoteResponse: Decodable, Sendable {
     public let version: Int
     public let seq: Int
 
@@ -49,8 +49,7 @@ public struct PutNoteResponse: Codable, Sendable {
     }
 }
 
-/// nil blob is the 404 before first setup.
-public struct KeyringResponse: Codable, Sendable {
+public struct KeyringResponse: Decodable, Sendable {
     public let version: Int
     public let blob: Data
 
