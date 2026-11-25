@@ -14,6 +14,8 @@ These are settled; do not reopen them in code or in questions.
 - Offline reading and offline writing on every device.
 - End-to-end encryption: lab, the NAS and offsite backups hold only ciphertext.
 - The password can be changed.
+- A single note can be locked with the account password (2026-11-25), Apple-Notes style; see Crypto, Locked note
+  blob.
 
 ## Assumptions
 
@@ -145,6 +147,13 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 - **Note blob**: byte `0x01` (format version) followed by `AES.GCM.SealedBox.combined` (nonce, ciphertext, tag).
   Plaintext is the note's Markdown text in UTF-8; the title is its first non-empty line, derived in the app.
   Authenticated data: `"notes/v1/note/" + id`, so the server cannot move a blob to another note.
+- **Locked note blob** (user 2026-11-25: per-note lock, Apple-Notes style, unlocked with the account password —
+  the same single secret, no recovery): byte `0x02`, then a 16-byte salt, the iteration count as a big-endian
+  UInt32, a combined AES-GCM box holding the note's own random 256-bit key (authenticated data
+  `"notes/v1/lock/" + id`), then a combined box of the note text under that key (authenticated data
+  `"notes/v1/lock-note/" + id`). The master key cannot open a locked note: a device holding the Keychain key is
+  still locked out, which is the point. Change Password re-wraps every locked note with the new password.
+  Resealing an edit reuses the stored wrap header — no KDF per keystroke.
 - **Keyring blob** (JSON; opaque to the server):
   `{"format":1, "key_id", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
   `key_id` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
