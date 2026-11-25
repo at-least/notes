@@ -29,13 +29,7 @@ extension NotesCrypto {
     public static func makeLockedNote(
         _ text: String, id: String, password: String, iterations: Int = 600_000
     ) throws -> (blob: Data, key: LockedNoteKey) {
-        var salt = Data(count: lockedSaltLength)
-        let status = salt.withUnsafeMutableBytes { buffer in
-            SecRandomCopyBytes(kSecRandomDefault, lockedSaltLength, buffer.baseAddress!)
-        }
-        guard status == errSecSuccess else {
-            throw Error.kdfFailed(Int32(status))
-        }
+        let salt = try randomBytes(lockedSaltLength)
         let noteKey = SymmetricKey(size: .bits256)
         let lockedKey = LockedNoteKey(key: noteKey, salt: salt, iterations: iterations)
         let wrapped = try wrapKey(noteKey, id: id, password: password, salt: salt, iterations: iterations)
@@ -102,13 +96,7 @@ extension NotesCrypto {
         iterations: Int = 600_000
     ) throws -> Data {
         let (text, _) = try unlockLockedNote(blob, id: id, password: currentPassword)
-        var salt = Data(count: lockedSaltLength)
-        let status = salt.withUnsafeMutableBytes { buffer in
-            SecRandomCopyBytes(kSecRandomDefault, lockedSaltLength, buffer.baseAddress!)
-        }
-        guard status == errSecSuccess else {
-            throw Error.kdfFailed(Int32(status))
-        }
+        let salt = try randomBytes(lockedSaltLength)
         let noteKey = SymmetricKey(size: .bits256)
         let wrapped = try wrapKey(noteKey, id: id, password: newPassword, salt: salt, iterations: iterations)
         return Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrapped

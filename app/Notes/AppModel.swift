@@ -6,7 +6,12 @@ import NotesSync
 import SwiftUI
 
 /// No setting (PLAN.md, App).
-private let serverURL = URL(string: "https://notes.example.com")!
+private let serverURL: URL = {
+    guard let url = URL(string: "https://notes.example.com") else {
+        preconditionFailure("the server URL literal is a valid URL")
+    }
+    return url
+}()
 
 enum Phase {
     case checking

@@ -86,8 +86,8 @@ actor FakeNotesAPI: NotesAPI {
 
     func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
         if networkDown { throw NotesAPIError.network }
-        if keyringBlob != nil, keyringVersion != baseVersion {
-            throw NotesAPIError.conflictKeyring(version: keyringVersion, blob: keyringBlob!)
+        if let current = keyringBlob, keyringVersion != baseVersion {
+            throw NotesAPIError.conflictKeyring(version: keyringVersion, blob: current)
         }
         if keyringBlob == nil, baseVersion != 0 {
             throw NotesAPIError.conflictKeyring(version: 0, blob: Data())

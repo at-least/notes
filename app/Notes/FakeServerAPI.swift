@@ -78,8 +78,8 @@ import NotesAPI
         }
 
         func putKeyring(baseVersion: Int, blob: Data) throws -> Int {
-            if state.keyringBlob != nil, state.keyringVersion != baseVersion {
-                throw NotesAPIError.conflictKeyring(version: state.keyringVersion, blob: state.keyringBlob!)
+            if let current = state.keyringBlob, state.keyringVersion != baseVersion {
+                throw NotesAPIError.conflictKeyring(version: state.keyringVersion, blob: current)
             }
             if state.keyringBlob == nil, baseVersion != 0 {
                 throw NotesAPIError.conflictKeyring(version: 0, blob: Data())

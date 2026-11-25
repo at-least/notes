@@ -65,13 +65,7 @@ extension NotesCrypto {
     }
 
     static func wrap(masterKey: SymmetricKey, password: String, iterations: Int) throws -> KeyringBlob.Wrap {
-        var salt = Data(count: 16)
-        let status = salt.withUnsafeMutableBytes { buffer in
-            SecRandomCopyBytes(kSecRandomDefault, 16, buffer.baseAddress!)
-        }
-        guard status == errSecSuccess else {
-            throw Error.kdfFailed(Int32(status))
-        }
+        let salt = try randomBytes(16)
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
         let sealed = try AES.GCM.seal(
             masterKey.withUnsafeBytes(Data.init), using: wrappingKey, authenticating: wrapAAD

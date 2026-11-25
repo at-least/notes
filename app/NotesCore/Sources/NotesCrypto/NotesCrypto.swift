@@ -72,4 +72,15 @@ public enum NotesCrypto {
         }
         return SymmetricKey(data: output)
     }
+
+    /// A salt from the system's random source; its failure is reported as
+    /// kdfFailed.
+    static func randomBytes(_ count: Int) throws -> Data {
+        var bytes = [UInt8](repeating: 0, count: count)
+        let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
+        guard status == errSecSuccess else {
+            throw Error.kdfFailed(status)
+        }
+        return Data(bytes)
+    }
 }
