@@ -16,6 +16,14 @@ enum Phase {
     case ready
 }
 
+/// A locked note the session has opened. Memory only: a locked note's
+/// plaintext never persists (PLAN.md, Locked note blob), so this map is the
+/// only place it lives and process exit is the lock again.
+struct UnlockedNote {
+    let text: String
+    let key: LockedNoteKey
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -28,6 +36,7 @@ final class AppModel {
     var searchQuery = ""
     private(set) var isWorking = false
     private(set) var actionError: String?
+    private(set) var unlockedNotes: [String: UnlockedNote] = [:]
 
     private var store: LocalStore?
     private var sync: Sync?
@@ -39,7 +48,13 @@ final class AppModel {
 
     var visibleNotes: [Note] {
         guard !searchQuery.isEmpty else { return notes }
-        return notes.filter { $0.text.localizedCaseInsensitiveContains(searchQuery) }
+        // A locked note holds no plaintext to search (the session copy is
+        // not searched either), so it never matches; the unfiltered list
+        // still shows it.
+        return notes.filter { note in
+            guard !note.isLocked, let text = note.text else { return false }
+            return text.localizedCaseInsensitiveContains(searchQuery)
+        }
     }
 
     /// Silence means healthy: no line for a healthy sync.
@@ -146,10 +161,38 @@ final class AppModel {
                 )
             }
             _ = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
+            // Locked notes are sealed under the password itself, not the
+            // master key: each one is rewrapped, or the new password would
+            // never open it again (no recovery).
+            for note in notes where note.isLocked {
+                guard let oldBlob = note.blob else {
+                    fatalError("locked note \(note.id) has no blob: store bug")
+                }
+                let rewrapped: Data = try await runCrypto {
+                    try NotesCrypto.rewrapLockedNote(
+                        oldBlob, id: note.id,
+                        currentPassword: currentPassword, newPassword: newPassword
+                    )
+                }
+                try store?.setLockedBlob(id: note.id, blob: rewrapped, now: nowMs())
+                // A rewrap makes a fresh note key, so an open session entry
+                // must follow it: its next reseal would otherwise seal under
+                // a key the blob's wrap no longer holds, and no password
+                // could open the note again.
+                if unlockedNotes[note.id] != nil {
+                    let opened: (text: String, key: LockedNoteKey) = try await runCrypto {
+                        try NotesCrypto.unlockLockedNote(rewrapped, id: note.id, password: newPassword)
+                    }
+                    unlockedNotes[note.id] = UnlockedNote(text: opened.text, key: opened.key)
+                }
+            }
             return nil
         } catch NotesAPIError.conflictKeyring {
             return "Your password was changed on another device."
         } catch {
+            // A failed rewrap is reported as the failure it is: the password
+            // may have changed while a locked note did not, and the caller
+            // keeps the sheet open instead of claiming success.
             return "Connect to your tailnet to change your password."
         }
     }
@@ -158,7 +201,7 @@ final class AppModel {
 
     func createNote() {
         // A second tap on New Note must not pile up empty notes.
-        if searchQuery.isEmpty, let newest = notes.first, newest.text.isEmpty {
+        if searchQuery.isEmpty, let newest = notes.first, newest.text == "" {
             selectedNoteID = newest.id
             return
         }
@@ -174,12 +217,121 @@ final class AppModel {
 
     func textChanged(id: String, to text: String) {
         do {
-            try store?.setText(id: id, text: text, now: nowMs())
+            if let unlocked = unlockedNotes[id] {
+                // An open locked note: reseal under its own key, keeping the
+                // wrap header (no KDF per keystroke, PLAN.md). The plaintext
+                // goes into the session copy, never into store text.
+                guard let blob = try store?.note(id: id)?.blob else {
+                    fatalError("open locked note \(id) has no blob: store bug")
+                }
+                let sealed = try NotesCrypto.resealLockedNote(text, id: id, blob: blob, key: unlocked.key)
+                try store?.setLockedBlob(id: id, blob: sealed, now: nowMs())
+                unlockedNotes[id] = UnlockedNote(text: text, key: unlocked.key)
+            } else {
+                try store?.setText(id: id, text: text, now: nowMs())
+            }
         } catch {
             fatalError("Could not save note: \(error)")
         }
         reloadNotes()
         scheduleSync()
+    }
+
+    // MARK: Per-note lock
+
+    /// The editor text of a note: the session copy for an open locked note,
+    /// else the store text.
+    func editorText(for note: Note) -> String {
+        if let unlocked = unlockedNotes[note.id] {
+            return unlocked.text
+        }
+        guard let text = note.text else {
+            fatalError("note \(note.id) reached the editor with no session copy and no store text")
+        }
+        return text
+    }
+
+    /// Locks a note with the account password. The password is verified
+    /// against the keyring first: a typo must not seal the note under a
+    /// password no one can recover. Returns an error message, or nil on
+    /// success.
+    func lockNote(id: String, password: String) async -> String? {
+        isWorking = true
+        defer { isWorking = false }
+        let api = makeAPI()
+        do {
+            guard let keyring = try await api.getKeyring() else {
+                return "Connect to your tailnet to lock this note."
+            }
+            let blob = keyring.blob
+            _ = try await runCrypto { try NotesCrypto.unwrapKeyring(blob, password: password) }
+        } catch let error as NotesCrypto.Error where error == .authenticationFailed {
+            return "That password is incorrect."
+        } catch {
+            return "Connect to your tailnet to lock this note."
+        }
+        // The plaintext to seal: the session copy of an open locked note,
+        // else the store text of an unlocked one.
+        let plainText: String
+        if let unlocked = unlockedNotes[id] {
+            plainText = unlocked.text
+        } else {
+            do {
+                guard let stored = try store?.note(id: id), let text = stored.text else {
+                    return nil
+                }
+                plainText = text
+            } catch {
+                fatalError("Could not read note: \(error)")
+            }
+        }
+        do {
+            let sealed: (blob: Data, key: LockedNoteKey) = try await runCrypto {
+                try NotesCrypto.makeLockedNote(plainText, id: id, password: password)
+            }
+            if unlockedNotes[id] != nil {
+                try store?.setLockedBlob(id: id, blob: sealed.blob, now: nowMs())
+            } else {
+                try store?.lockNote(id: id, blob: sealed.blob, now: nowMs())
+            }
+            // Re-locking an open note closes it: the session copy is the
+            // plaintext, and the lock means it leaves memory.
+            unlockedNotes[id] = nil
+        } catch {
+            return "Connect to your tailnet to lock this note."
+        }
+        reloadNotes()
+        scheduleSync()
+        return nil
+    }
+
+    /// Opens a locked note for this session. Returns an error message, or
+    /// nil on success.
+    func unlockNote(id: String, password: String) async -> String? {
+        isWorking = true
+        defer { isWorking = false }
+        let blob: Data
+        do {
+            guard let stored = try store?.note(id: id), let storedBlob = stored.blob else {
+                return nil
+            }
+            blob = storedBlob
+        } catch {
+            fatalError("Could not read note: \(error)")
+        }
+        do {
+            let opened: (text: String, key: LockedNoteKey) = try await runCrypto {
+                try NotesCrypto.unlockLockedNote(blob, id: id, password: password)
+            }
+            unlockedNotes[id] = UnlockedNote(text: opened.text, key: opened.key)
+        } catch is NotesCrypto.Error {
+            // Wrong password, a blob moved between notes, tampering: the
+            // caller treats them all the same way (LockedNote.swift).
+            return "That password is incorrect."
+        } catch {
+            fatalError("Could not read note: \(error)")
+        }
+        return nil
     }
 
     func deleteNote(at offsets: IndexSet) {

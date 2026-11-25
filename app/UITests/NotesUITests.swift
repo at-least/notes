@@ -219,4 +219,47 @@ final class NotesUITests: XCTestCase {
             "the note did not survive a relaunch\n\(relaunched.debugDescription)"
         )
     }
+
+    func testLockAndUnlockNote() throws {
+        let app = setUpThroughSetupFlow()
+        createNote(app, text: "Secret stash")
+
+        // Lock from the detail toolbar.
+        let lockToolbarButton = app.buttons["Lock"]
+        XCTAssertTrue(lockToolbarButton.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\n\(app.debugDescription)")
+        lockToolbarButton.tap()
+        let sheetPassword = app.secureTextFields["Password"]
+        XCTAssertTrue(sheetPassword.waitForExistence(timeout: 10), "lock password sheet did not appear\n\(app.debugDescription)")
+        click(sheetPassword)
+        sheetPassword.typeText(Self.password)
+        // Locking runs the KDF twice (verify, then seal); the sheet stays up
+        // while it works. The locked detail's own Password field would keep
+        // sheetPassword's query alive, so the dismiss is waited on through
+        // the sheet's button instead.
+        let lockNoteButton = app.buttons["Lock Note"]
+        XCTAssertTrue(lockNoteButton.waitForExistence(timeout: 5), "Lock Note button did not appear")
+        click(lockNoteButton)
+        let sheetGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockNoteButton)
+        wait(for: [sheetGone], timeout: 30)
+
+        // The row shows the locked state.
+        showList(app)
+        let lockedRow = app.staticTexts["Locked Note"]
+        XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row did not show the locked state\n\(app.debugDescription)")
+
+        // Unlock from the detail with the same password.
+        lockedRow.tap()
+        let detailPassword = app.secureTextFields["Password"]
+        XCTAssertTrue(detailPassword.waitForExistence(timeout: 10), "locked detail did not appear\n\(app.debugDescription)")
+        click(detailPassword)
+        detailPassword.typeText(Self.password)
+        click(app.buttons["Unlock"])
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 30), "editor did not open after unlock")
+        let value = editor.value as? String ?? ""
+        XCTAssertTrue(
+            value.contains("Secret stash"),
+            "unlocked text not visible; editor value: \(value)"
+        )
+    }
 }
