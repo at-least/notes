@@ -13,7 +13,6 @@ public enum NotesCrypto {
     public enum Error: Swift.Error, Equatable {
         case unsupportedBlobFormat
         case authenticationFailed
-        case badRecoveryCode
         case kdfFailed(Int32)
     }
 
@@ -61,7 +60,7 @@ public enum NotesCrypto {
     /// 600,000 iterations; the count travels inside the keyring blob, so a
     /// later raise needs no format change. The password is bytes, not a
     /// string: recovery codes arrive as their canonical 20 bytes.
-    public static func deriveKey(password: Data, salt: Data, iterations: Int) throws -> SymmetricKey {
+    static func deriveKey(password: Data, salt: Data, iterations: Int) throws -> SymmetricKey {
         var output = [UInt8](repeating: 0, count: 32)
         let status = password.withUnsafeBytes { passwordBuffer -> Int32 in
             salt.withUnsafeBytes { saltBuffer -> Int32 in
