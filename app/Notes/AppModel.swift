@@ -25,7 +25,9 @@ final class AppModel {
     private(set) var phase: Phase = .checking
     private(set) var status: SyncStatus = .idle
     private(set) var notes: [Note] = []
-    var selectedNoteID: String?
+    var selectedNoteID: String? {
+        didSet { UserDefaults.standard.set(selectedNoteID, forKey: "selectedNoteID") }
+    }
     var searchQuery = ""
     /// PBKDF2 and the keyring requests run off the main actor; screens show
     /// their spinner while this is true.
@@ -46,16 +48,14 @@ final class AppModel {
         return notes.filter { $0.text.localizedCaseInsensitiveContains(searchQuery) }
     }
 
-    var statusText: String? {
+    /// The note list's bottom line, shown only when sync needs attention.
+    /// A healthy sync shows nothing: silence means healthy.
+    var attentionText: String? {
         switch status {
-        case .idle: nil
-        case .syncing: "Syncing…"
-        case .synced: "Synced"
-        case .waiting(1): "1 note waiting to sync"
-        case .waiting(let count): "\(count) notes waiting to sync"
         case .offline: "Offline"
+        case .waiting(let count): count == 1 ? "1 note waiting to sync" : "\(count) notes waiting to sync"
         case .failed(let message): message
-        case .needsUnlock: nil
+        case .idle, .syncing, .synced, .needsUnlock: nil
         }
     }
 
@@ -153,7 +153,8 @@ final class AppModel {
         let api = makeAPI()
         do {
             guard let keyring = try await api.getKeyring() else {
-                return "That password is incorrect."
+                // Nil means the server has no keyring, not a wrong password.
+                return "Connect to your tailnet to change your password."
             }
             let blob = keyring.blob
             let updated = try await runCrypto {
@@ -173,6 +174,12 @@ final class AppModel {
     // MARK: Notes and sync
 
     func createNote() {
+        // A second tap on New Note must not pile up empty notes: the newest
+        // empty note is selected instead of created.
+        if searchQuery.isEmpty, let newest = notes.first, newest.text.isEmpty {
+            selectedNoteID = newest.id
+            return
+        }
         let id = UUID().uuidString.lowercased()
         do {
             try store?.createNote(id: id, text: "", now: nowMs())
@@ -220,10 +227,20 @@ final class AppModel {
         scheduleSync()
     }
 
-    /// App launch, scenePhase active, pull-to-refresh. The 2 s after an
+    /// Pull-to-refresh and app-became-active when running. The 2 s after an
     /// edit goes through scheduleSync instead.
     func triggerSync() {
         Task { await syncNow() }
+    }
+
+    /// App becomes active: sync when running; retry the keyring check when
+    /// the startup check failed.
+    func appBecameActive() {
+        if case .noConnection = phase {
+            Task { await retryConnection() }
+        } else {
+            triggerSync()
+        }
     }
 
     func syncNow() async {
@@ -269,6 +286,10 @@ final class AppModel {
         self.store = store
         sync = Sync(store: store, api: makeAPI(), masterKey: { MasterKeychain.load() })
         reloadNotes()
+        if let saved = UserDefaults.standard.string(forKey: "selectedNoteID"),
+           notes.contains(where: { $0.id == saved }) {
+            selectedNoteID = saved
+        }
         phase = .ready
         await syncNow()
     }

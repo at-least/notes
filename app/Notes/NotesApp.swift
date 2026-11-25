@@ -19,7 +19,7 @@ struct NotesApp: App {
             AppRootView(model: model)
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
-                        model.triggerSync()
+                        model.appBecameActive()
                     }
                 }
         }
@@ -29,7 +29,7 @@ struct NotesApp: App {
             AppRootView(model: model)
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
-                        model.triggerSync()
+                        model.appBecameActive()
                     }
                 }
         }
@@ -68,6 +68,7 @@ struct AppRootView: View {
             .task { await model.start() }
             #if canImport(AppKit)
             .onAppear {
+                #if DEBUG
                 // A UI test spawns the app without system focus and synthesized
                 // keystrokes then find no keyboard focus; the app pulls itself
                 // to the front (an app may always activate itself). One attempt
@@ -80,6 +81,7 @@ struct AppRootView: View {
                     }
                     activate()
                 }
+                #endif
             }
             #endif
         }
