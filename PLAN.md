@@ -241,8 +241,9 @@ restore: set `base_version = 0` and mark it dirty, so the next push re-creates i
 
 **When**: app launch, app becomes active, 2 s after the last edit, and pull-to-refresh.
 
-**Status** in the list toolbar: "Synced"; "3 notes waiting to sync"; "Offline" when the last request failed with a
-`URLError`.
+**Status**: no constant status display. A line at the bottom of the note list appears only when sync needs
+attention: "Offline", "1 note waiting to sync" or "N notes waiting to sync", or the failure message. A healthy
+or in-progress sync shows nothing.
 
 ## App (app/Notes)
 
