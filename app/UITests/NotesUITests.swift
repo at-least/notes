@@ -224,44 +224,45 @@ final class NotesUITests: XCTestCase {
     }
 
     #if os(iOS)
-    /// Waits until the editor's text is exactly `expected`, so no step races
-    /// the one before it.
-    @discardableResult
-    private func waitEditorText(_ editor: XCUIElement, _ expected: String, timeout: TimeInterval = 5) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", expected),
-            object: editor
-        )
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
-    }
+        /// Waits until the editor's text is exactly `expected`, so no step races
+        /// the one before it.
+        @discardableResult
+        private func waitEditorText(_ editor: XCUIElement, _ expected: String, timeout: TimeInterval = 5) -> Bool {
+            let expectation = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", expected),
+                object: editor
+            )
+            return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+        }
 
-    func testMarkdownToolbar() throws {
-        let app = setUpThroughSetupFlow()
-        tapNewNote(app)
-        let editor = app.textViews.firstMatch
-        XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not appear")
-        click(editor)
-        let bold = app.buttons["Markdown Bold"]
-        XCTAssertTrue(bold.waitForExistence(timeout: 10), "markdown toolbar did not appear above the keyboard\n\(app.debugDescription)")
+        func testMarkdownToolbar() throws {
+            let app = setUpThroughSetupFlow()
+            tapNewNote(app)
+            let editor = app.textViews.firstMatch
+            XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not appear")
+            click(editor)
+            let bold = app.buttons["Markdown Bold"]
+            XCTAssertTrue(
+                bold.waitForExistence(timeout: 10), "markdown toolbar did not appear above the keyboard\n\(app.debugDescription)")
 
-        bold.tap()
-        waitEditorText(editor, "****")
-        editor.typeText("hi")
-        waitEditorText(editor, "**hi**")
-        editor.typeText("\n")
-        app.buttons["Markdown Italic"].tap()
-        waitEditorText(editor, "**hi**\n****")
-        editor.typeText("yo")
-        waitEditorText(editor, "**hi**\n**yo**")
-        app.buttons["Markdown Heading"].tap()
-        waitEditorText(editor, "**hi**\n# **yo**")
-        app.buttons["Markdown Link"].tap()
-        waitEditorText(editor, "**hi**\n# [text](url)**yo**")
-        editor.typeText("example.com")
-        waitEditorText(editor, "**hi**\n# [example.com](url)**yo**")
-        app.buttons["Markdown List"].tap()
-        waitEditorText(editor, "**hi**\n- # [example.com](url)**yo**")
-    }
+            bold.tap()
+            waitEditorText(editor, "****")
+            editor.typeText("hi")
+            waitEditorText(editor, "**hi**")
+            editor.typeText("\n")
+            app.buttons["Markdown Italic"].tap()
+            waitEditorText(editor, "**hi**\n****")
+            editor.typeText("yo")
+            waitEditorText(editor, "**hi**\n**yo**")
+            app.buttons["Markdown Heading"].tap()
+            waitEditorText(editor, "**hi**\n# **yo**")
+            app.buttons["Markdown Link"].tap()
+            waitEditorText(editor, "**hi**\n# [text](url)**yo**")
+            editor.typeText("example.com")
+            waitEditorText(editor, "**hi**\n# [example.com](url)**yo**")
+            app.buttons["Markdown List"].tap()
+            waitEditorText(editor, "**hi**\n- # [example.com](url)**yo**")
+        }
     #endif
 
     func testLockAndUnlockNote() throws {
