@@ -78,7 +78,7 @@ import Testing
     try deviceA.store.createNote(id: id, text: "hello from A", now: 1)
     #expect(await deviceA.sync.syncNow() == .synced)
     #expect(await deviceB.sync.syncNow() == .synced)
-    #expect(try deviceB.store.notes().map(\.text) == ["hello from A"])
+    #expect(try deviceB.store.notes().map(\.text) == ["hello from A" as String?])
 
     // Both edit the same note offline; A syncs first and wins the race:
     // B gets a conflict copy and keeps its text.
@@ -89,8 +89,8 @@ import Testing
     #expect(await deviceB.sync.syncNow() == .synced)
     #expect(await deviceA.sync.syncNow() == .synced)
 
-    let textsA = Set(try deviceA.store.notes().map(\.text))
-    let textsB = Set(try deviceB.store.notes().map(\.text))
+    let textsA = Set(try deviceA.store.notes().compactMap(\.text))
+    let textsB = Set(try deviceB.store.notes().compactMap(\.text))
     #expect(textsA == textsB)
     #expect(textsA.contains("B text"))
     #expect(textsA.contains { $0.hasPrefix("Conflict copy, ") && $0.contains("A text") })

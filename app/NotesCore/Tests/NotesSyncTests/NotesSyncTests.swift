@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import SQLite3
 import Testing
 @testable import NotesSync
 
@@ -76,7 +77,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(await sync.syncNow() == .waiting(2))
     let notes = try store.notes()
     #expect(notes.contains { $0.id == id && $0.text == "typed during upload" && $0.isDirty })
-    #expect(notes.contains { $0.text.hasPrefix("Conflict copy, ") && $0.text.contains("original") })
+    #expect(notes.contains { $0.text?.hasPrefix("Conflict copy, ") == true && $0.text?.contains("original") == true })
 }
 
 @Test func pullSkipsDirtyNotes() async throws {
@@ -120,8 +121,8 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(original.baseVersion == 2)
     #expect(original.isDirty)
     let copy = try #require(try store.notes().first { $0.id != id })
-    #expect(copy.text.hasPrefix("Conflict copy, "))
-    #expect(copy.text.hasSuffix("\n\nserver text"))
+    #expect(copy.text?.hasPrefix("Conflict copy, ") == true)
+    #expect(copy.text?.hasSuffix("\n\nserver text") == true)
     #expect(copy.baseVersion == 0)
     #expect(copy.isDirty)
     #expect(copy.updatedAt == currentUpdatedAt)
@@ -240,7 +241,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     }
 
     #expect(await sync.syncNow() == .synced)
-    let texts = try store.notes().sorted { $0.text < $1.text }.map(\.text)
+    let texts = try store.notes().compactMap(\.text).sorted()
     #expect(texts == (0..<5).map { "note \($0)" })
     #expect(await fake.changeCalls() == [0, 2, 4])
 }
@@ -557,6 +558,183 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     let row = await fake.row(id: id)!
     #expect(row.version == 4)
     #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "v4")
+}
+
+// MARK: locked-note rules
+
+@Test func lockedPushUploadsTheStoredBlobVerbatim() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    try store.lockNote(id: id, blob: blob, now: 2)
+
+    #expect(await sync.syncNow() == .synced)
+    let row = try #require(await fake.row(id: id))
+    // Byte-for-byte the stored blob: no master-key encryption ran on it.
+    #expect(row.blob == blob)
+    #expect(try NotesCrypto.unlockLockedNote(row.blob!, id: id, password: "lock password 12").text == "secret")
+    let note = try #require(try store.note(id: id))
+    #expect(!note.isDirty)
+}
+
+@Test func pullStoresALockedRowWithoutTheMasterKeyAndKeepsSyncGreen() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    let (blob, _) = try NotesCrypto.makeLockedNote(
+        "locked on another device", id: id, password: "lock password 12", iterations: 100
+    )
+    await fake.overwriteRow(id: id, version: 1, deleted: false, blob: blob)
+
+    // The master key never opened this blob: the sync must not end with the
+    // failed status, and the row stores the blob verbatim.
+    #expect(await sync.syncNow() == .synced)
+    let note = try #require(try store.note(id: id))
+    #expect(note.isLocked)
+    #expect(note.text == nil)
+    #expect(note.blob == blob)
+    #expect(note.baseVersion == 1)
+    #expect(!note.isDirty)
+}
+
+@Test func formatOnePullUnlocksALockedCleanNote() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    let (blob, _) = try NotesCrypto.makeLockedNote("v1", id: id, password: "lock password 12", iterations: 100)
+    try store.lockNote(id: id, blob: blob, now: 2)
+    #expect(await sync.syncNow() == .synced)
+
+    let plainBlob = try NotesCrypto.encryptNote("unlocked elsewhere", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: plainBlob)
+    #expect(await sync.syncNow() == .synced)
+    let note = try #require(try store.note(id: id))
+    #expect(!note.isLocked)
+    #expect(note.text == "unlocked elsewhere")
+    #expect(note.blob == nil)
+    #expect(note.baseVersion == 2)
+    #expect(!note.isDirty)
+}
+
+@Test func lockedDirtyNoteOnAMovedServerRowRebasesWithoutAConflictCopy() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    let (firstBlob, _) = try NotesCrypto.makeLockedNote("v1", id: id, password: "lock password 12", iterations: 100)
+    try store.lockNote(id: id, blob: firstBlob, now: 2)
+    #expect(await sync.syncNow() == .synced)
+    let (secondBlob, _) = try NotesCrypto.makeLockedNote("v2", id: id, password: "lock password 12", iterations: 100)
+    try store.setLockedBlob(id: id, blob: secondBlob, now: 3)
+
+    let serverBlob = try NotesCrypto.makeLockedNote(
+        "edited elsewhere", id: id, password: "lock password 12", iterations: 100
+    ).blob
+    await fake.overwriteRow(id: id, version: 3, deleted: false, blob: serverBlob)
+
+    // The text conflict copy is impossible with no plaintext: the note
+    // rebases onto the server's version and stays dirty.
+    #expect(await sync.syncNow() == .waiting(1))
+    let note = try #require(try store.note(id: id))
+    #expect(note.isDirty)
+    #expect(note.baseVersion == 3)
+    #expect(note.blob == secondBlob)
+    #expect(try store.notes().count == 1)
+
+    #expect(await sync.syncNow() == .synced)
+    #expect(await fake.row(id: id)?.blob == secondBlob)
+}
+
+@Test func setLockedBlobBumpsLocalRevAndStaysDirty() throws {
+    let store = try LocalStore(path: tempStoreURL("locked-blob"))
+    let id = testID()
+    try store.createNote(id: id, text: "first", now: 100)
+    let firstBlob = try NotesCrypto.makeLockedNote("first", id: id, password: "lock password 12", iterations: 100).blob
+    try store.lockNote(id: id, blob: firstBlob, now: 200)
+
+    let secondBlob = try NotesCrypto.makeLockedNote("second", id: id, password: "lock password 12", iterations: 100).blob
+    try store.setLockedBlob(id: id, blob: secondBlob, now: 300)
+
+    let note = try #require(try store.note(id: id))
+    #expect(note.isLocked)
+    #expect(note.text == nil)
+    #expect(note.blob == secondBlob)
+    #expect(note.localRev == 3)  // create, lock, edit
+    #expect(note.isDirty)
+    #expect(note.updatedAt == 300)
+
+    // setLockedBlob only goes onto an already locked row.
+    let plainID = testID()
+    try store.createNote(id: plainID, text: "plain", now: 1)
+    #expect(throws: LocalStoreError.self) {
+        try store.setLockedBlob(id: plainID, blob: secondBlob, now: 2)
+    }
+}
+
+@Test func reopeningAnOldSchemaStoreAddsTheLockedColumnsAndKeepsTheData() throws {
+    let path = tempStoreURL("migration")
+    let id = testID()
+    // The schema before per-note locking, built by hand so the store's
+    // migration path runs.
+    var db: OpaquePointer?
+    try #require(
+        sqlite3_open_v2(path.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK
+    )
+    defer { sqlite3_close_v2(db) }
+    var error: UnsafeMutablePointer<CChar>?
+    try #require(sqlite3_exec(
+        db,
+        """
+        CREATE TABLE notes (
+          id           TEXT PRIMARY KEY,
+          text         TEXT NOT NULL,
+          deleted      INTEGER NOT NULL,
+          base_version INTEGER NOT NULL,
+          local_rev    INTEGER NOT NULL,
+          synced_rev   INTEGER NOT NULL,
+          updated_at   INTEGER NOT NULL
+        );
+        INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at)
+          VALUES ('\(id)', 'kept text', 0, 1, 1, 1, 12345);
+        """,
+        nil, nil, &error
+    ) == SQLITE_OK)
+
+    let store = try LocalStore(path: path)
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "kept text")
+    #expect(!note.isLocked)
+    #expect(note.blob == nil)
+    #expect(note.baseVersion == 1)
+    #expect(!note.isDirty)
+
+    // The migrated row keeps working: the old `text NOT NULL` constraint is
+    // gone, so the note can lock.
+    try store.setText(id: id, text: "edited after migration", now: 2)
+    #expect(try store.note(id: id)?.text == "edited after migration")
+    let (blob, _) = try NotesCrypto.makeLockedNote(
+        "locked after migration", id: id, password: "lock password 12", iterations: 100
+    )
+    try store.lockNote(id: id, blob: blob, now: 3)
+    #expect(try store.note(id: id)?.isLocked == true)
 }
 
 extension FakeNotesAPI {
