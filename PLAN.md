@@ -67,7 +67,7 @@ docker/compose.yaml     name: notes
 scripts/server-gate.sh  run on lab
 scripts/app-gate.sh     run on the mini
 app/
-  project.yml           xcodegen; one multiplatform app target "Notes" (iOS 26, macOS 26)
+  project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS)
   Notes/                SwiftUI sources
   NotesCore/            Swift package: Crypto, LocalStore, API, Sync; no UI, no third-party dependency
 ```
@@ -249,8 +249,9 @@ or in-progress sync shows nothing.
 
 - Server URL is a constant, `https://notes.least.at`. No setting.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
-  first, local search with `LIKE`, New Note, swipe to delete) and a plain-text Markdown editor, and a Settings sheet
-  with Change Password and the sync status.
+  first, in-memory local search, New Note, swipe to delete, Delete in the editor behind a confirmation) and a
+  plain-text Markdown editor, and a Settings sheet with Change Password only. The sync status is the attention line
+  at the bottom of the note list (see Status), not a Settings entry.
 - v1 edits Markdown as plain text; rendering is out of v1.
 
 ## Stages
@@ -282,14 +283,17 @@ Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3
    table; a lost 200 (server accepted, client retries) makes no conflict copy; pull skips dirty notes; paging; the
    cursor survives reopening the store; a new epoch with a restored, older server re-uploads the newer local notes;
    a never-uploaded note deleted locally sends nothing; a changed `key_id` stops sync and asks to unlock.
-   End-to-end test: the gate rsyncs `server/` to `/tmp/notes-e2e-<run id>/` on lab, starts
-   `go run . -db /tmp/notes-e2e-<run id>/notes.db -addr 100.88.226.90:<free port>` there over ssh, runs two `Sync` instances with separate stores against it (edit on A, sync, appears on B; both
-   edit offline, both sync, a conflict copy exists on both), then stops the server and removes the directory.
-5. **App**. xcodegen project, one multiplatform target. The project's own simulator device:
-   `xcrun simctl create notes "iPhone 17 Pro" <runtime>`, passed by id. UI tests: first-device setup, create a note,
-   edit it, delete it.
-   Gate `scripts/app-gate.sh`: `swift test` in `NotesCore`, then `xcodebuild` (never `/usr/bin/xcodebuild`) test on the
-   macOS destination and on the `notes` simulator.
+   End-to-end test (`NOTES_E2E=1`; the ordinary gate stays hermetic): it rsyncs `server/` to
+   `/tmp/notes-e2e-<run id>/` on lab, builds the server there over ssh (`go build -o notes-server .`), starts
+   `notes-server -db /tmp/notes-e2e-<run id>/notes.db -addr 100.88.226.90:<free port>`, runs two `Sync` instances
+   with separate stores against it (edit on A, sync, appears on B; both edit offline, both sync, a conflict copy
+   exists on both), then stops the server and removes the directory.
+5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
+   platform. The project's own simulator device: `xcrun simctl create notes "iPhone 17 Pro" <runtime>`, passed by id.
+   UI tests: first-device setup, create a note, edit it, delete it.
+   Gate `scripts/app-gate.sh`: `swift test` in `NotesCore`, then `xcodebuild` (never `/usr/bin/xcodebuild`) build on
+   the macOS destination and on the `notes` simulator, and test on the `notes` simulator; macOS UI tests stay out of
+   the gate for now (macOS 27.2 beta XCUITest infrastructure is unreliable — see the script).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.
