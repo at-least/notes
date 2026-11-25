@@ -7,10 +7,13 @@ struct NoteEditorView: View {
     @State private var text: String
     @FocusState private var isTextFocused: Bool
 
-    init(note: Note, onTextChange: @escaping (String) -> Void) {
+    /// - Parameter text: What the editor starts with — the store text of an
+    ///   unlocked note, the session copy of an open locked note (AppModel
+    ///   editorText).
+    init(note: Note, text: String, onTextChange: @escaping (String) -> Void) {
         self.note = note
         self.onTextChange = onTextChange
-        _text = State(initialValue: note.text)
+        _text = State(initialValue: text)
     }
 
     var body: some View {
@@ -22,7 +25,7 @@ struct NoteEditorView: View {
             .onAppear {
                 // A brand-new note is dirty and empty; a clean empty note came
                 // from another device and must not grab focus.
-                if note.isDirty && note.text.isEmpty {
+                if note.isDirty && text.isEmpty {
                     isTextFocused = true
                 }
             }
