@@ -138,3 +138,73 @@ private extension Data {
         try NotesCrypto.deriveKey(password: Data("pw".utf8), salt: Data(count: 16), iterations: 0)
     }
 }
+
+@Test func lockedNoteRoundTripsThroughThePassword() throws {
+    let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
+    let (blob, key) = try NotesCrypto.makeLockedNote(
+        "私人日記\n今天的天氣", id: id, password: "correct horse battery", iterations: 100
+    )
+    #expect(blob.first == 0x02)
+    #expect(NotesCrypto.blobIsLockedNote(blob))
+    let (text, reopened) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "correct horse battery")
+    #expect(text == "私人日記\n今天的天氣")
+    #expect(reopened == key)
+    let resealed = try NotesCrypto.resealLockedNote("私人日記\n下雨了", id: id, blob: blob, key: key)
+    let edited = try NotesCrypto.openLockedNote(resealed, id: id, key: key)
+    #expect(edited == "私人日記\n下雨了")
+    // The reseal keeps the original wrap: the same password still opens it.
+    let resealedText = try NotesCrypto.unlockLockedNote(resealed, id: id, password: "correct horse battery").text
+    #expect(resealedText == "私人日記\n下雨了")
+}
+
+@Test func lockedNoteRejectsWrongPasswordAndMovedBlobs() throws {
+    let id = "0b79ec50-4444-4fbd-8654-4566a6b1a444"
+    let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "open sesame", iterations: 100)
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(blob, id: id, password: "wrong password")
+    }
+    // A locked blob moved to another id must not open: wrap and note are both
+    // bound to the id.
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(blob, id: "0b79ec50-5555-4fbd-8654-4566a6b1a555", password: "open sesame")
+    }
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.openLockedNote(blob, id: "0b79ec50-5555-4fbd-8654-4566a6b1a555", key: key)
+    }
+}
+
+@Test func lockedNoteIsNotReadableWithTheMasterKey() throws {
+    let id = "0b79ec50-6666-4fbd-8654-4566a6b1a666"
+    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "open sesame", iterations: 100)
+    #expect(throws: NotesCrypto.Error.self) {
+        try NotesCrypto.decryptNote(blob, id: id, key: NotesCrypto.generateMasterKey())
+    }
+}
+
+@Test func rewrapChangesTheWrapButKeepsTheContent() throws {
+    let id = "0b79ec50-7777-4fbd-8654-4566a6b1a777"
+    let (blob, oldKey) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
+    let rewrapped = try NotesCrypto.rewrapLockedNote(
+        blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 100
+    )
+    // A fresh salt seals a fresh note key: the new password and its key open
+    // the rewrapped blob, the old key does not.
+    let (text, newKey) = try NotesCrypto.unlockLockedNote(rewrapped, id: id, password: "new password 34")
+    #expect(text == "secret")
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.openLockedNote(rewrapped, id: id, key: oldKey)
+    }
+    let opened = try NotesCrypto.openLockedNote(rewrapped, id: id, key: newKey)
+    #expect(opened == "secret")
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.rewrapLockedNote(blob, id: id, currentPassword: "nope", newPassword: "new password 34", iterations: 100)
+    }
+}
+
+@Test func truncatedLockedBlobIsUnsupportedFormat() throws {
+    let id = "0b79ec50-8888-4fbd-8654-4566a6b1a888"
+    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.unlockLockedNote(blob.prefix(30), id: id, password: "p 12345678")
+    }
+}
