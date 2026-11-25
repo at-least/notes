@@ -8,9 +8,15 @@ import SwiftUI
 /// a Form fails to create its window (reproduced with a two-line swiftc
 /// app), so the setup screen would never appear.
 struct SetupView: View {
+    private enum Field {
+        case password
+        case confirmedPassword
+    }
+
     let model: AppModel
     @State private var password = ""
     @State private var confirmedPassword = ""
+    @FocusState private var focusedField: Field?
 
     private var inputIsValid: Bool {
         !password.isEmpty && password == confirmedPassword
@@ -19,20 +25,28 @@ struct SetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SecureField("Password", text: $password)
-            SecureField("Password again", text: $confirmedPassword)
+                .focused($focusedField, equals: .password)
+                .onSubmit {
+                    focusedField = .confirmedPassword
+                }
+            SecureField("Verify", text: $confirmedPassword)
+                .focused($focusedField, equals: .confirmedPassword)
+                .onSubmit {
+                    beginSetup()
+                }
             if !confirmedPassword.isEmpty && password != confirmedPassword {
                 Text("Passwords do not match.")
                     .foregroundStyle(.secondary)
             }
             if let error = model.actionError {
                 Text(error)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.red)
             }
             if model.isWorking {
                 ProgressView()
             }
-            Button("Continue") {
-                Task { await model.beginSetup(password: password) }
+            Button("Set Password") {
+                beginSetup()
             }
             .disabled(!inputIsValid || model.isWorking)
         }
@@ -40,5 +54,13 @@ struct SetupView: View {
         .frame(maxWidth: 400)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Set Up Notes")
+        .onAppear {
+            focusedField = .password
+        }
+    }
+
+    private func beginSetup() {
+        guard inputIsValid, !model.isWorking else { return }
+        Task { await model.beginSetup(password: password) }
     }
 }
