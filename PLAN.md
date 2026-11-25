@@ -27,8 +27,7 @@ These are settled; do not reopen them in code or in questions.
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
-| lab has Go 1.27.4 and Docker Compose v5.8.0; port 8790 is free | measured 2026-11-24 |
-| `modernc.org/sqlite` (pure Go) works in a `CGO_ENABLED=0` static image | guessed; stage 1 proves it |
+| lab has Go 1.27.4; port 8790 is free | measured 2026-11-24 |
 
 ## Architecture
 
@@ -36,8 +35,8 @@ These are settled; do not reopen them in code or in questions.
  iPhone app ─┐  local SQLite: plaintext, Data Protection       lab
              │                                    ┌──────────────────────────────────────────┐
              ├── HTTPS, tailnet only ────────────>│ caddy (native) notes.example.com         │
- Mac app ────┘  NotesCore: crypto, store, sync    │   └─> 127.0.0.1:8790 notes (Docker, dsvc) │
-                                                  │         └─> /srv/notes/notes.db (ciphertext)│
+ Mac app ────┘  NotesCore: crypto, store, sync    │   └─> 127.0.0.1:8790 notes.service       │
+                                                  │         └─> /srv/db/notes/notes.db (ciphertext)│
                                                   └──────────────────────────────────────────┘
                                                         │ hourly: VACUUM INTO, rsync
                                                         ▼
@@ -64,8 +63,7 @@ server/                 Go module `notes/server`
   store.go              SQLite schema and queries
   api.go                HTTP handlers
   *_test.go
-  Dockerfile
-docker/compose.yaml     name: notes
+scripts/deploy.sh       run on lab: build ~/go/bin/notes, restart notes.service
 scripts/server-gate.sh  run on lab
 scripts/app-gate.sh     run on the mini
 scripts/swift-format.sh lint|format over app/, with .swift-format (another project's: indentation 4, lineLength 130)
@@ -82,7 +80,7 @@ JSON over HTTPS at `https://notes.example.com`. Blobs are standard base64 (Go `[
 matching `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400. Every request body is at most 4 MiB
 (`http.MaxBytesReader`); larger is 413.
 
-Flags: `-addr` default `:8790` (all interfaces: the compose publish maps to it), `-db` default `/data/notes.db`.
+Flags: `-addr` default `127.0.0.1:8790` (caddy is the only client), `-db` default `/srv/db/notes/notes.db`.
 At process start the server makes `epoch`, 16 random bytes as hex. A database restored from the NAS is only served
 after a restart, so a new epoch tells every client that seqs may have gone backwards.
 
@@ -279,17 +277,18 @@ Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3
    with `current: null`; delete makes `blob` null; blob/deleted mismatch → 400; uppercase or malformed id → 400;
    missing `since` → 400; revisions row per write; `changes` paging over 1,200 writes with `limit=500`; two servers on
    one database report different `epoch`; keyring 404, create, compare-and-set; body over 4 MiB → 413.
-   Gate `scripts/server-gate.sh`: `gofmt -l .` empty, `go vet ./...`, `go tool staticcheck ./...`,
-   `go test -count=1 ./...`.
-2. **Deploy**. `server/Dockerfile` (static `CGO_ENABLED=0` build, distroless or scratch), `docker/compose.yaml`
-   (`name: notes`, publish `127.0.0.1:8790:8790`, volume `/srv/notes:/data`, `user: "1000:1000"`,
-   `restart: unless-stopped`; `/srv/notes` owned by newlix, uid 1000 on lab, so the NAS pull's host `sqlite3` can
-   read the WAL database, as it does `/srv/app.db`), a line in
-   dotfiles `compose/services.txt`, a `notes.example.com` block in dotfiles `config/caddy/Caddyfile` copying ferry's.
+   Gate `scripts/server-gate.sh`: `go tool gofumpt -l .` empty, `go vet ./...`, `go tool staticcheck ./...`,
+   `go tool errcheck -blank -exclude errcheck_excludes.txt ./...`, `go test -count=1 ./...`.
+2. **Deploy**. `scripts/deploy.sh` on lab builds `~/go/bin/notes` and restarts `notes.service`, a unit in dotfiles
+   `nixos/lab/services.nix` copying ferry's (`User = newlix`, so the NAS pull's host `sqlite3` can read the WAL
+   database in `/srv/db/notes`, owned by newlix, as it does `/srv/db/app.db`). Until 2026-11-25 it ran in Docker
+   under dsvc (user: 「notes 應該不需要docker才對」). A `notes.example.com` block in dotfiles `config/caddy/Caddyfile`
+   copies ferry's.
    User steps (they hold the secrets; the NAS is reached from the air only): a Cloudflare DNS record
    `notes.example.com → 192.0.2.1`, not proxied; a `notes-db-pull` entry in dotfiles `nixos/nas/pull.nix` copying
-   `app-db-pull` (`/srv/notes/notes.db` → `/vault/notes`), with `zfs create vault/notes` and a zrepl snapshot entry.
-   Gate: from the mini, `curl -fsS https://notes.example.com/healthz` prints `ok`, and `dsvc check` on lab passes.
+   `app-db-pull` (`/srv/db/notes/notes.db` → `/vault/notes`), with `zfs create vault/notes` and a zrepl snapshot entry.
+   Gate: from the mini, `curl -fsS https://notes.example.com/healthz` prints `ok`, and `systemctl is-active notes` on
+   lab prints `active`.
 3. **NotesCore crypto**. Tests: note round trip; a blob under another id fails to open; keyring create and unlock
    with the password; wrong password fails; change password keeps the same master key and the old password stops
    working; `key_id` is equal for the same master key and differs for another.
