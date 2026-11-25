@@ -6,9 +6,9 @@ import Security
 enum MasterKeychain {
     private static let service: String = {
         #if DEBUG
-        if let suffix = UITestHooks.keychainServiceSuffix {
-            return "com.newlix.notes" + suffix
-        }
+            if let suffix = UITestHooks.keychainServiceSuffix {
+                return "com.newlix.notes" + suffix
+            }
         #endif
         return "com.newlix.notes"
     }()

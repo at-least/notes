@@ -43,7 +43,8 @@ actor FakeNotesAPI: NotesAPI {
         changesSinces.append(since)
         editDuringChanges?()
         let pageSize = min(max(limit, 1), maxPageSize)
-        let matching = notes
+        let matching =
+            notes
             .filter { $0.value.seq > since }
             .sorted { $0.value.seq < $1.value.seq }
         let page = matching.prefix(pageSize)

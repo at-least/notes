@@ -43,7 +43,7 @@ struct ContentView: View {
                 }
             }
             #if os(iOS)
-            .toolbar { appToolbar }
+                .toolbar { appToolbar }
             #endif
         } detail: {
             if let note = model.selectedNote {
@@ -90,7 +90,7 @@ struct ContentView: View {
         // split view before a note is selected, so there they stay on the
         // List. Both measured 2026-11-25.
         #if os(macOS)
-        .toolbar { appToolbar }
+            .toolbar { appToolbar }
         #endif
         .sheet(isPresented: $showsSettings) {
             SettingsSheet(model: model)
@@ -236,7 +236,9 @@ struct LockNoteSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Enter your account password to lock this note. A locked note keeps its text only in memory while it is open.")
+                Text(
+                    "Enter your account password to lock this note. A locked note keeps its text only in memory while it is open."
+                )
                 SecureField("Password", text: $password)
                     .focused($passwordFocused)
                     .onSubmit {

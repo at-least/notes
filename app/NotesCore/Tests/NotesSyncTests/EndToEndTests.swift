@@ -42,7 +42,10 @@ import Testing
     // once.
     let started = try runCommand(
         "/usr/bin/ssh",
-        ["lab", "( exec \(remote)/notes-server -db \(remote)/notes.db -addr 100.88.226.90:\(port) >\(log) 2>&1 </dev/null ) & echo $!"],
+        [
+            "lab",
+            "( exec \(remote)/notes-server -db \(remote)/notes.db -addr 100.88.226.90:\(port) >\(log) 2>&1 </dev/null ) & echo $!",
+        ],
         label: "start server"
     )
     serverPID = started.trimmingCharacters(in: .whitespacesAndNewlines)
