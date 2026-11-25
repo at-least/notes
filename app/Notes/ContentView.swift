@@ -49,23 +49,9 @@ struct ContentView: View {
                         .background(.bar)
                 }
             }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        model.createNote()
-                    } label: {
-                        Label("New Note", systemImage: "square.and.pencil")
-                    }
-                    .keyboardShortcut("n", modifiers: .command)
-                }
-                ToolbarItem {
-                    Button {
-                        showsSettings = true
-                    } label: {
-                        Label("Settings", systemImage: "gearshape")
-                    }
-                }
-            }
+            #if os(iOS)
+            .toolbar { appToolbar }
+            #endif
         } detail: {
             if let note = model.selectedNote {
                 NoteEditorView(note: note) { text in
@@ -87,6 +73,15 @@ struct ContentView: View {
                 )
             }
         }
+        // Where the toolbar lives is a measured platform difference. macOS
+        // 27.2 parks items attached to the sidebar's List in the ">>" overflow
+        // menu at every window width, so they go on the split view itself.
+        // iOS (iPhone, compact width) shows nothing for a toolbar on the
+        // split view before a note is selected, so there they stay on the
+        // List. Both measured 2026-11-25.
+        #if os(macOS)
+        .toolbar { appToolbar }
+        #endif
         .sheet(isPresented: $showsSettings) {
             SettingsSheet(model: model)
         }
@@ -103,6 +98,25 @@ struct ContentView: View {
             // A never-uploaded note is only removed locally (PLAN.md, Editing);
             // every other deletion marks the note and syncs.
             Text("This note is marked deleted and syncs to every device.")
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var appToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                model.createNote()
+            } label: {
+                Label("New Note", systemImage: "square.and.pencil")
+            }
+            .keyboardShortcut("n", modifiers: .command)
+        }
+        ToolbarItem {
+            Button {
+                showsSettings = true
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
         }
     }
 }
