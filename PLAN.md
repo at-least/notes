@@ -68,6 +68,7 @@ server/                 Go module `notes/server`
 docker/compose.yaml     name: notes
 scripts/server-gate.sh  run on lab
 scripts/app-gate.sh     run on the mini
+scripts/swift-format.sh lint|format over app/, with .swift-format (muse's: indentation 4, lineLength 130)
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS)
   Notes/                SwiftUI sources
@@ -235,7 +236,10 @@ next sync handles it. This is the only protection against sync overwriting typin
 | deleted | edited | Server text wins: take it, not deleted, not dirty. |
 | deleted | deleted | Remove the local row. |
 
-The table never produces a loop: the conflict copy is a new note with base 0, which the server accepts.
+The table never produces a loop: the conflict copy is a new note with base 0, which the server accepts. A locked
+note holds no plaintext, so the copy rule is impossible for it: when a locked dirty note's server row moved, the
+note rebases onto `current.version` and stays dirty, and both versions survive in the server's revisions table
+(equal stored blobs still mean a lost 200, treated as accepted).
 
 **Pull**: if `epoch` in the response differs from the stored one, this is a full resync: restart from `cursor = 0`,
 and remember every id the pull returns. `GET /v1/changes?since=cursor` until `more` is false; one local transaction
@@ -261,6 +265,9 @@ or in-progress sync shows nothing.
   first, in-memory local search, New Note, swipe to delete, Delete in the editor behind a confirmation) and a
   plain-text Markdown editor, and a Settings sheet with Change Password only. The sync status is the attention line
   at the bottom of the note list (see Status), not a Settings entry.
+- A locked note shows a lock in the list and a password prompt in the detail; unlocking opens it for this session
+  only, and locking asks for the current account password (the same one the keyring verifies), because a typo there
+  would seal the note with no way back.
 - v1 edits Markdown as plain text; rendering is out of v1.
 
 ## Stages
@@ -298,11 +305,11 @@ Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3
    with separate stores against it (edit on A, sync, appears on B; both edit offline, both sync, a conflict copy
    exists on both), then stops the server and removes the directory.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
-   platform. The project's own simulator device: `xcrun simctl create notes "iPhone 17 Pro" <runtime>`, passed by id.
+   platform. Each checkout's own simulator device, `notes-<checkout folder>`, made by the gate and passed by id.
    UI tests: first-device setup, create a note, edit it, delete it.
-   Gate `scripts/app-gate.sh`: `swift test` in `NotesCore`, then `xcodebuild` (never `/usr/bin/xcodebuild`) build on
-   the macOS destination and on the `notes` simulator, and test on the `notes` simulator; macOS UI tests stay out of
-   the gate for now (macOS 27.2 beta XCUITest infrastructure is unreliable — see the script).
+   Gate `scripts/app-gate.sh`: `scripts/swift-format.sh lint app`, `swift test` in `NotesCore`, then `xcodebuild`
+   (never `/usr/bin/xcodebuild`) build on the macOS destination and on the checkout's simulator, and test on it; macOS
+   UI tests stay out of the gate for now (macOS 27.2 beta XCUITest infrastructure is unreliable — see the script).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.
