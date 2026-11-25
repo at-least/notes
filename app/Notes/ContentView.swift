@@ -6,6 +6,7 @@ import SwiftUI
 struct ContentView: View {
     let model: AppModel
     @State private var showsSettings = false
+    @State private var showsDeleteConfirmation = false
 
     var body: some View {
         NavigationSplitView {
@@ -13,10 +14,22 @@ struct ContentView: View {
                 get: { model.selectedNoteID },
                 set: { model.selectedNoteID = $0 }
             )) {
-                ForEach(model.visibleNotes) { note in
-                    NoteRowView(note: note)
+                if model.visibleNotes.isEmpty {
+                    if model.searchQuery.isEmpty {
+                        ContentUnavailableView(
+                            "No Notes",
+                            systemImage: "square.and.pencil",
+                            description: Text("Tap the new-note button to write your first one.")
+                        )
+                    } else {
+                        ContentUnavailableView.search
+                    }
+                } else {
+                    ForEach(model.visibleNotes) { note in
+                        NoteRowView(note: note)
+                    }
+                    .onDelete { model.deleteNote(at: $0) }
                 }
-                .onDelete { model.deleteNote(at: $0) }
             }
             .searchable(text: Binding(
                 get: { model.searchQuery },
@@ -24,20 +37,32 @@ struct ContentView: View {
             ))
             .refreshable { await model.syncNow() }
             .navigationTitle("Notes")
+            .safeAreaInset(edge: .bottom) {
+                // Attention only: a healthy sync shows nothing here.
+                if let attention = model.attentionText {
+                    Text(attention)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.vertical, 6)
+                        .background(.bar)
+                }
+            }
             .toolbar {
-                ToolbarItem {
-                    Button("New Note") { model.createNote() }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        model.createNote()
+                    } label: {
+                        Label("New Note", systemImage: "square.and.pencil")
+                    }
+                    .keyboardShortcut("n", modifiers: .command)
                 }
                 ToolbarItem {
                     Button {
                         showsSettings = true
                     } label: {
                         Label("Settings", systemImage: "gearshape")
-                    }
-                }
-                ToolbarItem(placement: .status) {
-                    if let status = model.statusText {
-                        Text(status)
                     }
                 }
             }
@@ -50,7 +75,7 @@ struct ContentView: View {
                 .toolbar {
                     ToolbarItem {
                         Button("Delete", role: .destructive) {
-                            model.deleteSelected()
+                            showsDeleteConfirmation = true
                         }
                     }
                 }
@@ -64,6 +89,20 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showsSettings) {
             SettingsSheet(model: model)
+        }
+        .confirmationDialog(
+            "Delete Note?",
+            isPresented: $showsDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                model.deleteSelected()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            // A never-uploaded note is only removed locally (PLAN.md, Editing);
+            // every other deletion marks the note and syncs.
+            Text("This note is marked deleted and syncs to every device.")
         }
     }
 }
@@ -90,7 +129,7 @@ struct NoteRowView: View {
                 return trimmed
             }
         }
-        return note.isDirty ? "New Note" : "Untitled"
+        return "New Note"
     }
 
     private var preview: String {
