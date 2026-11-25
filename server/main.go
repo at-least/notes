@@ -11,8 +11,8 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", ":8790", "listen address")
-	dbPath := flag.String("db", "/data/notes.db", "SQLite database path")
+	addr := flag.String("addr", "127.0.0.1:8790", "listen address")
+	dbPath := flag.String("db", "/srv/db/notes/notes.db", "SQLite database path")
 	flag.Parse()
 
 	store, err := openStore(*dbPath)
