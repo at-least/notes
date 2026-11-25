@@ -100,7 +100,19 @@ public actor Sync {
     private func push(key: SymmetricKey) async throws -> Int {
         var failedNotes = 0
         for note in try store.dirtyNotes() {
-            let blob = note.deleted ? nil : try NotesCrypto.encryptNote(note.text, id: note.id, key: key)
+            let blob: Data?
+            if note.deleted {
+                blob = nil
+            } else if note.isLocked {
+                // A locked note uploads its stored blob verbatim; the master
+                // key never touches it.
+                blob = note.blob
+            } else {
+                guard let text = note.text else {
+                    fatalError("unlocked dirty note \(note.id) has no text: store bug")
+                }
+                blob = try NotesCrypto.encryptNote(text, id: note.id, key: key)
+            }
             do {
                 let response = try await api.putNote(id: note.id, baseVersion: note.baseVersion, deleted: note.deleted, blob: blob)
                 try store.pushAccepted(id: note.id, rememberedRev: note.localRev, version: response.version)
@@ -130,45 +142,54 @@ public actor Sync {
             try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
             return
         }
-        let currentText: String?
         if current.deleted {
-            currentText = nil
-        } else {
-            guard let blob = current.blob else { throw Stop.decryptFailed }
-            do {
-                currentText = try NotesCrypto.decryptNote(blob, id: current.id, key: key)
-            } catch {
-                throw Stop.decryptFailed
+            if note.deleted {
+                // deleted | deleted: remove the local row.
+                try store.pullRemove(id: note.id, rememberedRev: note.localRev)
+            } else {
+                // edited | deleted: local text wins; the next push undeletes.
+                try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
             }
+            return
         }
+        guard let serverBlob = current.blob else { throw Stop.decryptFailed }
+        if note.isLocked || NotesCrypto.blobIsLockedNote(serverBlob) {
+            // A locked side holds nothing the master key can read, so the
+            // lost-200 text comparison and the conflict copy cannot run. The
+            // stored blobs decide: equal blobs mean the earlier upload was
+            // accepted and only its response went missing; otherwise the
+            // server moved and the note rebases onto current.version and
+            // stays dirty — both versions survive in the server's revisions
+            // table.
+            if note.isLocked, serverBlob == note.blob {
+                try store.pushAccepted(id: note.id, rememberedRev: note.localRev, version: current.version)
+            } else {
+                try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
+            }
+            return
+        }
+        let currentText = try decrypt(serverBlob, id: current.id, key: key)
         // Lost 200: the server already holds exactly what was sent, so the
         // earlier attempt was accepted and only its response went missing.
-        if let currentText, currentText == note.text {
+        if currentText == note.text {
             try store.pushAccepted(id: note.id, rememberedRev: note.localRev, version: current.version)
             return
         }
-        switch (note.deleted, current.deleted) {
-        case (false, false):
+        if note.deleted {
+            // deleted | edited: server text wins, clean.
+            try store.pullTakeServerText(
+                id: note.id, rememberedRev: note.localRev,
+                text: currentText, version: current.version, updatedAt: current.updatedAt
+            )
+        } else {
             // edited | edited: the original note keeps the local text; the
             // server text goes into a conflict copy (a new note, base 0).
             try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
             try store.insertConflictCopy(
                 id: UUID().uuidString.lowercased(),
-                text: Self.conflictCopyText(serverText: currentText!, updatedAt: current.updatedAt),
+                text: Self.conflictCopyText(serverText: currentText, updatedAt: current.updatedAt),
                 updatedAt: current.updatedAt
             )
-        case (false, true):
-            // edited | deleted: local text wins; the next push undeletes.
-            try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
-        case (true, false):
-            // deleted | edited: server text wins, clean.
-            try store.pullTakeServerText(
-                id: note.id, rememberedRev: note.localRev,
-                text: currentText!, version: current.version, updatedAt: current.updatedAt
-            )
-        case (true, true):
-            // deleted | deleted: remove the local row.
-            try store.pullRemove(id: note.id, rememberedRev: note.localRev)
         }
     }
 
@@ -217,18 +238,37 @@ public actor Sync {
                             try store.pullRemove(id: row.id, rememberedRev: local.localRev)
                             continue
                         }
-                        try store.pullOverwrite(
-                            id: row.id, rememberedRev: local.localRev,
-                            text: try decrypt(row.blob, id: row.id, key: key),
-                            version: row.version, updatedAt: row.updatedAt
-                        )
+                        if let rowBlob = row.blob, NotesCrypto.blobIsLockedNote(rowBlob) {
+                            // A locked row stores verbatim, without the
+                            // master key; it also replaces a locally locked
+                            // clean note with the server's newer blob.
+                            try store.pullOverwriteLocked(
+                                id: row.id, rememberedRev: local.localRev,
+                                blob: rowBlob, version: row.version, updatedAt: row.updatedAt
+                            )
+                        } else {
+                            // A format-0x01 row unlocks a locally locked
+                            // clean note: the note was unlocked elsewhere.
+                            try store.pullOverwrite(
+                                id: row.id, rememberedRev: local.localRev,
+                                text: try decrypt(row.blob, id: row.id, key: key),
+                                version: row.version, updatedAt: row.updatedAt
+                            )
+                        }
                     } else {
                         guard !row.deleted else { continue }
-                        try store.pullInsert(
-                            id: row.id,
-                            text: try decrypt(row.blob, id: row.id, key: key),
-                            version: row.version, updatedAt: row.updatedAt
-                        )
+                        if let rowBlob = row.blob, NotesCrypto.blobIsLockedNote(rowBlob) {
+                            try store.pullInsertLocked(
+                                id: row.id, blob: rowBlob,
+                                version: row.version, updatedAt: row.updatedAt
+                            )
+                        } else {
+                            try store.pullInsert(
+                                id: row.id,
+                                text: try decrypt(row.blob, id: row.id, key: key),
+                                version: row.version, updatedAt: row.updatedAt
+                            )
+                        }
                     }
                 }
                 // cursor and epoch commit together with the page's rows.

@@ -1,4 +1,5 @@
 import Foundation
+import NotesCrypto
 import SQLite3
 
 enum LocalStoreError: Error {
@@ -18,8 +19,27 @@ private func bindInt(_ stmt: OpaquePointer, _ index: Int32, _ value: Int) {
     sqlite3_bind_int64(stmt, index, Int64(value))
 }
 
+private func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ value: Data) {
+    // SQLITE_TRANSIENT copies the bytes before returning, so the source
+    // buffer does not need to outlive this call.
+    _ = value.withUnsafeBytes { buffer in
+        sqlite3_bind_blob(stmt, index, buffer.baseAddress, Int32(value.count), sqliteTransient)
+    }
+}
+
 private func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String {
     String(cString: sqlite3_column_text(stmt, index))
+}
+
+private func columnTextOrNil(_ stmt: OpaquePointer, _ index: Int32) -> String? {
+    guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+    return columnText(stmt, index)
+}
+
+private func columnBlobOrNil(_ stmt: OpaquePointer, _ index: Int32) -> Data? {
+    guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+    guard let bytes = sqlite3_column_blob(stmt, index) else { return Data() }
+    return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, index)))
 }
 
 private func columnInt(_ stmt: OpaquePointer, _ index: Int32) -> Int {
@@ -30,8 +50,14 @@ private func columnInt(_ stmt: OpaquePointer, _ index: Int32) -> Int {
 /// not caught up with the last local edit.
 public struct Note: Identifiable, Sendable, Equatable {
     public let id: String
-    public let text: String
+    /// The plaintext; nil exactly while the note is locked, so no plaintext
+    /// of a locked note ever persists.
+    public let text: String?
     public let updatedAt: Int
+    /// While locked, the stored blob (NotesCrypto locked-note format, byte
+    /// 0x02); nil when unlocked. Sync uploads it verbatim.
+    public let blob: Data?
+    public let isLocked: Bool
 
     public var isDirty: Bool { localRev > syncedRev }
 
@@ -40,7 +66,23 @@ public struct Note: Identifiable, Sendable, Equatable {
     let localRev: Int
     let syncedRev: Int
 
-    init(id: String, text: String, deleted: Bool, baseVersion: Int, localRev: Int, syncedRev: Int, updatedAt: Int) {
+    /// locked=1 ⇔ text IS NULL AND blob IS NOT NULL; locked=0 ⇔ text NOT NULL
+    /// AND blob IS NULL. A violation is a store bug, not input to recover
+    /// from, so it crashes here instead of falling back.
+    init(
+        id: String, text: String?, deleted: Bool, baseVersion: Int, localRev: Int, syncedRev: Int,
+        updatedAt: Int, isLocked: Bool, blob: Data?
+    ) {
+        precondition(
+            isLocked == (text == nil) && isLocked == (blob != nil),
+            "locked flag and text/blob pairing disagree for note \(id)"
+        )
+        if let blob {
+            precondition(
+                NotesCrypto.blobIsLockedNote(blob),
+                "locked note \(id) has a blob without the 0x02 format byte"
+            )
+        }
         self.id = id
         self.text = text
         self.deleted = deleted
@@ -48,6 +90,8 @@ public struct Note: Identifiable, Sendable, Equatable {
         self.localRev = localRev
         self.syncedRev = syncedRev
         self.updatedAt = updatedAt
+        self.isLocked = isLocked
+        self.blob = blob
     }
 }
 
@@ -62,7 +106,7 @@ private struct Connection: @unchecked Sendable {
 /// compare-and-set helpers that check localRev; every other caller uses the
 /// editor-facing API.
 public final class LocalStore: Sendable {
-    private static let noteColumns = "id, text, deleted, base_version, local_rev, synced_rev, updated_at"
+    private static let noteColumns = "id, text, deleted, base_version, local_rev, synced_rev, updated_at, locked, blob"
 
     private let db: Connection
 
@@ -80,19 +124,63 @@ public final class LocalStore: Sendable {
         try exec("""
         CREATE TABLE IF NOT EXISTS notes (
           id           TEXT PRIMARY KEY,
-          text         TEXT NOT NULL,
+          text         TEXT,
           deleted      INTEGER NOT NULL,
           base_version INTEGER NOT NULL,
           local_rev    INTEGER NOT NULL,
           synced_rev   INTEGER NOT NULL,
-          updated_at   INTEGER NOT NULL
+          updated_at   INTEGER NOT NULL,
+          locked       INTEGER NOT NULL DEFAULT 0,
+          blob         BLOB
         );
         CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
+        // Databases created before per-note locking lack the last two
+        // columns. There is no version table by design, so both ALTERs run
+        // on every open and the duplicate-column error is the expected
+        // no-op; any other error still throws.
+        for column in ["locked INTEGER NOT NULL DEFAULT 0", "blob BLOB"] {
+            do {
+                try exec("ALTER TABLE notes ADD COLUMN \(column)")
+            } catch let error as LocalStoreError {
+                guard case .sqlite(let message) = error, message.contains("duplicate column name") else {
+                    throw error
+                }
+            }
+        }
+        // ALTER cannot relax the old `text TEXT NOT NULL`: locking a row
+        // needs text NULL. A table created before locking keeps that
+        // constraint, so it is rebuilt once with the data copied over.
+        if try !rows(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes' AND sql LIKE '%locked%'",
+            read: { columnInt($0, 0) }
+        ).isEmpty {
+            try exec("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE notes_new (
+              id           TEXT PRIMARY KEY,
+              text         TEXT,
+              deleted      INTEGER NOT NULL,
+              base_version INTEGER NOT NULL,
+              local_rev    INTEGER NOT NULL,
+              synced_rev   INTEGER NOT NULL,
+              updated_at   INTEGER NOT NULL,
+              locked       INTEGER NOT NULL DEFAULT 0,
+              blob         BLOB
+            );
+            INSERT INTO notes_new (id, text, deleted, base_version, local_rev, synced_rev, updated_at)
+              SELECT id, text, deleted, base_version, local_rev, synced_rev, updated_at FROM notes;
+            DROP TABLE notes;
+            ALTER TABLE notes_new RENAME TO notes;
+            COMMIT;
+            """)
+        }
     }
 
     // MARK: editor-facing API
 
+    /// Every not-deleted note, locked rows included; what a locked row shows
+    /// in the list is the app's decision.
     public func notes() throws -> [Note] {
         try rows(
             "SELECT \(Self.noteColumns) FROM notes WHERE deleted = 0 ORDER BY updated_at DESC",
@@ -119,9 +207,11 @@ public final class LocalStore: Sendable {
         )
     }
 
+    /// Writes the editor's text. On a locked note this is the unlock: the
+    /// plaintext replaces the blob, so the locked/text pairing never breaks.
     public func setText(id: String, text: String, now: Int) throws {
         let changed = try update(
-            "UPDATE notes SET text = ?, updated_at = ?, local_rev = local_rev + 1 WHERE id = ?",
+            "UPDATE notes SET text = ?, blob = NULL, locked = 0, updated_at = ?, local_rev = local_rev + 1 WHERE id = ?",
             bind: {
                 bindText($0, 1, text)
                 bindInt($0, 2, now)
@@ -130,6 +220,56 @@ public final class LocalStore: Sendable {
         )
         guard changed == 1 else {
             throw LocalStoreError.unexpectedState("setText on missing note \(id)")
+        }
+    }
+
+    /// Locks an unlocked note: the plaintext leaves the store and only the
+    /// caller's locked blob stays. `base_version` does not move — the server
+    /// has never seen the locked blob, so the note stays dirty and the push
+    /// uploads it verbatim.
+    public func lockNote(id: String, blob: Data, now: Int) throws {
+        precondition(
+            NotesCrypto.blobIsLockedNote(blob),
+            "lockNote on \(id) with a blob without the 0x02 format byte"
+        )
+        let changed = try update(
+            "UPDATE notes SET text = NULL, blob = ?, locked = 1, updated_at = ?, local_rev = local_rev + 1 WHERE id = ? AND locked = 0",
+            bind: {
+                bindBlob($0, 1, blob)
+                bindInt($0, 2, now)
+                bindText($0, 3, id)
+            }
+        )
+        guard changed == 1 else {
+            throw LocalStoreError.unexpectedState("lockNote on missing or already locked note \(id)")
+        }
+    }
+
+    /// Stores a new blob for an already locked note: an edit made while the
+    /// note is open in a session (the caller reseals), or a rewrap. Verbatim,
+    /// no master-key encryption.
+    public func setLockedBlob(id: String, blob: Data, now: Int) throws {
+        precondition(
+            NotesCrypto.blobIsLockedNote(blob),
+            "setLockedBlob on \(id) with a blob without the 0x02 format byte"
+        )
+        try transaction {
+            let locked = try self.rows(
+                "SELECT locked FROM notes WHERE id = ?",
+                bind: { bindText($0, 1, id) },
+                read: { columnInt($0, 0) == 1 }
+            ).first
+            guard locked == true else {
+                throw LocalStoreError.unexpectedState("setLockedBlob on missing or unlocked note \(id)")
+            }
+            try self.update(
+                "UPDATE notes SET blob = ?, updated_at = ?, local_rev = local_rev + 1 WHERE id = ?",
+                bind: {
+                    bindBlob($0, 1, blob)
+                    bindInt($0, 2, now)
+                    bindText($0, 3, id)
+                }
+            )
         }
     }
 
@@ -236,11 +376,12 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Pull onto a clean local row; also reaches a locally deleted row the
-    /// server has since brought back, undeleting it.
+    /// Pull of a format-0x01 row onto a clean local row; also reaches a
+    /// locally deleted row the server has since brought back, undeleting it,
+    /// and unlocks a locally locked clean note the server has since unlocked.
     func pullOverwrite(id: String, rememberedRev: Int, text: String, version: Int, updatedAt: Int) throws {
         try update(
-            "UPDATE notes SET text = ?, deleted = 0, base_version = ?, updated_at = ? WHERE id = ? AND local_rev = ?",
+            "UPDATE notes SET text = ?, blob = NULL, locked = 0, deleted = 0, base_version = ?, updated_at = ? WHERE id = ? AND local_rev = ?",
             bind: {
                 bindText($0, 1, text)
                 bindInt($0, 2, version)
@@ -263,11 +404,40 @@ public final class LocalStore: Sendable {
         )
     }
 
+    /// Pull of a locked row (blob byte 0x02): the blob is stored verbatim —
+    /// the master key never touches it, no plaintext exists.
+    func pullInsertLocked(id: String, blob: Data, version: Int, updatedAt: Int) throws {
+        try update(
+            "INSERT INTO notes (id, text, blob, locked, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, NULL, ?, 1, 0, ?, 1, 1, ?)",
+            bind: {
+                bindText($0, 1, id)
+                bindBlob($0, 2, blob)
+                bindInt($0, 3, version)
+                bindInt($0, 4, updatedAt)
+            }
+        )
+    }
+
+    /// Same, onto an existing clean local row.
+    func pullOverwriteLocked(id: String, rememberedRev: Int, blob: Data, version: Int, updatedAt: Int) throws {
+        try update(
+            "UPDATE notes SET text = NULL, blob = ?, locked = 1, deleted = 0, base_version = ?, updated_at = ? WHERE id = ? AND local_rev = ?",
+            bind: {
+                bindBlob($0, 1, blob)
+                bindInt($0, 2, version)
+                bindInt($0, 3, updatedAt)
+                bindText($0, 4, id)
+                bindInt($0, 5, rememberedRev)
+            }
+        )
+    }
+
     /// Conflict, local deleted and the server edited: the server text wins,
-    /// not deleted, clean.
+    /// not deleted, clean. Replaces a locked tombstone too: blob and locked
+    /// flag go with the text.
     func pullTakeServerText(id: String, rememberedRev: Int, text: String, version: Int, updatedAt: Int) throws {
         try update(
-            "UPDATE notes SET text = ?, deleted = 0, base_version = ?, synced_rev = local_rev, updated_at = ? WHERE id = ? AND local_rev = ?",
+            "UPDATE notes SET text = ?, blob = NULL, locked = 0, deleted = 0, base_version = ?, synced_rev = local_rev, updated_at = ? WHERE id = ? AND local_rev = ?",
             bind: {
                 bindText($0, 1, text)
                 bindInt($0, 2, version)
@@ -341,12 +511,14 @@ public final class LocalStore: Sendable {
     private static func readNote(_ stmt: OpaquePointer) -> Note {
         Note(
             id: columnText(stmt, 0),
-            text: columnText(stmt, 1),
+            text: columnTextOrNil(stmt, 1),
             deleted: columnInt(stmt, 2) == 1,
             baseVersion: columnInt(stmt, 3),
             localRev: columnInt(stmt, 4),
             syncedRev: columnInt(stmt, 5),
-            updatedAt: columnInt(stmt, 6)
+            updatedAt: columnInt(stmt, 6),
+            isLocked: columnInt(stmt, 7) == 1,
+            blob: columnBlobOrNil(stmt, 8)
         )
     }
 
