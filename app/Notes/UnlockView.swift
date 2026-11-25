@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// Another device: the password unwraps the keyring and goes into the
-/// Keychain (PLAN.md, Another device). Plain VStack, not Form — see
-/// SetupView for why.
+/// Plain VStack, not Form — see SetupView for why.
 struct UnlockView: View {
     let model: AppModel
     @State private var password = ""

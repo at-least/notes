@@ -87,9 +87,6 @@ func scanNote(scanner interface{ Scan(...any) error }) (*noteRow, error) {
 	return &n, nil
 }
 
-// writeResult reports the outcome of a compare-and-set write: either accepted
-// with the new version and seq, or rejected as a conflict with the row the
-// client must merge against (nil when base > 0 and the note does not exist).
 type writeResult struct {
 	version  int64
 	seq      int64
@@ -194,8 +191,6 @@ type keyringRow struct {
 	Blob    []byte `json:"blob"`
 }
 
-// readKeyring reads the single keyring row from the database or, inside a
-// write, from the transaction; sql.ErrNoRows (wrapped) means not set up yet.
 func readKeyring(q interface {
 	QueryRow(query string, args ...any) *sql.Row
 }) (*keyringRow, error) {

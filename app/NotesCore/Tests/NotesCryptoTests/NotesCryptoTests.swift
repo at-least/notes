@@ -14,11 +14,9 @@ private extension Data {
     #expect(blob.first == 0x01)
     let opened = try NotesCrypto.decryptNote(blob, id: id, key: key)
     #expect(opened == "# 購物清單\n牛奶")
-    // A different key cannot open it.
     #expect(throws: NotesCrypto.Error.self) {
         try NotesCrypto.decryptNote(blob, id: id, key: NotesCrypto.generateMasterKey())
     }
-    // A blob bound to one note id fails to open under another.
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
         try NotesCrypto.decryptNote(blob, id: "0b79ec50-2222-4fbd-8654-4566a6b1a222", key: key)
     }
@@ -39,7 +37,6 @@ private extension Data {
     let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "correct horse battery")
     let unlocked = try NotesCrypto.unwrapKeyring(keyring, password: "correct horse battery")
     #expect(unlocked.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
-    // The wrong password opens nothing.
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
         try NotesCrypto.unwrapKeyring(keyring, password: "wrong password")
     }
@@ -56,7 +53,6 @@ private extension Data {
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
         try NotesCrypto.unwrapKeyring(changed, password: "old password 12")
     }
-    // The wrong current password produces nothing.
     #expect(throws: NotesCrypto.Error.self) {
         try NotesCrypto.changePassword(keyring, currentPassword: "nope", newPassword: "x 12345678")
     }
@@ -106,7 +102,6 @@ private extension Data {
     )
     // Each wrap draws a fresh random salt.
     #expect(first.wraps.password.salt != second.wraps.password.salt)
-    // Both still open with that password.
     #expect(try NotesCrypto.unwrapKeyring(
         NotesCrypto.makeKeyring(masterKey: masterKey, password: password), password: password
     ).withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))

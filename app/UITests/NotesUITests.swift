@@ -1,9 +1,5 @@
 import XCTest
 
-/// PLAN.md stage 5 UI tests: first-device setup, create, edit, delete.
-/// Hermetic: launch arguments swap the server for the app's in-process
-/// FakeServerAPI and point the store and Keychain at a per-test temp
-/// directory, so nothing touches notes.example.com or the real master key.
 final class NotesUITests: XCTestCase {
     private static let password = "bridge lantern cactus"
     private static let bundleID = "com.newlix.notesapp"
@@ -36,12 +32,10 @@ final class NotesUITests: XCTestCase {
         }
     }
 
-    /// Launches the app hermetically and returns it for querying. macOS
-    /// exec's the binary directly: the XCUITest launch never attaches a
-    /// window scene on this machine, and NSWorkspace openApplication drops
-    /// configuration.arguments — measured 2026-11-25, which once pointed a
-    /// test at the real server. The app pulls itself to the front on launch
-    /// (NotesApp's -uitest hook).
+    /// macOS exec's the binary directly: the XCUITest launch never attaches
+    /// a window scene on this machine, and NSWorkspace openApplication drops
+    /// configuration.arguments (measured 2026-11-25). The app pulls itself
+    /// to the front on launch (NotesApp's -uitest hook).
     private func launchApp() -> XCUIApplication {
         #if os(macOS)
         spawnProcess()
@@ -77,12 +71,12 @@ final class NotesUITests: XCTestCase {
         }) {
             usleep(100_000)
         }
-        let runner = Bundle(for: NotesUITests.self).bundleURL // PlugIns/NotesUITests_macOS.xctest
+        let runner = Bundle(for: NotesUITests.self).bundleURL
         let products = runner
-            .deletingLastPathComponent() // Contents/PlugIns
-            .deletingLastPathComponent() // Runner.app/Contents
-            .deletingLastPathComponent() // Runner.app
-            .deletingLastPathComponent() // Products/Debug
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
         let binary = products
             .appendingPathComponent("Notes.app")
             .appendingPathComponent("Contents/MacOS/Notes")
@@ -97,9 +91,6 @@ final class NotesUITests: XCTestCase {
     }
     #endif
 
-    /// Password twice, then the list (no recovery code: the password is the
-    /// only way in, user 2026-11-25). Every test starts here because the app
-    /// has no data without the setup flow.
     private func setUpThroughSetupFlow() -> XCUIApplication {
         let app = launchApp()
 
@@ -137,8 +128,6 @@ final class NotesUITests: XCTestCase {
         return app.popUpButtons["more toolbar items"].waitForExistence(timeout: 5)
     }
 
-    /// Clicks New Note, opening the toolbar overflow popup when the button
-    /// is hidden in it.
     private func tapNewNote(_ app: XCUIApplication) {
         let newNote = app.buttons["New Note"]
         if newNote.waitForExistence(timeout: 5) {
@@ -191,23 +180,21 @@ final class NotesUITests: XCTestCase {
 
         _ = createNote(app, text: "Bananas")
         showList(app)
-        // The row title is the note's first non-empty line.
         XCTAssertTrue(app.staticTexts["Bananas"].exists, "new note did not appear in the list")
 
         let editor = openNote(app, titled: "Bananas")
         editor.typeText("\nwhole milk")
         showList(app)
-        // The typed text landed in the note; where the caret sat decides
-        // which line holds it, so match the row loosely.
+        // Where the caret sat decides which line holds the typed text:
+        // match the row loosely.
         let editedRow = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "whole milk")).firstMatch
         XCTAssertTrue(editedRow.waitForExistence(timeout: 10), "edited text did not appear in the list")
 
-        // Reopen and delete from the editor's toolbar; the list drops the row.
         editedRow.tap()
         let reopened = app.textViews.firstMatch
         XCTAssertTrue(reopened.waitForExistence(timeout: 10), "editor did not reopen")
-        // The confirmation dialog's destructive button shares the "Delete"
-        // label with the toolbar button; the last match is the dialog's.
+        // The dialog's Delete shares its label with the toolbar's: the last
+        // match is the dialog's.
         let deleteButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Delete"))
         let deleteButton = deleteButtons.firstMatch
         XCTAssertTrue(deleteButton.waitForExistence(timeout: 5), "Delete button did not appear")

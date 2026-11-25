@@ -1,8 +1,6 @@
 import NotesSync
 import SwiftUI
 
-/// v1 edits Markdown as plain text (PLAN.md, App). Every change goes to the
-/// store immediately; the parent keeps the store as the single truth.
 struct NoteEditorView: View {
     let note: Note
     let onTextChange: (String) -> Void

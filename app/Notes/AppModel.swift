@@ -5,16 +5,13 @@ import NotesCrypto
 import NotesSync
 import SwiftUI
 
-/// Server URL is a constant (PLAN.md, App). No setting.
+/// No setting (PLAN.md, App).
 private let serverURL = URL(string: "https://notes.example.com")!
 
 enum Phase {
     case checking
-    /// The server did not answer the keyring check.
     case noConnection
-    /// The server has no keyring: this is the first device.
     case setup
-    /// The server has a keyring: this device unlocks with the password.
     case unlock(KeyringResponse)
     case ready
 }
@@ -29,10 +26,7 @@ final class AppModel {
         didSet { UserDefaults.standard.set(selectedNoteID, forKey: "selectedNoteID") }
     }
     var searchQuery = ""
-    /// PBKDF2 and the keyring requests run off the main actor; screens show
-    /// their spinner while this is true.
     private(set) var isWorking = false
-    /// The setup and unlock screens show this when their request failed.
     private(set) var actionError: String?
 
     private var store: LocalStore?
@@ -48,8 +42,7 @@ final class AppModel {
         return notes.filter { $0.text.localizedCaseInsensitiveContains(searchQuery) }
     }
 
-    /// The note list's bottom line, shown only when sync needs attention.
-    /// A healthy sync shows nothing: silence means healthy.
+    /// Silence means healthy: no line for a healthy sync.
     var attentionText: String? {
         switch status {
         case .offline: "Offline"
@@ -59,7 +52,6 @@ final class AppModel {
         }
     }
 
-    /// App launch. The Keychain key short-circuits the server check.
     func start() async {
         // macOS 27.2: swapping the scene content before the window's first
         // paint drops the window entirely. Hold the checking spinner until
@@ -78,8 +70,6 @@ final class AppModel {
         await checkServerKeyring()
     }
 
-    /// No Keychain key: GET /v1/keyring decides between first device and
-    /// unlock (PLAN.md, Setup screen).
     private func checkServerKeyring() async {
         do {
             if let keyring = try await makeAPI().getKeyring() {
@@ -94,9 +84,6 @@ final class AppModel {
 
     // MARK: First-device setup
 
-    /// Generates the master key, builds the keyring, uploads it, stores the
-    /// key in the Keychain (PLAN.md, First device). The password is the only
-    /// way in; forgotten means the notes stay encrypted.
     func beginSetup(password: String) async {
         isWorking = true
         defer { isWorking = false }
@@ -111,7 +98,6 @@ final class AppModel {
             MasterKeychain.save(key)
             await enterReady()
         } catch NotesAPIError.conflictKeyring {
-            // Another device won: show unlock instead.
             await checkServerKeyring()
         } catch {
             actionError = "Connect to your tailnet to set up Notes."
@@ -120,7 +106,6 @@ final class AppModel {
 
     // MARK: Unlock
 
-    /// The password unwraps the keyring (PLAN.md, Another device).
     func unlock(with password: String) async {
         guard case .unlock(let keyring) = phase else { return }
         isWorking = true
@@ -145,8 +130,6 @@ final class AppModel {
 
     // MARK: Change Password
 
-    /// Returns the error message, or nil on success. The wrong password
-    /// sends nothing (PLAN.md, Change Password).
     func changePassword(currentPassword: String, newPassword: String) async -> String? {
         isWorking = true
         defer { isWorking = false }
@@ -174,8 +157,7 @@ final class AppModel {
     // MARK: Notes and sync
 
     func createNote() {
-        // A second tap on New Note must not pile up empty notes: the newest
-        // empty note is selected instead of created.
+        // A second tap on New Note must not pile up empty notes.
         if searchQuery.isEmpty, let newest = notes.first, newest.text.isEmpty {
             selectedNoteID = newest.id
             return
@@ -190,8 +172,6 @@ final class AppModel {
         selectedNoteID = id
     }
 
-    /// The editor writes to the store on every change (PLAN.md, Editing);
-    /// only the sync trigger waits 2 s.
     func textChanged(id: String, to text: String) {
         do {
             try store?.setText(id: id, text: text, now: nowMs())
@@ -206,7 +186,6 @@ final class AppModel {
         delete(ids: offsets.map { visibleNotes[$0].id })
     }
 
-    /// The Delete toolbar item in the editor (both platforms).
     func deleteSelected() {
         guard let id = selectedNoteID else { return }
         delete(ids: [id])
@@ -227,9 +206,6 @@ final class AppModel {
         scheduleSync()
     }
 
-    /// App becomes active: sync when running; retry the keyring check when
-    /// the startup check failed. Pull-to-refresh syncs through syncNow
-    /// instead; the 2 s after an edit goes through scheduleSync.
     func appBecameActive() {
         if case .noConnection = phase {
             Task { await retryConnection() }
@@ -256,8 +232,6 @@ final class AppModel {
         status = newStatus
         reloadNotes()
         guard case .needsUnlock = newStatus else { return }
-        // Stale key (PLAN.md): delete the Keychain item, keep the local
-        // plaintext, ask to unlock.
         MasterKeychain.delete()
         store = nil
         sync = nil
@@ -322,8 +296,7 @@ final class AppModel {
         }
     }
 
-    /// PBKDF2 at 600,000 iterations takes about a second; keep it off the
-    /// main actor. SymmetricKey and Data are both Sendable.
+    /// PBKDF2 takes about a second: keep it off the main actor.
     private nonisolated func runCrypto<T: Sendable>(
         _ work: @escaping @Sendable () throws -> T
     ) async throws -> T {
@@ -331,8 +304,6 @@ final class AppModel {
     }
 }
 
-/// Milliseconds since the epoch: the store's timestamps and the fake
-/// server's rows share this clock.
 func nowMs() -> Int {
     Int(Date.now.timeIntervalSince1970 * 1000)
 }

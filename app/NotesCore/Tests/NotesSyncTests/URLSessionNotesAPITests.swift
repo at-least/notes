@@ -2,9 +2,7 @@ import Foundation
 import NotesAPI
 import Testing
 
-// The real HTTP client: JSON shapes per the server contract and the status
-// mapping, over a stubbed URLProtocol. The stub answers through one static
-// handler, so these tests run serialized.
+// The stub answers through one static handler, so these tests run serialized.
 @Suite(.serialized)
 struct URLSessionNotesAPITests {
     init() {
@@ -238,9 +236,7 @@ struct URLSessionNotesAPITests {
 }
 
 final class StubURLProtocol: URLProtocol {
-    /// (Int, Data?) the status and body to answer every request with, or an
-    /// error to fail the request with. Set before the request; only one
-    /// request runs per test.
+    /// Set before the request; only one request runs per test.
     nonisolated(unsafe) static var handler: (@Sendable (URLRequest) -> (Int, Data?))?
     nonisolated(unsafe) static var failure: (any Error)?
 

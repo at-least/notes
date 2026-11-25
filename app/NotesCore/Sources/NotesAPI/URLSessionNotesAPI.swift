@@ -1,7 +1,7 @@
 import Foundation
 
-/// The real HTTP client (PLAN.md, Server contract). Injected base URL so the
-/// end-to-end tests can run plain HTTP against a lab instance.
+/// The real HTTP client. Injected base URL so the end-to-end tests can run
+/// plain HTTP against a lab instance.
 public struct URLSessionNotesAPI: NotesAPI {
     let baseURL: URL
     let session: URLSession
@@ -84,8 +84,6 @@ public struct URLSessionNotesAPI: NotesAPI {
         throw httpError(status)
     }
 
-    /// Sends the request; a transport failure is .network for URLError and
-    /// .badResponse for anything else.
     private func send(_ request: URLRequest) async throws -> (status: Int, data: Data) {
         let data: Data
         let response: URLResponse
@@ -120,9 +118,8 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 }
 
-/// The PUT note body; `blob` is present as null exactly when deleted is true,
-/// the shape the server contract requires (an omitted key would also decode in
-/// Go, but null is what the contract states).
+/// `blob` is sent as null when deleted — Go would also decode an omitted
+/// key, but the contract states null.
 private struct PutNoteBody: Encodable {
     let baseVersion: Int
     let deleted: Bool

@@ -2,9 +2,8 @@ import Foundation
 import NotesAPI
 
 #if DEBUG
-/// UI tests drive the app hermetically (PLAN.md stage 5): launch arguments
-/// swap the real server for an in-process fake and point the store and the
-/// Keychain at per-test temp paths, so no test touches notes.example.com or the
+/// UI tests drive the app hermetically: launch arguments swap in the fake
+/// API and per-test temp paths, so no test touches notes.example.com or the
 /// user's master key.
 enum UITestHooks {
     static let fakeAPIFlag = "-uitest-fake-api"
@@ -16,7 +15,6 @@ enum UITestHooks {
         arguments.contains(fakeAPIFlag)
     }
 
-    /// The per-test directory after -uitest-temp-store, or nil.
     static func tempStoreDirectory() -> URL? {
         guard let index = arguments.firstIndex(of: tempStoreFlag),
               arguments.indices.contains(index + 1)

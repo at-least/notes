@@ -6,8 +6,8 @@ import NotesSync
 import Testing
 
 /// End-to-end: a real Go server on lab, two Sync instances with separate
-/// LocalStores talking plain HTTP to it. Run with NOTES_E2E=1; without it the
-/// test returns immediately so the ordinary gate stays hermetic.
+/// LocalStores. Run with NOTES_E2E=1; without it the test returns
+/// immediately so the ordinary gate stays hermetic.
 @Test func twoDevicesSyncThroughLabServer() async throws {
     guard ProcessInfo.processInfo.environment["NOTES_E2E"] == "1" else { return }
 
@@ -74,18 +74,18 @@ import Testing
     let deviceA = try client()
     let deviceB = try client()
 
-    // Edit on A, sync, appears on B.
     let id = UUID().uuidString.lowercased()
     try deviceA.store.createNote(id: id, text: "hello from A", now: 1)
     #expect(await deviceA.sync.syncNow() == .synced)
     #expect(await deviceB.sync.syncNow() == .synced)
     #expect(try deviceB.store.notes().map(\.text) == ["hello from A"])
 
-    // Both edit the same note offline, both sync: a conflict copy on both.
+    // Both edit the same note offline; A syncs first and wins the race:
+    // B gets a conflict copy and keeps its text.
     try deviceA.store.setText(id: id, text: "A text", now: 2)
     try deviceB.store.setText(id: id, text: "B text", now: 3)
-    #expect(await deviceA.sync.syncNow() == .synced)  // A wins the race
-    #expect(await deviceB.sync.syncNow() == .waiting(2))  // conflict copy created, B text stays dirty
+    #expect(await deviceA.sync.syncNow() == .synced)
+    #expect(await deviceB.sync.syncNow() == .waiting(2))
     #expect(await deviceB.sync.syncNow() == .synced)
     #expect(await deviceA.sync.syncNow() == .synced)
 

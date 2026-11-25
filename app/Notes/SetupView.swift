@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// First device: password twice uploads the keyring at base 0 (PLAN.md,
-/// First device). The password is the only way in — forgotten means the
-/// notes stay encrypted (user 2026-11-25: no recovery code).
+/// The password is the only way in — forgotten means the notes stay
+/// encrypted (user 2026-11-25: no recovery code).
 ///
 /// Plain VStack, not Form: on macOS 27.2 a WindowGroup whose content hosts
 /// a Form fails to create its window (reproduced with a two-line swiftc
@@ -42,9 +41,7 @@ struct SetupView: View {
     }
 }
 
-/// The password fields setup and change-password share: the current password
-/// when the form needs it, the password, its verify field and the mismatch
-/// hint. The verify field's submit runs the form.
+/// The password fields setup and change-password share.
 struct NewPasswordFields: View {
     private enum Field {
         case currentPassword
@@ -54,7 +51,6 @@ struct NewPasswordFields: View {
 
     @Binding var password: String
     @Binding var confirmedPassword: String
-    /// Set on the change-password form, absent on setup.
     private var currentPassword: Binding<String>? = nil
     private let passwordLabel: String
     private let onSubmitVerify: () -> Void
@@ -102,8 +98,6 @@ struct NewPasswordFields: View {
     }
 }
 
-/// Below the fields of setup and unlock: the failed request's message, or a
-/// spinner while the request runs.
 struct ActionStatus: View {
     let error: String?
     let isWorking: Bool

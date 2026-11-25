@@ -10,12 +10,10 @@ import (
 	"time"
 )
 
-const maxBodyBytes = 4 << 20 // 4 MiB
+const maxBodyBytes = 4 << 20
 
-const changesLimit = 500 // default and maximum for /v1/changes
+const changesLimit = 500
 
-// Clients create lowercase UUIDs; anything else in the path is a client bug,
-// rejected before it can enter the database.
 var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type server struct {
@@ -47,8 +45,7 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
-// decodeBody parses the request body into dst, writing the error status
-// itself when the body is too large or not valid JSON.
+// decodeBody writes the error response itself when it returns false.
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
@@ -133,7 +130,6 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "base_version must be >= 0")
 		return
 	}
-	// blob is null exactly when deleted is true.
 	if (req.Blob == nil) != req.Deleted {
 		writeError(w, http.StatusBadRequest, "blob must be null exactly when deleted is true")
 		return

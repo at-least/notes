@@ -1,9 +1,6 @@
 import Foundation
 import NotesAPI
 
-/// The server contract of PLAN.md applied in memory: compare-and-set on
-/// version, seq-ordered changes, keyring 404 before first setup. The failure
-/// switches stage network errors and lost responses for the sync tests.
 actor FakeNotesAPI: NotesAPI {
     struct Row: Sendable {
         var version: Int
@@ -18,24 +15,17 @@ actor FakeNotesAPI: NotesAPI {
     private(set) var keyringBlob: Data?
     var epoch: String
     private(set) var clock: Int
-    /// Clamp the changes page smaller than 500 to exercise paging.
     var maxPageSize = 500
-    /// Every request throws .network until switched back.
     var networkDown = false
-    /// putNote applies an accepted write, then drops the response: the client
-    /// retries and must detect the lost 200 instead of a conflict copy.
     var loseResponseAfterApply = false
-    /// Runs inside putNote before the compare-and-set: edits the local store
-    /// the way a user typing during the upload would.
+    /// Runs before the compare-and-set: edits the store the way a user
+    /// typing during the upload would.
     var editDuringPut: (@Sendable (String) -> Void)?
-    /// Runs inside changes before the response: an edit landing while the
-    /// pull is in flight.
+    /// Runs before the response: an edit landing while the pull is in flight.
     var editDuringChanges: (@Sendable () -> Void)?
-    /// changes throws .network until switched back; push 200 and pull failure
-    /// in the same sync.
     var changesDown = false
-    /// putNote throws this error for the id before the compare-and-set: the
-    /// server rejecting one note (413, 400) while others are accepted.
+    /// Thrown for the id before the compare-and-set: one note rejected
+    /// (413, 400) while others are accepted.
     var putErrors: [String: NotesAPIError] = [:]
 
     private var nextSeq = 0
@@ -124,8 +114,7 @@ actor FakeNotesAPI: NotesAPI {
         notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
     }
 
-    /// A restored server: new epoch, the rows rolled back, everything else
-    /// gone.
+    /// A restored server: new epoch, the rows rolled back, everything else gone.
     func replaceEpoch(_ newEpoch: String, rows: [(id: String, version: Int, deleted: Bool, blob: Data?)]) {
         epoch = newEpoch
         notes = [:]
