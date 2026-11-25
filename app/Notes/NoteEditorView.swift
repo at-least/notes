@@ -17,8 +17,7 @@ struct NoteEditorView: View {
     }
 
     var body: some View {
-        TextEditor(text: $text)
-            .focused($isTextFocused)
+        editor
             .onChange(of: text) { _, newValue in
                 onTextChange(newValue)
             }
@@ -29,12 +28,194 @@ struct NoteEditorView: View {
                     isTextFocused = true
                 }
             }
-        #if os(macOS)
+    }
+
+    @ViewBuilder
+    private var editor: some View {
+        #if os(iOS)
+        MarkdownEditor(text: $text, isFocused: $isTextFocused)
+            .padding(8)
+        #else
+        TextEditor(text: $text)
+            .focused($isTextFocused)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
             .padding([.top, .horizontal], 16)
-        #else
-            .padding(8)
         #endif
     }
 }
+
+#if os(iOS)
+/// The iOS editor is UITextView, not TextEditor. Measured 2026-11-25 across
+/// eight UI-test runs on the iOS 27.2 simulator: SwiftUI's keyboard toolbar
+/// swallowed taps on one of its buttons outright (never fired, hittable or
+/// not), TextEditor's selection binding raced its text update so the caret
+/// landed in the wrong place, and its accessibility tree reported "Invalid
+/// frame dimension" throughout. UITextView gives selectedRange and
+/// inputAccessoryView without any of that.
+struct MarkdownEditor: UIViewRepresentable {
+    @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.delegate = context.coordinator
+        textView.font = .preferredFont(forTextStyle: .body)
+        textView.backgroundColor = nil
+        textView.inputAccessoryView = context.coordinator.makeToolbar()
+        context.coordinator.textView = textView
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if textView.text != text {
+            textView.text = text
+        }
+        // Only ever requests focus; never resigns from here. Nothing sets
+        // isTextFocused to false, and a resign here raced the FocusState
+        // write-back and dismissed the keyboard mid-edit (measured in the
+        // UI test, 2026-11-25).
+        if isFocused.wrappedValue, !textView.isFirstResponder {
+            textView.becomeFirstResponder()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: MarkdownEditor
+        weak var textView: UITextView?
+
+        init(_ parent: MarkdownEditor) {
+            self.parent = parent
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            parent.isFocused.wrappedValue = true
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            parent.isFocused.wrappedValue = false
+        }
+
+        /// The markdown bar above the keyboard, GitHub's set minus image (no
+        /// attachments in v1): heading, bold, italic, code, link, one list.
+        /// One `#` button, not one per heading level.
+        func makeToolbar() -> UIView {
+            let stack = UIStackView(arrangedSubviews: [
+                textButton("#", "Markdown Heading") { self.prefixLine("# ") },
+                symbolButton("bold", "Markdown Bold") { self.wrap("**", "**") },
+                symbolButton("italic", "Markdown Italic") { self.wrap("*", "*") },
+                symbolButton("chevron.left.forwardslash.chevron.right", "Markdown Code") { self.wrap("`", "`") },
+                symbolButton("link", "Markdown Link") { self.makeLink() },
+                symbolButton("list.bullet", "Markdown List") { self.prefixLine("- ") },
+            ])
+            stack.axis = .horizontal
+            stack.distribution = .fillEqually
+            // The keyboard sizes the accessory from its frame plus this mask;
+            // constraints alone left the bar at zero size (measured on the
+            // iOS 27.2 simulator, see the struct comment).
+            let bar = UIView(frame: CGRect(x: 0, y: 0, width: 402, height: 44))
+            bar.autoresizingMask = .flexibleWidth
+            bar.addSubview(stack)
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: bar.topAnchor),
+                stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+                stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+                bar.heightAnchor.constraint(equalToConstant: 44),
+            ])
+            return bar
+        }
+
+        private func textButton(_ title: String, _ identifier: String, action: @escaping () -> Void) -> UIButton {
+            barButton(identifier, action) {
+                $0.setTitle(title, for: .normal)
+            }
+        }
+
+        private func symbolButton(_ systemName: String, _ identifier: String, action: @escaping () -> Void) -> UIButton {
+            barButton(identifier, action) {
+                $0.setImage(UIImage(systemName: systemName), for: .normal)
+            }
+        }
+
+        private func barButton(_ identifier: String, _ action: @escaping () -> Void, configure: (UIButton) -> Void) -> UIButton {
+            let button = UIButton(type: .system)
+            configure(button)
+            button.accessibilityIdentifier = identifier
+            button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+            return button
+        }
+
+        /// Replaces the text and puts the caret or selection at `selection`
+        /// in the new text. Setting textView.text resets the selection, so it
+        /// always goes last.
+        private func apply(_ newText: String, selection: NSRange) {
+            guard let textView else { return }
+            textView.text = newText
+            parent.text = newText
+            textView.selectedRange = selection
+        }
+
+        /// Wraps the selection in `before`…`after`; with an empty selection
+        /// the markers land at the caret and the caret moves between them.
+        private func wrap(_ before: String, _ after: String) {
+            guard let textView else { return }
+            let nsText = textView.text as NSString
+            let range = textView.selectedRange
+            let selected = nsText.substring(with: range)
+            let newText = nsText.replacingCharacters(in: range, with: before + selected + after)
+            let inner = (before as NSString).length
+            apply(newText, selection: NSRange(location: range.location + inner, length: (selected as NSString).length))
+        }
+
+        /// Puts `prefix` at the start of the line the caret sits on and keeps
+        /// the selection covering the text it covered.
+        private func prefixLine(_ prefix: String) {
+            guard let textView else { return }
+            let nsText = textView.text as NSString
+            let range = textView.selectedRange
+            var lineStart = range.location
+            while lineStart > 0, nsText.character(at: lineStart - 1) != 0x0A {
+                lineStart -= 1
+            }
+            let newText = nsText.replacingCharacters(
+                in: NSRange(location: lineStart, length: 0),
+                with: prefix
+            )
+            let shift = (prefix as NSString).length
+            apply(newText, selection: NSRange(location: range.location + shift, length: range.length))
+        }
+
+        /// The link template, GitHub's: selected text becomes the label and
+        /// the selection moves onto `url` to type over; with nothing selected
+        /// `[text](url)` lands at the caret with `text` selected.
+        private func makeLink() {
+            guard let textView else { return }
+            let nsText = textView.text as NSString
+            let range = textView.selectedRange
+            let selected = nsText.substring(with: range)
+            if selected.isEmpty {
+                apply(
+                    nsText.replacingCharacters(in: range, with: "[text](url)"),
+                    selection: NSRange(location: range.location + 1, length: 4)
+                )
+            } else {
+                apply(
+                    nsText.replacingCharacters(in: range, with: "[\(selected)](url)"),
+                    selection: NSRange(location: range.location + (selected as NSString).length + 2, length: 3)
+                )
+            }
+        }
+    }
+}
+#endif

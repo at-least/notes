@@ -20,18 +20,27 @@ fi
 echo "== xcodebuild build, macOS"
 xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination 'platform=macOS' build
 
-# The project's own simulator device, created once, passed by id.
-DEVICE_ID=$(xcrun simctl list devices | sed -n 's/^ *notes (\([0-9A-F-]*\)).*/\1/p' | head -1)
+# The clone's own simulator device, created once, passed by id. The name is
+# the repo directory's, so two clones on this machine never share a device
+# (global CLAUDE.md, iOS simulators) — measured 2026-11-25: notes and
+# notes-swift-format both grabbed the device named "notes" and their UI test
+# runs killed each other's runner.
+SIM_NAME="notes-$(basename "$(cd "$(dirname "$0")/.." && pwd)")"
+DEVICE_ID=$(xcrun simctl list devices | sed -n "s/^ *$SIM_NAME (\([0-9A-F-]*\)).*/\1/p" | head -1)
 if [ -z "$DEVICE_ID" ]; then
     RUNTIME=$(xcrun simctl list runtimes | sed -n 's/^iOS \([0-9.]*\).*/iOS\1/p' | sort -V | tail -1)
-    DEVICE_ID=$(xcrun simctl create notes "iPhone 17 Pro" "$RUNTIME")
-    echo "== created simulator notes ($DEVICE_ID, $RUNTIME)"
+    DEVICE_ID=$(xcrun simctl create "$SIM_NAME" "iPhone 17 Pro" "$RUNTIME")
+    echo "== created simulator $SIM_NAME ($DEVICE_ID, $RUNTIME)"
 fi
 
-echo "== xcodebuild build, simulator notes ($DEVICE_ID)"
+# The markdown toolbar sits on the software keyboard; a connected hardware
+# keyboard hides the keyboard and the toolbar with it.
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+
+echo "== xcodebuild build, simulator $SIM_NAME ($DEVICE_ID)"
 xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" build
 
-echo "== xcodebuild test, simulator notes ($DEVICE_ID)"
+echo "== xcodebuild test, simulator $SIM_NAME ($DEVICE_ID)"
 xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" test
 
 # macOS UI tests stay out of the gate for now: the tests themselves found the
