@@ -191,9 +191,12 @@ type keyringRow struct {
 	Blob    []byte `json:"blob"`
 }
 
-func readKeyring(q interface {
+// rowQuerier is *sql.DB or *sql.Tx.
+type rowQuerier interface {
 	QueryRow(query string, args ...any) *sql.Row
-}) (*keyringRow, error) {
+}
+
+func readKeyring(q rowQuerier) (*keyringRow, error) {
 	var k keyringRow
 	if err := q.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &k.Blob); err != nil {
 		return nil, fmt.Errorf("read keyring: %w", err)

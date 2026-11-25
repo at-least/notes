@@ -1,0 +1,8 @@
+// Cleanup calls (the user's choice for every repo, 2026-11-25): errcheck cannot tell a read's Close from a write's; the unchecked
+// ones here are deferred cleanup and a database closed on the error path of its open, whose error is returned.
+(*database/sql.DB).Close
+(*database/sql.Tx).Rollback
+(*database/sql.Rows).Close
+(io.Closer).Close
+// a reply's body after its status is sent: a failed write is the client gone, and nobody is left to tell
+(net/http.ResponseWriter).Write

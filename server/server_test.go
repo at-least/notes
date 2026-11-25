@@ -22,7 +22,11 @@ func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	t.Cleanup(func() { store.close() })
+	t.Cleanup(func() {
+		if err := store.close(); err != nil {
+			t.Error(err)
+		}
+	})
 	epoch, err := newEpoch()
 	if err != nil {
 		t.Fatalf("make epoch: %v", err)
