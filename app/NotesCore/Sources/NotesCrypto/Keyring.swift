@@ -17,15 +17,14 @@ struct KeyringBlob: Codable {
 }
 
 extension NotesCrypto {
-    public static let defaultIterations = 600_000
-
     /// Builds the keyring blob the server stores (opaque to it): the master
     /// key sealed with the password. The password is the only way in —
     /// forgotten means the notes stay encrypted (user 2026-11-25, no
-    /// recovery code).
+    /// recovery code). 600,000 iterations is OWASP's minimum for
+    /// PBKDF2-HMAC-SHA256; the count travels inside the blob.
     public static func makeKeyring(
         masterKey: SymmetricKey, password: String,
-        iterations: Int = defaultIterations
+        iterations: Int = 600_000
     ) throws -> Data {
         try KeyringBlob(
             format: 1,
@@ -52,10 +51,12 @@ extension NotesCrypto {
     /// master key (PLAN.md, Change Password).
     public static func changePassword(
         _ keyringData: Data, currentPassword: String, newPassword: String,
-        iterations: Int = defaultIterations
+        iterations: Int = 600_000
     ) throws -> Data {
         let keyring = try KeyringBlob(decoded: keyringData)
-        let masterKey = try unwrapKeyring(keyringData, password: currentPassword)
+        let masterKey = try unseal(
+            keyring.wraps.password, password: currentPassword, iterations: keyring.iterations
+        )
         let updated = try KeyringBlob(
             format: keyring.format,
             keyID: keyring.keyID,
