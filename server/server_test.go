@@ -2,9 +2,7 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,7 +13,7 @@ import (
 	"testing"
 )
 
-func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *Store) {
+func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
 	t.Helper()
 	if dbPath == "" {
 		dbPath = filepath.Join(t.TempDir(), "notes.db")
@@ -25,11 +23,11 @@ func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *Store) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { store.close() })
-	epoch := make([]byte, 16)
-	if _, err := rand.Read(epoch); err != nil {
+	epoch, err := newEpoch()
+	if err != nil {
 		t.Fatalf("make epoch: %v", err)
 	}
-	ts := httptest.NewServer((&server{store: store, epoch: hex.EncodeToString(epoch)}).routes())
+	ts := httptest.NewServer((&server{store: store, epoch: epoch}).routes())
 	t.Cleanup(ts.Close)
 	return ts, store
 }
