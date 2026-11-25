@@ -31,6 +31,12 @@ actor FakeNotesAPI: NotesAPI {
     /// Runs inside changes before the response: an edit landing while the
     /// pull is in flight.
     var editDuringChanges: (@Sendable () -> Void)?
+    /// changes throws .network until switched back; push 200 and pull failure
+    /// in the same sync.
+    var changesDown = false
+    /// putNote throws this error for the id before the compare-and-set: the
+    /// server rejecting one note (413, 400) while others are accepted.
+    var putErrors: [String: NotesAPIError] = [:]
 
     private var nextSeq = 0
     private(set) var putNoteIDs: [String] = []
@@ -43,6 +49,7 @@ actor FakeNotesAPI: NotesAPI {
 
     func changes(since: Int, limit: Int) async throws -> ChangesResponse {
         if networkDown { throw NotesAPIError.network }
+        if changesDown { throw NotesAPIError.network }
         changesSinces.append(since)
         editDuringChanges?()
         let pageSize = min(max(limit, 1), maxPageSize)
@@ -61,6 +68,7 @@ actor FakeNotesAPI: NotesAPI {
     func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> PutNoteResponse {
         if networkDown { throw NotesAPIError.network }
         putNoteIDs.append(id)
+        if let forced = putErrors[id] { throw forced }
         if (blob == nil) != deleted { throw NotesAPIError.badRequest }
         editDuringPut?(id)
         let existing = notes[id]
