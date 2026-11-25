@@ -19,13 +19,9 @@ public enum SyncStatus: Equatable, Sendable {
 
 /// Push, then pull, one sync at a time (PLAN.md, Client store and sync).
 public actor Sync {
-    /// Returns the master key from the Keychain, or nil before first unlock.
-    /// Sync reads it on every run so a changed key_id stops the run.
-    public typealias MasterKeyProvider = @Sendable () async throws -> SymmetricKey?
-
     private let store: LocalStore
     private let api: NotesAPI
-    private let masterKey: MasterKeyProvider
+    private let masterKey: @Sendable () async throws -> SymmetricKey?
     private var lastStatus: SyncStatus = .idle
     private var isSyncing = false
 
@@ -34,14 +30,14 @@ public actor Sync {
         case decryptFailed
     }
 
-    public init(store: LocalStore, api: NotesAPI, masterKey: @escaping MasterKeyProvider) {
+    /// - Parameters:
+    ///   - masterKey: Returns the master key from the Keychain, or nil before
+    ///     first unlock. Sync reads it on every run so a changed key_id stops
+    ///     the run.
+    public init(store: LocalStore, api: NotesAPI, masterKey: @escaping @Sendable () async throws -> SymmetricKey?) {
         self.store = store
         self.api = api
         self.masterKey = masterKey
-    }
-
-    public func status() async -> SyncStatus {
-        lastStatus
     }
 
     /// Runs push, then pull, and updates the status. Safe to call from any
