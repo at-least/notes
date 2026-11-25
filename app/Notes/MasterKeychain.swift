@@ -39,15 +39,9 @@ enum MasterKeychain {
 
     static func save(_ key: SymmetricKey) {
         delete()
-        let keyData = key.withUnsafeBytes { Data($0) }
-        let attributes: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: false,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: keyData,
-        ]
+        var attributes = baseQuery
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        attributes[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
         let status = SecItemAdd(attributes as CFDictionary, nil)
         guard status == errSecSuccess else {
             fatalError("Keychain save failed: \(status)")

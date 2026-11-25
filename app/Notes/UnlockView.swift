@@ -15,13 +15,7 @@ struct UnlockView: View {
                 .onSubmit {
                     unlock()
                 }
-            if let error = model.actionError {
-                Text(error)
-                    .foregroundStyle(.red)
-            }
-            if model.isWorking {
-                ProgressView()
-            }
+            ActionStatus(error: model.actionError, isWorking: model.isWorking)
             Button("Unlock") {
                 unlock()
             }

@@ -55,7 +55,7 @@ final class AppModel {
         case .offline: "Offline"
         case .waiting(let count): count == 1 ? "1 note waiting to sync" : "\(count) notes waiting to sync"
         case .failed(let message): message
-        case .idle, .syncing, .synced, .needsUnlock: nil
+        case .idle, .synced, .needsUnlock: nil
         }
     }
 
@@ -227,19 +227,14 @@ final class AppModel {
         scheduleSync()
     }
 
-    /// Pull-to-refresh and app-became-active when running. The 2 s after an
-    /// edit goes through scheduleSync instead.
-    func triggerSync() {
-        Task { await syncNow() }
-    }
-
     /// App becomes active: sync when running; retry the keyring check when
-    /// the startup check failed.
+    /// the startup check failed. Pull-to-refresh syncs through syncNow
+    /// instead; the 2 s after an edit goes through scheduleSync.
     func appBecameActive() {
         if case .noConnection = phase {
             Task { await retryConnection() }
         } else {
-            triggerSync()
+            Task { await syncNow() }
         }
     }
 
@@ -336,6 +331,8 @@ final class AppModel {
     }
 }
 
-private func nowMs() -> Int {
+/// Milliseconds since the epoch: the store's timestamps and the fake
+/// server's rows share this clock.
+func nowMs() -> Int {
     Int(Date.now.timeIntervalSince1970 * 1000)
 }
