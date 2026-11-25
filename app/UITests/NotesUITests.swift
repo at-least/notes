@@ -110,7 +110,7 @@ final class NotesUITests: XCTestCase {
         let secondPassword = app.secureTextFields.element(boundBy: 1)
         click(secondPassword)
         secondPassword.typeText(Self.password)
-        click(app.buttons["Continue"])
+        click(app.buttons["Set Password"])
 
         XCTAssertTrue(
             listAppeared(app, timeout: 30),
@@ -206,7 +206,15 @@ final class NotesUITests: XCTestCase {
         editedRow.tap()
         let reopened = app.textViews.firstMatch
         XCTAssertTrue(reopened.waitForExistence(timeout: 10), "editor did not reopen")
-        app.buttons["Delete"].tap()
+        // The confirmation dialog's destructive button shares the "Delete"
+        // label with the toolbar button; the last match is the dialog's.
+        let deleteButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Delete"))
+        let deleteButton = deleteButtons.firstMatch
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5), "Delete button did not appear")
+        deleteButton.tap()
+        let dialogCount = deleteButtons.count
+        XCTAssertTrue(dialogCount > 1, "delete confirmation dialog did not appear")
+        deleteButtons.element(boundBy: dialogCount - 1).tap()
         let rowGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: editedRow)
         wait(for: [rowGone], timeout: 10)
     }
