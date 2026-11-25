@@ -4,6 +4,7 @@ import NotesAPI
 import NotesCrypto
 import SQLite3
 import Testing
+
 @testable import NotesSync
 
 func testID() -> String {
@@ -237,7 +238,8 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     for index in 0..<5 {
         let id = testID()
         ids.append(id)
-        await fake.overwriteRow(id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
+        await fake.overwriteRow(
+            id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
     }
 
     #expect(await sync.syncNow() == .synced)
@@ -257,7 +259,8 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     let firstSync = Sync(store: firstStore, api: fake, masterKey: { key })
     for index in 0..<3 {
         let id = testID()
-        await fake.overwriteRow(id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
+        await fake.overwriteRow(
+            id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
     }
     #expect(await firstSync.syncNow() == .synced)
     let cursorAfterFirst = try #require(try firstStore.syncValue(forKey: "cursor"))
@@ -265,7 +268,8 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
 
     let reopened = try LocalStore(path: path)
     let lateID = testID()
-    await fake.overwriteRow(id: lateID, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("late", id: lateID, key: key))
+    await fake.overwriteRow(
+        id: lateID, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("late", id: lateID, key: key))
     let lateSync = Sync(store: reopened, api: fake, masterKey: { key })
     #expect(await lateSync.syncNow() == .synced)
     // The fourth call starts at the pre-reopen cursor; the extra last call
@@ -371,7 +375,8 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     let (store, sync) = try makeClient(fake: fake, key: key)
 
     let id = testID()
-    await fake.overwriteRow(id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("opaque", id: id, key: otherKey))
+    await fake.overwriteRow(
+        id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("opaque", id: id, key: otherKey))
 
     #expect(await sync.syncNow() == .failed("A note could not be decrypted."))
     #expect(try store.syncValue(forKey: "cursor") == nil)
@@ -700,23 +705,24 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     )
     defer { sqlite3_close_v2(db) }
     var error: UnsafeMutablePointer<CChar>?
-    try #require(sqlite3_exec(
-        db,
-        """
-        CREATE TABLE notes (
-          id           TEXT PRIMARY KEY,
-          text         TEXT NOT NULL,
-          deleted      INTEGER NOT NULL,
-          base_version INTEGER NOT NULL,
-          local_rev    INTEGER NOT NULL,
-          synced_rev   INTEGER NOT NULL,
-          updated_at   INTEGER NOT NULL
-        );
-        INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at)
-          VALUES ('\(id)', 'kept text', 0, 1, 1, 1, 12345);
-        """,
-        nil, nil, &error
-    ) == SQLITE_OK)
+    try #require(
+        sqlite3_exec(
+            db,
+            """
+            CREATE TABLE notes (
+              id           TEXT PRIMARY KEY,
+              text         TEXT NOT NULL,
+              deleted      INTEGER NOT NULL,
+              base_version INTEGER NOT NULL,
+              local_rev    INTEGER NOT NULL,
+              synced_rev   INTEGER NOT NULL,
+              updated_at   INTEGER NOT NULL
+            );
+            INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at)
+              VALUES ('\(id)', 'kept text', 0, 1, 1, 1, 12345);
+            """,
+            nil, nil, &error
+        ) == SQLITE_OK)
 
     let store = try LocalStore(path: path)
     let note = try #require(try store.note(id: id))

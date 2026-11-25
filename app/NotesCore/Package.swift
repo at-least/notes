@@ -5,7 +5,7 @@ let package = Package(
     name: "NotesCore",
     platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
-        .library(name: "NotesCore", targets: ["NotesCrypto", "NotesAPI", "NotesSync"]),
+        .library(name: "NotesCore", targets: ["NotesCrypto", "NotesAPI", "NotesSync"])
     ],
     targets: [
         .target(name: "NotesCrypto"),

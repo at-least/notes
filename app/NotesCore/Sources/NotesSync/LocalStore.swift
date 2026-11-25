@@ -121,20 +121,21 @@ public final class LocalStore: Sendable {
         self.db = Connection(handle: opened)
         try exec("PRAGMA journal_mode = WAL")
         try exec("PRAGMA busy_timeout = 5000")
-        try exec("""
-        CREATE TABLE IF NOT EXISTS notes (
-          id           TEXT PRIMARY KEY,
-          text         TEXT,
-          deleted      INTEGER NOT NULL,
-          base_version INTEGER NOT NULL,
-          local_rev    INTEGER NOT NULL,
-          synced_rev   INTEGER NOT NULL,
-          updated_at   INTEGER NOT NULL,
-          locked       INTEGER NOT NULL DEFAULT 0,
-          blob         BLOB
-        );
-        CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        """)
+        try exec(
+            """
+            CREATE TABLE IF NOT EXISTS notes (
+              id           TEXT PRIMARY KEY,
+              text         TEXT,
+              deleted      INTEGER NOT NULL,
+              base_version INTEGER NOT NULL,
+              local_rev    INTEGER NOT NULL,
+              synced_rev   INTEGER NOT NULL,
+              updated_at   INTEGER NOT NULL,
+              locked       INTEGER NOT NULL DEFAULT 0,
+              blob         BLOB
+            );
+            CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """)
         // Databases created before per-note locking lack the last two
         // columns. There is no version table by design, so both ALTERs run
         // on every open and the duplicate-column error is the expected
@@ -155,25 +156,26 @@ public final class LocalStore: Sendable {
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes' AND sql LIKE '%locked%'",
             read: { columnInt($0, 0) }
         ).isEmpty {
-            try exec("""
-            BEGIN IMMEDIATE;
-            CREATE TABLE notes_new (
-              id           TEXT PRIMARY KEY,
-              text         TEXT,
-              deleted      INTEGER NOT NULL,
-              base_version INTEGER NOT NULL,
-              local_rev    INTEGER NOT NULL,
-              synced_rev   INTEGER NOT NULL,
-              updated_at   INTEGER NOT NULL,
-              locked       INTEGER NOT NULL DEFAULT 0,
-              blob         BLOB
-            );
-            INSERT INTO notes_new (id, text, deleted, base_version, local_rev, synced_rev, updated_at)
-              SELECT id, text, deleted, base_version, local_rev, synced_rev, updated_at FROM notes;
-            DROP TABLE notes;
-            ALTER TABLE notes_new RENAME TO notes;
-            COMMIT;
-            """)
+            try exec(
+                """
+                BEGIN IMMEDIATE;
+                CREATE TABLE notes_new (
+                  id           TEXT PRIMARY KEY,
+                  text         TEXT,
+                  deleted      INTEGER NOT NULL,
+                  base_version INTEGER NOT NULL,
+                  local_rev    INTEGER NOT NULL,
+                  synced_rev   INTEGER NOT NULL,
+                  updated_at   INTEGER NOT NULL,
+                  locked       INTEGER NOT NULL DEFAULT 0,
+                  blob         BLOB
+                );
+                INSERT INTO notes_new (id, text, deleted, base_version, local_rev, synced_rev, updated_at)
+                  SELECT id, text, deleted, base_version, local_rev, synced_rev, updated_at FROM notes;
+                DROP TABLE notes;
+                ALTER TABLE notes_new RENAME TO notes;
+                COMMIT;
+                """)
         }
     }
 
@@ -545,7 +547,9 @@ public final class LocalStore: Sendable {
         return prepared
     }
 
-    private func rows<T>(_ sql: String, bind: (OpaquePointer) throws -> Void = { _ in }, read: (OpaquePointer) throws -> T) throws -> [T] {
+    private func rows<T>(_ sql: String, bind: (OpaquePointer) throws -> Void = { _ in }, read: (OpaquePointer) throws -> T) throws
+        -> [T]
+    {
         let stmt = try prepare(sql, bind)
         defer { sqlite3_finalize(stmt) }
         var result: [T] = []

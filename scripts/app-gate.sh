@@ -1,9 +1,12 @@
 #!/bin/bash
-# App gate, on the mini (PLAN.md stage 5): NotesCore tests, then the app
+# App gate, on the mini (PLAN.md stage 5): swift-format lint, NotesCore tests, then the app
 # target builds for macOS and for the project's own simulator, then the UI
 # tests run on both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+echo "== swift-format lint"
+scripts/swift-format.sh lint app
 
 echo "== swift test (NotesCore)"
 ( cd app/NotesCore && swift test )

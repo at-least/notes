@@ -9,12 +9,6 @@ public struct LockedNoteKey: Sendable, Equatable {
     let key: SymmetricKey
     let salt: Data
     let iterations: Int
-
-    init(key: SymmetricKey, salt: Data, iterations: Int) {
-        self.key = key
-        self.salt = salt
-        self.iterations = iterations
-    }
 }
 
 extension NotesCrypto {
@@ -45,7 +39,8 @@ extension NotesCrypto {
         let noteKey = SymmetricKey(size: .bits256)
         let lockedKey = LockedNoteKey(key: noteKey, salt: salt, iterations: iterations)
         let wrapped = try wrapKey(noteKey, id: id, password: password, salt: salt, iterations: iterations)
-        let blob = Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrapped
+        let blob =
+            Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrapped
             + (try sealedNoteBox(text, id: id, key: noteKey))
         return (blob, lockedKey)
     }
@@ -57,7 +52,8 @@ extension NotesCrypto {
         _ blob: Data, id: String, password: String
     ) throws -> (text: String, key: LockedNoteKey) {
         let parsed = try parseLockedBlob(blob)
-        let wrapRange = 1 + lockedSaltLength + lockedIterationsLength ..< 1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
+        let wrapRange =
+            1 + lockedSaltLength + lockedIterationsLength..<1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
         let noteKey = try openKey(
             blob.subdata(in: wrapRange), id: id, password: password,
             salt: parsed.salt, iterations: parsed.iterations
@@ -74,8 +70,8 @@ extension NotesCrypto {
         _ text: String, id: String, blob: Data, key: LockedNoteKey
     ) throws -> Data {
         let parsed = try parseLockedBlob(blob)
-        let wrapRange = 1 + lockedSaltLength + lockedIterationsLength
-            ..< 1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
+        let wrapRange =
+            1 + lockedSaltLength + lockedIterationsLength..<1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
         return Data([lockedFormatVersion]) + parsed.salt + u32BE(parsed.iterations)
             + blob.subdata(in: wrapRange) + (try sealedNoteBox(text, id: id, key: key.key))
     }
@@ -135,15 +131,15 @@ extension NotesCrypto {
 
     static func parseLockedBlob(_ blob: Data) throws -> (salt: Data, iterations: Int) {
         guard blob.first == lockedFormatVersion,
-              blob.count >= 1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
+            blob.count >= 1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
         else {
             throw Error.unsupportedBlobFormat
         }
         let saltStart = 1
         let iterationsStart = saltStart + lockedSaltLength
         return (
-            salt: blob.subdata(in: saltStart ..< iterationsStart),
-            iterations: u32BEValue(blob.subdata(in: iterationsStart ..< iterationsStart + lockedIterationsLength))
+            salt: blob.subdata(in: saltStart..<iterationsStart),
+            iterations: u32BEValue(blob.subdata(in: iterationsStart..<iterationsStart + lockedIterationsLength))
         )
     }
 

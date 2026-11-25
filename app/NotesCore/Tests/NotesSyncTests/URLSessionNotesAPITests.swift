@@ -23,10 +23,14 @@ struct URLSessionNotesAPITests {
 
     @Test func changesDecodesThePage() async throws {
         StubURLProtocol.handler = { _ in
-            (200, Data("""
-            {"epoch":"e1","notes":[{"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","version":1,"seq":8,
-             "deleted":false,"blob":null,"updated_at":99}],"next":8,"more":true}
-            """.utf8))
+            (
+                200,
+                Data(
+                    """
+                    {"epoch":"e1","notes":[{"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","version":1,"seq":8,
+                     "deleted":false,"blob":null,"updated_at":99}],"next":8,"more":true}
+                    """.utf8)
+            )
         }
         let page = try await Self.stubbedAPI().changes(since: 0, limit: 1)
         let row = try #require(page.notes.first)
@@ -110,9 +114,9 @@ struct URLSessionNotesAPITests {
 
     @Test func putNote409CarriesTheCurrentRow() async throws {
         let rowJSON = """
-        {"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","version":2,"seq":5,"deleted":false,
-         "blob":"AAEC","updated_at":1234}
-        """
+            {"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","version":2,"seq":5,"deleted":false,
+             "blob":"AAEC","updated_at":1234}
+            """
         StubURLProtocol.handler = { _ in (409, Data(#"{"current":\#(rowJSON)}"#.utf8)) }
         do {
             _ = try await Self.stubbedAPI().putNote(id: "abc", baseVersion: 1, deleted: false, blob: Data())

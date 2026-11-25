@@ -408,7 +408,8 @@ final class AppModel {
         sync = Sync(store: store, api: makeAPI(), masterKey: { MasterKeychain.load() })
         reloadNotes()
         if let saved = UserDefaults.standard.string(forKey: "selectedNoteID"),
-           notes.contains(where: { $0.id == saved }) {
+            notes.contains(where: { $0.id == saved })
+        {
             selectedNoteID = saved
         }
         phase = .ready
@@ -417,22 +418,22 @@ final class AppModel {
 
     private func makeAPI() -> NotesAPI {
         #if DEBUG
-        if UITestHooks.fakeAPIRequested {
-            // The temp store directory keys the fake's persisted state too.
-            guard let directory = UITestHooks.tempStoreDirectory() else {
-                fatalError("\(UITestHooks.fakeAPIFlag) needs \(UITestHooks.tempStoreFlag) <path>")
+            if UITestHooks.fakeAPIRequested {
+                // The temp store directory keys the fake's persisted state too.
+                guard let directory = UITestHooks.tempStoreDirectory() else {
+                    fatalError("\(UITestHooks.fakeAPIFlag) needs \(UITestHooks.tempStoreFlag) <path>")
+                }
+                return FakeServerAPI(directory: directory)
             }
-            return FakeServerAPI(directory: directory)
-        }
         #endif
         return URLSessionNotesAPI(baseURL: serverURL)
     }
 
     private func makeStore() -> LocalStore {
         #if DEBUG
-        if let uiTestDirectory = UITestHooks.tempStoreDirectory() {
-            return store(at: uiTestDirectory)
-        }
+            if let uiTestDirectory = UITestHooks.tempStoreDirectory() {
+                return store(at: uiTestDirectory)
+            }
         #endif
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Notes", isDirectory: true)

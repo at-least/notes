@@ -114,7 +114,8 @@ public actor Sync {
                 blob = try NotesCrypto.encryptNote(text, id: note.id, key: key)
             }
             do {
-                let response = try await api.putNote(id: note.id, baseVersion: note.baseVersion, deleted: note.deleted, blob: blob)
+                let response = try await api.putNote(
+                    id: note.id, baseVersion: note.baseVersion, deleted: note.deleted, blob: blob)
                 try store.pushAccepted(id: note.id, rememberedRev: note.localRev, version: response.version)
             } catch let error as NotesAPIError {
                 switch error {

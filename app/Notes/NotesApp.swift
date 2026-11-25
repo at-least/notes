@@ -1,7 +1,7 @@
 import SwiftUI
 
 #if canImport(AppKit)
-import AppKit
+    import AppKit
 #endif
 
 @main
@@ -11,14 +11,14 @@ struct NotesApp: App {
 
     var body: some Scene {
         #if os(macOS)
-        // One window with an id of its own, not a WindowGroup: SwiftUI saves
-        // a WindowGroup window under the root view's whole type, and after a
-        // change to that type restoration finds no window and opens none
-        // (the same trap another project hit; user 2026-11-23).
-        Window("Notes", id: "main") { root }
-            .windowResizability(.contentMinSize)
+            // One window with an id of its own, not a WindowGroup: SwiftUI saves
+            // a WindowGroup window under the root view's whole type, and after a
+            // change to that type restoration finds no window and opens none
+            // (the same trap another project hit; user 2026-11-23).
+            Window("Notes", id: "main") { root }
+                .windowResizability(.contentMinSize)
         #else
-        WindowGroup { root }
+            WindowGroup { root }
         #endif
     }
 
@@ -61,22 +61,22 @@ struct AppRootView: View {
             }
             .task { await model.start() }
             #if canImport(AppKit)
-            .onAppear {
-                #if DEBUG
-                // A UI test spawns the app without system focus and synthesized
-                // keystrokes then find no keyboard focus; the app pulls itself
-                // to the front (an app may always activate itself). One attempt
-                // races the test's first click, so retry until active.
-                if UITestHooks.fakeAPIRequested {
-                    func activate() {
-                        if NSApp.isActive { return }
-                        NSApp.activate(ignoringOtherApps: true)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { activate() }
-                    }
-                    activate()
+                .onAppear {
+                    #if DEBUG
+                        // A UI test spawns the app without system focus and synthesized
+                        // keystrokes then find no keyboard focus; the app pulls itself
+                        // to the front (an app may always activate itself). One attempt
+                        // races the test's first click, so retry until active.
+                        if UITestHooks.fakeAPIRequested {
+                            func activate() {
+                                if NSApp.isActive { return }
+                                NSApp.activate(ignoringOtherApps: true)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { activate() }
+                            }
+                            activate()
+                        }
+                    #endif
                 }
-                #endif
-            }
             #endif
         }
     }

@@ -16,12 +16,12 @@ final class NotesUITests: XCTestCase {
     override func tearDown() {
         super.tearDown()
         #if os(macOS)
-        // Never leave an app instance behind: the next launch would adopt it
-        // (see spawnApp).
-        for running in NSWorkspace.shared.runningApplications
-        where running.bundleIdentifier == Self.bundleID {
-            running.terminate()
-        }
+            // Never leave an app instance behind: the next launch would adopt it
+            // (see spawnApp).
+            for running in NSWorkspace.shared.runningApplications
+            where running.bundleIdentifier == Self.bundleID {
+                running.terminate()
+            }
         #endif
         // Keep the directory on failure: the fake server's file is the first
         // place to look when a relaunch test loses its data.
@@ -38,57 +38,60 @@ final class NotesUITests: XCTestCase {
     /// to the front on launch (NotesApp's -uitest hook).
     private func launchApp() -> XCUIApplication {
         #if os(macOS)
-        spawnProcess()
-        let app = XCUIApplication(bundleIdentifier: Self.bundleID)
-        XCTAssertTrue(app.waitForExistence(timeout: 30), "spawned app did not appear")
-        // The test runner holds the frontmost slot between tests; the app's
-        // own retrying activation races it. activate() is the authoritative
-        // handover the synthesized events require.
-        app.activate()
-        sleep(2) // the app's own activation and first paint
-        return app
+            spawnProcess()
+            let app = XCUIApplication(bundleIdentifier: Self.bundleID)
+            XCTAssertTrue(app.waitForExistence(timeout: 30), "spawned app did not appear")
+            // The test runner holds the frontmost slot between tests; the app's
+            // own retrying activation races it. activate() is the authoritative
+            // handover the synthesized events require.
+            app.activate()
+            sleep(2)  // the app's own activation and first paint
+            return app
         #else
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-uitest-fake-api",
-            "-uitest-temp-store", tempDirectory.path,
-        ]
-        app.launch()
-        return app
+            let app = XCUIApplication()
+            app.launchArguments = [
+                "-uitest-fake-api",
+                "-uitest-temp-store", tempDirectory.path,
+            ]
+            app.launch()
+            return app
         #endif
     }
 
     #if os(macOS)
-    /// A leftover instance would be adopted by XCUIApplication(bundleIdentifier:),
-    /// with the wrong temp directory and server, so nothing may be alive.
-    private func spawnProcess() {
-        for running in NSWorkspace.shared.runningApplications
-        where running.bundleIdentifier == Self.bundleID {
-            running.terminate()
+        /// A leftover instance would be adopted by XCUIApplication(bundleIdentifier:),
+        /// with the wrong temp directory and server, so nothing may be alive.
+        private func spawnProcess() {
+            for running in NSWorkspace.shared.runningApplications
+            where running.bundleIdentifier == Self.bundleID {
+                running.terminate()
+            }
+            for _ in 0..<50
+            where NSWorkspace.shared.runningApplications.contains(where: {
+                $0.bundleIdentifier == Self.bundleID
+            }) {
+                usleep(100_000)
+            }
+            let runner = Bundle(for: NotesUITests.self).bundleURL
+            let products =
+                runner
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+            let binary =
+                products
+                .appendingPathComponent("Notes.app")
+                .appendingPathComponent("Contents/MacOS/Notes")
+            let process = Process()
+            process.executableURL = binary
+            process.arguments = ["-uitest-fake-api", "-uitest-temp-store", tempDirectory.path]
+            do {
+                try process.run()
+            } catch {
+                XCTFail("could not launch \(binary.path): \(error)")
+            }
         }
-        for _ in 0..<50 where NSWorkspace.shared.runningApplications.contains(where: {
-            $0.bundleIdentifier == Self.bundleID
-        }) {
-            usleep(100_000)
-        }
-        let runner = Bundle(for: NotesUITests.self).bundleURL
-        let products = runner
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let binary = products
-            .appendingPathComponent("Notes.app")
-            .appendingPathComponent("Contents/MacOS/Notes")
-        let process = Process()
-        process.executableURL = binary
-        process.arguments = ["-uitest-fake-api", "-uitest-temp-store", tempDirectory.path]
-        do {
-            try process.run()
-        } catch {
-            XCTFail("could not launch \(binary.path): \(error)")
-        }
-    }
     #endif
 
     private func setUpThroughSetupFlow() -> XCUIApplication {
@@ -114,9 +117,9 @@ final class NotesUITests: XCTestCase {
     /// tap on iOS.
     private func click(_ element: XCUIElement) {
         #if os(macOS)
-        element.click()
+            element.click()
         #else
-        element.tap()
+            element.tap()
         #endif
     }
 
@@ -267,7 +270,8 @@ final class NotesUITests: XCTestCase {
 
         // Lock from the detail toolbar.
         let lockToolbarButton = app.buttons["Lock"]
-        XCTAssertTrue(lockToolbarButton.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\n\(app.debugDescription)")
+        XCTAssertTrue(
+            lockToolbarButton.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\n\(app.debugDescription)")
         lockToolbarButton.tap()
         let sheetPassword = app.secureTextFields["Password"]
         XCTAssertTrue(sheetPassword.waitForExistence(timeout: 10), "lock password sheet did not appear\n\(app.debugDescription)")

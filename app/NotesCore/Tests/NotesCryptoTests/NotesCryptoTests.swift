@@ -1,10 +1,11 @@
 import CryptoKit
 import Foundation
 import Testing
+
 @testable import NotesCrypto
 
-private extension Data {
-    var hex: String { map { String(format: "%02x", $0) }.joined() }
+extension Data {
+    fileprivate var hex: String { map { String(format: "%02x", $0) }.joined() }
 }
 
 @Test func noteRoundTrip() throws {
@@ -102,9 +103,10 @@ private extension Data {
     )
     // Each wrap draws a fresh random salt.
     #expect(first.wraps.password.salt != second.wraps.password.salt)
-    #expect(try NotesCrypto.unwrapKeyring(
-        NotesCrypto.makeKeyring(masterKey: masterKey, password: password), password: password
-    ).withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
+    #expect(
+        try NotesCrypto.unwrapKeyring(
+            NotesCrypto.makeKeyring(masterKey: masterKey, password: password), password: password
+        ).withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
 }
 
 @Test func generateMasterKeyIs256Bits() {
