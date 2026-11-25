@@ -15,25 +15,20 @@ struct NotesApp: App {
         // a WindowGroup window under the root view's whole type, and after a
         // change to that type restoration finds no window and opens none
         // (the same trap muse hit; user 2026-11-23).
-        Window("Notes", id: "main") {
-            AppRootView(model: model)
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .active {
-                        model.appBecameActive()
-                    }
-                }
-        }
-        .windowResizability(.contentMinSize)
+        Window("Notes", id: "main") { root }
+            .windowResizability(.contentMinSize)
         #else
-        WindowGroup {
-            AppRootView(model: model)
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .active {
-                        model.appBecameActive()
-                    }
-                }
-        }
+        WindowGroup { root }
         #endif
+    }
+
+    private var root: some View {
+        AppRootView(model: model)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    model.appBecameActive()
+                }
+            }
     }
 }
 
@@ -73,7 +68,7 @@ struct AppRootView: View {
                 // keystrokes then find no keyboard focus; the app pulls itself
                 // to the front (an app may always activate itself). One attempt
                 // races the test's first click, so retry until active.
-                if ProcessInfo.processInfo.arguments.contains("-uitest-fake-api") {
+                if UITestHooks.fakeAPIRequested {
                     func activate() {
                         if NSApp.isActive { return }
                         NSApp.activate(ignoringOtherApps: true)

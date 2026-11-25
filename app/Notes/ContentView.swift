@@ -9,11 +9,9 @@ struct ContentView: View {
     @State private var showsDeleteConfirmation = false
 
     var body: some View {
+        @Bindable var model = model
         NavigationSplitView {
-            List(selection: Binding(
-                get: { model.selectedNoteID },
-                set: { model.selectedNoteID = $0 }
-            )) {
+            List(selection: $model.selectedNoteID) {
                 if model.visibleNotes.isEmpty {
                     if model.searchQuery.isEmpty {
                         ContentUnavailableView(
@@ -31,10 +29,7 @@ struct ContentView: View {
                     .onDelete { model.deleteNote(at: $0) }
                 }
             }
-            .searchable(text: Binding(
-                get: { model.searchQuery },
-                set: { model.searchQuery = $0 }
-            ))
+            .searchable(text: $model.searchQuery)
             .refreshable { await model.syncNow() }
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
@@ -135,9 +130,13 @@ struct NoteRowView: View {
         .padding(.vertical, 2)
     }
 
+    private var lines: [Substring] {
+        note.text.split(whereSeparator: \.isNewline)
+    }
+
     /// The title is the note's first non-empty line (PLAN.md, Crypto).
     private var title: String {
-        for line in note.text.split(whereSeparator: \.isNewline) {
+        for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if !trimmed.isEmpty {
                 return trimmed
@@ -147,7 +146,6 @@ struct NoteRowView: View {
     }
 
     private var preview: String {
-        let lines = note.text.split(whereSeparator: \.isNewline)
         let body = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespaces) : ""
         if body.isEmpty {
             return Date(timeIntervalSince1970: Double(note.updatedAt) / 1000).formatted(.relative(presentation: .named))

@@ -40,15 +40,16 @@ actor FakeServerAPI: NotesAPI {
     }
 
     func changes(since: Int, limit: Int) throws -> ChangesResponse {
+        let pageLimit = min(max(limit, 1), 500)
         let matching = state.notes
             .filter { $0.value.seq > since }
             .sorted { $0.value.seq < $1.value.seq }
-        let page = matching.prefix(min(max(limit, 1), 500))
+        let page = matching.prefix(pageLimit)
         return ChangesResponse(
             epoch: "epoch-ui",
             notes: page.map { rowValues($0.key, $0.value) },
             next: page.last?.value.seq ?? since,
-            more: page.count == min(max(limit, 1), 500)
+            more: page.count == pageLimit
         )
     }
 
@@ -96,9 +97,5 @@ actor FakeServerAPI: NotesAPI {
             deleted: row.deleted, blob: row.blob, updatedAt: row.updatedAt
         )
     }
-}
-
-private func nowMs() -> Int {
-    Int(Date.now.timeIntervalSince1970 * 1000)
 }
 #endif

@@ -5,7 +5,6 @@ import NotesCrypto
 
 public enum SyncStatus: Equatable, Sendable {
     case idle
-    case syncing
     case synced
     /// N dirty notes are waiting.
     case waiting(Int)
