@@ -23,13 +23,15 @@ struct SetupView: View {
                 passwordLabel: "Password",
                 onSubmitVerify: beginSetup
             )
+            Text("If you forget this password, your notes can't be recovered.")
+                .foregroundStyle(.secondary)
             ActionStatus(error: model.actionError, isWorking: model.isWorking)
             Button("Set Password") {
                 beginSetup()
             }
             .disabled(!inputIsValid || model.isWorking)
         }
-        .padding(32)
+        .padding(24)
         .frame(maxWidth: 400)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Set Up Notes")
