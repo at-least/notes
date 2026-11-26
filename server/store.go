@@ -113,36 +113,30 @@ func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now in
 			// The server database was restored and lost this note.
 			return writeResult{conflict: true}, tx.Commit()
 		}
-		seq, err := nextSeq(tx)
-		if err != nil {
-			return writeResult{}, err
-		}
-		if _, err := tx.Exec(
-			`INSERT INTO notes (id, version, seq, deleted, blob, updated_at) VALUES (?, 1, ?, ?, ?, ?)`,
-			id, seq, deletedInt, blob, now,
-		); err != nil {
-			return writeResult{}, fmt.Errorf("insert note: %w", err)
-		}
-		if err := insertRevision(tx, id, 1, deletedInt, blob, now); err != nil {
-			return writeResult{}, err
-		}
-		return writeResult{version: 1}, tx.Commit()
+		return writeNote(tx, id, 1, deletedInt, now, blob)
 	case err != nil:
 		return writeResult{}, fmt.Errorf("read note: %w", err)
 	}
 	if base == 0 || base != stored.Version {
 		return writeResult{conflict: true, current: stored}, tx.Commit()
 	}
+	return writeNote(tx, id, stored.Version+1, deletedInt, now, blob)
+}
+
+// writeNote assigns the next seq, upserts the note row, appends its revision
+// and commits; the transaction is over when it returns.
+func writeNote(tx *sql.Tx, id string, version int64, deletedInt int64, now int64, blob []byte) (writeResult, error) {
 	seq, err := nextSeq(tx)
 	if err != nil {
 		return writeResult{}, err
 	}
-	version := stored.Version + 1
 	if _, err := tx.Exec(
-		`UPDATE notes SET version = ?, seq = ?, deleted = ?, blob = ?, updated_at = ? WHERE id = ?`,
-		version, seq, deletedInt, blob, now, id,
+		`INSERT INTO notes (id, version, seq, deleted, blob, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET version = excluded.version, seq = excluded.seq,
+		 deleted = excluded.deleted, blob = excluded.blob, updated_at = excluded.updated_at`,
+		id, version, seq, deletedInt, blob, now,
 	); err != nil {
-		return writeResult{}, fmt.Errorf("update note: %w", err)
+		return writeResult{}, fmt.Errorf("write note: %w", err)
 	}
 	if err := insertRevision(tx, id, version, deletedInt, blob, now); err != nil {
 		return writeResult{}, err
@@ -244,19 +238,25 @@ func (s *store) putKeyring(base int64, blob []byte) (keyringResult, error) {
 		if base != 0 {
 			return keyringResult{}, fmt.Errorf("base %d: %w", base, errNoKeyring)
 		}
-		if _, err := tx.Exec(`INSERT INTO keyring (id, version, blob) VALUES (1, 1, ?)`, blob); err != nil {
-			return keyringResult{}, fmt.Errorf("insert keyring: %w", err)
-		}
-		return keyringResult{version: 1}, tx.Commit()
+		return writeKeyring(tx, 1, blob)
 	case err != nil:
 		return keyringResult{}, err
 	}
 	if base == 0 || base != stored.Version {
 		return keyringResult{conflict: true, currentVersion: stored.Version}, tx.Commit()
 	}
-	version := stored.Version + 1
-	if _, err := tx.Exec(`UPDATE keyring SET version = ?, blob = ? WHERE id = 1`, version, blob); err != nil {
-		return keyringResult{}, fmt.Errorf("update keyring: %w", err)
+	return writeKeyring(tx, stored.Version+1, blob)
+}
+
+// writeKeyring upserts the single keyring row and commits; the transaction is
+// over when it returns.
+func writeKeyring(tx *sql.Tx, version int64, blob []byte) (keyringResult, error) {
+	if _, err := tx.Exec(
+		`INSERT INTO keyring (id, version, blob) VALUES (1, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET version = excluded.version, blob = excluded.blob`,
+		version, blob,
+	); err != nil {
+		return keyringResult{}, fmt.Errorf("write keyring: %w", err)
 	}
 	return keyringResult{version: version}, tx.Commit()
 }

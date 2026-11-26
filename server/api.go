@@ -96,12 +96,27 @@ type putNoteReq struct {
 	Blob        []byte `json:"blob"`
 }
 
-type putNoteResp struct {
+type putKeyringReq struct {
+	BaseVersion int64  `json:"base_version"`
+	Blob        []byte `json:"blob"`
+}
+
+type versionResp struct {
 	Version int64 `json:"version"`
 }
 
-type conflictResp[T any] struct {
-	Current *T `json:"current"`
+type conflictResp struct {
+	Current *noteRow `json:"current"`
+}
+
+// checkBaseVersion writes the 400 response itself and returns false when base
+// is negative.
+func checkBaseVersion(w http.ResponseWriter, base int64) bool {
+	if base < 0 {
+		writeError(w, http.StatusBadRequest, "base_version must be >= 0")
+		return false
+	}
+	return true
 }
 
 func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
@@ -114,8 +129,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if req.BaseVersion < 0 {
-		writeError(w, http.StatusBadRequest, "base_version must be >= 0")
+	if !checkBaseVersion(w, req.BaseVersion) {
 		return
 	}
 	if (req.Blob == nil) != req.Deleted {
@@ -128,10 +142,10 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.conflict {
-		writeJSON(w, http.StatusConflict, conflictResp[noteRow]{Current: res.current})
+		writeJSON(w, http.StatusConflict, conflictResp{Current: res.current})
 		return
 	}
-	writeJSON(w, http.StatusOK, putNoteResp{Version: res.version})
+	writeJSON(w, http.StatusOK, versionResp{Version: res.version})
 }
 
 func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
@@ -147,22 +161,12 @@ func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, k)
 }
 
-type putKeyringReq struct {
-	BaseVersion int64  `json:"base_version"`
-	Blob        []byte `json:"blob"`
-}
-
-type putKeyringResp struct {
-	Version int64 `json:"version"`
-}
-
 func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 	var req putKeyringReq
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if req.BaseVersion < 0 {
-		writeError(w, http.StatusBadRequest, "base_version must be >= 0")
+	if !checkBaseVersion(w, req.BaseVersion) {
 		return
 	}
 	if len(req.Blob) == 0 {
@@ -179,8 +183,8 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.conflict {
-		writeJSON(w, http.StatusConflict, putKeyringResp{Version: res.currentVersion})
+		writeJSON(w, http.StatusConflict, versionResp{Version: res.currentVersion})
 		return
 	}
-	writeJSON(w, http.StatusOK, putKeyringResp{Version: res.version})
+	writeJSON(w, http.StatusOK, versionResp{Version: res.version})
 }
