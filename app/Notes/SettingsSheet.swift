@@ -30,13 +30,10 @@ struct SettingsSheet: View {
                         changePassword()
                     }
                     .disabled(!inputIsValid || model.isWorking)
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .foregroundStyle(.red)
-                    }
+                    ActionStatus(error: errorMessage, isWorking: model.isWorking)
                 }
                 .padding(24)
-                .frame(maxWidth: 480, alignment: .leading)
+                .frame(maxWidth: 400, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .navigationTitle("Settings")

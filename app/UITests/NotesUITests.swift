@@ -269,7 +269,9 @@ final class NotesUITests: XCTestCase {
         let app = setUpThroughSetupFlow()
         createNote(app, text: "Secret stash")
 
-        // Lock from the detail toolbar.
+        // Lock from the detail toolbar. A note that was never locked has no
+        // session key, so the password sheet still appears: a typo must not
+        // seal the note under a password nobody can recover.
         let lockToolbarButton = app.buttons["Lock"]
         XCTAssertTrue(
             lockToolbarButton.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\n\(app.debugDescription)")
@@ -307,5 +309,13 @@ final class NotesUITests: XCTestCase {
             value.contains("Secret stash"),
             "unlocked text not visible; editor value: \(value)"
         )
+
+        // Relock the open note: the session holds its key, so no sheet
+        // appears and no KDF runs.
+        lockToolbarButton.tap()
+        let noSheet = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockNoteButton)
+        wait(for: [noSheet], timeout: 3)
+        showList(app)
+        XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row did not show the locked state after relock\n\(app.debugDescription)")
     }
 }
