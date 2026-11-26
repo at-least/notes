@@ -17,7 +17,7 @@ struct NotesApp: App {
             // (the same trap another project hit; user 2026-11-23).
             Window("Notes", id: "main") { root }
                 .windowResizability(.contentMinSize)
-            Settings { SettingsContent(model: model) }
+            Settings { ChangePasswordForm(model: model, onSuccess: {}) }
         #else
             WindowGroup { root }
         #endif
@@ -37,7 +37,7 @@ struct NotesApp: App {
 // scene whose view tree reads an @Observable out of the environment never
 // gets its window (no window, no error, every launch). @Observable tracks
 // reads through the plain reference the same way, so nothing else changes.
-struct AppRootView: View {
+private struct AppRootView: View {
     let model: AppModel
 
     var body: some View {
@@ -48,10 +48,7 @@ struct AppRootView: View {
                     ProgressView()
                 case .noConnection:
                     ContentUnavailableView {
-                        Label(
-                            "Notes can't reach the server. Connect to your tailnet and try again.",
-                            systemImage: "network.slash"
-                        )
+                        Label(Message.noConnection, systemImage: "network.slash")
                     } actions: {
                         Button("Retry") { Task { await model.retryConnection() } }
                     }
@@ -82,60 +79,6 @@ struct AppRootView: View {
                     #endif
                 }
             #endif
-        }
-    }
-}
-
-/// The change-password form in the macOS Settings window (the system closes
-/// the window, so no Done button). Plain VStack, not Form — see SetupView
-/// for why. The same @State trio lives in SettingsSheet: duplicating ~30
-/// lines was accepted over a shared view no file owns cleanly.
-struct SettingsContent: View {
-    let model: AppModel
-    @State private var currentPassword = ""
-    @State private var newPassword = ""
-    @State private var confirmedPassword = ""
-    @State private var errorMessage: String?
-
-    private var inputIsValid: Bool {
-        !newPassword.isEmpty && newPassword == confirmedPassword && !currentPassword.isEmpty
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Change Password")
-                .font(.headline)
-            NewPasswordFields(
-                password: $newPassword,
-                confirmedPassword: $confirmedPassword,
-                currentPassword: $currentPassword,
-                passwordLabel: "New password",
-                onSubmitVerify: changePassword
-            )
-            Button("Change Password") {
-                changePassword()
-            }
-            .disabled(!inputIsValid || model.isWorking)
-            ActionStatus(error: errorMessage, isWorking: model.isWorking)
-        }
-        .padding(24)
-        .frame(maxWidth: 400, alignment: .leading)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func changePassword() {
-        guard inputIsValid, !model.isWorking else { return }
-        Task {
-            if let error = await model.changePassword(
-                currentPassword: currentPassword, newPassword: newPassword
-            ) {
-                errorMessage = error
-            } else {
-                errorMessage = nil
-                currentPassword = ""
-                newPassword = ""
-                confirmedPassword = ""
-            }
         }
     }
 }

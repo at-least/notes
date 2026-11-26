@@ -1,9 +1,12 @@
 import SwiftUI
 
-/// Plain VStack, not Form — see SetupView for why.
-struct SettingsSheet: View {
+/// The change-password form, shared by the iOS settings sheet and the macOS
+/// Settings window. Plain VStack, not Form — see SetupView for why. On
+/// success it clears the fields and calls `onSuccess`; the sheet dismisses,
+/// the Settings window has nothing to do (the system closes it).
+struct ChangePasswordForm: View {
     let model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    let onSuccess: () -> Void
     @State private var currentPassword = ""
     @State private var newPassword = ""
     @State private var confirmedPassword = ""
@@ -14,35 +17,25 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Change Password")
-                        .font(.headline)
-                    NewPasswordFields(
-                        password: $newPassword,
-                        confirmedPassword: $confirmedPassword,
-                        currentPassword: $currentPassword,
-                        passwordLabel: "New password",
-                        onSubmitVerify: changePassword
-                    )
-                    Button("Change Password") {
-                        changePassword()
-                    }
-                    .disabled(!inputIsValid || model.isWorking)
-                    ActionStatus(error: errorMessage, isWorking: model.isWorking)
-                }
-                .padding(24)
-                .frame(maxWidth: 400, alignment: .leading)
-                .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Change Password")
+                .font(.headline)
+            NewPasswordFields(
+                password: $newPassword,
+                confirmedPassword: $confirmedPassword,
+                currentPassword: $currentPassword,
+                passwordLabel: "New password",
+                onSubmitVerify: changePassword
+            )
+            Button("Change Password") {
+                changePassword()
             }
-            .navigationTitle("Settings")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .disabled(!inputIsValid || model.isWorking)
+            ActionStatus(error: errorMessage, isWorking: model.isWorking)
         }
+        .padding(24)
+        .frame(maxWidth: 400, alignment: .leading)
+        .frame(maxWidth: .infinity)
     }
 
     private func changePassword() {
@@ -53,7 +46,30 @@ struct SettingsSheet: View {
             ) {
                 errorMessage = error
             } else {
-                dismiss()
+                errorMessage = nil
+                currentPassword = ""
+                newPassword = ""
+                confirmedPassword = ""
+                onSuccess()
+            }
+        }
+    }
+}
+
+struct SettingsSheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                ChangePasswordForm(model: model, onSuccess: { dismiss() })
+            }
+            .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
             }
         }
     }

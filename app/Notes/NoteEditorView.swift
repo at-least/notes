@@ -53,7 +53,7 @@ struct NoteEditorView: View {
     /// landed in the wrong place, and its accessibility tree reported "Invalid
     /// frame dimension" throughout. UITextView gives selectedRange and
     /// inputAccessoryView without any of that.
-    struct MarkdownEditor: UIViewRepresentable {
+    private struct MarkdownEditor: UIViewRepresentable {
         @Binding var text: String
         var isFocused: FocusState<Bool>.Binding
 

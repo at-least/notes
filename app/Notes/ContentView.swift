@@ -57,7 +57,7 @@ struct ContentView: View {
         } detail: {
             if let note = model.selectedNote {
                 Group {
-                    if note.isLocked, model.unlockedNotes[note.id] == nil {
+                    if note.isLocked, !model.isOpen(note.id) {
                         LockedNoteDetailView(note: note, model: model)
                     } else {
                         NoteEditorView(note: note, text: model.editorText(for: note)) { text in
@@ -75,12 +75,12 @@ struct ContentView: View {
                     }
                     // Lock is only for a note whose plaintext is available:
                     // an unlocked one, or a locked one the session has open.
-                    if !note.isLocked || model.unlockedNotes[note.id] != nil {
+                    if !note.isLocked || model.isOpen(note.id) {
                         ToolbarItem {
                             Button {
                                 // The session copy is open: relock it without
                                 // asking for the password again.
-                                if model.unlockedNotes[note.id] != nil {
+                                if model.isOpen(note.id) {
                                     Task { await model.relockOpenNote(id: note.id) }
                                 } else {
                                     showsLockSheet = true
@@ -158,7 +158,7 @@ struct ContentView: View {
     }
 }
 
-struct NoteRowView: View {
+private struct NoteRowView: View {
     let note: Note
 
     var body: some View {
@@ -203,7 +203,7 @@ struct NoteRowView: View {
 
 /// A locked note the session has not opened: no plaintext exists to show,
 /// so the detail is the password prompt instead of the editor.
-struct LockedNoteDetailView: View {
+private struct LockedNoteDetailView: View {
     let note: Note
     let model: AppModel
     @State private var password = ""
@@ -237,7 +237,7 @@ struct LockedNoteDetailView: View {
 }
 
 /// The Lock toolbar item's password prompt: one field, the account password.
-struct LockNoteSheet: View {
+private struct LockNoteSheet: View {
     let model: AppModel
     let noteID: String
     @Environment(\.dismiss) private var dismiss
