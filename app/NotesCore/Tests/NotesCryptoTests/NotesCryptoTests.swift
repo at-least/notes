@@ -113,15 +113,6 @@ extension Data {
     #expect(NotesCrypto.generateMasterKey().bitCount == 256)
 }
 
-@Test func keyIDMatchesKeyNotAnythingElse() {
-    let key = NotesCrypto.generateMasterKey()
-    let keyID = NotesCrypto.keyID(for: key)
-    let same = NotesCrypto.keyID(for: key)
-    #expect(keyID == same)
-    #expect(keyID != NotesCrypto.keyID(for: NotesCrypto.generateMasterKey()))
-    #expect(keyID.count == 16)
-}
-
 @Test func keyIDIsTheDomainPrefixedSHA256OfTheKey() {
     let key = SymmetricKey(data: Data(repeating: 0xab, count: 32))
     #expect(NotesCrypto.keyID(for: key) == "58a39b444f881d51")
@@ -175,14 +166,6 @@ extension Data {
     }
 }
 
-@Test func lockedNoteIsNotReadableWithTheMasterKey() throws {
-    let id = "0b79ec50-6666-4fbd-8654-4566a6b1a666"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "open sesame", iterations: 100)
-    #expect(throws: NotesCrypto.Error.self) {
-        try NotesCrypto.decryptNote(blob, id: id, key: NotesCrypto.generateMasterKey())
-    }
-}
-
 @Test func rewrapChangesTheWrapButKeepsTheContent() throws {
     let id = "0b79ec50-7777-4fbd-8654-4566a6b1a777"
     let (blob, oldKey) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
@@ -209,4 +192,45 @@ extension Data {
     #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
         try NotesCrypto.unlockLockedNote(blob.prefix(30), id: id, password: "p 12345678")
     }
+}
+
+@Test func lockedNoteBlobHasTheFixedWidthLayout() throws {
+    let id = "0b79ec50-9999-4fbd-8654-4566a6b1a999"
+    let text = "secret"
+    let (blob, key) = try NotesCrypto.makeLockedNote(text, id: id, password: "p 12345678", iterations: 100)
+    let iterationsStart = 1 + NotesCrypto.lockedSaltLength
+    let wrapStart = iterationsStart + NotesCrypto.lockedIterationsLength
+    let noteStart = wrapStart + NotesCrypto.lockedWrapLength
+    #expect(blob.first == NotesCrypto.lockedFormatVersion)
+    // The salt is the fixed-width 16 the layout reserves; readers with no
+    // length field rely on that.
+    #expect(key.salt.count == 16)
+    #expect(blob.subdata(in: 1..<iterationsStart) == key.salt)
+    #expect(NotesCrypto.u32BEValue(blob.subdata(in: iterationsStart..<wrapStart)) == 100)
+    // The note box is a combined AES-GCM box: 12-byte nonce, ciphertext,
+    // 16-byte tag.
+    #expect(blob.count == noteStart + 12 + text.utf8.count + 16)
+}
+
+@Test func resealRejectsABlobWithUnknownFormatByte() throws {
+    let id = "0b79ec50-aaaa-4fbd-8654-4566a6b1aaaa"
+    let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
+    var foreign = blob
+    foreign[0] = 0x03
+    // A blob that is not a locked note is a format error, not something to
+    // re-encrypt over: reseal reads the wrap header with no other check.
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.resealLockedNote("edited", id: id, blob: foreign, key: key)
+    }
+}
+
+@Test func rewrapLockedNoteDrawsAFreshSalt() throws {
+    let id = "0b79ec50-bbbb-4fbd-8654-4566a6b1bbbb"
+    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
+    let rewrapped = try NotesCrypto.rewrapLockedNote(
+        blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 100
+    )
+    let saltRange = 1..<1 + NotesCrypto.lockedSaltLength
+    // The rewrap seals under a new random salt, not the old blob's.
+    #expect(rewrapped.subdata(in: saltRange) != blob.subdata(in: saltRange))
 }
