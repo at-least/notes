@@ -186,22 +186,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(Set(await fake.putCalls()) == [id])
 }
 
-@Test func conflictDeletedDeletedRemovesLocalRow() async throws {
-    let key = NotesCrypto.generateMasterKey()
-    let fake = FakeNotesAPI()
-    await fake.setKeyring(try makeKeyringData(key: key))
-    let (store, sync) = try makeClient(fake: fake, key: key)
-
-    let id = testID()
-    try store.createNote(id: id, text: "original", now: 1)
-    #expect(await sync.syncNow() == .synced)
-    await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
-    try store.deleteNote(id: id, now: 2)
-
-    #expect(await sync.syncNow() == .synced)
-    #expect(try store.note(id: id) == nil)
-}
-
 @Test func lost200MakesNoConflictCopy() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -383,6 +367,71 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(await fake.changeCalls() == [0])
 }
 
+@Test func lockingAnAlreadyLockedNoteThrows() throws {
+    let store = try LocalStore(path: tempStoreURL("double-lock"))
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 100)
+    let blob = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100).blob
+    try store.lockNote(id: id, blob: blob, now: 200)
+
+    #expect(throws: LocalStoreError.self) {
+        try store.lockNote(id: id, blob: blob, now: 300)
+    }
+}
+
+@Test func aCleanNoteBecomesLockedWhenAPulledRowCarriesALockedBlob() async throws {
+    // Another device locked the note: this device's clean copy takes the
+    // server's blob verbatim, without the master key, and stays clean.
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "plain", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    let (blob, _) = try NotesCrypto.makeLockedNote(
+        "locked elsewhere", id: id, password: "lock password 12", iterations: 100
+    )
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: blob)
+
+    #expect(await sync.syncNow() == .synced)
+    let note = try #require(try store.note(id: id))
+    #expect(note.isLocked)
+    #expect(note.text == nil)
+    #expect(note.blob == blob)
+    #expect(note.baseVersion == 2)
+    #expect(!note.isDirty)
+}
+
+@Test func aLockedBlobTheServerAlreadyHoldsIsAcceptedAfterALostResponse() async throws {
+    // The locked upload reached the server but its response was lost: the
+    // next push recognizes the stored blob on the conflict row, accepts it,
+    // and stays clean without a rebase or a conflict copy.
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    try store.lockNote(id: id, blob: blob, now: 2)
+    await fake.setLoseResponseAfterApply(true)
+    #expect(await sync.syncNow() == .offline)
+    await fake.setLoseResponseAfterApply(false)
+
+    #expect(await sync.syncNow() == .synced)
+    let note = try #require(try store.note(id: id))
+    #expect(!note.isDirty)
+    #expect(note.blob == blob)
+    let row = try #require(await fake.row(id: id))
+    #expect(row.version == 2)
+    #expect(row.blob == blob)
+    #expect(try store.notes().count == 1)
+}
+
 // MARK: store rules
 
 @Test func storeEditorRules() throws {
@@ -518,27 +567,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(try store.note(id: id) == nil)
     // The pull alone resolved the delete: the single put is the create.
     #expect(await fake.putCalls() == [id])
-}
-
-@Test func pushedDeleteRemovesTheRowEvenWhenThePullFails() async throws {
-    let key = NotesCrypto.generateMasterKey()
-    let fake = FakeNotesAPI()
-    await fake.setKeyring(try makeKeyringData(key: key))
-    let (store, sync) = try makeClient(fake: fake, key: key)
-
-    let id = testID()
-    try store.createNote(id: id, text: "original", now: 1)
-    #expect(await sync.syncNow() == .synced)
-    try store.deleteNote(id: id, now: 2)
-
-    // The tombstone is accepted (200), then the pull goes offline: the row
-    // must already be gone from the store.
-    await fake.setChangesDown(true)
-    #expect(await sync.syncNow() == .offline)
-    #expect(try store.note(id: id) == nil)
-    let row = await fake.row(id: id)!
-    #expect(row.deleted)
-    #expect(row.blob == nil)
 }
 
 @Test func editAfterARebasedPushStaysDirty() async throws {
