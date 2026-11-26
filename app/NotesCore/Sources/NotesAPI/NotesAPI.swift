@@ -38,14 +38,6 @@ public struct ChangesResponse: Decodable, Sendable {
     }
 }
 
-public struct PutNoteResponse: Decodable, Sendable {
-    public let version: Int
-
-    public init(version: Int) {
-        self.version = version
-    }
-}
-
 public struct KeyringResponse: Decodable, Sendable {
     public let version: Int
     public let blob: Data
@@ -75,7 +67,7 @@ public enum NotesAPIError: Error, Sendable, Equatable {
 public protocol NotesAPI: Sendable {
     /// The server pages at a fixed 500 rows; there is no limit parameter.
     func changes(since: Int) async throws -> ChangesResponse
-    func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> PutNoteResponse
+    func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> Int
     /// nil: the keyring is not set up yet — this is the first device.
     func getKeyring() async throws -> KeyringResponse?
     func putKeyring(baseVersion: Int, blob: Data) async throws -> Int
