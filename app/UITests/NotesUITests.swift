@@ -164,6 +164,52 @@ final class NotesUITests: XCTestCase {
         return editor
     }
 
+    /// Polls the fake server's state file until `check` holds: the debounced
+    /// push has landed, so the store's rows have server versions.
+    private func waitForServerState(
+        _ check: @escaping ([String: Any]) -> Bool, timeout: TimeInterval = 10
+    ) {
+        let fileURL = tempDirectory.appendingPathComponent("fake-server.json")
+        let predicate = NSPredicate { _, _ in
+            guard
+                let data = try? Data(contentsOf: fileURL),
+                let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                let notes = state["notes"] as? [String: Any]
+            else { return false }
+            return check(state)
+        }
+        let matched = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [matched], timeout: timeout), .completed,
+            "the fake server state never matched within \(timeout)s"
+        )
+    }
+
+    private func waitForServerPush(timeout: TimeInterval = 10) {
+        waitForServerState({ ($0["notes"] as? [String: Any])?.isEmpty == false }, timeout: timeout)
+    }
+
+    /// Deletes the note through the detail toolbar's Delete, through its
+    /// confirmation dialog, then waits until the tombstone reached the fake
+    /// server.
+    private func deleteNote(app: XCUIApplication, row: XCUIElement) throws {
+        row.tap()
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not open")
+        // The dialog's Delete shares its label with the toolbar's: the last
+        // match is the dialog's.
+        let deleteButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Delete"))
+        XCTAssertTrue(deleteButtons.firstMatch.waitForExistence(timeout: 5), "Delete button did not appear")
+        deleteButtons.firstMatch.tap()
+        let dialogCount = deleteButtons.count
+        XCTAssertTrue(dialogCount > 1, "delete confirmation dialog did not appear")
+        deleteButtons.element(boundBy: dialogCount - 1).tap()
+        waitForServerState { state in
+            let notes = state["notes"] as? [String: [String: Any]] ?? [:]
+            return !notes.isEmpty && notes.values.allSatisfy { ($0["deleted"] as? Bool) == true }
+        }
+    }
+
     private func openNote(_ app: XCUIApplication, titled title: String) -> XCUIElement {
         let row = app.staticTexts[title]
         XCTAssertTrue(row.waitForExistence(timeout: 10), "row \(title) not in list\n\(app.debugDescription)")
@@ -194,6 +240,9 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(editedRow.waitForExistence(timeout: 10), "edited text did not appear in the list")
 
         editedRow.tap()
+        // The delete below must hit a pushed note: an unpushed one is hard
+        // deleted, and no tombstone exists to keep it out of a broken list.
+        waitForServerPush()
         let reopened = app.textViews.firstMatch
         XCTAssertTrue(reopened.waitForExistence(timeout: 10), "editor did not reopen")
         // The dialog's Delete shares its label with the toolbar's: the last
@@ -205,8 +254,12 @@ final class NotesUITests: XCTestCase {
         let dialogCount = deleteButtons.count
         XCTAssertTrue(dialogCount > 1, "delete confirmation dialog did not appear")
         deleteButtons.element(boundBy: dialogCount - 1).tap()
+        // The row must vanish at once, before the debounced sync (2s) can
+        // clean a tombstone out of the store: a longer wait would also pass
+        // on a notes() that lists deleted rows, once the sync removes the
+        // tombstone for real.
         let rowGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: editedRow)
-        wait(for: [rowGone], timeout: 10)
+        wait(for: [rowGone], timeout: 1.5)
     }
 
     func testRelaunchKeepsNotes() throws {
@@ -223,16 +276,63 @@ final class NotesUITests: XCTestCase {
         )
     }
 
+    /// A note the server still holds but this store lost comes back on the
+    /// next sync: the pull resurrects it into the store, and the status apply
+    /// refreshes the list with it. The relaunch is the only observation
+    /// window — the list would otherwise be rebuilt by a user action.
+    func testPulledNoteAppearsInTheList() throws {
+        let app = setUpThroughSetupFlow()
+        createNote(app, text: "Resurrected")
+        showList(app)
+        waitForServerPush()
+        let fileURL = tempDirectory.appendingPathComponent("fake-server.json")
+        let captured = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        let capturedNotes = try XCTUnwrap(
+            captured?["notes"] as? [String: [String: Any]], "no server notes after the push"
+        )
+
+        try deleteNote(app: app, row: app.staticTexts["Resurrected"])
+        app.terminate()
+
+        // Rewind the server to the note's live blob, at a version and seq
+        // past what the local cursor has seen: the relaunch's pull must
+        // resurrect the note into the list.
+        var state = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any],
+            "server state unreadable at rewrite time"
+        )
+        var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
+        let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
+        var liveRow = try XCTUnwrap(capturedNotes[id], "the captured state lost the note row")
+        liveRow["deleted"] = false
+        liveRow["version"] = (liveRow["version"] as? Int ?? 0) + 2
+        let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+        liveRow["seq"] = nextSeq
+        state["nextSeq"] = nextSeq
+        notes[id] = liveRow
+        state["notes"] = notes
+        try JSONSerialization.data(withJSONObject: state).write(to: fileURL, options: .atomic)
+
+        let relaunched = launchApp()
+        XCTAssertTrue(
+            relaunched.staticTexts["Resurrected"].waitForExistence(timeout: 30),
+            "the pulled note never appeared in the list\n\(relaunched.debugDescription)"
+        )
+    }
+
     #if os(iOS)
         /// Waits until the editor's text is exactly `expected`, so no step races
-        /// the one before it.
-        @discardableResult
-        private func waitEditorText(_ editor: XCUIElement, _ expected: String, timeout: TimeInterval = 5) -> Bool {
+        /// the one before it. The wait failing is a test failure: an unasserted
+        /// wait would let every toolbar action no-op unnoticed.
+        private func waitEditorText(_ editor: XCUIElement, _ expected: String, timeout: TimeInterval = 5) {
             let expectation = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "value == %@", expected),
                 object: editor
             )
-            return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+            XCTAssertTrue(
+                XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed,
+                "editor text never became \(expected); got \(editor.value as? String ?? "")"
+            )
         }
 
         func testMarkdownToolbar() throws {
@@ -247,21 +347,24 @@ final class NotesUITests: XCTestCase {
 
             bold.tap()
             waitEditorText(editor, "****")
+            // The caret sits between the pairs: "\n" and every later action
+            // land inside the bold markers, not after them.
             editor.typeText("hi")
             waitEditorText(editor, "**hi**")
             editor.typeText("\n")
+            waitEditorText(editor, "**hi\n**")
             app.buttons["Markdown Italic"].tap()
-            waitEditorText(editor, "**hi**\n****")
+            waitEditorText(editor, "**hi\n****")
             editor.typeText("yo")
-            waitEditorText(editor, "**hi**\n**yo**")
+            waitEditorText(editor, "**hi\n*yo***")
             app.buttons["Markdown Heading"].tap()
-            waitEditorText(editor, "**hi**\n# **yo**")
+            waitEditorText(editor, "**hi\n# *yo***")
             app.buttons["Markdown Link"].tap()
-            waitEditorText(editor, "**hi**\n# [text](url)**yo**")
+            waitEditorText(editor, "**hi\n# *yo[text](url)***")
             editor.typeText("example.com")
-            waitEditorText(editor, "**hi**\n# [example.com](url)**yo**")
+            waitEditorText(editor, "**hi\n# *yo[example.com](url)***")
             app.buttons["Markdown List"].tap()
-            waitEditorText(editor, "**hi**\n- # [example.com](url)**yo**")
+            waitEditorText(editor, "**hi\n- # *yo[example.com](url)***")
         }
     #endif
 
@@ -310,6 +413,11 @@ final class NotesUITests: XCTestCase {
             "unlocked text not visible; editor value: \(value)"
         )
 
+        // Edit the open locked note: the text reseals into the store under
+        // its session key, so it must still be there after the next unlock.
+        click(editor)
+        editor.typeText("\nedit after unlock")
+
         // Relock the open note: the session holds its key, so no sheet
         // appears and no KDF runs.
         lockToolbarButton.tap()
@@ -318,5 +426,20 @@ final class NotesUITests: XCTestCase {
         showList(app)
         XCTAssertTrue(
             lockedRow.waitForExistence(timeout: 10), "row did not show the locked state after relock\n\(app.debugDescription)")
+
+        // Unlock again: the edit survived the relock's reseal.
+        lockedRow.tap()
+        let secondPassword = app.secureTextFields["Password"]
+        XCTAssertTrue(secondPassword.waitForExistence(timeout: 10), "locked detail did not appear again\n\(app.debugDescription)")
+        click(secondPassword)
+        secondPassword.typeText(Self.password)
+        click(app.buttons["Unlock"])
+        let reopenedEditor = app.textViews.firstMatch
+        XCTAssertTrue(reopenedEditor.waitForExistence(timeout: 30), "editor did not reopen after the second unlock")
+        let resealedValue = reopenedEditor.value as? String ?? ""
+        XCTAssertTrue(
+            resealedValue.contains("edit after unlock"),
+            "the edit did not survive the relock; editor value: \(resealedValue)"
+        )
     }
 }
