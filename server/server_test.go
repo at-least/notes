@@ -87,13 +87,13 @@ func TestCreate(t *testing.T) {
 	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{
 		"base_version": 0, "deleted": false, "blob": blobOf("hello"),
 	})
-	if status != 200 || body["version"] != float64(1) || body["seq"] != float64(1) {
+	if status != 200 || body["version"] != float64(1) {
 		t.Fatalf("create: status %d body %v", status, body)
 	}
 	status, body = c.do("PUT", "/v1/notes/"+noteB, map[string]any{
 		"base_version": 0, "deleted": false, "blob": blobOf("world"),
 	})
-	if status != 200 || body["seq"] != float64(2) {
+	if status != 200 || body["version"] != float64(1) {
 		t.Fatalf("second create: status %d body %v", status, body)
 	}
 }
@@ -107,7 +107,7 @@ func TestCreateOnExistingIDConflicts(t *testing.T) {
 		t.Fatalf("status %d, want 409", status)
 	}
 	current := body["current"].(map[string]any)
-	if current["version"] != float64(1) || current["seq"] != float64(1) || current["deleted"] != false {
+	if current["version"] != float64(1) || current["deleted"] != false {
 		t.Fatalf("current: %v", current)
 	}
 	if string(current["blob"].(string)) == "" || current["blob"].(string) == "null" {
@@ -120,7 +120,7 @@ func TestUpdateAndStaleBase(t *testing.T) {
 	c := client{t, ts}
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
 	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
-	if status != 200 || body["version"] != float64(2) || body["seq"] != float64(2) {
+	if status != 200 || body["version"] != float64(2) {
 		t.Fatalf("update: status %d body %v", status, body)
 	}
 	status, body = c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v3")})
@@ -204,7 +204,7 @@ func TestBadIDsAre400(t *testing.T) {
 func TestChangesRequiresSince(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	for _, q := range []string{"/v1/changes", "/v1/changes?since=-1", "/v1/changes?since=abc", "/v1/changes?since=1&limit=0x"} {
+	for _, q := range []string{"/v1/changes", "/v1/changes?since=-1", "/v1/changes?since=abc"} {
 		status, _ := c.do("GET", q, nil)
 		if status != 400 {
 			t.Fatalf("%s: status %d, want 400", q, status)
@@ -270,13 +270,13 @@ func TestChangesPaging(t *testing.T) {
 	if total != 1200 {
 		t.Fatalf("total %d, want 1200", total)
 	}
-	status, body := c.do("GET", "/v1/changes?since=0&limit=501", nil)
-	if status != 200 || len(body["notes"].([]any)) != 500 {
-		t.Fatalf("clamp: status %d", status)
-	}
-	status, body = c.do("GET", "/v1/changes?since=0&limit=5", nil)
-	if status != 200 || len(body["notes"].([]any)) != 5 || body["more"] != true {
-		t.Fatalf("limit=5: status %d", status)
+	// There is no limit parameter: every page is the fixed 500, and an
+	// unknown query parameter is ignored.
+	for _, q := range []string{"/v1/changes?since=0", "/v1/changes?since=0&limit=5", "/v1/changes?since=0&limit=abc"} {
+		status, body := c.do("GET", q, nil)
+		if status != 200 || len(body["notes"].([]any)) != 500 || body["more"] != true {
+			t.Fatalf("%s: status %d", q, status)
+		}
 	}
 }
 
@@ -304,17 +304,17 @@ func TestKeyring(t *testing.T) {
 	if status != 404 {
 		t.Fatalf("empty keyring: status %d, want 404", status)
 	}
+	status, _ = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 2, "blob": blobOf("x")})
+	if status != 400 {
+		t.Fatalf("base on a missing keyring: status %d, want 400", status)
+	}
 	status, _ = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	if status != 200 {
 		t.Fatalf("create keyring: status %d", status)
 	}
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("again")})
-	if status != 409 {
-		t.Fatalf("recreate: status %d", status)
-	}
-	current := body["current"].(map[string]any)
-	if current["version"] != float64(1) {
-		t.Fatalf("current: %v", current)
+	if status != 409 || body["version"] != float64(1) {
+		t.Fatalf("recreate: status %d body %v", status, body)
 	}
 	status, body = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 1, "blob": blobOf("rotated")})
 	if status != 200 || body["version"] != float64(2) {

@@ -16,6 +16,9 @@ These are settled; do not reopen them in code or in questions.
 - The password can be changed.
 - A single note can be locked with the account password (2026-11-25), Apple-Notes style; see Crypto, Locked note
   blob.
+- Locking a note requires the tailnet (2026-11-26): the password is verified against the server's keyring before
+  sealing, because with no recovery code, sealing under a stale password would be unrecoverable. Offline devices can
+  read and edit but not lock.
 
 ## Assumptions
 
@@ -118,22 +121,25 @@ serialized, so `max(seq)+1` cannot race.
 
 `GET /healthz` → 200 `ok`.
 
-A note row in responses is `{"id","version","seq","deleted","blob","updated_at"}`; deleted rows have `"blob": null`.
+A note row in responses is `{"id","version","deleted","blob","updated_at"}`; deleted rows have `"blob": null`.
+Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
+anchor, and the client cursor comes from `next`.
 
-`GET /v1/changes?since=<seq>&limit=<n>`: `since` is required, an integer ≥ 0, else 400. `limit` defaults to 500 and
-is clamped to 1…500. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
+`GET /v1/changes?since=<seq>`: `since` is required, an integer ≥ 0, else 400. There is no `limit` parameter; every
+page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
 
 `PUT /v1/notes/{id}` body `{"base_version":<int ≥ 0>, "deleted":<bool>, "blob":<base64 or null>}`
 - `blob` is null exactly when `deleted` is true; anything else is 400.
 - `base_version` 0 means create. Accepted when the note does not exist.
 - Otherwise accepted when `base_version` equals the stored version.
 - Accepted → write the row with `version+1` (1 on create) and a new `seq`, append a `revisions` row, all in one
-  transaction; 200 `{"version","seq"}`.
+  transaction; 200 `{"version"}`.
 - Rejected → 409 `{"current": row}`, or `{"current": null}` when `base_version > 0` and the note does not exist.
 
 `GET /v1/keyring` → 200 `{"version","blob"}`, or 404 before first setup.
 `PUT /v1/keyring` body `{"base_version","blob"}` → same compare-and-set rule as notes (0 = create); 200 `{"version"}`
-or 409 `{"current":{"version","blob"}}`.
+or 409 `{"version"}` (the current keyring version). `base_version > 0` while the keyring row is missing is 400, not
+a 409: a database restored past the keyring reaches clients as `.needsUnlock` long before a change-password can run.
 
 Any other path or method is 404 or 405 from `http.ServeMux` patterns (`"GET /v1/changes"`, …).
 
@@ -275,8 +281,10 @@ Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3
 1. **Server** (`server/`). Schema, handlers, `main.go`. Tests with `httptest` and a temp database, one per rule:
    create; create on an existing id → 409; update; stale base → 409 with `current`; base > 0 on a missing id → 409
    with `current: null`; delete makes `blob` null; blob/deleted mismatch → 400; uppercase or malformed id → 400;
-   missing `since` → 400; revisions row per write; `changes` paging over 1,200 writes with `limit=500`; two servers on
-   one database report different `epoch`; keyring 404, create, compare-and-set; body over 4 MiB → 413.
+   missing `since` → 400; revisions row per write; `changes` paging over 1,200 writes at the fixed 500 per page
+   (a bogus `limit` query parameter is ignored); two servers on
+   one database report different `epoch`; keyring 404, base > 0 on a missing keyring → 400, create, compare-and-set
+   (409 `{"version"}`); body over 4 MiB → 413.
    Gate `scripts/server-gate.sh`: `go tool gofumpt -l .` empty, `go vet ./...`, `go tool staticcheck ./...`,
    `go tool errcheck -blank -exclude errcheck_excludes.txt ./...`, `go test -count=1 ./...`.
 2. **Deploy**. `scripts/deploy.sh` on lab builds `~/go/bin/notes` and restarts `notes.service`, a unit in dotfiles

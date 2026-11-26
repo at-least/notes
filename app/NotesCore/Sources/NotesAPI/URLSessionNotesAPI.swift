@@ -11,12 +11,9 @@ public struct URLSessionNotesAPI: NotesAPI {
         self.session = session
     }
 
-    public func changes(since: Int, limit: Int) async throws -> ChangesResponse {
+    public func changes(since: Int) async throws -> ChangesResponse {
         var components = URLComponents(url: baseURL.appendingPathComponent("v1/changes"), resolvingAgainstBaseURL: false)
-        components?.queryItems = [
-            URLQueryItem(name: "since", value: String(since)),
-            URLQueryItem(name: "limit", value: String(limit)),
-        ]
+        components?.queryItems = [URLQueryItem(name: "since", value: String(since))]
         guard let requestURL = components?.url else {
             throw NotesAPIError.badResponse
         }
@@ -56,9 +53,7 @@ public struct URLSessionNotesAPI: NotesAPI {
             path: "v1/keyring", body: body,
             onSuccess: { try decode(PutKeyringResponse.self, $0).version },
             onConflict: { data in
-                let current = try decode(ConflictResponse<KeyringResponse>.self, data).current
-                guard let current else { throw NotesAPIError.badResponse }
-                return NotesAPIError.conflictKeyring(version: current.version, blob: current.blob)
+                NotesAPIError.conflictKeyring(version: try decode(PutKeyringResponse.self, data).version)
             }
         )
     }
@@ -153,7 +148,7 @@ private struct PutKeyringBody: Encodable {
     }
 }
 
-/// 409 responses carry the current row (or null) under "current".
+/// A note 409 carries the current row (or null) under "current".
 private struct ConflictResponse<T: Decodable>: Decodable {
     let current: T?
 }

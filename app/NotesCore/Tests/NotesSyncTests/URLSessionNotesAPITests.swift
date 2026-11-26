@@ -12,13 +12,13 @@ struct URLSessionNotesAPITests {
 
     // MARK: changes
 
-    @Test func changesRequestsSinceAndLimitAtTheChangesPath() async throws {
+    @Test func changesRequestsSinceAtTheChangesPath() async throws {
         StubURLProtocol.handler = { request in
             #expect(request.url!.path == "/v1/changes")
-            #expect(request.url?.query == "since=7&limit=500")
+            #expect(request.url?.query == "since=7")
             return (200, Data(#"{"epoch":"e1","notes":[],"next":7,"more":false}"#.utf8))
         }
-        _ = try await Self.stubbedAPI().changes(since: 7, limit: 500)
+        _ = try await Self.stubbedAPI().changes(since: 7)
     }
 
     @Test func changesDecodesThePage() async throws {
@@ -27,12 +27,12 @@ struct URLSessionNotesAPITests {
                 200,
                 Data(
                     """
-                    {"epoch":"e1","notes":[{"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","version":1,"seq":8,
+                    {"epoch":"e1","notes":[{"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","version":1,
                      "deleted":false,"blob":null,"updated_at":99}],"next":8,"more":true}
                     """.utf8)
             )
         }
-        let page = try await Self.stubbedAPI().changes(since: 0, limit: 1)
+        let page = try await Self.stubbedAPI().changes(since: 0)
         let row = try #require(page.notes.first)
         #expect(page.epoch == "e1")
         #expect(row.updatedAt == 99 && row.blob == nil && !row.deleted)
@@ -42,7 +42,7 @@ struct URLSessionNotesAPITests {
     @Test func aMalformedBodyIsABadResponse() async throws {
         StubURLProtocol.handler = { _ in (200, Data("not json".utf8)) }
         do {
-            _ = try await Self.stubbedAPI().changes(since: 0, limit: 1)
+            _ = try await Self.stubbedAPI().changes(since: 0)
             Issue.record("expected a bad response")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
@@ -57,7 +57,7 @@ struct URLSessionNotesAPITests {
         for testCase in cases {
             StubURLProtocol.handler = { _ in (testCase.status, nil) }
             do {
-                _ = try await Self.stubbedAPI().changes(since: 0, limit: 1)
+                _ = try await Self.stubbedAPI().changes(since: 0)
                 Issue.record("expected an error for \(testCase.status)")
             } catch let error as NotesAPIError {
                 #expect(error == testCase.expected)
@@ -70,7 +70,7 @@ struct URLSessionNotesAPITests {
     @Test func putNotePutsTheNoteIDInThePath() async throws {
         StubURLProtocol.handler = { request in
             #expect(request.url!.path == "/v1/notes/abc")
-            return (200, Data(#"{"version":1,"seq":2}"#.utf8))
+            return (200, Data(#"{"version":1}"#.utf8))
         }
         _ = try await Self.stubbedAPI().putNote(id: "abc", baseVersion: 0, deleted: false, blob: Data())
     }
@@ -79,7 +79,7 @@ struct URLSessionNotesAPITests {
         StubURLProtocol.handler = { request in
             #expect(request.httpMethod == "PUT")
             #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
-            return (200, Data(#"{"version":1,"seq":2}"#.utf8))
+            return (200, Data(#"{"version":1}"#.utf8))
         }
         _ = try await Self.stubbedAPI().putNote(id: "abc", baseVersion: 0, deleted: false, blob: Data())
     }
@@ -90,7 +90,7 @@ struct URLSessionNotesAPITests {
             #expect(body["base_version"] as! Int == 3)
             #expect(body["deleted"] as! Bool == true)
             #expect(body["blob"] is NSNull)
-            return (200, Data(#"{"version":4,"seq":10}"#.utf8))
+            return (200, Data(#"{"version":4}"#.utf8))
         }
         _ = try await Self.stubbedAPI().putNote(id: "abc", baseVersion: 3, deleted: true, blob: nil)
     }
@@ -101,20 +101,20 @@ struct URLSessionNotesAPITests {
             let body = try! JSONSerialization.jsonObject(with: Self.bodyData(request)) as! [String: Any]
             #expect(body["deleted"] as! Bool == false)
             #expect(body["blob"] as! String == blob.base64EncodedString())
-            return (200, Data(#"{"version":1,"seq":2}"#.utf8))
+            return (200, Data(#"{"version":1}"#.utf8))
         }
         _ = try await Self.stubbedAPI().putNote(id: "abc", baseVersion: 0, deleted: false, blob: blob)
     }
 
-    @Test func putNoteReturnsTheNewVersionAndSeq() async throws {
-        StubURLProtocol.handler = { _ in (200, Data(#"{"version":4,"seq":10}"#.utf8)) }
+    @Test func putNoteReturnsTheNewVersion() async throws {
+        StubURLProtocol.handler = { _ in (200, Data(#"{"version":4}"#.utf8)) }
         let response = try await Self.stubbedAPI().putNote(id: "abc", baseVersion: 3, deleted: true, blob: nil)
-        #expect(response.version == 4 && response.seq == 10)
+        #expect(response.version == 4)
     }
 
     @Test func putNote409CarriesTheCurrentRow() async throws {
         let rowJSON = """
-            {"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","version":2,"seq":5,"deleted":false,
+            {"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","version":2,"deleted":false,
              "blob":"AAEC","updated_at":1234}
             """
         StubURLProtocol.handler = { _ in (409, Data(#"{"current":\#(rowJSON)}"#.utf8)) }
@@ -166,17 +166,17 @@ struct URLSessionNotesAPITests {
         #expect(version == 7)
     }
 
-    @Test func putKeyring409CarriesTheCurrentKeyring() async throws {
-        StubURLProtocol.handler = { _ in (409, Data(#"{"current":{"version":3,"blob":"AAEC"}}"#.utf8)) }
+    @Test func putKeyring409CarriesTheCurrentVersion() async throws {
+        StubURLProtocol.handler = { _ in (409, Data(#"{"version":3}"#.utf8)) }
         do {
             _ = try await Self.stubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
-            Issue.record("expected the conflict to carry the current keyring")
-        } catch let NotesAPIError.conflictKeyring(version, blob) {
-            #expect(version == 3 && blob == Data([0, 1, 2]))
+            Issue.record("expected the conflict to carry the current version")
+        } catch let NotesAPIError.conflictKeyring(version) {
+            #expect(version == 3)
         }
     }
 
-    @Test func putKeyring409WithoutACurrentKeyringIsABadResponse() async throws {
+    @Test func putKeyring409WithoutADecodableVersionIsABadResponse() async throws {
         StubURLProtocol.handler = { _ in (409, Data(#"{"current":null}"#.utf8)) }
         do {
             _ = try await Self.stubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
