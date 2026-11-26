@@ -163,7 +163,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   `"notes/v1/lock/" + id`), then a combined box of the note text under that key (authenticated data
   `"notes/v1/lock-note/" + id`). The master key cannot open a locked note: a device holding the Keychain key is
   still locked out, which is the point. Change Password re-wraps every locked note with the new password.
-  Resealing an edit reuses the stored wrap header — no KDF per keystroke.
+  Resealing an edit reuses the stored wrap header — no KDF per keystroke. An open session copy records the stored
+  blob it is current with; a sync that replaces or removes that blob (another device locked, unlocked or deleted the
+  note) closes the copy, because its key would otherwise seal edits into a blob no password opens.
 - **Keyring blob** (JSON; opaque to the server):
   `{"format":1, "key_id", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
   `key_id` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
