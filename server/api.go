@@ -12,8 +12,6 @@ import (
 
 const maxBodyBytes = 4 << 20
 
-const changesLimit = 500
-
 var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type server struct {
@@ -75,16 +73,7 @@ func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "since must be a non-negative integer")
 		return
 	}
-	limit := changesLimit
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "limit must be an integer")
-			return
-		}
-		limit = min(max(n, 1), changesLimit)
-	}
-	notes, err := s.store.changes(since, limit)
+	notes, err := s.store.changes(since)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read changes")
 		return
@@ -97,7 +86,7 @@ func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 		"epoch": s.epoch,
 		"notes": notes,
 		"next":  next,
-		"more":  len(notes) == limit,
+		"more":  len(notes) == changesPageSize,
 	})
 }
 
@@ -109,7 +98,6 @@ type putNoteReq struct {
 
 type putNoteResp struct {
 	Version int64 `json:"version"`
-	Seq     int64 `json:"seq"`
 }
 
 type conflictResp[T any] struct {
@@ -143,7 +131,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, conflictResp[noteRow]{Current: res.current})
 		return
 	}
-	writeJSON(w, http.StatusOK, putNoteResp{Version: res.version, Seq: res.seq})
+	writeJSON(w, http.StatusOK, putNoteResp{Version: res.version})
 }
 
 func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
@@ -182,12 +170,16 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.store.putKeyring(req.BaseVersion, req.Blob)
+	if errors.Is(err, errNoKeyring) {
+		writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "write keyring")
 		return
 	}
 	if res.conflict {
-		writeJSON(w, http.StatusConflict, conflictResp[keyringRow]{Current: res.current})
+		writeJSON(w, http.StatusConflict, putKeyringResp{Version: res.currentVersion})
 		return
 	}
 	writeJSON(w, http.StatusOK, putKeyringResp{Version: res.version})

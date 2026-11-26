@@ -1,26 +1,25 @@
 import Foundation
 
 /// One server note row. Contract: `blob` is null exactly when `deleted` is
-/// true.
+/// true. Responses carry no seq: the server's seq is its internal change
+/// counter and paging anchor, and the client cursor comes from `next`.
 public struct NoteRow: Decodable, Sendable, Equatable {
     public let id: String
     public let version: Int
-    public let seq: Int
     public let deleted: Bool
     public let blob: Data?
     public let updatedAt: Int
 
-    public init(id: String, version: Int, seq: Int, deleted: Bool, blob: Data?, updatedAt: Int) {
+    public init(id: String, version: Int, deleted: Bool, blob: Data?, updatedAt: Int) {
         self.id = id
         self.version = version
-        self.seq = seq
         self.deleted = deleted
         self.blob = blob
         self.updatedAt = updatedAt
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, version, seq, deleted, blob
+        case id, version, deleted, blob
         case updatedAt = "updated_at"
     }
 }
@@ -41,11 +40,9 @@ public struct ChangesResponse: Decodable, Sendable {
 
 public struct PutNoteResponse: Decodable, Sendable {
     public let version: Int
-    public let seq: Int
 
-    public init(version: Int, seq: Int) {
+    public init(version: Int) {
         self.version = version
-        self.seq = seq
     }
 }
 
@@ -63,8 +60,9 @@ public enum NotesAPIError: Error, Sendable, Equatable {
     /// PUT note 409. The current row is null when the note is gone but
     /// baseVersion was positive (server database restored).
     case conflict(note: NoteRow?)
-    /// PUT keyring 409: another device changed the password.
-    case conflictKeyring(version: Int, blob: Data)
+    /// PUT keyring 409: another device changed the password; the body
+    /// carries only the current keyring version.
+    case conflictKeyring(version: Int)
     case badRequest
     case tooLarge
     case network
@@ -75,7 +73,8 @@ public enum NotesAPIError: Error, Sendable, Equatable {
 /// The server contract. URLSessionNotesAPI is the real client; the sync
 /// tests drive a fake that applies the same rules.
 public protocol NotesAPI: Sendable {
-    func changes(since: Int, limit: Int) async throws -> ChangesResponse
+    /// The server pages at a fixed 500 rows; there is no limit parameter.
+    func changes(since: Int) async throws -> ChangesResponse
     func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> PutNoteResponse
     /// nil: the keyring is not set up yet — this is the first device.
     func getKeyring() async throws -> KeyringResponse?

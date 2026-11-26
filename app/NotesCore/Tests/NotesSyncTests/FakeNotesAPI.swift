@@ -15,6 +15,8 @@ actor FakeNotesAPI: NotesAPI {
     private(set) var keyringBlob: Data?
     var epoch: String
     private(set) var clock: Int
+    /// Page size for `changes`. There is no limit parameter on the wire;
+    /// the paging tests lower this to exercise more than one page.
     var maxPageSize = 500
     var networkDown = false
     var loseResponseAfterApply = false
@@ -37,22 +39,21 @@ actor FakeNotesAPI: NotesAPI {
         self.clock = 1_700_000_000_000
     }
 
-    func changes(since: Int, limit: Int) async throws -> ChangesResponse {
+    func changes(since: Int) async throws -> ChangesResponse {
         if networkDown { throw NotesAPIError.network }
         if changesDown { throw NotesAPIError.network }
         changesSinces.append(since)
         editDuringChanges?()
-        let pageSize = min(max(limit, 1), maxPageSize)
         let matching =
             notes
             .filter { $0.value.seq > since }
             .sorted { $0.value.seq < $1.value.seq }
-        let page = matching.prefix(pageSize)
+        let page = matching.prefix(maxPageSize)
         return ChangesResponse(
             epoch: epoch,
             notes: page.map { rowValues($0.key, $0.value) },
             next: page.last?.value.seq ?? since,
-            more: page.count == pageSize
+            more: page.count == maxPageSize
         )
     }
 
@@ -75,7 +76,7 @@ actor FakeNotesAPI: NotesAPI {
         if loseResponseAfterApply {
             throw NotesAPIError.network
         }
-        return PutNoteResponse(version: version, seq: nextSeq)
+        return PutNoteResponse(version: version)
     }
 
     func getKeyring() async throws -> KeyringResponse? {
@@ -86,11 +87,12 @@ actor FakeNotesAPI: NotesAPI {
 
     func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
         if networkDown { throw NotesAPIError.network }
-        if let current = keyringBlob, keyringVersion != baseVersion {
-            throw NotesAPIError.conflictKeyring(version: keyringVersion, blob: current)
+        if let keyringBlob, keyringVersion != baseVersion {
+            throw NotesAPIError.conflictKeyring(version: keyringVersion)
         }
         if keyringBlob == nil, baseVersion != 0 {
-            throw NotesAPIError.conflictKeyring(version: 0, blob: Data())
+            // The server answers 400 for this base: no keyring row exists.
+            throw NotesAPIError.badRequest
         }
         keyringVersion = baseVersion + 1
         keyringBlob = blob
@@ -140,7 +142,7 @@ actor FakeNotesAPI: NotesAPI {
 
     private func rowValues(_ id: String, _ row: Row) -> NoteRow {
         NoteRow(
-            id: id, version: row.version, seq: row.seq,
+            id: id, version: row.version,
             deleted: row.deleted, blob: row.blob, updatedAt: row.updatedAt
         )
     }

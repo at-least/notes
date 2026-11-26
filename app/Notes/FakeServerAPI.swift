@@ -6,6 +6,9 @@ import NotesAPI
     /// JSON file in the test's temp directory, so a relaunch keeps the server
     /// state too.
     actor FakeServerAPI: NotesAPI {
+        /// The fixed changes page size, the same as the server's.
+        private let changesLimit = 500
+
         private struct Row: Codable {
             var version: Int
             var seq: Int
@@ -38,17 +41,17 @@ import NotesAPI
             try data.write(to: fileURL, options: .atomic)
         }
 
-        func changes(since: Int, limit: Int) throws -> ChangesResponse {
-            let pageLimit = min(max(limit, 1), 500)
+        /// The server pages at a fixed 500 rows; there is no limit parameter.
+        func changes(since: Int) throws -> ChangesResponse {
             let matching = state.notes
                 .filter { $0.value.seq > since }
                 .sorted { $0.value.seq < $1.value.seq }
-            let page = matching.prefix(pageLimit)
+            let page = matching.prefix(changesLimit)
             return ChangesResponse(
                 epoch: "epoch-ui",
                 notes: page.map { rowValues($0.key, $0.value) },
                 next: page.last?.value.seq ?? since,
-                more: page.count == pageLimit
+                more: page.count == changesLimit
             )
         }
 
@@ -69,7 +72,7 @@ import NotesAPI
                 version: version, seq: state.nextSeq, deleted: deleted, blob: blob, updatedAt: nowMs()
             )
             try save()
-            return PutNoteResponse(version: version, seq: state.nextSeq)
+            return PutNoteResponse(version: version)
         }
 
         func getKeyring() throws -> KeyringResponse? {
@@ -79,10 +82,11 @@ import NotesAPI
 
         func putKeyring(baseVersion: Int, blob: Data) throws -> Int {
             if let current = state.keyringBlob, state.keyringVersion != baseVersion {
-                throw NotesAPIError.conflictKeyring(version: state.keyringVersion, blob: current)
+                throw NotesAPIError.conflictKeyring(version: state.keyringVersion)
             }
             if state.keyringBlob == nil, baseVersion != 0 {
-                throw NotesAPIError.conflictKeyring(version: 0, blob: Data())
+                // The server answers 400 for this base: no keyring row exists.
+                throw NotesAPIError.badRequest
             }
             state.keyringVersion = baseVersion + 1
             state.keyringBlob = blob
@@ -92,7 +96,7 @@ import NotesAPI
 
         private func rowValues(_ id: String, _ row: Row) -> NoteRow {
             NoteRow(
-                id: id, version: row.version, seq: row.seq,
+                id: id, version: row.version,
                 deleted: row.deleted, blob: row.blob, updatedAt: row.updatedAt
             )
         }

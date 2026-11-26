@@ -211,7 +211,7 @@ public actor Sync {
         var fullResync = false
         var more = true
         while more {
-            var page = try await api.changes(since: since, limit: 500)
+            var page = try await api.changes(since: since)
             if page.epoch != knownEpoch {
                 // A different epoch means seqs may have gone backwards (the
                 // server database was restored): restart from cursor 0 and
@@ -219,7 +219,7 @@ public actor Sync {
                 fullResync = true
                 seenIDs = []
                 if since != 0 {
-                    page = try await api.changes(since: 0, limit: 500)
+                    page = try await api.changes(since: 0)
                 }
                 since = 0
                 knownEpoch = page.epoch

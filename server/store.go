@@ -61,9 +61,11 @@ CREATE TABLE IF NOT EXISTS keyring (
 func (s *store) close() error { return s.db.Close() }
 
 type noteRow struct {
-	ID        string `json:"id"`
-	Version   int64  `json:"version"`
-	Seq       int64  `json:"seq"`
+	ID      string `json:"id"`
+	Version int64  `json:"version"`
+	// Seq never reaches a response (json:"-"): it is the paging anchor for
+	// changes and the ordering key, and the client cursor comes from next.
+	Seq       int64  `json:"-"`
 	Deleted   bool   `json:"deleted"`
 	Blob      []byte `json:"blob"`
 	UpdatedAt int64  `json:"updated_at"`
@@ -89,7 +91,6 @@ func scanNote(scanner interface{ Scan(...any) error }) (*noteRow, error) {
 
 type writeResult struct {
 	version  int64
-	seq      int64
 	conflict bool
 	current  *noteRow
 }
@@ -125,7 +126,7 @@ func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now in
 		if err := insertRevision(tx, id, 1, deletedInt, blob, now); err != nil {
 			return writeResult{}, err
 		}
-		return writeResult{version: 1, seq: seq}, tx.Commit()
+		return writeResult{version: 1}, tx.Commit()
 	case err != nil:
 		return writeResult{}, fmt.Errorf("read note: %w", err)
 	}
@@ -146,7 +147,7 @@ func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now in
 	if err := insertRevision(tx, id, version, deletedInt, blob, now); err != nil {
 		return writeResult{}, err
 	}
-	return writeResult{version: version, seq: seq}, tx.Commit()
+	return writeResult{version: version}, tx.Commit()
 }
 
 func nextSeq(tx *sql.Tx) (int64, error) {
@@ -167,9 +168,12 @@ func insertRevision(tx *sql.Tx, id string, version int64, deleted int64, blob []
 	return nil
 }
 
-func (s *store) changes(since int64, limit int) ([]noteRow, error) {
+// changesPageSize is the fixed changes page: one value, no client option.
+const changesPageSize = 500
+
+func (s *store) changes(since int64) ([]noteRow, error) {
 	rows, err := s.db.Query(
-		`SELECT `+noteColumns+` FROM notes WHERE seq > ? ORDER BY seq LIMIT ?`, since, limit,
+		`SELECT `+noteColumns+` FROM notes WHERE seq > ? ORDER BY seq LIMIT ?`, since, changesPageSize,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query changes: %w", err)
@@ -216,10 +220,16 @@ func (s *store) getKeyring() (*keyringRow, error) {
 }
 
 type keyringResult struct {
-	version  int64
-	conflict bool
-	current  *keyringRow
+	version        int64
+	conflict       bool
+	currentVersion int64
 }
+
+// errNoKeyring: a PUT keyring with base > 0 arrived while the keyring row is
+// missing. The handler answers 400, not 409 with a null current: a database
+// restored past the keyring reaches clients as .needsUnlock long before a
+// change-password can run, so no client ever sees the old conflict branch.
+var errNoKeyring = errors.New("no keyring row")
 
 func (s *store) putKeyring(base int64, blob []byte) (keyringResult, error) {
 	tx, err := s.db.Begin()
@@ -232,7 +242,7 @@ func (s *store) putKeyring(base int64, blob []byte) (keyringResult, error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if base != 0 {
-			return keyringResult{conflict: true}, tx.Commit()
+			return keyringResult{}, fmt.Errorf("base %d: %w", base, errNoKeyring)
 		}
 		if _, err := tx.Exec(`INSERT INTO keyring (id, version, blob) VALUES (1, 1, ?)`, blob); err != nil {
 			return keyringResult{}, fmt.Errorf("insert keyring: %w", err)
@@ -242,7 +252,7 @@ func (s *store) putKeyring(base int64, blob []byte) (keyringResult, error) {
 		return keyringResult{}, err
 	}
 	if base == 0 || base != stored.Version {
-		return keyringResult{conflict: true, current: stored}, tx.Commit()
+		return keyringResult{conflict: true, currentVersion: stored.Version}, tx.Commit()
 	}
 	version := stored.Version + 1
 	if _, err := tx.Exec(`UPDATE keyring SET version = ?, blob = ? WHERE id = 1`, version, blob); err != nil {
