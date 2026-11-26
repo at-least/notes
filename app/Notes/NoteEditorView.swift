@@ -3,6 +3,7 @@ import SwiftUI
 
 struct NoteEditorView: View {
     let note: Note
+    var showsPreview: Bool
     let onTextChange: (String) -> Void
     @State private var text: String
     @FocusState private var isTextFocused: Bool
@@ -10,24 +11,34 @@ struct NoteEditorView: View {
     /// - Parameter text: What the editor starts with — the store text of an
     ///   unlocked note, the session copy of an open locked note (AppModel
     ///   editorText).
-    init(note: Note, text: String, onTextChange: @escaping (String) -> Void) {
+    init(note: Note, text: String, showsPreview: Bool, onTextChange: @escaping (String) -> Void) {
         self.note = note
+        self.showsPreview = showsPreview
         self.onTextChange = onTextChange
         _text = State(initialValue: text)
     }
 
     var body: some View {
-        editor
+        content
             .onChange(of: text) { _, newValue in
                 onTextChange(newValue)
             }
             .onAppear {
                 // A brand-new note is dirty and empty; a clean empty note came
                 // from another device and must not grab focus.
-                if note.isDirty && text.isEmpty {
+                if !showsPreview, note.isDirty && text.isEmpty {
                     isTextFocused = true
                 }
             }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if showsPreview {
+            MarkdownPreview(text: text)
+        } else {
+            editor
+        }
     }
 
     @ViewBuilder
@@ -42,6 +53,56 @@ struct NoteEditorView: View {
                 .frame(maxWidth: .infinity)
                 .padding([.top, .horizontal], 16)
         #endif
+    }
+}
+
+/// The rendered form of a note's Markdown: inline syntax (`**bold**`,
+/// `*italic*`, `` `code` ``, `[text](url)`) goes through AttributedString's
+/// inline parser; a `#`–`###` heading prefix styles its whole line and loses
+/// its markers. Anything the inline parser does not know (lists, fences)
+/// stays literal, so the preview never lies about what the editor holds.
+private struct MarkdownPreview: View {
+    let text: String
+
+    var body: some View {
+        ScrollView {
+            Text(attributed)
+                .textSelection(.enabled)
+                #if os(iOS)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                #else
+                    .frame(maxWidth: 640, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding([.top, .horizontal], 16)
+                #endif
+        }
+    }
+
+    private var attributed: AttributedString {
+        var result = AttributedString()
+        for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            if index > 0 {
+                result += AttributedString("\n")
+            }
+            result += Self.line(String(line))
+        }
+        return result
+    }
+
+    private static func line(_ line: String) -> AttributedString {
+        var styled =
+            (try? AttributedString(
+                markdown: line,
+                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            )) ?? AttributedString(line)
+        let markers = line.prefix(while: { $0 == "#" })
+        if (1...3).contains(markers.count), line.dropFirst(markers.count).hasPrefix(" ") {
+            styled.removeSubrange(
+                styled.startIndex..<styled.index(styled.startIndex, offsetByCharacters: markers.count + 1))
+            styled.font = [.title, .title2, .title3][markers.count - 1]
+        }
+        return styled
     }
 }
 
