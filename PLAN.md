@@ -30,7 +30,7 @@ These are settled; do not reopen them in code or in questions.
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
-| lab has Go 1.27.4; port 8790 is free | measured 2026-11-24 |
+| lab has Go 1.27.3; notes.service serves 127.0.0.1:8790 | measured 2026-11-26 |
 
 ## Architecture
 
@@ -46,8 +46,9 @@ These are settled; do not reopen them in code or in questions.
                                                   NAS vault/notes ─> zrepl snapshots
 ```
 
-- The server stores opaque blobs plus the metadata sync needs: id, version, deleted, seq. It never sees a key or
-  plaintext, so it has no auth of its own: the tailnet is its boundary, the same as ferry in the Caddyfile.
+- The server stores opaque blobs plus the metadata it serves: id, version, deleted, updated_at, and an internal
+  `seq` for ordering and paging that no response carries. It never sees a key or plaintext, so it has no auth of its
+  own: the tailnet is its boundary, the same as ferry in the Caddyfile.
 - Each client keeps every note locally in plaintext, in its app container (iOS Data Protection; FileVault on the
   Mac). Search runs locally. Encryption happens at the network boundary in `NotesCore`.
 - Conflicts are detected by compare-and-set on `version` and resolved on the client by keeping both texts. Rejected:
@@ -71,9 +72,13 @@ scripts/server-gate.sh  run on lab
 scripts/app-gate.sh     run on the mini
 scripts/swift-format.sh lint|format over app/, with .swift-format (another project's: indentation 4, lineLength 130)
 app/
-  project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS)
-  Notes/                SwiftUI sources
-  NotesCore/            Swift package: Crypto, LocalStore, API, Sync; no UI, no third-party dependency
+  project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS) and a
+                        UI-test bundle per platform
+  Notes/                SwiftUI sources; FakeServerAPI (the server contract in process) and UITestHooks
+                        exist for the UI tests
+  UITests/              XCUITests, one source set shared by both platforms
+  NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
+                        target); no UI, no third-party dependency
 ```
 
 ## Server contract
@@ -179,8 +184,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ### Flows
 
-- **Setup screen**: `GET /v1/keyring`. 404 → first device; 200 → another device; anything else → "Connect to your
-  tailnet to set up Notes."
+- **Setup screen**: `GET /v1/keyring`. 404 → first device; 200 → another device; anything else → "Notes can't reach
+  the server. Connect to your tailnet and try again."
 - **First device**: password twice → generate master key and the wrap → `PUT /v1/keyring` base 0 → store the master
   key in the Keychain. On 409 another device won: show the unlock screen.
 - **Another device**: password → unwrap → Keychain.
@@ -201,12 +206,14 @@ System SQLite through `import SQLite3`, in the app container; no third-party dep
 ```sql
 CREATE TABLE notes (
   id           TEXT PRIMARY KEY,
-  text         TEXT NOT NULL,
+  text         TEXT,               -- NULL exactly when locked = 1
   deleted      INTEGER NOT NULL,
   base_version INTEGER NOT NULL,   -- server version this text was based on; 0 = never uploaded
   local_rev    INTEGER NOT NULL,   -- +1 on every local edit
   synced_rev   INTEGER NOT NULL,   -- local_rev at the last accepted upload; dirty when local_rev > synced_rev
-  updated_at   INTEGER NOT NULL    -- unix ms, local clock, for list order
+  updated_at   INTEGER NOT NULL,   -- unix ms, local clock, for list order
+  locked       INTEGER NOT NULL DEFAULT 0,
+  blob         BLOB                -- non-null exactly when locked = 1: the note's 0x02 locked blob
 );
 CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "cursor" = last applied seq, "epoch"
 ```
@@ -230,7 +237,8 @@ next sync handles it. This is the only protection against sync overwriting typin
   `base_version` to `current.version` (0 when null); the note stays dirty and goes up on the next sync.
 - Other 409: resolve by this table, then continue with the next note.
 - 400 or 413 on one note: mark it failed in memory, show "A note could not sync.", continue with the next note.
-- Network error or 5xx: end the sync; nothing is lost, the next trigger retries.
+- Network error: end the sync as offline; nothing is lost, the next trigger retries. 5xx or a bad response: end it
+  with "The server could not sync.".
 - A blob that fails to decrypt ends the sync with "A note could not be decrypted." and does not move `cursor`.
 
 | Local | Server (`current`) | Result |
@@ -258,9 +266,9 @@ restore: set `base_version = 0` and mark it dirty, so the next push re-creates i
 
 **When**: app launch, app becomes active, 2 s after the last edit, and pull-to-refresh.
 
-**Status**: no constant status display. A line at the bottom of the note list appears only when sync needs
-attention: "Offline", "1 note waiting to sync" or "N notes waiting to sync", or the failure message. A healthy
-or in-progress sync shows nothing.
+**Status**: no constant status display. A line at the bottom of the note list appears only when a sync fails: the
+failure message. A healthy sync, an offline device and a note waiting to sync show nothing; they resolve on their
+own.
 
 ## App (app/Notes)
 
@@ -278,45 +286,29 @@ or in-progress sync shows nothing.
 
 Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3–6 on the mini.
 
-1. **Server** (`server/`). Schema, handlers, `main.go`. Tests with `httptest` and a temp database, one per rule:
-   create; create on an existing id → 409; update; stale base → 409 with `current`; base > 0 on a missing id → 409
-   with `current: null`; delete makes `blob` null; blob/deleted mismatch → 400; uppercase or malformed id → 400;
-   missing `since` → 400; revisions row per write; `changes` paging over 1,200 writes at the fixed 500 per page
-   (a bogus `limit` query parameter is ignored); two servers on
-   one database report different `epoch`; keyring 404, base > 0 on a missing keyring → 400, create, compare-and-set
-   (409 `{"version"}`); body over 4 MiB → 413.
-   Gate `scripts/server-gate.sh`: `go tool gofumpt -l .` empty, `go vet ./...`, `go tool staticcheck ./...`,
-   `go tool errcheck -blank -exclude errcheck_excludes.txt ./...`, `go test -count=1 ./...`.
+1. **Server** (`server/`). Schema, handlers, `main.go`. Tests in `server/server_test.go`, one per rule of the
+   contract above. Gate: `scripts/server-gate.sh` on lab.
 2. **Deploy**. `scripts/deploy.sh` on lab builds `~/go/bin/notes` and restarts `notes.service`, a unit in dotfiles
    `nixos/lab/services.nix` copying ferry's (`User = newlix`, so the NAS pull's host `sqlite3` can read the WAL
-   database in `/srv/db/notes`, owned by newlix, as it does `/srv/db/app.db`). Until 2026-11-25 it ran in Docker
-   under dsvc (user: 「notes 應該不需要docker才對」). A `notes.example.com` block in dotfiles `config/caddy/Caddyfile`
-   copies ferry's.
+   database in `/srv/db/notes`, owned by newlix, as it does `/srv/db/app.db`). A `notes.example.com` block in dotfiles
+   `config/caddy/Caddyfile` copies ferry's.
    User steps (they hold the secrets; the NAS is reached from the air only): a Cloudflare DNS record
    `notes.example.com → 192.0.2.1`, not proxied; a `notes-db-pull` entry in dotfiles `nixos/nas/pull.nix` copying
    `app-db-pull` (`/srv/db/notes/notes.db` → `/vault/notes`), with `zfs create vault/notes` and a zrepl snapshot entry.
    Gate: from the mini, `curl -fsS https://notes.example.com/healthz` prints `ok`, and `systemctl is-active notes` on
    lab prints `active`.
-3. **NotesCore crypto**. Tests: note round trip; a blob under another id fails to open; keyring create and unlock
-   with the password; wrong password fails; change password keeps the same master key and the old password stops
-   working; `key_id` is equal for the same master key and differs for another.
-4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. Unit tests use a fake `NotesAPI`
-   that applies the server contract above. Cases: offline edits queue and upload in one sync; an edit during upload
-   stays dirty; a pull arriving while the user types does not overwrite (sync guard); each row of the conflict
-   table; a lost 200 (server accepted, client retries) makes no conflict copy; pull skips dirty notes; paging; the
-   cursor survives reopening the store; a new epoch with a restored, older server re-uploads the newer local notes;
-   a never-uploaded note deleted locally sends nothing; a changed `key_id` stops sync and asks to unlock.
-   End-to-end test (`NOTES_E2E=1`; the ordinary gate stays hermetic): it rsyncs `server/` to
-   `/tmp/notes-e2e-<run id>/` on lab, builds the server there over ssh (`go build -o notes-server .`), starts
-   `notes-server -db /tmp/notes-e2e-<run id>/notes.db -addr 192.0.2.1:<free port>`, runs two `Sync` instances
-   with separate stores against it (edit on A, sync, appears on B; both edit offline, both sync, a conflict copy
-   exists on both), then stops the server and removes the directory.
+3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
+4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. Unit tests in
+   `NotesCore/Tests/NotesSyncTests` use a fake `NotesAPI` that applies the server contract above. End-to-end test
+   (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `EndToEndTests.swift`: it builds the server on lab over
+   ssh and runs two `Sync` instances with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each checkout's own simulator device, `notes-<checkout folder>`, made by the gate and passed by id.
-   UI tests: first-device setup, create a note, edit it, delete it.
-   Gate `scripts/app-gate.sh`: `scripts/swift-format.sh lint app`, `swift test` in `NotesCore`, then `xcodebuild`
-   (never `/usr/bin/xcodebuild`) build on the macOS destination and on the checkout's simulator, and test on it; macOS
-   UI tests stay out of the gate for now (macOS 27.2 beta XCUITest infrastructure is unreliable — see the script).
+   UI tests in `app/UITests`.
+   Gate `scripts/app-gate.sh` on the mini: `scripts/swift-format.sh lint app`, `swift test` in `NotesCore`, then
+   `xcodebuild` (never `/usr/bin/xcodebuild`) build on the macOS destination and on the checkout's simulator, and
+   test on it; macOS UI tests stay out of the gate for now (macOS 27.2 beta XCUITest infrastructure is unreliable —
+   see the script).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.

@@ -105,7 +105,7 @@ struct ContentView: View {
         // menu at every window width, so they go on the split view itself.
         // iOS (iPhone, compact width) shows nothing for a toolbar on the
         // split view before a note is selected, so there they stay on the
-        // List. Both measured 2026-11-25.
+        // List.
         #if os(macOS)
             .toolbar { appToolbar }
         #endif

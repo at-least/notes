@@ -46,8 +46,8 @@ struct NoteEditorView: View {
 }
 
 #if os(iOS)
-    /// The iOS editor is UITextView, not TextEditor. Measured 2026-11-25 across
-    /// eight UI-test runs on the iOS 27.2 simulator: SwiftUI's keyboard toolbar
+    /// The iOS editor is UITextView, not TextEditor. Measured across eight
+    /// UI-test runs on the iOS 27.2 simulator: SwiftUI's keyboard toolbar
     /// swallowed taps on one of its buttons outright (never fired, hittable or
     /// not), TextEditor's selection binding raced its text update so the caret
     /// landed in the wrong place, and its accessibility tree reported "Invalid
@@ -72,10 +72,9 @@ struct NoteEditorView: View {
             if textView.text != text {
                 textView.text = text
             }
-            // Only ever requests focus; never resigns from here. Nothing sets
-            // isTextFocused to false, and a resign here raced the FocusState
-            // write-back and dismissed the keyboard mid-edit (measured in the
-            // UI test, 2026-11-25).
+            // Only ever requests focus; never resigns from here. A resign
+            // here raced the FocusState write-back and dismissed the keyboard
+            // mid-edit (measured in the UI test).
             if isFocused.wrappedValue, !textView.isFirstResponder {
                 textView.becomeFirstResponder()
             }

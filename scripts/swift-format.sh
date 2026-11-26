@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# swift-format over the Swift files under the given folders, with the repo's .swift-format: `lint` (the gate) or `format`
-# (rewrites in place). A generated file (first line "Code generated ... DO NOT EDIT") is left out.
+# swift-format over the Swift files under the given folders, with the repo's .swift-format; `lint` is the gate.
 set -euo pipefail
 mode=$1
 shift

@@ -101,7 +101,6 @@ extension Data {
     let second = try JSONDecoder().decode(
         KeyringBlob.self, from: NotesCrypto.makeKeyring(masterKey: masterKey, password: password)
     )
-    // Each wrap draws a fresh random salt.
     #expect(first.wraps.password.salt != second.wraps.password.salt)
     #expect(
         try NotesCrypto.unwrapKeyring(
@@ -145,7 +144,6 @@ extension Data {
     let resealed = try NotesCrypto.resealLockedNote("私人日記\n下雨了", id: id, blob: blob, key: key)
     let edited = try NotesCrypto.openLockedNote(resealed, id: id, key: key)
     #expect(edited == "私人日記\n下雨了")
-    // The reseal keeps the original wrap: the same password still opens it.
     let resealedText = try NotesCrypto.unlockLockedNote(resealed, id: id, password: "correct horse battery").text
     #expect(resealedText == "私人日記\n下雨了")
 }
@@ -172,8 +170,6 @@ extension Data {
     let rewrapped = try NotesCrypto.rewrapLockedNote(
         blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 100
     )
-    // A fresh salt seals a fresh note key: the new password and its key open
-    // the rewrapped blob, the old key does not.
     let (text, newKey) = try NotesCrypto.unlockLockedNote(rewrapped, id: id, password: "new password 34")
     #expect(text == "secret")
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
@@ -202,8 +198,6 @@ extension Data {
     let wrapStart = iterationsStart + NotesCrypto.lockedIterationsLength
     let noteStart = wrapStart + NotesCrypto.lockedWrapLength
     #expect(blob.first == NotesCrypto.lockedFormatVersion)
-    // The salt is the fixed-width 16 the layout reserves; readers with no
-    // length field rely on that.
     #expect(key.salt.count == 16)
     #expect(blob.subdata(in: 1..<iterationsStart) == key.salt)
     #expect(NotesCrypto.u32BEValue(blob.subdata(in: iterationsStart..<wrapStart)) == 100)
@@ -231,6 +225,5 @@ extension Data {
         blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 100
     )
     let saltRange = 1..<1 + NotesCrypto.saltLength
-    // The rewrap seals under a new random salt, not the old blob's.
     #expect(rewrapped.subdata(in: saltRange) != blob.subdata(in: saltRange))
 }

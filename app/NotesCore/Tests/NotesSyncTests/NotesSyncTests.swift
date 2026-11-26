@@ -380,8 +380,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
 }
 
 @Test func aCleanNoteBecomesLockedWhenAPulledRowCarriesALockedBlob() async throws {
-    // Another device locked the note: this device's clean copy takes the
-    // server's blob verbatim, without the master key, and stays clean.
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -405,9 +403,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
 }
 
 @Test func aLockedBlobTheServerAlreadyHoldsIsAcceptedAfterALostResponse() async throws {
-    // The locked upload reached the server but its response was lost: the
-    // next push recognizes the stored blob on the conflict row, accepts it,
-    // and stays clean without a rebase or a conflict copy.
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -609,7 +604,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
 
     #expect(await sync.syncNow() == .synced)
     let row = try #require(await fake.row(id: id))
-    // Byte-for-byte the stored blob: no master-key encryption ran on it.
     #expect(row.blob == blob)
     #expect(try NotesCrypto.unlockLockedNote(row.blob!, id: id, password: "lock password 12").text == "secret")
     let note = try #require(try store.note(id: id))
@@ -628,8 +622,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     )
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: blob)
 
-    // The master key never opened this blob: the sync must not end with the
-    // failed status, and the row stores the blob verbatim.
     #expect(await sync.syncNow() == .synced)
     let note = try #require(try store.note(id: id))
     #expect(note.isLocked)
@@ -683,8 +675,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     ).blob
     await fake.overwriteRow(id: id, version: 3, deleted: false, blob: serverBlob)
 
-    // The text conflict copy is impossible with no plaintext: the note
-    // rebases onto the server's version and stays dirty.
     #expect(await sync.syncNow() == .waiting(1))
     let note = try #require(try store.note(id: id))
     #expect(note.isDirty)
@@ -714,7 +704,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(note.isDirty)
     #expect(note.updatedAt == 300)
 
-    // setLockedBlob only goes onto an already locked row.
     let plainID = testID()
     try store.createNote(id: plainID, text: "plain", now: 1)
     #expect(throws: LocalStoreError.self) {
