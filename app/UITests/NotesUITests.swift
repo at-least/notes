@@ -316,6 +316,7 @@ final class NotesUITests: XCTestCase {
         let noSheet = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockNoteButton)
         wait(for: [noSheet], timeout: 3)
         showList(app)
-        XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row did not show the locked state after relock\n\(app.debugDescription)")
+        XCTAssertTrue(
+            lockedRow.waitForExistence(timeout: 10), "row did not show the locked state after relock\n\(app.debugDescription)")
     }
 }
