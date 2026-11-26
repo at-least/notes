@@ -22,11 +22,7 @@ public enum NotesCrypto {
 
     public static func encryptNote(_ text: String, id: String, key: SymmetricKey) throws -> Data {
         let aad = Data("notes/v1/note/".utf8) + Data(id.utf8)
-        let sealed = try AES.GCM.seal(Data(text.utf8), using: key, authenticating: aad)
-        guard let combined = sealed.combined else {
-            throw Error.authenticationFailed
-        }
-        return Data([noteFormatVersion]) + combined
+        return Data([noteFormatVersion]) + (try sealBox(Data(text.utf8), key: key, aad: aad))
     }
 
     public static func decryptNote(_ blob: Data, id: String, key: SymmetricKey) throws -> String {
@@ -34,13 +30,7 @@ public enum NotesCrypto {
             throw Error.unsupportedBlobFormat
         }
         let aad = Data("notes/v1/note/".utf8) + Data(id.utf8)
-        do {
-            let sealed = try AES.GCM.SealedBox(combined: blob.dropFirst())
-            let plain = try AES.GCM.open(sealed, using: key, authenticating: aad)
-            return String(decoding: plain, as: UTF8.self)
-        } catch {
-            throw Error.authenticationFailed
-        }
+        return String(decoding: try openBox(blob.dropFirst(), key: key, aad: aad), as: UTF8.self)
     }
 
     /// Lets a device tell that its Keychain key is not the current one
@@ -52,7 +42,10 @@ public enum NotesCrypto {
 
     /// OWASP's minimum for PBKDF2-HMAC-SHA256 is 600,000 iterations; the
     /// count travels inside the keyring blob, so a later raise needs no
-    /// format change.
+    /// format change. The public default arguments repeat the literal because
+    /// a default argument cannot reference an internal symbol.
+    static let pbkdf2Iterations = 600_000
+
     static func deriveKey(password: Data, salt: Data, iterations: Int) throws -> SymmetricKey {
         var output = [UInt8](repeating: 0, count: 32)
         let status = password.withUnsafeBytes { passwordBuffer -> Int32 in
@@ -82,5 +75,24 @@ public enum NotesCrypto {
             throw Error.kdfFailed(status)
         }
         return Data(bytes)
+    }
+
+    /// A combined AES-GCM box of `plain` under `key`, bound to `aad`.
+    static func sealBox(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
+        let sealed = try AES.GCM.seal(plain, using: key, authenticating: aad)
+        guard let combined = sealed.combined else {
+            throw Error.authenticationFailed
+        }
+        return combined
+    }
+
+    /// Opens a combined AES-GCM box; any failure is authenticationFailed.
+    static func openBox(_ combined: Data, key: SymmetricKey, aad: Data) throws -> Data {
+        do {
+            let box = try AES.GCM.SealedBox(combined: combined)
+            return try AES.GCM.open(box, using: key, authenticating: aad)
+        } catch {
+            throw Error.authenticationFailed
+        }
     }
 }

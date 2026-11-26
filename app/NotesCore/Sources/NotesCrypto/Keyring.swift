@@ -39,10 +39,11 @@ extension NotesCrypto {
         return try unseal(keyring.wraps.password, password: password, iterations: keyring.iterations)
     }
 
-    /// Other devices keep working: they hold the same master key.
+    /// Other devices keep working: they hold the same master key. The new
+    /// wrap always uses pbkdf2Iterations, so a keyring made with fewer
+    /// upgrades to the current count.
     public static func changePassword(
-        _ keyringData: Data, currentPassword: String, newPassword: String,
-        iterations: Int = 600_000
+        _ keyringData: Data, currentPassword: String, newPassword: String
     ) throws -> Data {
         let keyring = try KeyringBlob(decoded: keyringData)
         let masterKey = try unseal(
@@ -52,9 +53,9 @@ extension NotesCrypto {
             format: keyring.format,
             keyID: keyring.keyID,
             kdf: keyring.kdf,
-            iterations: iterations,
+            iterations: pbkdf2Iterations,
             wraps: KeyringBlob.Wraps(
-                password: try wrap(masterKey: masterKey, password: newPassword, iterations: iterations)
+                password: try wrap(masterKey: masterKey, password: newPassword, iterations: pbkdf2Iterations)
             )
         )
         return try updated.encoded()
@@ -65,26 +66,17 @@ extension NotesCrypto {
     }
 
     static func wrap(masterKey: SymmetricKey, password: String, iterations: Int) throws -> KeyringBlob.Wrap {
-        let salt = try randomBytes(16)
+        let salt = try randomBytes(saltLength)
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        let sealed = try AES.GCM.seal(
-            masterKey.withUnsafeBytes(Data.init), using: wrappingKey, authenticating: wrapAAD
+        return KeyringBlob.Wrap(
+            salt: salt,
+            sealed: try sealBox(masterKey.withUnsafeBytes(Data.init), key: wrappingKey, aad: wrapAAD)
         )
-        guard let combined = sealed.combined else {
-            throw Error.authenticationFailed
-        }
-        return KeyringBlob.Wrap(salt: salt, sealed: combined)
     }
 
     static func unseal(_ chosen: KeyringBlob.Wrap, password: String, iterations: Int) throws -> SymmetricKey {
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: chosen.salt, iterations: iterations)
-        do {
-            let sealed = try AES.GCM.SealedBox(combined: chosen.sealed)
-            let plain = try AES.GCM.open(sealed, using: wrappingKey, authenticating: wrapAAD)
-            return SymmetricKey(data: plain)
-        } catch {
-            throw Error.authenticationFailed
-        }
+        return SymmetricKey(data: try openBox(chosen.sealed, key: wrappingKey, aad: wrapAAD))
     }
 
     static let wrapAAD = Data("notes/v1/keyring/password".utf8)

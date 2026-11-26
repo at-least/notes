@@ -12,12 +12,12 @@ public struct LockedNoteKey: Sendable, Equatable {
 }
 
 extension NotesCrypto {
-    /// Blob layout, all fields fixed width after the format byte: the 16-byte
-    /// salt, the iteration count as a big-endian UInt32, the wrap box (the
-    /// 32-byte note key in a combined AES-GCM box, so 60 bytes), then the
-    /// note box (combined, variable length).
+    /// Blob layout, all fields fixed width after the format byte: the
+    /// saltLength-byte salt, the iteration count as a big-endian UInt32, the
+    /// wrap box (the 32-byte note key in a combined AES-GCM box, so 60 bytes),
+    /// then the note box (combined, variable length).
     static let lockedFormatVersion: UInt8 = 0x02
-    static let lockedSaltLength = 16
+    static let saltLength = 16
     static let lockedIterationsLength = 4
     static let lockedWrapLength = 60
     static let lockedWrapAADPrefix = "notes/v1/lock/"
@@ -29,7 +29,7 @@ extension NotesCrypto {
     public static func makeLockedNote(
         _ text: String, id: String, password: String, iterations: Int = 600_000
     ) throws -> (blob: Data, key: LockedNoteKey) {
-        let salt = try randomBytes(lockedSaltLength)
+        let salt = try randomBytes(saltLength)
         let noteKey = SymmetricKey(size: .bits256)
         let lockedKey = LockedNoteKey(key: noteKey, salt: salt, iterations: iterations)
         let wrapped = try wrapKey(noteKey, id: id, password: password, salt: salt, iterations: iterations)
@@ -47,7 +47,7 @@ extension NotesCrypto {
     ) throws -> (text: String, key: LockedNoteKey) {
         let parsed = try parseLockedBlob(blob)
         let wrapRange =
-            1 + lockedSaltLength + lockedIterationsLength..<1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
+            1 + saltLength + lockedIterationsLength..<1 + saltLength + lockedIterationsLength + lockedWrapLength
         let noteKey = try openKey(
             blob.subdata(in: wrapRange), id: id, password: password,
             salt: parsed.salt, iterations: parsed.iterations
@@ -65,26 +65,20 @@ extension NotesCrypto {
     ) throws -> Data {
         let parsed = try parseLockedBlob(blob)
         let wrapRange =
-            1 + lockedSaltLength + lockedIterationsLength..<1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
+            1 + saltLength + lockedIterationsLength..<1 + saltLength + lockedIterationsLength + lockedWrapLength
         return Data([lockedFormatVersion]) + parsed.salt + u32BE(parsed.iterations)
             + blob.subdata(in: wrapRange) + (try sealedNoteBox(text, id: id, key: key.key))
     }
 
-    public static func openLockedNote(
+    static func openLockedNote(
         _ blob: Data, id: String, key: LockedNoteKey
     ) throws -> String {
         guard blob.first == lockedFormatVersion else {
             throw Error.unsupportedBlobFormat
         }
-        let body = blob.dropFirst(1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength)
+        let body = blob.dropFirst(1 + saltLength + lockedIterationsLength + lockedWrapLength)
         let aad = Data(lockedNoteAADPrefix.utf8) + Data(id.utf8)
-        do {
-            let sealed = try AES.GCM.SealedBox(combined: body)
-            let plain = try AES.GCM.open(sealed, using: key.key, authenticating: aad)
-            return String(decoding: plain, as: UTF8.self)
-        } catch {
-            throw Error.authenticationFailed
-        }
+        return String(decoding: try openBox(body, key: key.key, aad: aad), as: UTF8.self)
     }
 
     /// Change Password re-wraps every locked note: opens with the current
@@ -96,7 +90,7 @@ extension NotesCrypto {
         iterations: Int = 600_000
     ) throws -> Data {
         let (text, _) = try unlockLockedNote(blob, id: id, password: currentPassword)
-        let salt = try randomBytes(lockedSaltLength)
+        let salt = try randomBytes(saltLength)
         let noteKey = SymmetricKey(size: .bits256)
         let wrapped = try wrapKey(noteKey, id: id, password: newPassword, salt: salt, iterations: iterations)
         return Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrapped
@@ -119,12 +113,12 @@ extension NotesCrypto {
 
     static func parseLockedBlob(_ blob: Data) throws -> (salt: Data, iterations: Int) {
         guard blob.first == lockedFormatVersion,
-            blob.count >= 1 + lockedSaltLength + lockedIterationsLength + lockedWrapLength
+            blob.count >= 1 + saltLength + lockedIterationsLength + lockedWrapLength
         else {
             throw Error.unsupportedBlobFormat
         }
         let saltStart = 1
-        let iterationsStart = saltStart + lockedSaltLength
+        let iterationsStart = saltStart + saltLength
         return (
             salt: blob.subdata(in: saltStart..<iterationsStart),
             iterations: u32BEValue(blob.subdata(in: iterationsStart..<iterationsStart + lockedIterationsLength))
@@ -135,11 +129,7 @@ extension NotesCrypto {
     /// key, bound to the id.
     static func sealedNoteBox(_ text: String, id: String, key: SymmetricKey) throws -> Data {
         let aad = Data(lockedNoteAADPrefix.utf8) + Data(id.utf8)
-        let sealed = try AES.GCM.seal(Data(text.utf8), using: key, authenticating: aad)
-        guard let combined = sealed.combined else {
-            throw Error.authenticationFailed
-        }
-        return combined
+        return try sealBox(Data(text.utf8), key: key, aad: aad)
     }
 
     static func wrapKey(
@@ -147,11 +137,7 @@ extension NotesCrypto {
     ) throws -> Data {
         let aad = Data(lockedWrapAADPrefix.utf8) + Data(id.utf8)
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        let sealed = try AES.GCM.seal(key.withUnsafeBytes(Data.init), using: wrappingKey, authenticating: aad)
-        guard let combined = sealed.combined else {
-            throw Error.authenticationFailed
-        }
-        return combined
+        return try sealBox(key.withUnsafeBytes(Data.init), key: wrappingKey, aad: aad)
     }
 
     static func openKey(
@@ -159,12 +145,6 @@ extension NotesCrypto {
     ) throws -> SymmetricKey {
         let aad = Data(lockedWrapAADPrefix.utf8) + Data(id.utf8)
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        do {
-            let sealed = try AES.GCM.SealedBox(combined: wrapped)
-            let plain = try AES.GCM.open(sealed, using: wrappingKey, authenticating: aad)
-            return SymmetricKey(data: plain)
-        } catch {
-            throw Error.authenticationFailed
-        }
+        return SymmetricKey(data: try openBox(wrapped, key: wrappingKey, aad: aad))
     }
 }
