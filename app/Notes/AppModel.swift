@@ -33,10 +33,13 @@ enum Phase {
 
 /// A locked note the session has opened. Memory only: a locked note's
 /// plaintext never persists (PLAN.md, Locked note blob), so this map is the
-/// only place it lives and process exit is the lock again.
+/// only place it lives and process exit is the lock again. `blob` is the
+/// stored blob the session is current with: a sync that replaces or removes
+/// it invalidates the session (dropStaleSessions).
 private struct UnlockedNote {
     let text: String
     let key: LockedNoteKey
+    let blob: Data
 }
 
 @MainActor
@@ -198,7 +201,7 @@ final class AppModel {
                     let opened: (text: String, key: LockedNoteKey) = try await runCrypto {
                         try NotesCrypto.unlockLockedNote(rewrapped, id: note.id, password: newPassword)
                     }
-                    unlockedNotes[note.id] = UnlockedNote(text: opened.text, key: opened.key)
+                    unlockedNotes[note.id] = UnlockedNote(text: opened.text, key: opened.key, blob: rewrapped)
                 }
             }
             return nil
@@ -238,8 +241,8 @@ final class AppModel {
                 // An open locked note: reseal under its own key, keeping the
                 // wrap header (no KDF per keystroke, PLAN.md). The plaintext
                 // goes into the session copy, never into store text.
-                try resealOpenNote(id: id, text: text, key: unlocked.key)
-                unlockedNotes[id] = UnlockedNote(text: text, key: unlocked.key)
+                let sealed = try resealOpenNote(id: id, text: text, key: unlocked.key)
+                unlockedNotes[id] = UnlockedNote(text: text, key: unlocked.key, blob: sealed)
             } else {
                 try store?.setText(id: id, text: text, now: nowMs())
             }
@@ -269,13 +272,15 @@ final class AppModel {
 
     /// Reseals an open locked note's text under its session key into the
     /// store. Resealing is symmetric-only (no KDF), so it stays on the
-    /// calling actor like textChanged's other writes.
-    private func resealOpenNote(id: String, text: String, key: LockedNoteKey) throws {
+    /// calling actor like textChanged's other writes. Returns the sealed
+    /// blob, which becomes the session's new baseline.
+    private func resealOpenNote(id: String, text: String, key: LockedNoteKey) throws -> Data {
         guard let blob = try store?.note(id: id)?.blob else {
             fatalError("open locked note \(id) has no blob: store bug")
         }
         let sealed = try NotesCrypto.resealLockedNote(text, id: id, blob: blob, key: key)
         try store?.setLockedBlob(id: id, blob: sealed, now: nowMs())
+        return sealed
     }
 
     /// Locks an open locked note again without the password: the session
@@ -284,7 +289,7 @@ final class AppModel {
     func relockOpenNote(id: String) async {
         guard let unlocked = unlockedNotes[id] else { return }
         do {
-            try resealOpenNote(id: id, text: unlocked.text, key: unlocked.key)
+            _ = try resealOpenNote(id: id, text: unlocked.text, key: unlocked.key)
         } catch {
             // Resealing under the held key involves no password, so no
             // authentication failure is possible here.
@@ -355,7 +360,7 @@ final class AppModel {
             let opened: (text: String, key: LockedNoteKey) = try await runCrypto {
                 try NotesCrypto.unlockLockedNote(blob, id: id, password: password)
             }
-            unlockedNotes[id] = UnlockedNote(text: opened.text, key: opened.key)
+            unlockedNotes[id] = UnlockedNote(text: opened.text, key: opened.key, blob: blob)
         } catch is NotesCrypto.Error {
             // Wrong password, a blob moved between notes, tampering: the
             // caller treats them all the same way (LockedNote.swift).
@@ -414,6 +419,7 @@ final class AppModel {
 
     private func apply(_ newStatus: SyncStatus) async {
         status = newStatus
+        dropStaleSessions()
         reloadNotes()
         guard case .needsUnlock = newStatus else { return }
         MasterKeychain.delete()
@@ -422,6 +428,21 @@ final class AppModel {
         notes = []
         selectedNoteID = nil
         await checkServerKeyring()
+    }
+
+    /// Closes a session copy the store no longer backs. A sync can replace
+    /// a locked note's blob (another device locked it again), unlock it
+    /// remotely, or delete it; the copy's key then seals edits into a blob
+    /// whose wrap holds a different key — no password would open the note.
+    /// Dropping the copy keeps every path sound: the password reopens the
+    /// note from the store's current blob.
+    private func dropStaleSessions() {
+        for (id, unlocked) in unlockedNotes {
+            let current = try? store?.note(id: id)
+            if current?.blob != unlocked.blob {
+                unlockedNotes[id] = nil
+            }
+        }
     }
 
     private func reloadNotes() {
