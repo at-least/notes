@@ -34,7 +34,7 @@ enum Phase {
 /// A locked note the session has opened. Memory only: a locked note's
 /// plaintext never persists (PLAN.md, Locked note blob), so this map is the
 /// only place it lives and process exit is the lock again.
-struct UnlockedNote {
+private struct UnlockedNote {
     let text: String
     let key: LockedNoteKey
 }
@@ -51,11 +51,14 @@ final class AppModel {
     var searchQuery = ""
     private(set) var isWorking = false
     private(set) var actionError: String?
-    private(set) var unlockedNotes: [String: UnlockedNote] = [:]
+    private var unlockedNotes: [String: UnlockedNote] = [:]
 
     private var store: LocalStore?
     private var sync: Sync?
     private var debouncedSync: Task<Void, Never>?
+    /// One API for the model's life: the fake keeps its file-backed state in
+    /// the actor, the URLSession one is stateless.
+    private let api = AppModel.makeAPI()
 
     var selectedNote: Note? {
         notes.first { $0.id == selectedNoteID }
@@ -104,7 +107,7 @@ final class AppModel {
 
     private func checkServerKeyring() async {
         do {
-            if let keyring = try await makeAPI().getKeyring() {
+            if let keyring = try await api.getKeyring() {
                 phase = .unlock(keyring)
             } else {
                 phase = .setup
@@ -126,7 +129,7 @@ final class AppModel {
                 let blob = try NotesCrypto.makeKeyring(masterKey: masterKey, password: password)
                 return (masterKey, blob)
             }
-            _ = try await makeAPI().putKeyring(baseVersion: 0, blob: keyring)
+            _ = try await api.putKeyring(baseVersion: 0, blob: keyring)
             MasterKeychain.save(key)
             await enterReady()
         } catch NotesAPIError.conflictKeyring {
@@ -167,7 +170,6 @@ final class AppModel {
     func changePassword(currentPassword: String, newPassword: String) async -> String? {
         isWorking = true
         defer { isWorking = false }
-        let api = makeAPI()
         do {
             guard let keyring = try await api.getKeyring() else {
                 // Nil means the server has no keyring, not a wrong password.
@@ -270,6 +272,11 @@ final class AppModel {
         return text
     }
 
+    /// Whether the session holds a locked note open (its session copy exists).
+    func isOpen(_ id: String) -> Bool {
+        unlockedNotes[id] != nil
+    }
+
     /// Reseals an open locked note's text under its session key into the
     /// store. Resealing is symmetric-only (no KDF), so it stays on the
     /// calling actor like textChanged's other writes.
@@ -303,16 +310,11 @@ final class AppModel {
 
     /// Locks a note with the account password. The password is verified
     /// against the keyring first: a typo must not seal the note under a
-    /// password no one can recover. Returns an error message, or nil on
-    /// success.
-    /// Locks a note with the account password. The password is verified
-    /// against the keyring first: a typo must not seal the note under a
     /// password no one can recover. An open locked note goes through
     /// relockOpenNote instead. Returns an error message, or nil on success.
     func lockNote(id: String, password: String) async -> String? {
         isWorking = true
         defer { isWorking = false }
-        let api = makeAPI()
         let blob: Data
         do {
             guard let keyring = try await api.getKeyring() else {
@@ -367,7 +369,7 @@ final class AppModel {
         } catch is NotesCrypto.Error {
             // Wrong password, a blob moved between notes, tampering: the
             // caller treats them all the same way (LockedNote.swift).
-            return "That password is incorrect."
+            return Message.wrongPassword
         } catch {
             fatalError("Could not read note: \(error)")
         }
@@ -445,7 +447,7 @@ final class AppModel {
     private func enterReady() async {
         let store = makeStore()
         self.store = store
-        sync = Sync(store: store, api: makeAPI(), masterKey: { MasterKeychain.load() })
+        sync = Sync(store: store, api: api, masterKey: { MasterKeychain.load() })
         reloadNotes()
         if let saved = UserDefaults.standard.string(forKey: "selectedNoteID"),
             notes.contains(where: { $0.id == saved })
@@ -456,7 +458,7 @@ final class AppModel {
         await syncNow()
     }
 
-    private func makeAPI() -> NotesAPI {
+    private static func makeAPI() -> NotesAPI {
         #if DEBUG
             if UITestHooks.fakeAPIRequested {
                 // The temp store directory keys the fake's persisted state too.
