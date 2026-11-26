@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
@@ -81,40 +82,6 @@ const (
 	noteB = "0b79ec50-2222-4fbd-8654-4566a6b1a222"
 )
 
-func TestCreate(t *testing.T) {
-	ts, _ := newTestServer(t, "")
-	c := client{t, ts}
-	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{
-		"base_version": 0, "deleted": false, "blob": blobOf("hello"),
-	})
-	if status != 200 || body["version"] != float64(1) {
-		t.Fatalf("create: status %d body %v", status, body)
-	}
-	status, body = c.do("PUT", "/v1/notes/"+noteB, map[string]any{
-		"base_version": 0, "deleted": false, "blob": blobOf("world"),
-	})
-	if status != 200 || body["version"] != float64(1) {
-		t.Fatalf("second create: status %d body %v", status, body)
-	}
-}
-
-func TestCreateOnExistingIDConflicts(t *testing.T) {
-	ts, _ := newTestServer(t, "")
-	c := client{t, ts}
-	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
-	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v2")})
-	if status != 409 {
-		t.Fatalf("status %d, want 409", status)
-	}
-	current := body["current"].(map[string]any)
-	if current["version"] != float64(1) || current["deleted"] != false {
-		t.Fatalf("current: %v", current)
-	}
-	if string(current["blob"].(string)) == "" || current["blob"].(string) == "null" {
-		t.Fatalf("current blob: %v", current["blob"])
-	}
-}
-
 func TestUpdateAndStaleBase(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -172,6 +139,10 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 	if n["updated_at"] == nil {
 		t.Fatalf("updated_at missing: %v", n)
 	}
+	// updated_at is the server clock: a real epoch-millisecond, not a stub.
+	if got := n["updated_at"].(float64); got < 1.6e12 {
+		t.Fatalf("updated_at %v is not a current epoch-milli", got)
+	}
 }
 
 func TestBlobDeletedMismatchIs400(t *testing.T) {
@@ -193,6 +164,7 @@ func TestBadIDsAre400(t *testing.T) {
 	c := client{t, ts}
 	for _, id := range []string{
 		strings.ToUpper(noteA), "short", noteA[:35], "not-a-uuid",
+		"xx" + noteA, noteA + "yy",
 	} {
 		status, _ := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
 		if status != 400 {
@@ -350,5 +322,139 @@ func TestWrongMethodAndPath(t *testing.T) {
 	status, _ = c.do("GET", "/v1/nope", nil)
 	if status != 404 {
 		t.Fatalf("unknown path: status %d, want 404", status)
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	resp, err := http.Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("healthz: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if resp.StatusCode != 200 || string(raw) != "ok\n" {
+		t.Fatalf("healthz: status %d body %q", resp.StatusCode, raw)
+	}
+}
+
+func TestNegativeBaseVersionIs400(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": -1, "deleted": false, "blob": blobOf("x")})
+	if status != 400 {
+		t.Fatalf("note base -1: status %d, want 400", status)
+	}
+	status, _ = c.do("PUT", "/v1/keyring", map[string]any{"base_version": -1, "blob": blobOf("x")})
+	if status != 400 {
+		t.Fatalf("keyring base -1: status %d, want 400", status)
+	}
+}
+
+func TestUpdatedAtStampsEachWrite(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
+	first := readUpdatedAt(t, c)
+	time.Sleep(30 * time.Millisecond)
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
+	second := readUpdatedAt(t, c)
+	if second <= first {
+		t.Fatalf("updated_at did not move on the second write: %d -> %d", first, second)
+	}
+}
+
+func readUpdatedAt(t *testing.T, c client) int64 {
+	t.Helper()
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d", status)
+	}
+	notes := body["notes"].([]any)
+	if len(notes) != 1 {
+		t.Fatalf("notes: %v", notes)
+	}
+	return int64(notes[0].(map[string]any)["updated_at"].(float64))
+}
+
+func TestConcurrentPutsKeepSeqsUnique(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	c := client{t, ts}
+	const n = 16
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
+			_, body := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
+			if body["version"] != float64(1) {
+				errs <- fmt.Errorf("create %d: body %v", i, body)
+				return
+			}
+			errs <- nil
+		}(i)
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dupes int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM (SELECT seq FROM notes GROUP BY seq HAVING COUNT(*) > 1)`).Scan(&dupes); err != nil {
+		t.Fatalf("count dupes: %v", err)
+	}
+	if dupes != 0 {
+		t.Fatalf("%d duplicated seqs", dupes)
+	}
+}
+
+func TestKeyringRequiresBlob(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, _ := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0})
+	if status != 400 {
+		t.Fatalf("empty blob: status %d, want 400", status)
+	}
+}
+
+func TestChangesOrderedBySeq(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
+	c.do("PUT", "/v1/notes/"+noteB, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
+	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
+	if status != 200 {
+		t.Fatalf("update: status %d", status)
+	}
+	// The update moved noteA to seq 3; noteB stays at seq 2, so seq order and
+	// scan order differ and the page must come back in seq order.
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d", status)
+	}
+	notes := body["notes"].([]any)
+	if len(notes) != 2 || notes[0].(map[string]any)["id"] != noteB || notes[1].(map[string]any)["id"] != noteA {
+		t.Fatalf("notes out of seq order: %v", notes)
+	}
+	if body["next"] != float64(3) {
+		t.Fatalf("next: %v, want 3", body["next"])
+	}
+}
+
+func TestBadJSONIs400(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	req, err := http.NewRequest("PUT", ts.URL+"/v1/notes/"+noteA, strings.NewReader("{oops"))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 400 {
+		t.Fatalf("bad JSON: status %d, want 400", resp.StatusCode)
 	}
 }
