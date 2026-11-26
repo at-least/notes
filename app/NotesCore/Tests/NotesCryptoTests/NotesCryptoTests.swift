@@ -198,7 +198,7 @@ extension Data {
     let id = "0b79ec50-9999-4fbd-8654-4566a6b1a999"
     let text = "secret"
     let (blob, key) = try NotesCrypto.makeLockedNote(text, id: id, password: "p 12345678", iterations: 100)
-    let iterationsStart = 1 + NotesCrypto.lockedSaltLength
+    let iterationsStart = 1 + NotesCrypto.saltLength
     let wrapStart = iterationsStart + NotesCrypto.lockedIterationsLength
     let noteStart = wrapStart + NotesCrypto.lockedWrapLength
     #expect(blob.first == NotesCrypto.lockedFormatVersion)
@@ -230,7 +230,7 @@ extension Data {
     let rewrapped = try NotesCrypto.rewrapLockedNote(
         blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 100
     )
-    let saltRange = 1..<1 + NotesCrypto.lockedSaltLength
+    let saltRange = 1..<1 + NotesCrypto.saltLength
     // The rewrap seals under a new random salt, not the old blob's.
     #expect(rewrapped.subdata(in: saltRange) != blob.subdata(in: saltRange))
 }
