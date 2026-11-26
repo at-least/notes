@@ -320,6 +320,30 @@ final class NotesUITests: XCTestCase {
         )
     }
 
+    func testPreviewRendersMarkdown() throws {
+        let app = setUpThroughSetupFlow()
+        createNote(app, text: "# Heading one\n\n**bold** move")
+
+        // The preview replaces the editor: the rendered text keeps the words
+        // and loses the markers.
+        let previewButton = app.buttons["Preview"]
+        XCTAssertTrue(previewButton.waitForExistence(timeout: 10), "Preview did not appear in the toolbar")
+        previewButton.tap()
+        let rendered = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS 'bold move'")
+        ).firstMatch
+        XCTAssertTrue(rendered.waitForExistence(timeout: 10), "the rendered text never appeared")
+        let value = rendered.label
+        XCTAssertFalse(value.contains("**"), "bold markers leaked into the preview: \(value)")
+        XCTAssertFalse(value.contains("#"), "heading markers leaked into the preview: \(value)")
+
+        // Edit brings the plain-text editor back with the same text.
+        app.buttons["Edit"].tap()
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not come back")
+        waitEditorText(editor, "# Heading one\n\n**bold** move")
+    }
+
     #if os(iOS)
         /// Waits until the editor's text is exactly `expected`, so no step races
         /// the one before it. The wait failing is a test failure: an unasserted

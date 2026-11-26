@@ -277,12 +277,14 @@ own.
 - Server URL is a constant, `https://notes.example.com`. No setting.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, in-memory local search, New Note, swipe to delete, Delete in the editor behind a confirmation) and a
-  plain-text Markdown editor, and a Settings sheet with Change Password only. The sync status is the attention line
+  plain-text Markdown editor with a Preview toggle, and a Settings sheet with Change Password only. The sync status
+  is the attention line
   at the bottom of the note list (see Status), not a Settings entry.
 - A locked note shows a lock in the list and a password prompt in the detail; unlocking opens it for this session
   only, and locking asks for the current account password (the same one the keyring verifies), because a typo there
   would seal the note with no way back.
-- v1 edits Markdown as plain text; rendering is out of v1.
+- v1 edits Markdown as plain text; a Preview toggle (user 2026-11-26) renders the editor's text inline
+  (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal.
 
 ## Stages
 

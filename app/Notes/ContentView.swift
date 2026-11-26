@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showsDeleteConfirmation = false
     @State private var pendingDeletion: IndexSet?
     @State private var showsLockSheet = false
+    @State private var showsPreview = false
 
     var body: some View {
         @Bindable var model = model
@@ -60,13 +61,26 @@ struct ContentView: View {
                     if note.isLocked, !model.isOpen(note.id) {
                         LockedNoteDetailView(note: note, model: model)
                     } else {
-                        NoteEditorView(note: note, text: model.editorText(for: note)) { text in
+                        NoteEditorView(note: note, text: model.editorText(for: note), showsPreview: showsPreview) { text in
                             model.textChanged(id: note.id, to: text)
                         }
                     }
                 }
                 .id(note.id)
+                .onChange(of: note.id) {
+                    showsPreview = false
+                }
                 .toolbar {
+                    ToolbarItem {
+                        Button {
+                            showsPreview.toggle()
+                        } label: {
+                            Label(
+                                showsPreview ? "Edit" : "Preview",
+                                systemImage: showsPreview ? "pencil" : "eye"
+                            )
+                        }
+                    }
                     ToolbarItem {
                         Button("Delete", role: .destructive) {
                             showsDeleteConfirmation = true
