@@ -55,7 +55,7 @@ import NotesAPI
             )
         }
 
-        func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) throws -> PutNoteResponse {
+        func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) throws -> Int {
             if (blob == nil) != deleted {
                 throw NotesAPIError.badRequest
             }
@@ -72,7 +72,7 @@ import NotesAPI
                 version: version, seq: state.nextSeq, deleted: deleted, blob: blob, updatedAt: nowMs()
             )
             try save()
-            return PutNoteResponse(version: version)
+            return version
         }
 
         func getKeyring() throws -> KeyringResponse? {

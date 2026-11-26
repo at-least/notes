@@ -108,8 +108,8 @@ struct URLSessionNotesAPITests {
 
     @Test func putNoteReturnsTheNewVersion() async throws {
         StubURLProtocol.handler = { _ in (200, Data(#"{"version":4}"#.utf8)) }
-        let response = try await Self.stubbedAPI().putNote(id: "abc", baseVersion: 3, deleted: true, blob: nil)
-        #expect(response.version == 4)
+        let version = try await Self.stubbedAPI().putNote(id: "abc", baseVersion: 3, deleted: true, blob: nil)
+        #expect(version == 4)
     }
 
     @Test func putNote409CarriesTheCurrentRow() async throws {

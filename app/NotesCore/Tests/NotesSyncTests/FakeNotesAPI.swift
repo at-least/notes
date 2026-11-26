@@ -57,7 +57,7 @@ actor FakeNotesAPI: NotesAPI {
         )
     }
 
-    func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> PutNoteResponse {
+    func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> Int {
         if networkDown { throw NotesAPIError.network }
         putNoteIDs.append(id)
         if let forced = putErrors[id] { throw forced }
@@ -76,7 +76,7 @@ actor FakeNotesAPI: NotesAPI {
         if loseResponseAfterApply {
             throw NotesAPIError.network
         }
-        return PutNoteResponse(version: version)
+        return version
     }
 
     func getKeyring() async throws -> KeyringResponse? {
