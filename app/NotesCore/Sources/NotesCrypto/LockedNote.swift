@@ -125,8 +125,6 @@ extension NotesCrypto {
         )
     }
 
-    /// The note box alone: combined AES-GCM of the text under the note's own
-    /// key, bound to the id.
     static func sealedNoteBox(_ text: String, id: String, key: SymmetricKey) throws -> Data {
         let aad = Data(lockedNoteAADPrefix.utf8) + Data(id.utf8)
         return try sealBox(Data(text.utf8), key: key, aad: aad)

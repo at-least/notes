@@ -117,8 +117,6 @@ final class AppModel {
         }
     }
 
-    // MARK: First-device setup
-
     func beginSetup(password: String) async {
         isWorking = true
         defer { isWorking = false }
@@ -141,8 +139,6 @@ final class AppModel {
         }
     }
 
-    // MARK: Unlock
-
     func unlock(with password: String) async {
         guard case .unlock(let keyring) = phase else { return }
         isWorking = true
@@ -164,8 +160,6 @@ final class AppModel {
         MasterKeychain.save(masterKey)
         await enterReady()
     }
-
-    // MARK: Change Password
 
     func changePassword(currentPassword: String, newPassword: String) async -> String? {
         isWorking = true
@@ -222,8 +216,6 @@ final class AppModel {
         }
     }
 
-    // MARK: Notes and sync
-
     func createNote() {
         // A second tap on New Note must not pile up empty notes.
         if searchQuery.isEmpty, let newest = notes.first, newest.text == "" {
@@ -257,8 +249,6 @@ final class AppModel {
         reloadNotes()
         scheduleSync()
     }
-
-    // MARK: Per-note lock
 
     /// The editor text of a note: the session copy for an open locked note,
     /// else the store text.
@@ -441,8 +431,6 @@ final class AppModel {
             fatalError("Could not read notes: \(error)")
         }
     }
-
-    // MARK: Wiring
 
     private func enterReady() async {
         let store = makeStore()

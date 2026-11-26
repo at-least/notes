@@ -1,6 +1,5 @@
 #!/bin/sh
-# Stage 1 gate, run on lab (global CLAUDE.md: Go projects gate on gofumpt/vet/
-# staticcheck/errcheck/test). gofumpt, staticcheck and errcheck are tool
+# Server gate, run on lab: gofumpt, staticcheck and errcheck are tool
 # directives in go.mod (go tool ...).
 set -e
 cd "$(dirname "$0")/../server"

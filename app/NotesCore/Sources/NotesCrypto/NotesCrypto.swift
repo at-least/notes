@@ -66,8 +66,6 @@ public enum NotesCrypto {
         return SymmetricKey(data: output)
     }
 
-    /// A salt from the system's random source; its failure is reported as
-    /// kdfFailed.
     static func randomBytes(_ count: Int) throws -> Data {
         var bytes = [UInt8](repeating: 0, count: count)
         let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
@@ -77,7 +75,6 @@ public enum NotesCrypto {
         return Data(bytes)
     }
 
-    /// A combined AES-GCM box of `plain` under `key`, bound to `aad`.
     static func sealBox(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
         let sealed = try AES.GCM.seal(plain, using: key, authenticating: aad)
         guard let combined = sealed.combined else {

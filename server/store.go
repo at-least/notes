@@ -63,8 +63,8 @@ func (s *store) close() error { return s.db.Close() }
 type noteRow struct {
 	ID      string `json:"id"`
 	Version int64  `json:"version"`
-	// Seq never reaches a response (json:"-"): it is the paging anchor for
-	// changes and the ordering key, and the client cursor comes from next.
+	// The paging anchor for changes and the ordering key; clients cursor via
+	// the response's "next".
 	Seq       int64  `json:"-"`
 	Deleted   bool   `json:"deleted"`
 	Blob      []byte `json:"blob"`
@@ -123,8 +123,7 @@ func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now in
 	return writeNote(tx, id, stored.Version+1, deletedInt, now, blob)
 }
 
-// writeNote assigns the next seq, upserts the note row, appends its revision
-// and commits; the transaction is over when it returns.
+// writeNote commits; the transaction is over when it returns.
 func writeNote(tx *sql.Tx, id string, version int64, deletedInt int64, now int64, blob []byte) (writeResult, error) {
 	seq, err := nextSeq(tx)
 	if err != nil {
@@ -162,7 +161,7 @@ func insertRevision(tx *sql.Tx, id string, version int64, deleted int64, blob []
 	return nil
 }
 
-// changesPageSize is the fixed changes page: one value, no client option.
+// changesPageSize: no client option, one page size for every client.
 const changesPageSize = 500
 
 func (s *store) changes(since int64) ([]noteRow, error) {
@@ -222,7 +221,7 @@ type keyringResult struct {
 // errNoKeyring: a PUT keyring with base > 0 arrived while the keyring row is
 // missing. The handler answers 400, not 409 with a null current: a database
 // restored past the keyring reaches clients as .needsUnlock long before a
-// change-password can run, so no client ever sees the old conflict branch.
+// change-password can run.
 var errNoKeyring = errors.New("no keyring row")
 
 func (s *store) putKeyring(base int64, blob []byte) (keyringResult, error) {
@@ -248,8 +247,7 @@ func (s *store) putKeyring(base int64, blob []byte) (keyringResult, error) {
 	return writeKeyring(tx, stored.Version+1, blob)
 }
 
-// writeKeyring upserts the single keyring row and commits; the transaction is
-// over when it returns.
+// writeKeyring commits; the transaction is over when it returns.
 func writeKeyring(tx *sql.Tx, version int64, blob []byte) (keyringResult, error) {
 	if _, err := tx.Exec(
 		`INSERT INTO keyring (id, version, blob) VALUES (1, ?, ?)
