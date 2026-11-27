@@ -53,7 +53,7 @@ public actor Sync {
             guard let unlocked = try await masterKey() else { return .needsUnlock }
             key = unlocked
         } catch {
-            return .failed("Sync failed.")
+            return .failed("Notes couldn't sync.")
         }
         do {
             // Stale key: the keyring's key_id tells whether the Keychain key
@@ -64,19 +64,23 @@ public actor Sync {
             let serverKeyID = try? NotesCrypto.keyringKeyID(keyring.blob)
             guard serverKeyID == NotesCrypto.keyID(for: key) else { return .needsUnlock }
 
-            let failedNotes = try await push(key: key)
+            let pushed = try await push(key: key)
             try await pull(key: key)
             let waiting = try store.dirtyNotes()
-            if failedNotes > 0 {
-                return .failed("A note could not sync.")
+            if pushed.tooLarge {
+                // The 413 message wins: it tells the user a way out.
+                return .failed("A note is too large to sync. Shorten it or split it.")
+            }
+            if pushed.failed > 0 {
+                return .failed("A note couldn't sync.")
             }
             return waiting.isEmpty ? .synced : .waiting(waiting.count)
         } catch Stop.decryptFailed {
-            return .failed("A note could not be decrypted.")
+            return .failed("A note couldn't be decrypted.")
         } catch let error as NotesAPIError {
             return Self.status(for: error)
         } catch {
-            return .failed("Sync failed.")
+            return .failed("Notes couldn't sync.")
         }
     }
 
@@ -85,20 +89,21 @@ public actor Sync {
         case .network:
             return .offline
         case .serverError, .badResponse:
-            return .failed("The server could not sync.")
+            return .failed("Notes couldn't sync. The server had a problem.")
         case .badRequest, .tooLarge, .conflict, .conflictKeyring:
             // These are handled where they are thrown; reaching the boundary
             // means a rule was applied in the wrong place.
-            return .failed("Sync failed.")
+            return .failed("Notes couldn't sync.")
         }
     }
 
     // MARK: push
 
-    /// Returns how many notes failed with 400 or 413; the sync continues
-    /// with the next note.
-    private func push(key: SymmetricKey) async throws -> Int {
+    /// Returns how many notes failed with 400, and whether any failed with
+    /// 413; the sync continues with the next note.
+    private func push(key: SymmetricKey) async throws -> (failed: Int, tooLarge: Bool) {
         var failedNotes = 0
+        var tooLarge = false
         for note in try store.dirtyNotes() {
             let blob: Data?
             if note.deleted {
@@ -121,7 +126,10 @@ public actor Sync {
                 switch error {
                 case .conflict(let current):
                     try resolvePushConflict(note: note, current: current, key: key)
-                case .badRequest, .tooLarge:
+                case .tooLarge:
+                    failedNotes += 1
+                    tooLarge = true
+                case .badRequest:
                     failedNotes += 1
                 case .network, .serverError, .badResponse, .conflictKeyring:
                     // Nothing is lost; the next trigger retries.
@@ -129,7 +137,7 @@ public actor Sync {
                 }
             }
         }
-        return failedNotes
+        return (failed: failedNotes, tooLarge: tooLarge)
     }
 
     private func resolvePushConflict(note: Note, current: NoteRow?, key: SymmetricKey) throws {

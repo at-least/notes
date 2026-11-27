@@ -238,10 +238,13 @@ next sync handles it. This is the only protection against sync overwriting typin
 - 409, `current` is null, or `current.version < base_version` (the server database was restored): set
   `base_version` to `current.version` (0 when null); the note stays dirty and goes up on the next sync.
 - Other 409: resolve by this table, then continue with the next note.
-- 400 or 413 on one note: mark it failed in memory, show "A note could not sync.", continue with the next note.
+- 413 on one note: mark it failed in memory, show "A note is too large to sync. Shorten it or split it.", continue
+  with the next note.
+- 400 on one note: mark it failed in memory, show "A note couldn't sync.", continue with the next note. A 413 anywhere
+  in the sync makes its message win.
 - Network error: end the sync as offline; nothing is lost, the next trigger retries. 5xx or a bad response: end it
-  with "The server could not sync.".
-- A blob that fails to decrypt ends the sync with "A note could not be decrypted." and does not move `cursor`.
+  with "Notes couldn't sync. The server had a problem.".
+- A blob that fails to decrypt ends the sync with "A note couldn't be decrypted." and does not move `cursor`.
 
 | Local | Server (`current`) | Result |
 |---|---|---|
