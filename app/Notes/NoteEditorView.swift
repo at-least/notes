@@ -26,20 +26,18 @@ struct NoteEditorView: View {
         .onChange(of: text) { _, newValue in
             onTextChange(newValue)
         }
-        .onAppear {
-            // A brand-new note is dirty and empty; a clean empty note came
-            // from another device and must not grab focus.
-            if !showsPreview, note.isDirty && text.isEmpty {
-                isTextFocused = true
-            }
-        }
     }
 
     @ViewBuilder
     private var editor: some View {
         #if os(iOS)
-            MarkdownEditor(text: $text, isFocused: $isTextFocused)
-                .padding(8)
+            MarkdownEditor(
+                text: $text, isFocused: $isTextFocused,
+                // A brand-new note is dirty and empty; a clean empty note came
+                // from another device and must not grab focus.
+                wantsFocus: note.isDirty && text.isEmpty
+            )
+            .padding(8)
         #else
             TextEditor(text: $text)
                 .focused($isTextFocused)
@@ -111,14 +109,26 @@ private struct MarkdownPreview: View {
     private struct MarkdownEditor: UIViewRepresentable {
         @Binding var text: String
         var isFocused: FocusState<Bool>.Binding
+        /// Whether the editor should take focus when it can. The request must
+        /// wait for the window arrival: becomeFirstResponder on a view outside
+        /// the window fails silently (measured on an iPhone SE — the keyboard
+        /// never came up after New Note), and a FocusState write from onAppear
+        /// races both the window join and updateUIView's only call.
+        var wantsFocus: Bool
 
         func makeUIView(context: Context) -> UITextView {
-            let textView = UITextView()
+            let textView = FocusTextView()
             textView.delegate = context.coordinator
             textView.font = .preferredFont(forTextStyle: .body)
             textView.backgroundColor = nil
             textView.inputAccessoryView = context.coordinator.makeToolbar()
             context.coordinator.textView = textView
+            if wantsFocus {
+                context.coordinator.autofocusPending = true
+            }
+            textView.onWindowArrival = { [weak coordinator = context.coordinator] in
+                coordinator?.requestAutofocus()
+            }
             return textView
         }
 
@@ -142,9 +152,21 @@ private struct MarkdownPreview: View {
         final class Coordinator: NSObject, UITextViewDelegate {
             var parent: MarkdownEditor
             weak var textView: UITextView?
+            /// Set when the editor is created for a note that wants focus;
+            /// spent once the keyboard actually comes up.
+            var autofocusPending = false
 
             init(_ parent: MarkdownEditor) {
                 self.parent = parent
+            }
+
+            func requestAutofocus() {
+                guard autofocusPending, let textView, textView.window != nil,
+                    !textView.isFirstResponder
+                else { return }
+                if textView.becomeFirstResponder() {
+                    autofocusPending = false
+                }
             }
 
             func textViewDidChange(_ textView: UITextView) {
@@ -298,6 +320,19 @@ private struct MarkdownPreview: View {
                         selection: NSRange(location: range.location + (selected as NSString).length + 2, length: 3)
                     )
                 }
+            }
+        }
+    }
+
+    /// A UITextView that reports when it joins a window: the one moment a
+    /// pending focus request can actually succeed.
+    private final class FocusTextView: UITextView {
+        var onWindowArrival: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                onWindowArrival?()
             }
         }
     }

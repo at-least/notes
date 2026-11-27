@@ -217,6 +217,16 @@ final class NotesUITests: XCTestCase {
         setUpThroughSetupFlow()
     }
 
+    /// A brand-new note is dirty and empty, so its editor takes focus on its
+    /// own: the keyboard comes up with no tap on the editor.
+    func testNewNoteFocusesTheEditor() throws {
+        let app = setUpThroughSetupFlow()
+        tapNewNote(app)
+        XCTAssertTrue(
+            app.keyboards.firstMatch.waitForExistence(timeout: 10),
+            "the keyboard did not appear after New Note\n\(app.debugDescription)")
+    }
+
     func testCreateEditDeleteNote() throws {
         let app = setUpThroughSetupFlow()
 
