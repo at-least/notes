@@ -334,6 +334,53 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(row.blob == nil)
 }
 
+@Test func aDeleteRacingAServerDeleteRemovesTheLocalRow() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "original", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    // Both sides deleted while the push was in flight: the note is gone
+    // everywhere, so the local row goes too.
+    await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
+    try store.deleteNote(id: id, now: 2)
+
+    #expect(await sync.syncNow() == .synced)
+    #expect(try store.note(id: id) == nil)
+    #expect(await fake.row(id: id)?.deleted == true)
+}
+
+@Test func anEditDuringADeleteConflictKeepsTheLocalRow() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "original", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
+    try store.deleteNote(id: id, now: 2)
+    await fake.setEditDuringPut { _ in
+        try? store.setText(id: id, text: "typed during upload", now: 3)
+    }
+
+    // The edit during the upload must break the remembered revision, so the
+    // tombstone survives the sync.
+    #expect(await sync.syncNow() == .waiting(1))
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "typed during upload")
+    #expect(note.deleted)
+    #expect(note.isDirty)
+
+    await fake.setEditDuringPut(nil)
+    #expect(await sync.syncNow() == .synced)
+    #expect(try store.note(id: id) == nil)
+}
+
 @Test func changedKeyIDStopsSyncAndAsksToUnlock() async throws {
     let keychainKey = NotesCrypto.generateMasterKey()
     let currentKey = NotesCrypto.generateMasterKey()
@@ -489,6 +536,42 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(await noKeyring.changeCalls().isEmpty)
 }
 
+private struct UnreadableKeyError: Error {}
+
+@Test func aMasterKeyThatCannotBeReadFailsTheSync() async throws {
+    let fake = FakeNotesAPI(epoch: "epoch-1")
+    let store = try LocalStore(path: tempStoreURL("key-error"))
+    let sync = Sync(store: store, api: fake, masterKey: { throw UnreadableKeyError() })
+
+    #expect(await sync.syncNow() == .failed("Notes couldn't sync."))
+    #expect(await fake.changeCalls().isEmpty)
+}
+
+@Test func aSecondSyncWhileOneRunsCollapsesIntoTheRunningSync() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let gate = ChangesGate()
+    await fake.setChangesWait { await gate.wait() }
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "queued", now: 1)
+
+    let first = Task { await sync.syncNow() }
+    while await fake.changeCalls().isEmpty {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    // The second trigger arrives while the first is inside its pull: it
+    // must collapse into the running sync, not start its own.
+    let second = Task { await sync.syncNow() }
+    await gate.release()
+    #expect(await first.value == .synced)
+    #expect(await second.value == .idle)
+    #expect(await fake.changeCalls() == [0])
+    #expect(await fake.putCalls() == [id])
+}
+
 // MARK: push failure rules
 
 @Test func rejectedNoteMarksFailedAndOthersStillUpload() async throws {
@@ -519,6 +602,23 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     await fake.setPutError(id: badRequestID, error: nil)
     #expect(await sync.syncNow() == .synced)
     #expect(try store.notes().allSatisfy { !$0.isDirty })
+}
+
+@Test func aServerErrorDuringPushReportsTheServerProblem() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "queued", now: 1)
+    await fake.setPutError(id: id, error: .serverError(500))
+
+    #expect(await sync.syncNow() == .failed("Notes couldn't sync. The server had a problem."))
+    #expect(try store.note(id: id)!.isDirty)
+
+    await fake.setPutError(id: id, error: nil)
+    #expect(await sync.syncNow() == .synced)
 }
 
 // MARK: server restore rules
@@ -686,6 +786,67 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(await fake.row(id: id)?.blob == secondBlob)
 }
 
+@Test func anUnlockedDirtyNoteRebasesOnALockedServerRowWithoutADecryptFailure() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    // Another device locked the note; its 0x02 blob is not readable with
+    // the master key.
+    let (lockedBlob, _) = try NotesCrypto.makeLockedNote(
+        "locked elsewhere", id: id, password: "lock password 12", iterations: 100
+    )
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: lockedBlob)
+    try store.setText(id: id, text: "typed offline", now: 2)
+
+    #expect(await sync.syncNow() == .waiting(1))
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "typed offline")
+    #expect(note.isDirty)
+    #expect(note.baseVersion == 2)
+    #expect(try store.notes().count == 1)
+
+    #expect(await sync.syncNow() == .synced)
+    let row = try #require(await fake.row(id: id))
+    #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "typed offline")
+}
+
+@Test func aLockedDirtyNoteRebasesOnAPlainServerRowWithoutAConflictCopy() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .synced)
+    let (firstBlob, _) = try NotesCrypto.makeLockedNote("v1", id: id, password: "lock password 12", iterations: 100)
+    try store.lockNote(id: id, blob: firstBlob, now: 2)
+    #expect(await sync.syncNow() == .synced)
+    let (secondBlob, _) = try NotesCrypto.makeLockedNote("v2", id: id, password: "lock password 12", iterations: 100)
+    try store.setLockedBlob(id: id, blob: secondBlob, now: 3)
+
+    // Another device unlocked and edited the note: the server row now holds
+    // a format-0x01 blob.
+    let plainBlob = try NotesCrypto.encryptNote("unlocked elsewhere", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 3, deleted: false, blob: plainBlob)
+
+    #expect(await sync.syncNow() == .waiting(1))
+    let note = try #require(try store.note(id: id))
+    #expect(note.isLocked)
+    #expect(note.blob == secondBlob)
+    #expect(note.isDirty)
+    #expect(note.baseVersion == 3)
+    #expect(try store.notes().count == 1)
+
+    #expect(await sync.syncNow() == .synced)
+    #expect(await fake.row(id: id)?.blob == secondBlob)
+}
+
 @Test func setLockedBlobBumpsLocalRevAndStaysDirty() throws {
     let store = try LocalStore(path: tempStoreURL("locked-blob"))
     let id = testID()
@@ -765,6 +926,7 @@ extension FakeNotesAPI {
     func setLoseResponseAfterApply(_ lose: Bool) { self.loseResponseAfterApply = lose }
     func setEditDuringPut(_ hook: (@Sendable (String) -> Void)?) { self.editDuringPut = hook }
     func setChangesDown(_ down: Bool) { self.changesDown = down }
+    func setChangesWait(_ wait: (@Sendable () async -> Void)?) { self.changesWait = wait }
     func setPutError(id: String, error: NotesAPIError?) { self.putErrors[id] = error }
     func setMaxPageSize(_ size: Int) { self.maxPageSize = size }
 }
