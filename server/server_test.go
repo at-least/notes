@@ -82,21 +82,42 @@ const (
 	noteB = "0b79ec50-2222-4fbd-8654-4566a6b1a222"
 )
 
-func TestUpdateAndStaleBase(t *testing.T) {
+func putNote(c client, id string, base int, deleted bool, blob []byte) (int, map[string]any) {
+	c.t.Helper()
+	return c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": base, "deleted": deleted, "blob": blob})
+}
+
+func TestUpdateWithMatchingBaseWritesNewVersion(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
-	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
-	if status != 200 || body["version"] != float64(2) {
-		t.Fatalf("update: status %d body %v", status, body)
+	status, _ := putNote(c, noteA, 0, false, blobOf("v1"))
+	if status != 200 {
+		t.Fatalf("create: status %d", status)
 	}
-	status, body = c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v3")})
+	status, body := putNote(c, noteA, 1, false, blobOf("v2"))
+	if status != 200 {
+		t.Fatalf("update with the current version as base: status %d", status)
+	}
+	if body["version"] != float64(2) {
+		t.Fatalf("version: %v, want 2", body["version"])
+	}
+}
+
+func TestStaleBaseConflictsWithCurrentRow(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	putNote(c, noteA, 0, false, blobOf("v1"))
+	putNote(c, noteA, 1, false, blobOf("v2"))
+	status, body := putNote(c, noteA, 1, false, blobOf("v3"))
 	if status != 409 {
-		t.Fatalf("stale: status %d", status)
+		t.Fatalf("stale base: status %d, want 409", status)
 	}
-	current := body["current"].(map[string]any)
+	current, ok := body["current"].(map[string]any)
+	if !ok {
+		t.Fatalf("current: %v, want the stored row", body["current"])
+	}
 	if current["version"] != float64(2) {
-		t.Fatalf("current version: %v", current["version"])
+		t.Fatalf("current version: %v, want 2", current["version"])
 	}
 	got, err := base64.StdEncoding.DecodeString(current["blob"].(string))
 	if err != nil || string(got) != "v2" {
@@ -104,12 +125,26 @@ func TestUpdateAndStaleBase(t *testing.T) {
 	}
 }
 
+func TestRecreateWithBaseZeroConflicts(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	putNote(c, noteA, 0, false, blobOf("v1"))
+	status, body := putNote(c, noteA, 0, false, blobOf("v2"))
+	if status != 409 {
+		t.Fatalf("recreate with base 0: status %d, want 409", status)
+	}
+	current, ok := body["current"].(map[string]any)
+	if !ok || current["version"] != float64(1) {
+		t.Fatalf("current: %v, want version 1", body["current"])
+	}
+}
+
 func TestUpdateMissingNoteConflictsWithNullCurrent(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 3, "deleted": false, "blob": blobOf("x")})
+	status, body := putNote(c, noteA, 3, false, blobOf("x"))
 	if status != 409 {
-		t.Fatalf("status %d", status)
+		t.Fatalf("missing note with base 3: status %d, want 409", status)
 	}
 	if body["current"] != nil {
 		t.Fatalf("current: %v, want null", body["current"])
@@ -119,8 +154,8 @@ func TestUpdateMissingNoteConflictsWithNullCurrent(t *testing.T) {
 func TestDeleteMakesBlobNull(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
-	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": true, "blob": nil})
+	putNote(c, noteA, 0, false, blobOf("v1"))
+	status, _ := putNote(c, noteA, 1, true, nil)
 	if status != 200 {
 		t.Fatalf("delete: status %d", status)
 	}
@@ -135,13 +170,6 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 	n := notes[0].(map[string]any)
 	if n["deleted"] != true || n["blob"] != nil || n["version"] != float64(2) {
 		t.Fatalf("deleted row: %v", n)
-	}
-	if n["updated_at"] == nil {
-		t.Fatalf("updated_at missing: %v", n)
-	}
-	// updated_at is the server clock: a real epoch-millisecond, not a stub.
-	if got := n["updated_at"].(float64); got < 1.6e12 {
-		t.Fatalf("updated_at %v is not a current epoch-milli", got)
 	}
 }
 
@@ -187,9 +215,9 @@ func TestChangesRequiresSince(t *testing.T) {
 func TestRevisionPerWrite(t *testing.T) {
 	ts, store := newTestServer(t, "")
 	c := client{t, ts}
-	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
-	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
-	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 2, "deleted": true, "blob": nil})
+	putNote(c, noteA, 0, false, blobOf("v1"))
+	putNote(c, noteA, 1, false, blobOf("v2"))
+	putNote(c, noteA, 2, true, nil)
 	var count int
 	if err := store.db.QueryRow(`SELECT COUNT(*) FROM revisions WHERE note_id = ?`, noteA).Scan(&count); err != nil {
 		t.Fatalf("count revisions: %v", err)
@@ -214,7 +242,7 @@ func TestChangesPaging(t *testing.T) {
 	c := client{t, ts}
 	for i := 0; i < 1200; i++ {
 		id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
-		status, _ := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
+		status, _ := putNote(c, id, 0, false, blobOf("x"))
 		if status != 200 {
 			t.Fatalf("create %d: status %d", i, status)
 		}
@@ -252,6 +280,61 @@ func TestChangesPaging(t *testing.T) {
 	}
 }
 
+func TestPartialPageSaysNoMore(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	putNote(c, noteA, 0, false, blobOf("x"))
+	putNote(c, noteB, 0, false, blobOf("x"))
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d", status)
+	}
+	if body["more"] != false {
+		t.Fatalf("more: %v, want false on a partial page", body["more"])
+	}
+}
+
+func TestEmptyChangesPageKeepsSince(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	putNote(c, noteA, 0, false, blobOf("x"))
+	status, body := c.do("GET", "/v1/changes?since=50", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d", status)
+	}
+	if notes := body["notes"].([]any); len(notes) != 0 {
+		t.Fatalf("notes: %v, want none past seq 50", notes)
+	}
+	if body["next"] != float64(50) {
+		t.Fatalf("next: %v, want 50 (since) on an empty page", body["next"])
+	}
+	if body["more"] != false {
+		t.Fatalf("more: %v, want false", body["more"])
+	}
+}
+
+func TestChangesRowsCarryNoSeq(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	putNote(c, noteA, 0, false, blobOf("x"))
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d", status)
+	}
+	n := body["notes"].([]any)[0].(map[string]any)
+	if _, ok := n["seq"]; ok {
+		t.Fatalf("row carries seq: %v", n)
+	}
+	for _, key := range []string{"id", "version", "deleted", "blob", "updated_at"} {
+		if _, ok := n[key]; !ok {
+			t.Fatalf("row missing %q: %v", key, n)
+		}
+	}
+	if len(n) != 5 {
+		t.Fatalf("row has %d fields: %v", len(n), n)
+	}
+}
+
 func TestEpochChangesOnRestart(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "notes.db")
 	ts1, _ := newTestServer(t, dbPath)
@@ -269,36 +352,99 @@ func TestEpochChangesOnRestart(t *testing.T) {
 	}
 }
 
-func TestKeyring(t *testing.T) {
+func TestKeyringMissingIs404(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
 	status, _ := c.do("GET", "/v1/keyring", nil)
 	if status != 404 {
 		t.Fatalf("empty keyring: status %d, want 404", status)
 	}
-	status, _ = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 2, "blob": blobOf("x")})
+}
+
+func TestKeyringMissingWithBaseIs400(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, _ := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 2, "blob": blobOf("x")})
 	if status != 400 {
 		t.Fatalf("base on a missing keyring: status %d, want 400", status)
 	}
-	status, _ = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
+}
+
+func TestKeyringCreateReturnsVersionOne(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	if status != 200 {
 		t.Fatalf("create keyring: status %d", status)
 	}
+	if body["version"] != float64(1) {
+		t.Fatalf("version: %v, want 1", body["version"])
+	}
+}
+
+func TestKeyringRecreateConflictsWithCurrentVersion(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("again")})
-	if status != 409 || body["version"] != float64(1) {
-		t.Fatalf("recreate: status %d body %v", status, body)
+	if status != 409 {
+		t.Fatalf("recreate: status %d, want 409", status)
 	}
-	status, body = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 1, "blob": blobOf("rotated")})
-	if status != 200 || body["version"] != float64(2) {
-		t.Fatalf("rotate: status %d body %v", status, body)
+	if body["version"] != float64(1) {
+		t.Fatalf("conflict version: %v, want 1", body["version"])
 	}
-	status, body = c.do("GET", "/v1/keyring", nil)
-	if status != 200 || body["version"] != float64(2) {
-		t.Fatalf("get: status %d body %v", status, body)
+}
+
+func TestKeyringStaleBaseConflictsWithCurrentVersion(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
+	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 5, "blob": blobOf("x")})
+	if status != 409 {
+		t.Fatalf("stale base: status %d, want 409", status)
+	}
+	if body["version"] != float64(1) {
+		t.Fatalf("conflict version: %v, want 1", body["version"])
+	}
+}
+
+func TestKeyringRotateWithMatchingBase(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
+	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 1, "blob": blobOf("rotated")})
+	if status != 200 {
+		t.Fatalf("rotate: status %d", status)
+	}
+	if body["version"] != float64(2) {
+		t.Fatalf("version: %v, want 2", body["version"])
+	}
+}
+
+func TestKeyringGetReturnsCurrentBlob(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
+	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 1, "blob": blobOf("rotated")})
+	status, body := c.do("GET", "/v1/keyring", nil)
+	if status != 200 {
+		t.Fatalf("get: status %d", status)
+	}
+	if body["version"] != float64(2) {
+		t.Fatalf("version: %v, want 2", body["version"])
 	}
 	got, err := base64.StdEncoding.DecodeString(body["blob"].(string))
 	if err != nil || string(got) != "rotated" {
 		t.Fatalf("blob: %v err %v", body["blob"], err)
+	}
+}
+
+func TestKeyringRequiresBlob(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, _ := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0})
+	if status != 400 {
+		t.Fatalf("empty blob: status %d, want 400", status)
 	}
 }
 
@@ -309,6 +455,21 @@ func TestBodyOver4MiBIs413(t *testing.T) {
 	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": huge})
 	if status != 413 {
 		t.Fatalf("status %d, want 413", status)
+	}
+}
+
+func TestBodyUnder4MiBIsAccepted(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	// A blob of 3,000,000 bytes is exactly 4,000,000 base64 characters on
+	// the wire, safely under the 4 MiB body limit.
+	big := blobOf(strings.Repeat("x", 3_000_000))
+	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": big})
+	if status != 200 {
+		t.Fatalf("a 4,000,002-byte body: status %d, want 200", status)
+	}
+	if body["version"] != float64(1) {
+		t.Fatalf("version: %v, want 1", body["version"])
 	}
 }
 
@@ -359,6 +520,10 @@ func TestUpdatedAtStampsEachWrite(t *testing.T) {
 	c := client{t, ts}
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
 	first := readUpdatedAt(t, c)
+	// updated_at is the server clock: a real epoch-millisecond, not a stub.
+	if first < 1_600_000_000_000 {
+		t.Fatalf("updated_at %d is not a current epoch-millisecond", first)
+	}
 	time.Sleep(30 * time.Millisecond)
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
 	second := readUpdatedAt(t, c)
@@ -407,15 +572,6 @@ func TestConcurrentPutsKeepSeqsUnique(t *testing.T) {
 	}
 	if dupes != 0 {
 		t.Fatalf("%d duplicated seqs", dupes)
-	}
-}
-
-func TestKeyringRequiresBlob(t *testing.T) {
-	ts, _ := newTestServer(t, "")
-	c := client{t, ts}
-	status, _ := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0})
-	if status != 400 {
-		t.Fatalf("empty blob: status %d, want 400", status)
 	}
 }
 
