@@ -253,6 +253,85 @@ final class NotesUITests: XCTestCase {
         wait(for: [rowGone], timeout: 1.5)
     }
 
+    /// New Note twice with nothing typed in between: the second tap reopens
+    /// the empty note instead of piling up empty notes.
+    func testNewNoteReusesTheEmptyNote() throws {
+        let app = setUpThroughSetupFlow()
+        tapNewNote(app)
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not appear")
+        showList(app)
+        tapNewNote(app)
+        showList(app)
+        XCTAssertEqual(
+            app.staticTexts.matching(NSPredicate(format: "label == %@", "New Note")).count, 1,
+            "New Note created another note instead of reopening the empty one"
+        )
+    }
+
+    func testSearchFiltersNotes() throws {
+        let app = setUpThroughSetupFlow()
+        createNote(app, text: "apple pie recipe")
+        showList(app)
+        createNote(app, text: "banana bread recipe")
+        showList(app)
+
+        let searchField = app.searchFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 10), "search field did not appear\n\(app.debugDescription)")
+        click(searchField)
+        searchField.typeText("apple")
+
+        XCTAssertTrue(
+            app.staticTexts["apple pie recipe"].waitForExistence(timeout: 10),
+            "the matching note left the list"
+        )
+        let bananaGone = expectation(
+            for: NSPredicate(format: "exists == 0"), evaluatedWith: app.staticTexts["banana bread recipe"]
+        )
+        wait(for: [bananaGone], timeout: 10)
+    }
+
+    /// A pulled row no key opens fails the sync, and the failure reaches the
+    /// attention line at the bottom of the list.
+    func testFailedSyncShowsTheAttentionLine() throws {
+        let app = setUpThroughSetupFlow()
+        createNote(app, text: "Plain note")
+        showList(app)
+        waitForServerPush()
+        let fileURL = tempDirectory.appendingPathComponent("fake-server.json")
+
+        // Re-serve the pushed row with a blob the master key cannot open, at
+        // a seq past the local cursor, so the next pull hits it.
+        var state = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        )
+        var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
+        let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
+        var row = try XCTUnwrap(notes[id], "the server state lost the note row")
+        let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+        row["blob"] = "AAAA"
+        row["seq"] = nextSeq
+        row["version"] = (row["version"] as? Int ?? 0) + 1
+        notes[id] = row
+        state["notes"] = notes
+        state["nextSeq"] = nextSeq
+        try JSONSerialization.data(withJSONObject: state).write(to: fileURL, options: .atomic)
+
+        app.terminate()
+        let relaunched = launchApp()
+        // The launch sync fails on the undecryptable row. The restored
+        // selection may hold the editor over the list, so return to the list
+        // to read the attention line.
+        showList(relaunched)
+        let attention = relaunched.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "couldn't be decrypted")
+        ).firstMatch
+        XCTAssertTrue(
+            attention.waitForExistence(timeout: 10),
+            "the failed sync never showed the attention line\n\(relaunched.debugDescription)"
+        )
+    }
+
     func testRelaunchKeepsNotes() throws {
         let app = setUpThroughSetupFlow()
         createNote(app, text: "Persisted note")
