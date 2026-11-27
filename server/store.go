@@ -89,45 +89,75 @@ func scanNote(scanner interface{ Scan(...any) error }) (*noteRow, error) {
 	return &n, nil
 }
 
-type writeResult struct {
+// putResult is one resolved PUT: the version written, or the conflict and
+// the stored row that beat the caller's base (nil when no row exists).
+type putResult[T any] struct {
 	version  int64
 	conflict bool
-	current  *noteRow
+	current  *T
 }
 
-func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now int64) (writeResult, error) {
+// putWithBase applies the base-version rule shared by notes and the keyring
+// inside one transaction. A missing row reads as version 0, so base 0
+// matches it and creates the row at version 1; any other base conflicts
+// without writing. read returns the stored row, its version and whether it
+// exists (version is 0 when it does not); write writes the resolved version
+// and must not commit. The transaction is over when putWithBase returns.
+func putWithBase[T any](
+	s *store,
+	base int64,
+	read func(rowQuerier) (*T, int64, bool, error),
+	write func(*sql.Tx, int64) error,
+) (putResult[T], error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return putResult[T]{}, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback()
+
+	// A missing row comes back as version 0, so base 0 matches it.
+	stored, version, _, err := read(tx)
+	if err != nil {
+		return putResult[T]{}, err
+	}
+	if base != version {
+		// A base over 0 against a missing row means the server database was
+		// restored and lost this row; the caller answers the nil current.
+		return putResult[T]{conflict: true, current: stored}, tx.Commit()
+	}
+	if err := write(tx, version+1); err != nil {
+		return putResult[T]{}, err
+	}
+	return putResult[T]{version: version + 1}, tx.Commit()
+}
+
+// readNote returns ok=false when the note does not exist.
+func readNote(q rowQuerier, id string) (*noteRow, int64, bool, error) {
+	n, err := scanNote(q.QueryRow(`SELECT `+noteColumns+` FROM notes WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("read note: %w", err)
+	}
+	return n, n.Version, true, nil
+}
+
+func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now int64) (putResult[noteRow], error) {
+	return putWithBase(s, base,
+		func(q rowQuerier) (*noteRow, int64, bool, error) { return readNote(q, id) },
+		func(tx *sql.Tx, version int64) error { return writeNote(tx, id, version, deleted, now, blob) },
+	)
+}
+
+func writeNote(tx *sql.Tx, id string, version int64, deleted bool, now int64, blob []byte) error {
 	var deletedInt int64
 	if deleted {
 		deletedInt = 1
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return writeResult{}, fmt.Errorf("begin: %w", err)
-	}
-	defer tx.Rollback()
-
-	stored, err := scanNote(tx.QueryRow(`SELECT `+noteColumns+` FROM notes WHERE id = ?`, id))
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		if base != 0 {
-			// The server database was restored and lost this note.
-			return writeResult{conflict: true}, tx.Commit()
-		}
-		return writeNote(tx, id, 1, deletedInt, now, blob)
-	case err != nil:
-		return writeResult{}, fmt.Errorf("read note: %w", err)
-	}
-	if base == 0 || base != stored.Version {
-		return writeResult{conflict: true, current: stored}, tx.Commit()
-	}
-	return writeNote(tx, id, stored.Version+1, deletedInt, now, blob)
-}
-
-// writeNote commits; the transaction is over when it returns.
-func writeNote(tx *sql.Tx, id string, version int64, deletedInt int64, now int64, blob []byte) (writeResult, error) {
 	seq, err := nextSeq(tx)
 	if err != nil {
-		return writeResult{}, err
+		return err
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO notes (id, version, seq, deleted, blob, updated_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -135,12 +165,9 @@ func writeNote(tx *sql.Tx, id string, version int64, deletedInt int64, now int64
 		 deleted = excluded.deleted, blob = excluded.blob, updated_at = excluded.updated_at`,
 		id, version, seq, deletedInt, blob, now,
 	); err != nil {
-		return writeResult{}, fmt.Errorf("write note: %w", err)
+		return fmt.Errorf("write note: %w", err)
 	}
-	if err := insertRevision(tx, id, version, deletedInt, blob, now); err != nil {
-		return writeResult{}, err
-	}
-	return writeResult{version: version}, tx.Commit()
+	return insertRevision(tx, id, version, deletedInt, blob, now)
 }
 
 func nextSeq(tx *sql.Tx) (int64, error) {
@@ -193,68 +220,37 @@ type rowQuerier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-func readKeyring(q rowQuerier) (*keyringRow, error) {
+// readKeyring returns ok=false when no keyring row exists.
+func readKeyring(q rowQuerier) (*keyringRow, int64, bool, error) {
 	var k keyringRow
-	if err := q.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &k.Blob); err != nil {
-		return nil, fmt.Errorf("read keyring: %w", err)
+	err := q.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &k.Blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, false, nil
 	}
-	return &k, nil
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("read keyring: %w", err)
+	}
+	return &k, k.Version, true, nil
 }
 
 func (s *store) getKeyring() (*keyringRow, error) {
-	k, err := readKeyring(s.db)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return k, nil
+	k, _, _, err := readKeyring(s.db)
+	return k, err
 }
 
-type keyringResult struct {
-	version        int64
-	conflict       bool
-	currentVersion int64
+func (s *store) putKeyring(base int64, blob []byte) (putResult[keyringRow], error) {
+	return putWithBase(s, base, readKeyring,
+		func(tx *sql.Tx, version int64) error { return writeKeyring(tx, version, blob) },
+	)
 }
 
-// errNoKeyring: a PUT keyring with base > 0 arrived while the keyring row is
-// missing. The handler answers 400, not 409 with a null current: a database
-// restored past the keyring reaches clients as .needsUnlock long before a
-// change-password can run.
-var errNoKeyring = errors.New("no keyring row")
-
-func (s *store) putKeyring(base int64, blob []byte) (keyringResult, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return keyringResult{}, fmt.Errorf("begin: %w", err)
-	}
-	defer tx.Rollback()
-
-	stored, err := readKeyring(tx)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		if base != 0 {
-			return keyringResult{}, fmt.Errorf("base %d: %w", base, errNoKeyring)
-		}
-		return writeKeyring(tx, 1, blob)
-	case err != nil:
-		return keyringResult{}, err
-	}
-	if base == 0 || base != stored.Version {
-		return keyringResult{conflict: true, currentVersion: stored.Version}, tx.Commit()
-	}
-	return writeKeyring(tx, stored.Version+1, blob)
-}
-
-// writeKeyring commits; the transaction is over when it returns.
-func writeKeyring(tx *sql.Tx, version int64, blob []byte) (keyringResult, error) {
+func writeKeyring(tx *sql.Tx, version int64, blob []byte) error {
 	if _, err := tx.Exec(
 		`INSERT INTO keyring (id, version, blob) VALUES (1, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET version = excluded.version, blob = excluded.blob`,
 		version, blob,
 	); err != nil {
-		return keyringResult{}, fmt.Errorf("write keyring: %w", err)
+		return fmt.Errorf("write keyring: %w", err)
 	}
-	return keyringResult{version: version}, tx.Commit()
+	return nil
 }
