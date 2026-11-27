@@ -65,7 +65,7 @@ extension NotesCrypto {
         try KeyringBlob(decoded: keyringData).keyID
     }
 
-    static func wrap(masterKey: SymmetricKey, password: String, iterations: Int) throws -> KeyringBlob.Wrap {
+    private static func wrap(masterKey: SymmetricKey, password: String, iterations: Int) throws -> KeyringBlob.Wrap {
         let salt = try randomBytes(saltLength)
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
         return KeyringBlob.Wrap(
@@ -74,22 +74,22 @@ extension NotesCrypto {
         )
     }
 
-    static func unseal(_ chosen: KeyringBlob.Wrap, password: String, iterations: Int) throws -> SymmetricKey {
+    private static func unseal(_ chosen: KeyringBlob.Wrap, password: String, iterations: Int) throws -> SymmetricKey {
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: chosen.salt, iterations: iterations)
         return SymmetricKey(data: try openBox(chosen.sealed, key: wrappingKey, aad: wrapAAD))
     }
 
-    static let wrapAAD = Data("notes/v1/keyring/password".utf8)
+    private static let wrapAAD = Data("notes/v1/keyring/password".utf8)
 }
 
 extension KeyringBlob {
-    func encoded() throws -> Data {
+    fileprivate func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(self)
     }
 
-    init(decoded data: Data) throws {
+    fileprivate init(decoded data: Data) throws {
         self = try JSONDecoder().decode(KeyringBlob.self, from: data)
     }
 }

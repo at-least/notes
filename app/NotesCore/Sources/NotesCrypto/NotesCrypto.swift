@@ -21,16 +21,18 @@ public enum NotesCrypto {
     }
 
     public static func encryptNote(_ text: String, id: String, key: SymmetricKey) throws -> Data {
-        let aad = Data("notes/v1/note/".utf8) + Data(id.utf8)
-        return Data([noteFormatVersion]) + (try sealBox(Data(text.utf8), key: key, aad: aad))
+        Data([noteFormatVersion]) + (try sealBox(Data(text.utf8), key: key, aad: noteAAD(id)))
     }
 
     public static func decryptNote(_ blob: Data, id: String, key: SymmetricKey) throws -> String {
         guard blob.first == noteFormatVersion else {
             throw Error.unsupportedBlobFormat
         }
-        let aad = Data("notes/v1/note/".utf8) + Data(id.utf8)
-        return String(decoding: try openBox(blob.dropFirst(), key: key, aad: aad), as: UTF8.self)
+        return String(decoding: try openBox(blob.dropFirst(), key: key, aad: noteAAD(id)), as: UTF8.self)
+    }
+
+    private static func noteAAD(_ id: String) -> Data {
+        Data("notes/v1/note/".utf8) + Data(id.utf8)
     }
 
     /// Lets a device tell that its Keychain key is not the current one
