@@ -2,6 +2,8 @@ import Foundation
 import NotesCrypto
 import SQLite3
 
+/// Internal: the app surfaces failures as strings, so no caller outside the
+/// target needs to match on the case; tests reach it via @testable.
 enum LocalStoreError: Error {
     case sqlite(String)
     /// An editor-facing call named a row that does not exist.
@@ -11,7 +13,11 @@ enum LocalStoreError: Error {
 // -1 is SQLITE_TRANSIENT: SQLite copies the bound bytes before returning.
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-private func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String) {
+private func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String?) {
+    guard let value else {
+        sqlite3_bind_null(stmt, index)
+        return
+    }
     sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
 }
 
@@ -19,7 +25,11 @@ private func bindInt(_ stmt: OpaquePointer, _ index: Int32, _ value: Int) {
     sqlite3_bind_int64(stmt, index, Int64(value))
 }
 
-private func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ value: Data) {
+private func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ value: Data?) {
+    guard let value else {
+        sqlite3_bind_null(stmt, index)
+        return
+    }
     // SQLITE_TRANSIENT copies the bytes before returning, so the source
     // buffer does not need to outlive this call.
     _ = value.withUnsafeBytes { buffer in
@@ -198,6 +208,9 @@ public final class LocalStore: Sendable {
         ).first
     }
 
+    /// Inserts a fresh note: not deleted, base 0, dirty. The editor's create
+    /// and the sync conflict copy (the server accepts it as a create, so the
+    /// table never loops) both go through here.
     public func createNote(id: String, text: String, now: Int) throws {
         try update(
             "INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, 0, 0, 1, 0, ?)",
@@ -353,9 +366,11 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Pull on a clean local note older than the row (restored server): keep
-    /// the local text, mark dirty so the next push re-uploads it.
-    func pullMarkLocalNewer(id: String, rememberedRev: Int, version: Int) throws {
+    /// The server row is older than the local one — a pulled row on a clean
+    /// local note, or a clean uploaded note a full resync never saw returned
+    /// after a server restore (version 0): keep the local text, mark dirty so
+    /// the next push re-uploads it.
+    func markLocalNewer(id: String, rememberedRev: Int, version: Int) throws {
         try update(
             "UPDATE notes SET base_version = ?, synced_rev = local_rev - 1 WHERE id = ? AND local_rev = ?",
             bind: {
@@ -381,96 +396,52 @@ public final class LocalStore: Sendable {
     /// Pull of a format-0x01 row onto a clean local row; also reaches a
     /// locally deleted row the server has since brought back, undeleting it,
     /// and unlocks a locally locked clean note the server has since unlocked.
-    func pullOverwrite(id: String, rememberedRev: Int, text: String, version: Int, updatedAt: Int) throws {
+    /// Also the push conflict where a deleted local note lost against a
+    /// server edit: the server text wins, not deleted, and a locked
+    /// tombstone is replaced too — blob and locked flag go with the text.
+    /// Exactly one of `text` and `blob` is given.
+    func pullOverwrite(
+        id: String, rememberedRev: Int, text: String? = nil, blob: Data? = nil,
+        version: Int, updatedAt: Int
+    ) throws {
+        precondition(
+            (text == nil) != (blob == nil),
+            "pullOverwrite on \(id) needs exactly one of text and locked blob"
+        )
         try update(
-            "UPDATE notes SET text = ?, blob = NULL, locked = 0, deleted = 0, base_version = ?, updated_at = ? WHERE id = ? AND local_rev = ?",
+            "UPDATE notes SET text = ?, blob = ?, locked = ?, deleted = 0, base_version = ?, synced_rev = local_rev, updated_at = ? WHERE id = ? AND local_rev = ?",
             bind: {
                 bindText($0, 1, text)
-                bindInt($0, 2, version)
-                bindInt($0, 3, updatedAt)
-                bindText($0, 4, id)
-                bindInt($0, 5, rememberedRev)
-            }
-        )
-    }
-
-    func pullInsert(id: String, text: String, version: Int, updatedAt: Int) throws {
-        try update(
-            "INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, 0, ?, 1, 1, ?)",
-            bind: {
-                bindText($0, 1, id)
-                bindText($0, 2, text)
-                bindInt($0, 3, version)
-                bindInt($0, 4, updatedAt)
-            }
-        )
-    }
-
-    /// Pull of a locked row (blob byte 0x02): the blob is stored verbatim —
-    /// the master key never touches it, no plaintext exists.
-    func pullInsertLocked(id: String, blob: Data, version: Int, updatedAt: Int) throws {
-        try update(
-            "INSERT INTO notes (id, text, blob, locked, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, NULL, ?, 1, 0, ?, 1, 1, ?)",
-            bind: {
-                bindText($0, 1, id)
                 bindBlob($0, 2, blob)
-                bindInt($0, 3, version)
-                bindInt($0, 4, updatedAt)
+                bindInt($0, 3, blob == nil ? 0 : 1)
+                bindInt($0, 4, version)
+                bindInt($0, 5, updatedAt)
+                bindText($0, 6, id)
+                bindInt($0, 7, rememberedRev)
             }
         )
     }
 
-    /// Same, onto an existing clean local row.
-    func pullOverwriteLocked(id: String, rememberedRev: Int, blob: Data, version: Int, updatedAt: Int) throws {
-        try update(
-            "UPDATE notes SET text = NULL, blob = ?, locked = 1, deleted = 0, base_version = ?, updated_at = ? WHERE id = ? AND local_rev = ?",
-            bind: {
-                bindBlob($0, 1, blob)
-                bindInt($0, 2, version)
-                bindInt($0, 3, updatedAt)
-                bindText($0, 4, id)
-                bindInt($0, 5, rememberedRev)
-            }
+    /// Pull of a row onto no local row: a format-0x01 text row (`text`) or a
+    /// locked row whose blob byte is 0x02, stored verbatim — the master key
+    /// never touches it, no plaintext exists. Exactly one of `text` and
+    /// `blob` is given.
+    func pullInsert(
+        id: String, text: String? = nil, blob: Data? = nil, version: Int, updatedAt: Int
+    ) throws {
+        precondition(
+            (text == nil) != (blob == nil),
+            "pullInsert on \(id) needs exactly one of text and locked blob"
         )
-    }
-
-    /// Conflict, local deleted and the server edited: the server text wins,
-    /// not deleted, clean. Replaces a locked tombstone too: blob and locked
-    /// flag go with the text.
-    func pullTakeServerText(id: String, rememberedRev: Int, text: String, version: Int, updatedAt: Int) throws {
         try update(
-            "UPDATE notes SET text = ?, blob = NULL, locked = 0, deleted = 0, base_version = ?, synced_rev = local_rev, updated_at = ? WHERE id = ? AND local_rev = ?",
-            bind: {
-                bindText($0, 1, text)
-                bindInt($0, 2, version)
-                bindInt($0, 3, updatedAt)
-                bindText($0, 4, id)
-                bindInt($0, 5, rememberedRev)
-            }
-        )
-    }
-
-    /// Lost in a server restore: base 0 and dirty, so the next push
-    /// re-creates it.
-    func recreateAfterRestore(id: String, rememberedRev: Int) throws {
-        try update(
-            "UPDATE notes SET base_version = 0, synced_rev = local_rev - 1 WHERE id = ? AND local_rev = ?",
-            bind: {
-                bindText($0, 1, id)
-                bindInt($0, 2, rememberedRev)
-            }
-        )
-    }
-
-    /// A conflict copy holding the server text; the server accepts it as a
-    /// create, so the table never loops.
-    func insertConflictCopy(id: String, text: String, updatedAt: Int) throws {
-        try update(
-            "INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, 0, 0, 1, 0, ?)",
+            "INSERT INTO notes (id, text, blob, locked, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, ?, ?, 0, ?, 1, 1, ?)",
             bind: {
                 bindText($0, 1, id)
                 bindText($0, 2, text)
-                bindInt($0, 3, updatedAt)
+                bindBlob($0, 3, blob)
+                bindInt($0, 4, blob == nil ? 0 : 1)
+                bindInt($0, 5, version)
+                bindInt($0, 6, updatedAt)
             }
         )
     }
