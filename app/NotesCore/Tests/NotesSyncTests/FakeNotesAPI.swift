@@ -26,6 +26,9 @@ actor FakeNotesAPI: NotesAPI {
     /// Runs before the response: an edit landing while the pull is in flight.
     var editDuringChanges: (@Sendable () -> Void)?
     var changesDown = false
+    /// Awaited inside `changes` before the response; a test holds one sync
+    /// mid-run here to prove the next trigger collapses into it.
+    var changesWait: (@Sendable () async -> Void)?
     /// Thrown for the id before the compare-and-set: one note rejected
     /// (413, 400) while others are accepted.
     var putErrors: [String: NotesAPIError] = [:]
@@ -43,6 +46,7 @@ actor FakeNotesAPI: NotesAPI {
         if networkDown { throw NotesAPIError.network }
         if changesDown { throw NotesAPIError.network }
         changesSinces.append(since)
+        await changesWait?()
         editDuringChanges?()
         let matching =
             notes
@@ -145,5 +149,22 @@ actor FakeNotesAPI: NotesAPI {
             id: id, version: row.version,
             deleted: row.deleted, blob: row.blob, updatedAt: row.updatedAt
         )
+    }
+}
+
+/// Gates `changes` responses so a test can hold one sync mid-run.
+actor ChangesGate {
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !released else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
     }
 }
