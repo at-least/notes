@@ -362,7 +362,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     await fake.overwriteRow(
         id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("opaque", id: id, key: otherKey))
 
-    #expect(await sync.syncNow() == .failed("A note could not be decrypted."))
+    #expect(await sync.syncNow() == .failed("A note couldn't be decrypted."))
     #expect(try store.syncValue(forKey: "cursor") == nil)
     #expect(await fake.changeCalls() == [0])
 }
@@ -503,7 +503,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     try store.createNote(id: badRequestID, text: "bad request", now: 2)
 
     await fake.setPutError(id: tooLargeID, error: .tooLarge)
-    #expect(await sync.syncNow() == .failed("A note could not sync."))
+    #expect(await sync.syncNow() == .failed("A note is too large to sync. Shorten it or split it."))
     #expect(try store.note(id: tooLargeID)!.isDirty)
     let badRow = await fake.row(id: badRequestID)!
     #expect(try NotesCrypto.decryptNote(badRow.blob!, id: badRequestID, key: key) == "bad request")
@@ -511,7 +511,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     await fake.setPutError(id: tooLargeID, error: nil)
     try store.setText(id: badRequestID, text: "bad request v2", now: 3)
     await fake.setPutError(id: badRequestID, error: .badRequest)
-    #expect(await sync.syncNow() == .failed("A note could not sync."))
+    #expect(await sync.syncNow() == .failed("A note couldn't sync."))
     #expect(try store.note(id: badRequestID)!.isDirty)
     let largeRow = await fake.row(id: tooLargeID)!
     #expect(try NotesCrypto.decryptNote(largeRow.blob!, id: tooLargeID, key: key) == "too large")
