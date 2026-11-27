@@ -27,11 +27,11 @@ struct ChangePasswordForm: View {
                 passwordLabel: "New password",
                 onSubmitVerify: changePassword
             )
+            ActionStatus(error: errorMessage, isWorking: model.isWorking)
             Button("Change Password") {
                 changePassword()
             }
             .disabled(!inputIsValid || model.isWorking)
-            ActionStatus(error: errorMessage, isWorking: model.isWorking)
         }
         .padding(24)
         .frame(maxWidth: 400, alignment: .leading)

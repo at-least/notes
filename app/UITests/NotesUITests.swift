@@ -189,21 +189,17 @@ final class NotesUITests: XCTestCase {
         waitForServerState({ ($0["notes"] as? [String: Any])?.isEmpty == false }, timeout: timeout)
     }
 
-    /// Deletes the note through the detail toolbar's Delete, through its
+    /// Deletes the note through the list row's swipe Delete, through its
     /// confirmation dialog, then waits until the tombstone reached the fake
     /// server.
     private func deleteNote(app: XCUIApplication, row: XCUIElement) throws {
-        row.tap()
-        let editor = app.textViews.firstMatch
-        XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not open")
-        // The dialog's Delete shares its label with the toolbar's: the last
-        // match is the dialog's.
-        let deleteButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Delete"))
-        XCTAssertTrue(deleteButtons.firstMatch.waitForExistence(timeout: 5), "Delete button did not appear")
-        deleteButtons.firstMatch.tap()
-        let dialogCount = deleteButtons.count
-        XCTAssertTrue(dialogCount > 1, "delete confirmation dialog did not appear")
-        deleteButtons.element(boundBy: dialogCount - 1).tap()
+        row.swipeLeft()
+        let swipeDelete = app.buttons["Delete"]
+        XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), "swipe Delete action did not appear")
+        swipeDelete.tap()
+        let dialogDelete = app.sheets.buttons["Delete"]
+        XCTAssertTrue(dialogDelete.waitForExistence(timeout: 5), "delete confirmation dialog did not appear")
+        dialogDelete.tap()
         waitForServerState { state in
             let notes = state["notes"] as? [String: [String: Any]] ?? [:]
             return !notes.isEmpty && notes.values.allSatisfy { ($0["deleted"] as? Bool) == true }
@@ -239,21 +235,16 @@ final class NotesUITests: XCTestCase {
         let editedRow = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "whole milk")).firstMatch
         XCTAssertTrue(editedRow.waitForExistence(timeout: 10), "edited text did not appear in the list")
 
-        editedRow.tap()
         // The delete below must hit a pushed note: an unpushed one is hard
         // deleted, and no tombstone exists to keep it out of a broken list.
         waitForServerPush()
-        let reopened = app.textViews.firstMatch
-        XCTAssertTrue(reopened.waitForExistence(timeout: 10), "editor did not reopen")
-        // The dialog's Delete shares its label with the toolbar's: the last
-        // match is the dialog's.
-        let deleteButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Delete"))
-        let deleteButton = deleteButtons.firstMatch
-        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5), "Delete button did not appear")
-        deleteButton.tap()
-        let dialogCount = deleteButtons.count
-        XCTAssertTrue(dialogCount > 1, "delete confirmation dialog did not appear")
-        deleteButtons.element(boundBy: dialogCount - 1).tap()
+        editedRow.swipeLeft()
+        let swipeDelete = app.buttons["Delete"]
+        XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), "swipe Delete action did not appear")
+        swipeDelete.tap()
+        let dialogDelete = app.sheets.buttons["Delete"]
+        XCTAssertTrue(dialogDelete.waitForExistence(timeout: 5), "delete confirmation dialog did not appear")
+        dialogDelete.tap()
         // The row must vanish at once, before the debounced sync (2s) can
         // clean a tombstone out of the store: a longer wait would also pass
         // on a notes() that lists deleted rows, once the sync removes the
@@ -399,7 +390,7 @@ final class NotesUITests: XCTestCase {
         // Lock from the detail toolbar. A note that was never locked has no
         // session key, so the password sheet still appears: a typo must not
         // seal the note under a password nobody can recover.
-        let lockToolbarButton = app.buttons["Lock"]
+        let lockToolbarButton = app.buttons["LockToolbar"]
         XCTAssertTrue(
             lockToolbarButton.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\n\(app.debugDescription)")
         lockToolbarButton.tap()
@@ -408,13 +399,17 @@ final class NotesUITests: XCTestCase {
         click(sheetPassword)
         sheetPassword.typeText(Self.password)
         // Locking runs the KDF twice (verify, then seal); the sheet stays up
-        // while it works. The locked detail's own Password field would keep
-        // sheetPassword's query alive, so the dismiss is waited on through
-        // the sheet's button instead.
-        let lockNoteButton = app.buttons["Lock Note"]
-        XCTAssertTrue(lockNoteButton.waitForExistence(timeout: 5), "Lock Note button did not appear")
-        click(lockNoteButton)
-        let sheetGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockNoteButton)
+        // while it works. The sheet's button shares the toolbar item's "Lock"
+        // label: the toolbar's identifier narrows the query to the sheet's
+        // own button, which carries no identifier. The locked detail's own
+        // Password field would keep sheetPassword's query alive, so the
+        // dismiss is waited on through that button instead.
+        let sheetLockButton = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Lock", "")
+        ).firstMatch
+        XCTAssertTrue(sheetLockButton.waitForExistence(timeout: 5), "Lock sheet button did not appear")
+        click(sheetLockButton)
+        let sheetGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: sheetLockButton)
         wait(for: [sheetGone], timeout: 30)
 
         // The row shows the locked state.
@@ -445,7 +440,7 @@ final class NotesUITests: XCTestCase {
         // Relock the open note: the session holds its key, so no sheet
         // appears and no KDF runs.
         lockToolbarButton.tap()
-        let noSheet = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockNoteButton)
+        let noSheet = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: sheetLockButton)
         wait(for: [noSheet], timeout: 3)
         showList(app)
         XCTAssertTrue(

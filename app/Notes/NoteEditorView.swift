@@ -214,6 +214,8 @@ private struct MarkdownPreview: View {
                 let button = UIButton(type: .system)
                 configure(button)
                 button.accessibilityIdentifier = identifier
+                // The identifier is the human string; VoiceOver reads the same.
+                button.accessibilityLabel = identifier
                 button.addAction(UIAction { _ in action() }, for: .touchUpInside)
                 return button
             }
