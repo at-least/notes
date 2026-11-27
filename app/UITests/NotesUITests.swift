@@ -335,21 +335,21 @@ final class NotesUITests: XCTestCase {
         waitEditorText(editor, "# Heading one\n\n**bold** move")
     }
 
-    #if os(iOS)
-        /// Waits until the editor's text is exactly `expected`, so no step races
-        /// the one before it. The wait failing is a test failure: an unasserted
-        /// wait would let every toolbar action no-op unnoticed.
-        private func waitEditorText(_ editor: XCUIElement, _ expected: String, timeout: TimeInterval = 5) {
-            let expectation = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "value == %@", expected),
-                object: editor
-            )
-            XCTAssertTrue(
-                XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed,
-                "editor text never became \(expected); got \(editor.value as? String ?? "")"
-            )
-        }
+    /// Waits until the editor's text is exactly `expected`, so no step races
+    /// the one before it. The wait failing is a test failure: an unasserted
+    /// wait would let every toolbar action no-op unnoticed.
+    private func waitEditorText(_ editor: XCUIElement, _ expected: String, timeout: TimeInterval = 5) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", expected),
+            object: editor
+        )
+        XCTAssertTrue(
+            XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed,
+            "editor text never became \(expected); got \(editor.value as? String ?? "")"
+        )
+    }
 
+    #if os(iOS)
         func testMarkdownToolbar() throws {
             let app = setUpThroughSetupFlow()
             tapNewNote(app)
