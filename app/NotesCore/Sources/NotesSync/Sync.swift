@@ -186,7 +186,7 @@ public actor Sync {
         }
         if note.deleted {
             // deleted | edited: server text wins, clean.
-            try store.pullTakeServerText(
+            try store.pullOverwrite(
                 id: note.id, rememberedRev: note.localRev,
                 text: currentText, version: current.version, updatedAt: current.updatedAt
             )
@@ -194,10 +194,10 @@ public actor Sync {
             // edited | edited: the original note keeps the local text; the
             // server text goes into a conflict copy (a new note, base 0).
             try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
-            try store.insertConflictCopy(
+            try store.createNote(
                 id: UUID().uuidString.lowercased(),
                 text: Self.conflictCopyText(serverText: currentText, updatedAt: current.updatedAt),
-                updatedAt: current.updatedAt
+                now: current.updatedAt
             )
         }
     }
@@ -240,7 +240,7 @@ public actor Sync {
                         // Dirty notes are skipped; their push resolves them.
                         if local.isDirty { continue }
                         if row.version < local.baseVersion {
-                            try store.pullMarkLocalNewer(id: row.id, rememberedRev: local.localRev, version: row.version)
+                            try store.markLocalNewer(id: row.id, rememberedRev: local.localRev, version: row.version)
                             continue
                         }
                         if row.deleted {
@@ -251,7 +251,7 @@ public actor Sync {
                             // A locked row stores verbatim, without the
                             // master key; it also replaces a locally locked
                             // clean note with the server's newer blob.
-                            try store.pullOverwriteLocked(
+                            try store.pullOverwrite(
                                 id: row.id, rememberedRev: local.localRev,
                                 blob: rowBlob, version: row.version, updatedAt: row.updatedAt
                             )
@@ -267,7 +267,7 @@ public actor Sync {
                     } else {
                         guard !row.deleted else { continue }
                         if let rowBlob = row.blob, NotesCrypto.blobIsLockedNote(rowBlob) {
-                            try store.pullInsertLocked(
+                            try store.pullInsert(
                                 id: row.id, blob: rowBlob,
                                 version: row.version, updatedAt: row.updatedAt
                             )
@@ -291,7 +291,7 @@ public actor Sync {
             // Clean uploaded notes the pull never returned were lost in the
             // restore: re-create them on the next push.
             for note in try store.cleanSyncedNotes() where !seenIDs.contains(note.id) {
-                try store.recreateAfterRestore(id: note.id, rememberedRev: note.localRev)
+                try store.markLocalNewer(id: note.id, rememberedRev: note.localRev, version: 0)
             }
         }
     }
