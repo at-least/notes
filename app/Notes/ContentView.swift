@@ -6,7 +6,7 @@ struct ContentView: View {
     @State private var showsSettings = false
     @State private var showsDeleteConfirmation = false
     @State private var pendingDeletion: IndexSet?
-    @State private var showsLockSheet = false
+    @State private var lockNote: Note?
     @State private var showsPreview = false
 
     var body: some View {
@@ -86,7 +86,7 @@ struct ContentView: View {
                                 if model.isOpen(note.id) {
                                     Task { await model.relockOpenNote(id: note.id) }
                                 } else {
-                                    showsLockSheet = true
+                                    lockNote = note
                                 }
                             } label: {
                                 Label("Lock", systemImage: "lock.fill")
@@ -116,8 +116,8 @@ struct ContentView: View {
         .sheet(isPresented: $showsSettings) {
             SettingsSheet(model: model)
         }
-        .sheet(isPresented: $showsLockSheet) {
-            LockNoteSheet(model: model, noteID: model.selectedNoteID ?? "")
+        .sheet(item: $lockNote) { note in
+            LockNoteSheet(model: model, note: note)
         }
         .confirmationDialog(
             "Delete Note?",
@@ -242,7 +242,7 @@ private struct LockedNoteDetailView: View {
 /// The Lock toolbar item's password prompt: one field, the password.
 private struct LockNoteSheet: View {
     let model: AppModel
-    let noteID: String
+    let note: Note
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
     @State private var errorMessage: String?
@@ -274,7 +274,7 @@ private struct LockNoteSheet: View {
     private func lock() {
         guard !password.isEmpty, !model.isWorking else { return }
         Task {
-            if let error = await model.lockNote(id: noteID, password: password) {
+            if let error = await model.lockNote(id: note.id, password: password) {
                 errorMessage = error
             } else {
                 dismiss()

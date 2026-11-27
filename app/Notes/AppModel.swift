@@ -147,14 +147,8 @@ final class AppModel {
         isWorking = true
         defer { isWorking = false }
         actionError = nil
-        let blob = keyring.blob
-        let masterKey: SymmetricKey?
-        do {
-            masterKey = try await runCrypto {
-                try NotesCrypto.unwrapKeyring(blob, password: password)
-            }
-        } catch {
-            masterKey = nil
+        let masterKey = try? await runCrypto {
+            try NotesCrypto.unwrapKeyring(keyring.blob, password: password)
         }
         guard let masterKey else {
             actionError = Message.wrongPassword
@@ -374,10 +368,7 @@ final class AppModel {
     }
 
     func deleteNote(at offsets: IndexSet) {
-        delete(ids: offsets.map { visibleNotes[$0].id })
-    }
-
-    private func delete(ids: [String]) {
+        let ids = offsets.map { visibleNotes[$0].id }
         for id in ids {
             do {
                 try store?.deleteNote(id: id, now: nowMs())

@@ -42,43 +42,41 @@ private struct AppRootView: View {
 
     var body: some View {
         Group {
-            Group {
-                switch model.phase {
-                case .checking:
-                    ProgressView()
-                case .noConnection:
-                    ContentUnavailableView {
-                        Label(Message.noConnection, systemImage: "network.slash")
-                    } actions: {
-                        Button("Retry") { Task { await model.retryConnection() } }
-                    }
-                case .setup:
-                    SetupView(model: model)
-                case .unlock:
-                    UnlockView(model: model)
-                case .ready:
-                    ContentView(model: model)
+            switch model.phase {
+            case .checking:
+                ProgressView()
+            case .noConnection:
+                ContentUnavailableView {
+                    Label(Message.noConnection, systemImage: "network.slash")
+                } actions: {
+                    Button("Retry") { Task { await model.retryConnection() } }
                 }
+            case .setup:
+                SetupView(model: model)
+            case .unlock:
+                UnlockView(model: model)
+            case .ready:
+                ContentView(model: model)
             }
-            .task { await model.start() }
-            #if canImport(AppKit)
-                .onAppear {
-                    #if DEBUG
-                        // A UI test spawns the app without system focus and synthesized
-                        // keystrokes then find no keyboard focus; the app pulls itself
-                        // to the front (an app may always activate itself). One attempt
-                        // races the test's first click, so retry until active.
-                        if UITestHooks.fakeAPIRequested {
-                            func activate() {
-                                if NSApp.isActive { return }
-                                NSApp.activate(ignoringOtherApps: true)
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { activate() }
-                            }
-                            activate()
-                        }
-                    #endif
-                }
-            #endif
         }
+        .task { await model.start() }
+        #if canImport(AppKit)
+            .onAppear {
+                #if DEBUG
+                    // A UI test spawns the app without system focus and synthesized
+                    // keystrokes then find no keyboard focus; the app pulls itself
+                    // to the front (an app may always activate itself). One attempt
+                    // races the test's first click, so retry until active.
+                    if UITestHooks.fakeAPIRequested {
+                        func activate() {
+                            if NSApp.isActive { return }
+                            NSApp.activate(ignoringOtherApps: true)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { activate() }
+                        }
+                        activate()
+                    }
+                #endif
+            }
+        #endif
     }
 }

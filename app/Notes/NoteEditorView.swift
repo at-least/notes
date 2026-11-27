@@ -3,7 +3,7 @@ import SwiftUI
 
 struct NoteEditorView: View {
     let note: Note
-    var showsPreview: Bool
+    let showsPreview: Bool
     let onTextChange: (String) -> Void
     @State private var text: String
     @FocusState private var isTextFocused: Bool
@@ -19,25 +19,22 @@ struct NoteEditorView: View {
     }
 
     var body: some View {
-        content
-            .onChange(of: text) { _, newValue in
-                onTextChange(newValue)
+        Group {
+            if showsPreview {
+                MarkdownPreview(text: text)
+            } else {
+                editor
             }
-            .onAppear {
-                // A brand-new note is dirty and empty; a clean empty note came
-                // from another device and must not grab focus.
-                if !showsPreview, note.isDirty && text.isEmpty {
-                    isTextFocused = true
-                }
+        }
+        .onChange(of: text) { _, newValue in
+            onTextChange(newValue)
+        }
+        .onAppear {
+            // A brand-new note is dirty and empty; a clean empty note came
+            // from another device and must not grab focus.
+            if !showsPreview, note.isDirty && text.isEmpty {
+                isTextFocused = true
             }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if showsPreview {
-            MarkdownPreview(text: text)
-        } else {
-            editor
         }
     }
 
