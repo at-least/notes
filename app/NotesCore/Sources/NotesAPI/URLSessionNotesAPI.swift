@@ -12,12 +12,10 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 
     public func changes(since: Int) async throws -> ChangesResponse {
-        var components = URLComponents(url: baseURL.appendingPathComponent("v1/changes"), resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "since", value: String(since))]
-        guard let requestURL = components?.url else {
-            throw NotesAPIError.badResponse
-        }
-        let (status, data) = try await send(URLRequest(url: requestURL))
+        let (status, data) = try await get(
+            "v1/changes",
+            query: [URLQueryItem(name: "since", value: String(since))]
+        )
         guard status == 200 else {
             throw httpError(status)
         }
@@ -37,7 +35,7 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 
     public func getKeyring() async throws -> KeyringResponse? {
-        let (status, data) = try await send(URLRequest(url: baseURL.appendingPathComponent("v1/keyring")))
+        let (status, data) = try await get("v1/keyring")
         if status == 404 {
             return nil
         }
@@ -60,12 +58,25 @@ public struct URLSessionNotesAPI: NotesAPI {
 
     // MARK: plumbing
 
+    private func get(_ path: String, query: [URLQueryItem]? = nil) async throws -> (status: Int, data: Data) {
+        try await send(URLRequest(url: try url(path: path, query: query)))
+    }
+
+    private func url(path: String, query: [URLQueryItem]? = nil) throws -> URL {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        components?.queryItems = query
+        guard let url = components?.url else {
+            throw NotesAPIError.badResponse
+        }
+        return url
+    }
+
     private func put<Body: Encodable, Response>(
         path: String, body: Body,
         onSuccess: (Data) throws -> Response,
         onConflict: (Data) throws -> NotesAPIError
     ) async throws -> Response {
-        var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        var request = URLRequest(url: try url(path: path))
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
