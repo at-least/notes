@@ -1,7 +1,7 @@
 import Foundation
 
-/// The real HTTP client. Injected base URL so the end-to-end tests can run
-/// plain HTTP against a lab instance.
+/// Injected base URL so the end-to-end tests can run plain HTTP against a
+/// lab instance.
 public struct URLSessionNotesAPI: NotesAPI {
     let baseURL: URL
     let session: URLSession
@@ -159,7 +159,6 @@ private struct PutKeyringBody: Encodable {
     }
 }
 
-/// A note 409 carries the current row (or null) under "current".
 private struct ConflictResponse<T: Decodable>: Decodable {
     let current: T?
 }

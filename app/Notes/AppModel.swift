@@ -69,17 +69,15 @@ final class AppModel {
 
     var visibleNotes: [Note] {
         guard !searchQuery.isEmpty else { return notes }
-        // A locked note holds no plaintext to search (the session copy is
-        // not searched either), so it never matches; the unfiltered list
-        // still shows it.
+        // A locked note never matches: its plaintext is not searched, not
+        // even an open session copy's; the unfiltered list still shows it.
         return notes.filter { note in
             guard !note.isLocked, let text = note.text else { return false }
             return text.localizedCaseInsensitiveContains(searchQuery)
         }
     }
 
-    /// Silence means healthy: no line for a healthy sync, an offline or a
-    /// waiting sync (they resolve on their own).
+    /// Silence means healthy.
     var attentionText: String? {
         if case .failed(let message) = status {
             return message
@@ -206,9 +204,8 @@ final class AppModel {
         } catch NotesAPIError.network {
             return Message.noConnection
         } catch {
-            // A failed rewrap is reported as the failure it is: the password
-            // may have changed while a locked note did not, and the caller
-            // keeps the sheet open instead of claiming success.
+            // The password may have changed on another device while a locked
+            // note did not: report the failure, the caller keeps the sheet open.
             return Message.couldNotChangePassword
         }
     }
@@ -234,9 +231,9 @@ final class AppModel {
     func textChanged(id: String, to text: String) {
         do {
             if let unlocked = unlockedNotes[id] {
-                // An open locked note: reseal under its own key, keeping the
-                // wrap header (no KDF per keystroke, PLAN.md). The plaintext
-                // goes into the session copy, never into store text.
+                // The plaintext goes into the session copy, never into store
+                // text; resealing keeps the wrap header (no KDF per keystroke,
+                // PLAN.md).
                 let sealed = try resealOpenNote(id: id, text: text, key: unlocked.key)
                 unlockedNotes[id] = UnlockedNote(text: text, key: unlocked.key, blob: sealed)
             } else {
@@ -249,8 +246,6 @@ final class AppModel {
         scheduleSync()
     }
 
-    /// The editor text of a note: the session copy for an open locked note,
-    /// else the store text.
     func editorText(for note: Note) -> String {
         if let unlocked = unlockedNotes[note.id] {
             return unlocked.text
@@ -261,15 +256,12 @@ final class AppModel {
         return text
     }
 
-    /// Whether the session holds a locked note open (its session copy exists).
     func isOpen(_ id: String) -> Bool {
         unlockedNotes[id] != nil
     }
 
-    /// Reseals an open locked note's text under its session key into the
-    /// store. Resealing is symmetric-only (no KDF), so it stays on the
-    /// calling actor like textChanged's other writes. Returns the sealed
-    /// blob, which becomes the session's new baseline.
+    /// Resealing is symmetric-only (no KDF), so it stays on the calling
+    /// actor like textChanged's other writes.
     private func resealOpenNote(id: String, text: String, key: LockedNoteKey) throws -> Data {
         guard let blob = try store?.note(id: id)?.blob else {
             fatalError("open locked note \(id) has no blob: store bug")
@@ -280,8 +272,7 @@ final class AppModel {
     }
 
     /// Locks an open locked note again without the password: the session
-    /// still holds its key, so the editor text reseals under it. A failure
-    /// surfaces through the attention bar like any failed sync.
+    /// still holds its key.
     func relockOpenNote(id: String) async {
         guard let unlocked = unlockedNotes[id] else { return }
         do {
@@ -292,17 +283,15 @@ final class AppModel {
             status = .failed(Message.couldNotLock)
             return
         }
-        // Re-locking an open note closes it: the session copy is the
-        // plaintext, and the lock means it leaves memory.
         unlockedNotes[id] = nil
         reloadNotes()
         scheduleSync()
     }
 
-    /// Locks a note with the password. The password is verified
-    /// against the keyring first: a typo must not seal the note under a
-    /// password no one can recover. An open locked note goes through
-    /// relockOpenNote instead. Returns an error message, or nil on success.
+    /// The password is verified against the keyring first: a typo must not
+    /// seal the note under a password no one can recover. An open locked
+    /// note goes through relockOpenNote instead. Returns an error message,
+    /// or nil on success.
     func lockNote(id: String, password: String) async -> String? {
         isWorking = true
         defer { isWorking = false }

@@ -8,9 +8,6 @@ struct NoteEditorView: View {
     @State private var text: String
     @FocusState private var isTextFocused: Bool
 
-    /// - Parameter text: What the editor starts with — the store text of an
-    ///   unlocked note, the session copy of an open locked note (AppModel
-    ///   editorText).
     init(note: Note, text: String, showsPreview: Bool, onTextChange: @escaping (String) -> Void) {
         self.note = note
         self.showsPreview = showsPreview
@@ -217,9 +214,7 @@ private struct MarkdownPreview: View {
                 return button
             }
 
-            /// Replaces the text and puts the caret or selection at `selection`
-            /// in the new text. Setting textView.text resets the selection, so it
-            /// always goes last.
+            /// Setting textView.text resets the selection: `selection` always goes last.
             private func apply(_ newText: String, selection: NSRange) {
                 guard let textView else { return }
                 textView.text = newText

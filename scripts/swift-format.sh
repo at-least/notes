@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# swift-format over the Swift files under the given folders, with the repo's .swift-format; `lint` is the gate.
+# swift-format with the repo's .swift-format (xcrun finds it from the working directory); `lint` is the app gate.
 set -euo pipefail
 mode=$1
 shift

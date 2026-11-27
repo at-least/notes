@@ -30,8 +30,6 @@ private func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ value: Data?) {
         sqlite3_bind_null(stmt, index)
         return
     }
-    // SQLITE_TRANSIENT copies the bytes before returning, so the source
-    // buffer does not need to outlive this call.
     _ = value.withUnsafeBytes { buffer in
         sqlite3_bind_blob(stmt, index, buffer.baseAddress, Int32(value.count), sqliteTransient)
     }
@@ -76,9 +74,8 @@ public struct Note: Identifiable, Sendable, Equatable {
     let localRev: Int
     let syncedRev: Int
 
-    /// locked=1 ⇔ text IS NULL AND blob IS NOT NULL; locked=0 ⇔ text NOT NULL
-    /// AND blob IS NULL. A violation is a store bug, not input to recover
-    /// from, so it crashes here instead of falling back.
+    /// A locked/text/blob pairing violation is a store bug, not input to
+    /// recover from.
     init(
         id: String, text: String?, deleted: Bool, baseVersion: Int, localRev: Int, syncedRev: Int,
         updatedAt: Int, isLocked: Bool, blob: Data?
@@ -112,9 +109,9 @@ private struct Connection: @unchecked Sendable {
     let handle: OpaquePointer
 }
 
-/// The local SQLite store. Writes made by sync on existing rows must use the
-/// compare-and-set helpers that check localRev; every other caller uses the
-/// editor-facing API.
+/// Writes made by sync on existing rows must use the compare-and-set
+/// helpers that check localRev; every other caller uses the editor-facing
+/// API.
 public final class LocalStore: Sendable {
     private static let noteColumns = "id, text, deleted, base_version, local_rev, synced_rev, updated_at, locked, blob"
 
@@ -208,9 +205,8 @@ public final class LocalStore: Sendable {
         ).first
     }
 
-    /// Inserts a fresh note: not deleted, base 0, dirty. The editor's create
-    /// and the sync conflict copy (the server accepts it as a create, so the
-    /// table never loops) both go through here.
+    /// The editor's create and the sync conflict copy (the server accepts it
+    /// as a create, so the table never loops) both go through here.
     public func createNote(id: String, text: String, now: Int) throws {
         try update(
             "INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, 0, 0, 1, 0, ?)",
@@ -222,8 +218,8 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Writes the editor's text. On a locked note this is the unlock: the
-    /// plaintext replaces the blob, so the locked/text pairing never breaks.
+    /// On a locked note this is the unlock: the plaintext replaces the blob,
+    /// so the locked/text pairing never breaks.
     public func setText(id: String, text: String, now: Int) throws {
         let changed = try update(
             "UPDATE notes SET text = ?, blob = NULL, locked = 0, updated_at = ?, local_rev = local_rev + 1 WHERE id = ?",
@@ -393,13 +389,11 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Pull of a format-0x01 row onto a clean local row; also reaches a
-    /// locally deleted row the server has since brought back, undeleting it,
-    /// and unlocks a locally locked clean note the server has since unlocked.
-    /// Also the push conflict where a deleted local note lost against a
-    /// server edit: the server text wins, not deleted, and a locked
-    /// tombstone is replaced too — blob and locked flag go with the text.
-    /// Exactly one of `text` and `blob` is given.
+    /// Pull of a format-0x01 row onto a clean local row; also a locally
+    /// deleted row the server brought back, a locally locked clean note the
+    /// server has since unlocked, the push conflict where a deleted local
+    /// note lost against a server edit, and a locked tombstone the server
+    /// replaced — blob and locked flag go with the text.
     func pullOverwrite(
         id: String, rememberedRev: Int, text: String? = nil, blob: Data? = nil,
         version: Int, updatedAt: Int
@@ -422,10 +416,9 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Pull of a row onto no local row: a format-0x01 text row (`text`) or a
-    /// locked row whose blob byte is 0x02, stored verbatim — the master key
-    /// never touches it, no plaintext exists. Exactly one of `text` and
-    /// `blob` is given.
+    /// Pull of a row onto no local row: a text row, or a locked row whose
+    /// blob is stored verbatim — the master key never touches it, no
+    /// plaintext exists.
     func pullInsert(
         id: String, text: String? = nil, blob: Data? = nil, version: Int, updatedAt: Int
     ) throws {

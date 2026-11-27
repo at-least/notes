@@ -1,8 +1,6 @@
 import Foundation
 
-/// One server note row. Contract: `blob` is null exactly when `deleted` is
-/// true. Responses carry no seq: the server's seq is its internal change
-/// counter and paging anchor, and the client cursor comes from `next`.
+/// One server note row: `blob` is null exactly when `deleted` is true.
 public struct NoteRow: Decodable, Sendable, Equatable {
     public let id: String
     public let version: Int
@@ -52,8 +50,7 @@ public enum NotesAPIError: Error, Sendable, Equatable {
     /// PUT note 409. The current row is null when the note is gone but
     /// baseVersion was positive (server database restored).
     case conflict(note: NoteRow?)
-    /// PUT keyring 409: another device changed the password; the body
-    /// carries only the current keyring version.
+    /// PUT keyring 409: another device changed the password.
     case conflictKeyring(version: Int)
     case badRequest
     case tooLarge
@@ -62,8 +59,6 @@ public enum NotesAPIError: Error, Sendable, Equatable {
     case badResponse
 }
 
-/// The server contract. URLSessionNotesAPI is the real client; the sync
-/// tests drive a fake that applies the same rules.
 public protocol NotesAPI: Sendable {
     /// The server pages at a fixed 500 rows; there is no limit parameter.
     func changes(since: Int) async throws -> ChangesResponse

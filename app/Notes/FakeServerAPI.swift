@@ -35,13 +35,11 @@ import NotesAPI
             }
         }
 
-        /// A failed write ends the test loudly: surface it instead of hiding.
         private func save() throws {
             let data = try JSONEncoder().encode(state)
             try data.write(to: fileURL, options: .atomic)
         }
 
-        /// The server pages at a fixed 500 rows; there is no limit parameter.
         func changes(since: Int) throws -> ChangesResponse {
             let matching = state.notes
                 .filter { $0.value.seq > since }

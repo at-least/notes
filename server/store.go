@@ -61,10 +61,8 @@ CREATE TABLE IF NOT EXISTS keyring (
 func (s *store) close() error { return s.db.Close() }
 
 type noteRow struct {
-	ID      string `json:"id"`
-	Version int64  `json:"version"`
-	// The paging anchor for changes and the ordering key; clients cursor via
-	// the response's "next".
+	ID        string `json:"id"`
+	Version   int64  `json:"version"`
 	Seq       int64  `json:"-"`
 	Deleted   bool   `json:"deleted"`
 	Blob      []byte `json:"blob"`
@@ -98,11 +96,10 @@ type putResult[T any] struct {
 }
 
 // putWithBase applies the base-version rule shared by notes and the keyring
-// inside one transaction. A missing row reads as version 0, so base 0
-// matches it and creates the row at version 1; any other base conflicts
-// without writing. read returns the stored row, its version and whether it
-// exists (version is 0 when it does not); write writes the resolved version
-// and must not commit. The transaction is over when putWithBase returns.
+// in one transaction: a missing row reads as version 0, so base 0 creates
+// the row at version 1 and any other base conflicts without writing.
+// write writes the resolved version and must not commit: the transaction is
+// over when putWithBase returns.
 func putWithBase[T any](
 	s *store,
 	base int64,
@@ -115,7 +112,6 @@ func putWithBase[T any](
 	}
 	defer tx.Rollback()
 
-	// A missing row comes back as version 0, so base 0 matches it.
 	stored, version, _, err := read(tx)
 	if err != nil {
 		return putResult[T]{}, err
@@ -131,7 +127,6 @@ func putWithBase[T any](
 	return putResult[T]{version: version + 1}, tx.Commit()
 }
 
-// readNote returns ok=false when the note does not exist.
 func readNote(q rowQuerier, id string) (*noteRow, int64, bool, error) {
 	n, err := scanNote(q.QueryRow(`SELECT `+noteColumns+` FROM notes WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -220,7 +215,6 @@ type rowQuerier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// readKeyring returns ok=false when no keyring row exists.
 func readKeyring(q rowQuerier) (*keyringRow, int64, bool, error) {
 	var k keyringRow
 	err := q.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &k.Blob)
