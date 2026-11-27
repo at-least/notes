@@ -90,15 +90,26 @@ func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type putNoteReq struct {
+// putBody carries what both PUT bodies share: the base version the caller
+// last saw and the encrypted blob.
+type putBody struct {
 	BaseVersion int64  `json:"base_version"`
-	Deleted     bool   `json:"deleted"`
 	Blob        []byte `json:"blob"`
 }
 
-type putKeyringReq struct {
-	BaseVersion int64  `json:"base_version"`
-	Blob        []byte `json:"blob"`
+// checkBase writes the 400 response itself and returns false when base is
+// negative.
+func (b putBody) checkBase(w http.ResponseWriter) bool {
+	if b.BaseVersion < 0 {
+		writeError(w, http.StatusBadRequest, "base_version must be >= 0")
+		return false
+	}
+	return true
+}
+
+type putNoteReq struct {
+	putBody
+	Deleted bool `json:"deleted"`
 }
 
 type versionResp struct {
@@ -109,16 +120,6 @@ type conflictResp struct {
 	Current *noteRow `json:"current"`
 }
 
-// checkBaseVersion writes the 400 response itself and returns false when base
-// is negative.
-func checkBaseVersion(w http.ResponseWriter, base int64) bool {
-	if base < 0 {
-		writeError(w, http.StatusBadRequest, "base_version must be >= 0")
-		return false
-	}
-	return true
-}
-
 func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !idPattern.MatchString(id) {
@@ -126,10 +127,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req putNoteReq
-	if !decodeBody(w, r, &req) {
-		return
-	}
-	if !checkBaseVersion(w, req.BaseVersion) {
+	if !decodeBody(w, r, &req) || !req.checkBase(w) {
 		return
 	}
 	if (req.Blob == nil) != req.Deleted {
@@ -162,11 +160,8 @@ func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
-	var req putKeyringReq
-	if !decodeBody(w, r, &req) {
-		return
-	}
-	if !checkBaseVersion(w, req.BaseVersion) {
+	var req putBody
+	if !decodeBody(w, r, &req) || !req.checkBase(w) {
 		return
 	}
 	if len(req.Blob) == 0 {
@@ -174,16 +169,19 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.store.putKeyring(req.BaseVersion, req.Blob)
-	if errors.Is(err, errNoKeyring) {
-		writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
-		return
-	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "write keyring")
 		return
 	}
 	if res.conflict {
-		writeJSON(w, http.StatusConflict, versionResp{Version: res.currentVersion})
+		if res.current == nil {
+			// A base over 0 when no keyring row exists. A 400, not a
+			// null-current 409: a database restored past the keyring reaches
+			// clients as .needsUnlock long before a change-password can run.
+			writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
+			return
+		}
+		writeJSON(w, http.StatusConflict, versionResp{Version: res.current.Version})
 		return
 	}
 	writeJSON(w, http.StatusOK, versionResp{Version: res.version})
