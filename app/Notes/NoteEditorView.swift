@@ -161,10 +161,12 @@ private struct MarkdownPreview: View {
 
             /// The markdown bar above the keyboard, GitHub's set minus image (no
             /// attachments in v1): heading, bold, italic, code, link, one list.
-            /// One `#` button, not one per heading level.
+            /// The heading is GitHub's default `### `: a ### line loses its
+            /// marker, a # or ## line normalizes to ###, so repeated taps can
+            /// never stack markers into a broken heading.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
-                    textButton("#", "Markdown Heading") { self.prefixLine("# ") },
+                    textButton("#", "Markdown Heading") { self.toggleHeading() },
                     symbolButton("bold", "Markdown Bold") { self.wrap("**", "**") },
                     symbolButton("italic", "Markdown Italic") { self.wrap("*", "*") },
                     symbolButton("chevron.left.forwardslash.chevron.right", "Markdown Code") { self.wrap("`", "`") },
@@ -250,6 +252,31 @@ private struct MarkdownPreview: View {
                 )
                 let shift = (prefix as NSString).length
                 apply(newText, selection: NSRange(location: range.location + shift, length: range.length))
+            }
+
+            /// The heading button, GitHub's default: a plain line gains `### `,
+            /// a `### ` line loses it, and `# `/`## ` normalize to `### ` — so
+            /// repeated taps can never stack markers into a broken heading.
+            private func toggleHeading() {
+                guard let textView else { return }
+                let nsText = textView.text as NSString
+                let range = textView.selectedRange
+                var lineStart = range.location
+                while lineStart > 0, nsText.character(at: lineStart - 1) != 0x0A {
+                    lineStart -= 1
+                }
+                let line = nsText.substring(from: lineStart)
+                    .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)[0]
+                let hashes = line.prefix(while: { $0 == "#" }).count
+                let isHeading = hashes > 0 && line.dropFirst(hashes).hasPrefix(" ")
+                let markerLength = isHeading ? hashes + 1 : 0
+                let replacement = isHeading && hashes == 3 ? "" : "### "
+                let newText = (nsText.substring(to: lineStart) as NSString)
+                    .appending(replacement)
+                    .appending(nsText.substring(from: lineStart + markerLength))
+                let shift = (replacement as NSString).length - markerLength
+                let location = max(lineStart, range.location + shift)
+                apply(newText, selection: NSRange(location: location, length: range.length))
             }
 
             /// The link template, GitHub's: selected text becomes the label and

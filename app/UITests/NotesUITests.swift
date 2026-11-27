@@ -440,13 +440,19 @@ final class NotesUITests: XCTestCase {
             editor.typeText("yo")
             waitEditorText(editor, "**hi\n*yo***")
             app.buttons["Markdown Heading"].tap()
-            waitEditorText(editor, "**hi\n# *yo***")
+            // GitHub's heading default: ###, not #.
+            waitEditorText(editor, "**hi\n### *yo***")
+            app.buttons["Markdown Heading"].tap()
+            // A second tap toggles the heading off; a third puts it back.
+            waitEditorText(editor, "**hi\n*yo***")
+            app.buttons["Markdown Heading"].tap()
+            waitEditorText(editor, "**hi\n### *yo***")
             app.buttons["Markdown Link"].tap()
-            waitEditorText(editor, "**hi\n# *yo[text](url)***")
+            waitEditorText(editor, "**hi\n### *yo[text](url)***")
             editor.typeText("example.com")
-            waitEditorText(editor, "**hi\n# *yo[example.com](url)***")
+            waitEditorText(editor, "**hi\n### *yo[example.com](url)***")
             app.buttons["Markdown List"].tap()
-            waitEditorText(editor, "**hi\n- # *yo[example.com](url)***")
+            waitEditorText(editor, "**hi\n- ### *yo[example.com](url)***")
         }
     #endif
 
