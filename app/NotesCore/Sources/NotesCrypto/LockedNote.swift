@@ -20,8 +20,7 @@ extension NotesCrypto {
     static let saltLength = 16
     static let lockedIterationsLength = 4
     static let lockedWrapLength = 60
-    static let lockedWrapAADPrefix = "notes/v1/lock/"
-    static let lockedNoteAADPrefix = "notes/v1/lock-note/"
+    private static let lockedHeaderLength = 1 + saltLength + lockedIterationsLength + lockedWrapLength
 
     /// Encrypts a note under its own key and stores that key wrapped by the
     /// password. Returns the blob and the key, so the caller can keep the
@@ -46,10 +45,8 @@ extension NotesCrypto {
         _ blob: Data, id: String, password: String
     ) throws -> (text: String, key: LockedNoteKey) {
         let parsed = try parseLockedBlob(blob)
-        let wrapRange =
-            1 + saltLength + lockedIterationsLength..<1 + saltLength + lockedIterationsLength + lockedWrapLength
         let noteKey = try openKey(
-            blob.subdata(in: wrapRange), id: id, password: password,
+            parsed.wrap, id: id, password: password,
             salt: parsed.salt, iterations: parsed.iterations
         )
         let key = LockedNoteKey(key: noteKey, salt: parsed.salt, iterations: parsed.iterations)
@@ -64,21 +61,20 @@ extension NotesCrypto {
         _ text: String, id: String, blob: Data, key: LockedNoteKey
     ) throws -> Data {
         let parsed = try parseLockedBlob(blob)
-        let wrapRange =
-            1 + saltLength + lockedIterationsLength..<1 + saltLength + lockedIterationsLength + lockedWrapLength
         return Data([lockedFormatVersion]) + parsed.salt + u32BE(parsed.iterations)
-            + blob.subdata(in: wrapRange) + (try sealedNoteBox(text, id: id, key: key.key))
+            + parsed.wrap + (try sealedNoteBox(text, id: id, key: key.key))
     }
 
+    /// Opens the note box of a locked blob under a key the session holds.
+    /// Internal so the tests can open a blob without running the KDF.
     static func openLockedNote(
         _ blob: Data, id: String, key: LockedNoteKey
     ) throws -> String {
         guard blob.first == lockedFormatVersion else {
             throw Error.unsupportedBlobFormat
         }
-        let body = blob.dropFirst(1 + saltLength + lockedIterationsLength + lockedWrapLength)
-        let aad = Data(lockedNoteAADPrefix.utf8) + Data(id.utf8)
-        return String(decoding: try openBox(body, key: key.key, aad: aad), as: UTF8.self)
+        let body = blob.dropFirst(lockedHeaderLength)
+        return String(decoding: try openBox(body, key: key.key, aad: lockedNoteAAD(id)), as: UTF8.self)
     }
 
     /// Change Password re-wraps every locked note: opens with the current
@@ -90,11 +86,7 @@ extension NotesCrypto {
         iterations: Int = 600_000
     ) throws -> Data {
         let (text, _) = try unlockLockedNote(blob, id: id, password: currentPassword)
-        let salt = try randomBytes(saltLength)
-        let noteKey = SymmetricKey(size: .bits256)
-        let wrapped = try wrapKey(noteKey, id: id, password: newPassword, salt: salt, iterations: iterations)
-        return Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrapped
-            + (try sealedNoteBox(text, id: id, key: noteKey))
+        return try makeLockedNote(text, id: id, password: newPassword, iterations: iterations).blob
     }
 
     /// A blob starting with the locked format byte: the list shows a lock,
@@ -103,7 +95,7 @@ extension NotesCrypto {
         blob.first == lockedFormatVersion
     }
 
-    static func u32BE(_ value: Int) -> Data {
+    private static func u32BE(_ value: Int) -> Data {
         withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
     }
 
@@ -111,38 +103,45 @@ extension NotesCrypto {
         data.reduce(0) { ($0 << 8) | Int($1) }
     }
 
-    static func parseLockedBlob(_ blob: Data) throws -> (salt: Data, iterations: Int) {
-        guard blob.first == lockedFormatVersion,
-            blob.count >= 1 + saltLength + lockedIterationsLength + lockedWrapLength
-        else {
+    private static func parseLockedBlob(_ blob: Data) throws -> (
+        salt: Data, iterations: Int, wrap: Data
+    ) {
+        guard blob.first == lockedFormatVersion, blob.count >= lockedHeaderLength else {
             throw Error.unsupportedBlobFormat
         }
         let saltStart = 1
         let iterationsStart = saltStart + saltLength
+        let wrapRange = iterationsStart + lockedIterationsLength..<lockedHeaderLength
         return (
             salt: blob.subdata(in: saltStart..<iterationsStart),
-            iterations: u32BEValue(blob.subdata(in: iterationsStart..<iterationsStart + lockedIterationsLength))
+            iterations: u32BEValue(blob.subdata(in: iterationsStart..<wrapRange.lowerBound)),
+            wrap: blob.subdata(in: wrapRange)
         )
     }
 
-    static func sealedNoteBox(_ text: String, id: String, key: SymmetricKey) throws -> Data {
-        let aad = Data(lockedNoteAADPrefix.utf8) + Data(id.utf8)
-        return try sealBox(Data(text.utf8), key: key, aad: aad)
+    private static func sealedNoteBox(_ text: String, id: String, key: SymmetricKey) throws -> Data {
+        try sealBox(Data(text.utf8), key: key, aad: lockedNoteAAD(id))
     }
 
-    static func wrapKey(
+    private static func wrapKey(
         _ key: SymmetricKey, id: String, password: String, salt: Data, iterations: Int
     ) throws -> Data {
-        let aad = Data(lockedWrapAADPrefix.utf8) + Data(id.utf8)
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        return try sealBox(key.withUnsafeBytes(Data.init), key: wrappingKey, aad: aad)
+        return try sealBox(key.withUnsafeBytes(Data.init), key: wrappingKey, aad: lockedWrapAAD(id))
     }
 
-    static func openKey(
+    private static func openKey(
         _ wrapped: Data, id: String, password: String, salt: Data, iterations: Int
     ) throws -> SymmetricKey {
-        let aad = Data(lockedWrapAADPrefix.utf8) + Data(id.utf8)
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        return SymmetricKey(data: try openBox(wrapped, key: wrappingKey, aad: aad))
+        return SymmetricKey(data: try openBox(wrapped, key: wrappingKey, aad: lockedWrapAAD(id)))
+    }
+
+    private static func lockedWrapAAD(_ id: String) -> Data {
+        Data("notes/v1/lock/".utf8) + Data(id.utf8)
+    }
+
+    private static func lockedNoteAAD(_ id: String) -> Data {
+        Data("notes/v1/lock-note/".utf8) + Data(id.utf8)
     }
 }
