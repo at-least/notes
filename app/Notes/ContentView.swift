@@ -38,18 +38,13 @@ struct ContentView: View {
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
                 if let attention = model.attentionText {
-                    HStack {
-                        Text(attention)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Sync Now") {
-                            Task { await model.syncNow() }
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.vertical, 6)
-                    .background(.bar)
+                    Text(attention)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.vertical, 6)
+                        .background(.bar)
                 }
             }
             #if os(iOS)
@@ -81,12 +76,6 @@ struct ContentView: View {
                             )
                         }
                     }
-                    ToolbarItem {
-                        Button("Delete", role: .destructive) {
-                            showsDeleteConfirmation = true
-                        }
-                        .keyboardShortcut(.delete, modifiers: .command)
-                    }
                     // Lock is only for a note whose plaintext is available:
                     // an unlocked one, or a locked one the session has open.
                     if !note.isLocked || model.isOpen(note.id) {
@@ -103,6 +92,7 @@ struct ContentView: View {
                                 Label("Lock", systemImage: "lock.fill")
                             }
                             .keyboardShortcut("l", modifiers: .command)
+                            .accessibilityIdentifier("LockToolbar")
                         }
                     }
                 }
@@ -135,12 +125,10 @@ struct ContentView: View {
             titleVisibility: .visible
         ) {
             Button("Delete", role: .destructive) {
-                if let pendingDeletion {
-                    model.deleteNote(at: pendingDeletion)
-                } else {
-                    model.deleteSelected()
+                if let rows = pendingDeletion {
+                    model.deleteNote(at: rows)
+                    pendingDeletion = nil
                 }
-                pendingDeletion = nil
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -179,6 +167,7 @@ private struct NoteRowView: View {
         if note.isLocked {
             // No preview line: the row holds no plaintext to show.
             Label("Locked Note", systemImage: "lock.fill")
+                .foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -225,7 +214,7 @@ private struct LockedNoteDetailView: View {
 
     var body: some View {
         PasswordPrompt(
-            prompt: "This note is locked. Enter your account password to read it.",
+            prompt: "This note is locked. Enter your password to read it.",
             password: $password,
             error: errorMessage,
             isWorking: model.isWorking,
@@ -250,7 +239,7 @@ private struct LockedNoteDetailView: View {
     }
 }
 
-/// The Lock toolbar item's password prompt: one field, the account password.
+/// The Lock toolbar item's password prompt: one field, the password.
 private struct LockNoteSheet: View {
     let model: AppModel
     let noteID: String
@@ -261,18 +250,18 @@ private struct LockNoteSheet: View {
     var body: some View {
         NavigationStack {
             PasswordPrompt(
-                prompt: "Enter your account password to lock this note. You'll need the same password to open it again.",
+                prompt: "Enter your password to lock this note. You'll need the same password to open it again.",
                 password: $password,
                 error: errorMessage,
                 isWorking: model.isWorking,
-                buttonTitle: "Lock Note"
+                buttonTitle: "Lock"
             ) {
                 lock()
             }
             .padding(24)
             .frame(maxWidth: 400, alignment: .leading)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("Lock Note")
+            .navigationTitle("Lock")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

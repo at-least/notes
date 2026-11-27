@@ -16,11 +16,11 @@ private let serverURL: URL = {
 /// The user-facing failure messages, one copy of each.
 enum Message {
     static let noConnection = "Notes can't reach the server. Connect to your tailnet and try again."
-    static let accountMissing = "The account is missing on the server. Set up Notes again."
+    static let accountMissing = "Your notes aren't on the server. Set up Notes to start over."
     static let wrongPassword = "That password is incorrect."
-    static let couldNotSetUp = "Notes couldn't set up Notes. Try again."
+    static let couldNotSetUp = "Setup failed. Try again."
     static let couldNotChangePassword = "Notes couldn't change the password. Try again."
-    static let couldNotLock = "Notes couldn't lock the note. Try again."
+    static let couldNotLock = "Notes couldn't lock the note."
 }
 
 enum Phase {
@@ -220,8 +220,10 @@ final class AppModel {
     }
 
     func createNote() {
-        // A second tap on New Note must not pile up empty notes.
-        if searchQuery.isEmpty, let newest = notes.first, newest.text == "" {
+        // The new note must be visible: an active search would filter it out
+        // and break the empty-note reuse guard below.
+        searchQuery = ""
+        if let newest = notes.first, newest.text == "" {
             selectedNoteID = newest.id
             return
         }
@@ -303,7 +305,7 @@ final class AppModel {
         scheduleSync()
     }
 
-    /// Locks a note with the account password. The password is verified
+    /// Locks a note with the password. The password is verified
     /// against the keyring first: a typo must not seal the note under a
     /// password no one can recover. An open locked note goes through
     /// relockOpenNote instead. Returns an error message, or nil on success.
@@ -373,11 +375,6 @@ final class AppModel {
 
     func deleteNote(at offsets: IndexSet) {
         delete(ids: offsets.map { visibleNotes[$0].id })
-    }
-
-    func deleteSelected() {
-        guard let id = selectedNoteID else { return }
-        delete(ids: [id])
     }
 
     private func delete(ids: [String]) {
