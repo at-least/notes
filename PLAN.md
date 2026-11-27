@@ -265,7 +265,9 @@ per page, saving `cursor = next` and `epoch` in it. Per row:
 - local note clean and `row.version < base_version` (server restored) → keep the local text, set
   `base_version = row.version`, mark dirty.
 - row deleted → remove the local row.
-- otherwise → decrypt, overwrite `text`, `base_version = row.version`, `updated_at = row.updated_at`.
+- otherwise → a row whose blob byte is 0x02 (locked elsewhere) stores its blob verbatim, without the master key;
+  a 0x01 row decrypts into `text`. Either way `base_version = row.version`, `updated_at = row.updated_at`, on the
+  local row or inserted as a new one.
 After a full resync, every clean local note with `base_version > 0` whose id the pull did not return was lost in the
 restore: set `base_version = 0` and mark it dirty, so the next push re-creates it.
 
@@ -279,7 +281,7 @@ own.
 
 - Server URL is a constant, `https://notes.least.at`. No setting.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
-  first, in-memory local search, New Note, swipe to delete, Delete in the editor behind a confirmation) and a
+  first, in-memory local search, New Note, swipe to delete behind a confirmation) and a
   plain-text Markdown editor with a Preview toggle, and a Settings sheet with Change Password only. The sync status
   is the attention line
   at the bottom of the note list (see Status), not a Settings entry.

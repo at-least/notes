@@ -2,10 +2,6 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 
-/// End-to-end encryption: a fixed random master key wraps each note
-/// (AES-GCM, the note id as authenticated data); the password wraps the
-/// master key (PBKDF2-HMAC-SHA256 then AES-GCM). The server and every
-/// backup hold only blobs.
 public enum NotesCrypto {
     static let noteFormatVersion: UInt8 = 0x01
 
@@ -85,7 +81,6 @@ public enum NotesCrypto {
         return combined
     }
 
-    /// Opens a combined AES-GCM box; any failure is authenticationFailed.
     static func openBox(_ combined: Data, key: SymmetricKey, aad: Data) throws -> Data {
         do {
             let box = try AES.GCM.SealedBox(combined: combined)

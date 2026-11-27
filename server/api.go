@@ -43,7 +43,7 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
-// decodeBody writes the error response itself when it returns false.
+// decodeBody writes the error response itself; false means it already has.
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
@@ -90,15 +90,12 @@ func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// putBody carries what both PUT bodies share: the base version the caller
-// last saw and the encrypted blob.
 type putBody struct {
 	BaseVersion int64  `json:"base_version"`
 	Blob        []byte `json:"blob"`
 }
 
-// checkBase writes the 400 response itself and returns false when base is
-// negative.
+// checkBase writes the 400 itself; false means it already has.
 func (b putBody) checkBase(w http.ResponseWriter) bool {
 	if b.BaseVersion < 0 {
 		writeError(w, http.StatusBadRequest, "base_version must be >= 0")

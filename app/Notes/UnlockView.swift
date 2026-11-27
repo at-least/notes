@@ -1,9 +1,5 @@
 import SwiftUI
 
-/// The one password field the unlock and lock screens share: an optional
-/// explanation line above it, a field focused on appear, an error/working
-/// status, and the action button. Locking and unlocking need exactly this
-/// shape, so each caller keeps only its action and dismissal behavior.
 struct PasswordPrompt: View {
     let prompt: String?
     @Binding var password: String

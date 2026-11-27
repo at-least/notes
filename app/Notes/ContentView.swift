@@ -76,13 +76,9 @@ struct ContentView: View {
                             )
                         }
                     }
-                    // Lock is only for a note whose plaintext is available:
-                    // an unlocked one, or a locked one the session has open.
                     if !note.isLocked || model.isOpen(note.id) {
                         ToolbarItem {
                             Button {
-                                // The session copy is open: relock it without
-                                // asking for the password again.
                                 if model.isOpen(note.id) {
                                     Task { await model.relockOpenNote(id: note.id) }
                                 } else {
@@ -165,7 +161,6 @@ private struct NoteRowView: View {
 
     var body: some View {
         if note.isLocked {
-            // No preview line: the row holds no plaintext to show.
             Label("Locked Note", systemImage: "lock.fill")
                 .foregroundStyle(.secondary)
         } else {
@@ -180,7 +175,6 @@ private struct NoteRowView: View {
     }
 
     private var lines: [Substring] {
-        // Only reached for an unlocked row; a locked one shows the lock.
         guard let text = note.text else { return [] }
         return text.split(whereSeparator: \.isNewline)
     }
@@ -204,8 +198,6 @@ private struct NoteRowView: View {
     }
 }
 
-/// A locked note the session has not opened: no plaintext exists to show,
-/// so the detail is the password prompt instead of the editor.
 private struct LockedNoteDetailView: View {
     let note: Note
     let model: AppModel
@@ -233,8 +225,7 @@ private struct LockedNoteDetailView: View {
             if let error = await model.unlockNote(id: note.id, password: password) {
                 errorMessage = error
             }
-            // On success the session copy appears and the detail flips to
-            // the editor; nothing to dismiss.
+            // On success the detail flips to the editor on its own; nothing to dismiss.
         }
     }
 }

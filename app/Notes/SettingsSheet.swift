@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// The change-password form, shared by the iOS settings sheet and the macOS
-/// Settings window. Plain VStack, not Form — see SetupView for why. On
-/// success it clears the fields and calls `onSuccess`; the sheet dismisses,
-/// the Settings window has nothing to do (the system closes it).
+/// Shared by the iOS settings sheet and the macOS Settings window. Plain
+/// VStack, not Form — see SetupView for why. The system closes the macOS
+/// Settings window itself; its onSuccess does nothing.
 struct ChangePasswordForm: View {
     let model: AppModel
     let onSuccess: () -> Void

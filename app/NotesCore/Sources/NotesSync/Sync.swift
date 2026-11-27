@@ -153,7 +153,6 @@ public actor Sync {
         }
         if current.deleted {
             if note.deleted {
-                // deleted | deleted: remove the local row.
                 try store.pullRemove(id: note.id, rememberedRev: note.localRev)
             } else {
                 // edited | deleted: local text wins; the next push undeletes.

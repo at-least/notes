@@ -3,8 +3,8 @@ import Foundation
 
 /// A locked note's own content key: a fresh random key per lock, wrapped by
 /// a KDF of the account password. The master key cannot open a locked note,
-/// so a device holding the Keychain key still cannot read it. The password
-/// is the only way in, the same as the keyring (user 2026-11-25).
+/// so a device holding the Keychain key still cannot read it (user
+/// 2026-11-25: the password is the only way in).
 public struct LockedNoteKey: Sendable, Equatable {
     let key: SymmetricKey
     let salt: Data
@@ -77,8 +77,7 @@ extension NotesCrypto {
         return String(decoding: try openBox(body, key: key.key, aad: lockedNoteAAD(id)), as: UTF8.self)
     }
 
-    /// Change Password re-wraps every locked note: opens with the current
-    /// password, then seals under a fresh salt with the new one. Throws
+    /// Change Password re-wraps every locked note. Throws
     /// authenticationFailed without producing anything when the current
     /// password is wrong.
     public static func rewrapLockedNote(

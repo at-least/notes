@@ -74,7 +74,7 @@ func (c client) do(method, path string, body any) (int, map[string]any) {
 	return resp.StatusCode, parsed
 }
 
-// json.Marshal base64-encodes []byte, which is exactly the wire format the plan specifies.
+// json.Marshal base64-encodes []byte, which is the wire format.
 func blobOf(s string) []byte { return []byte(s) }
 
 const (
@@ -270,8 +270,6 @@ func TestChangesPaging(t *testing.T) {
 	if total != 1200 {
 		t.Fatalf("total %d, want 1200", total)
 	}
-	// There is no limit parameter: every page is the fixed 500, and an
-	// unknown query parameter is ignored.
 	for _, q := range []string{"/v1/changes?since=0", "/v1/changes?since=0&limit=5", "/v1/changes?since=0&limit=abc"} {
 		status, body := c.do("GET", q, nil)
 		if status != 200 || len(body["notes"].([]any)) != 500 || body["more"] != true {
@@ -520,7 +518,7 @@ func TestUpdatedAtStampsEachWrite(t *testing.T) {
 	c := client{t, ts}
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
 	first := readUpdatedAt(t, c)
-	// updated_at is the server clock: a real epoch-millisecond, not a stub.
+	// updated_at is the server clock, not a stub.
 	if first < 1_600_000_000_000 {
 		t.Fatalf("updated_at %d is not a current epoch-millisecond", first)
 	}
@@ -584,8 +582,8 @@ func TestChangesOrderedBySeq(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("update: status %d", status)
 	}
-	// The update moved noteA to seq 3; noteB stays at seq 2, so seq order and
-	// scan order differ and the page must come back in seq order.
+	// The update moves noteA past noteB in seq: seq order and insert order
+	// differ.
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
 		t.Fatalf("changes: status %d", status)
