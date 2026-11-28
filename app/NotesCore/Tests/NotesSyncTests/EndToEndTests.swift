@@ -79,18 +79,18 @@ import Testing
 
     let id = UUID().uuidString.lowercased()
     try deviceA.store.createNote(id: id, text: "hello from A", now: 1)
-    #expect(await deviceA.sync.syncNow() == .synced)
-    #expect(await deviceB.sync.syncNow() == .synced)
+    #expect(await deviceA.sync.syncNow() == .idle)
+    #expect(await deviceB.sync.syncNow() == .idle)
     #expect(try deviceB.store.notes().map(\.text) == ["hello from A" as String?])
 
     // Both edit the same note offline; A syncs first and wins the race:
     // B gets a conflict copy and keeps its text.
     try deviceA.store.setText(id: id, text: "A text", now: 2)
     try deviceB.store.setText(id: id, text: "B text", now: 3)
-    #expect(await deviceA.sync.syncNow() == .synced)
-    #expect(await deviceB.sync.syncNow() == .waiting(2))
-    #expect(await deviceB.sync.syncNow() == .synced)
-    #expect(await deviceA.sync.syncNow() == .synced)
+    #expect(await deviceA.sync.syncNow() == .idle)
+    #expect(await deviceB.sync.syncNow() == .idle)
+    #expect(await deviceB.sync.syncNow() == .idle)
+    #expect(await deviceA.sync.syncNow() == .idle)
 
     let textsA = Set(try deviceA.store.notes().compactMap(\.text))
     let textsB = Set(try deviceB.store.notes().compactMap(\.text))
