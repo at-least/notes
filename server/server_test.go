@@ -163,12 +163,9 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 	}
 }
 
-// An empty blob on a live note is rejected at the door: the driver scans an
-// empty stored blob back as nil, indistinguishable from NULL (measured), so
-// the store would answer a later read with "blob": null and deleted false —
-// breaking "blob is null exactly when deleted is true" from the read side.
 // No shipped client sends an empty blob (a note encrypts to at least a
-// 28-byte box), but the contract must not depend on that.
+// 28-byte box), but the rejection must not depend on that: it guards the
+// read-side contract. See handlePutNote for the driver behavior behind it.
 func TestEmptyBlobWithLiveNoteIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -551,7 +548,6 @@ func TestUpdatedAtStampsEachWrite(t *testing.T) {
 	c := client{t, ts}
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
 	first := readUpdatedAt(t, c)
-	// updated_at is the server clock, not a stub.
 	if first < 1_600_000_000_000 {
 		t.Errorf("updated_at %d is not a current epoch-millisecond", first)
 	}

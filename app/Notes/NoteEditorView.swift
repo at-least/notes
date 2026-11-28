@@ -192,9 +192,8 @@ private struct MarkdownPreview: View {
                 parent.isFocused.wrappedValue = false
             }
 
-            /// The markdown bar above the keyboard: heading, bold, italic,
-            /// code, link, one list; no attachments. The heading button's
-            /// contract is at toggleHeading.
+            /// The markdown bar above the keyboard; no attachments. The
+            /// heading button's contract is at toggleHeading.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
                     makeTextButton("#", identifier: "Markdown Heading") { self.toggleHeading() },

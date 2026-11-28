@@ -104,8 +104,6 @@ extension NotesCrypto {
         withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
     }
 
-    /// The locked blob's fixed layout: format byte, salt, big-endian
-    /// iteration count, wrap box, note box.
     private static func lockedBlob(salt: Data, iterations: Int, wrap: Data, noteBox: Data) -> Data {
         Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrap + noteBox
     }

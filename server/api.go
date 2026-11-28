@@ -179,9 +179,9 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.conflict {
 		if res.current == nil {
-			// A base over 0 when no keyring row exists. A 400, not a
-			// null-current 409: a database restored past the keyring reaches
-			// clients as .needsUnlock long before a change-password can run.
+			// A 400, not a null-current 409: a database restored past the
+			// keyring reaches clients as .needsUnlock long before a
+			// change-password can run.
 			writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
 			return
 		}

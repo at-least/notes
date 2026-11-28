@@ -110,7 +110,6 @@ public enum NotesCrypto {
 }
 
 extension Data {
-    /// Lowercase two hex digits per byte.
     var hexEncoded: String {
         map { String(format: "%02x", $0) }.joined()
     }
