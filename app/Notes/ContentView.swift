@@ -267,7 +267,6 @@ private struct LockedNoteDetailView: View {
     }
 
     private func unlock() {
-        guard !password.isEmpty, !model.isWorking else { return }
         Task {
             if let error = await model.unlockNote(id: note.id, password: password) {
                 errorMessage = error
@@ -311,7 +310,6 @@ private struct LockNoteSheet: View {
     }
 
     private func lock() {
-        guard !password.isEmpty, !model.isWorking else { return }
         Task {
             if let error = await model.lockNote(id: note.id, password: password) {
                 errorMessage = error

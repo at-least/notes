@@ -4,7 +4,7 @@ import SwiftUI
 /// successful change: iOS's sheet dismisses, macOS's Settings window closes.
 struct ChangePasswordForm: View {
     let model: AppModel
-    var onSuccess: (() -> Void)? = nil
+    let onSuccess: () -> Void
     @State private var currentPassword = ""
     @State private var newPassword = ""
     @State private var errorMessage: String?
@@ -43,7 +43,7 @@ struct ChangePasswordForm: View {
                 errorMessage = nil
                 currentPassword = ""
                 newPassword = ""
-                onSuccess?()
+                onSuccess()
             }
         }
     }

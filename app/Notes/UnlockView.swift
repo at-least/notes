@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct PasswordPrompt: View {
+    /// nil: the caller renders no line above the field (UnlockView without a
+    /// stale-key notice).
     let prompt: String?
     @Binding var password: String
     let error: String?
@@ -16,16 +18,23 @@ struct PasswordPrompt: View {
             }
             SecureField("Password", text: $password)
                 .focused($fieldFocused)
-                .onSubmit(action)
+                .onSubmit(submit)
             ActionStatus(error: error, isWorking: isWorking)
             Button(buttonTitle) {
-                action()
+                submit()
             }
             .disabled(password.isEmpty || isWorking)
         }
         .onAppear {
             fieldFocused = true
         }
+    }
+
+    /// The keyboard can submit through the field even while the button is
+    /// disabled, so the guard holds for both entries.
+    private func submit() {
+        guard !password.isEmpty, !isWorking else { return }
+        action()
     }
 }
 
@@ -49,7 +58,6 @@ struct UnlockView: View {
                 isWorking: model.isWorking,
                 buttonTitle: "Unlock"
             ) {
-                guard !password.isEmpty, !model.isWorking else { return }
                 Task { await model.unlock(with: password) }
             }
         }

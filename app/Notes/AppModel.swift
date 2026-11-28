@@ -370,10 +370,12 @@ final class AppModel {
             guard let stored = try store?.note(id: id), let text = stored.text else {
                 return nil
             }
-            let sealed: (blob: Data, key: LockedNoteKey) = try await runCrypto {
+            // Only the blob is kept: a locked note's key lives in the wrap,
+            // not in the session.
+            let sealedBlob = try await runCrypto {
                 try NotesCrypto.makeLockedNote(text, id: id, password: password)
-            }
-            try store?.lockNote(id: id, blob: sealed.blob, now: nowMs())
+            }.blob
+            try store?.lockNote(id: id, blob: sealedBlob, now: nowMs())
         } catch {
             return Message.couldNotLock
         }
