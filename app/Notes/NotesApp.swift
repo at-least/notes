@@ -17,7 +17,7 @@ struct NotesApp: App {
             // (the same trap muse hit; user 2026-11-23).
             Window("Notes", id: "main") { root }
                 .windowResizability(.contentMinSize)
-            Settings { ChangePasswordForm(model: model, onSuccess: {}) }
+            Settings { ChangePasswordForm(model: model) }
         #else
             WindowGroup { root }
         #endif

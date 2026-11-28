@@ -36,7 +36,9 @@ struct UnlockView: View {
 
     var body: some View {
         PasswordPrompt(
-            prompt: nil,
+            prompt: model.unlockAfterStaleKey
+                ? "Your password changed on another device. Enter it to keep syncing."
+                : nil,
             password: $password,
             error: model.actionError,
             isWorking: model.isWorking,
@@ -46,7 +48,7 @@ struct UnlockView: View {
             Task { await model.unlock(with: password) }
         }
         .padding(24)
-        .frame(maxWidth: 400)
+        .frame(maxWidth: 400, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Unlock Notes")
     }

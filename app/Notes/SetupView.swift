@@ -32,7 +32,7 @@ struct SetupView: View {
             .disabled(!inputIsValid || model.isWorking)
         }
         .padding(24)
-        .frame(maxWidth: 400)
+        .frame(maxWidth: 400, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Set Up Notes")
     }

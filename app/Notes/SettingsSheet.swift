@@ -2,10 +2,10 @@ import SwiftUI
 
 /// Shared by the iOS settings sheet and the macOS Settings window. Plain
 /// VStack, not Form — see SetupView for why. The system closes the macOS
-/// Settings window itself; its onSuccess does nothing.
+/// Settings window itself, so that scene passes no onSuccess (nil).
 struct ChangePasswordForm: View {
     let model: AppModel
-    let onSuccess: () -> Void
+    var onSuccess: (() -> Void)? = nil
     @State private var currentPassword = ""
     @State private var newPassword = ""
     @State private var confirmedPassword = ""
@@ -17,8 +17,6 @@ struct ChangePasswordForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Change Password")
-                .font(.headline)
             NewPasswordFields(
                 password: $newPassword,
                 confirmedPassword: $confirmedPassword,
@@ -26,6 +24,8 @@ struct ChangePasswordForm: View {
                 passwordLabel: "New password",
                 onSubmitVerify: changePassword
             )
+            Text("If you forget this password, your notes can't be recovered.")
+                .foregroundStyle(.secondary)
             ActionStatus(error: errorMessage, isWorking: model.isWorking)
             Button("Change Password") {
                 changePassword()
@@ -49,7 +49,7 @@ struct ChangePasswordForm: View {
                 currentPassword = ""
                 newPassword = ""
                 confirmedPassword = ""
-                onSuccess()
+                onSuccess?()
             }
         }
     }
@@ -64,7 +64,7 @@ struct SettingsSheet: View {
             ScrollView {
                 ChangePasswordForm(model: model, onSuccess: { dismiss() })
             }
-            .navigationTitle("Settings")
+            .navigationTitle("Change Password")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
