@@ -15,14 +15,7 @@ final class NotesUITests: XCTestCase {
 
     override func tearDown() {
         super.tearDown()
-        #if os(macOS)
-            // Never leave an app instance behind: the next launch would adopt it
-            // (see spawnApp).
-            for running in NSWorkspace.shared.runningApplications
-            where running.bundleIdentifier == Self.bundleID {
-                running.terminate()
-            }
-        #endif
+        terminateRunningApp()
         // Keep the directory on failure: the fake server's file is the first
         // place to look when a relaunch test loses its data.
         if testRun?.failureCount == 0 {
@@ -30,6 +23,18 @@ final class NotesUITests: XCTestCase {
         } else {
             print("UITEST TEMP DIR KEPT: \(tempDirectory.path)")
         }
+    }
+
+    /// A leftover instance would be adopted by the next
+    /// XCUIApplication(bundleIdentifier:) with the wrong temp directory and
+    /// server, so nothing may be alive.
+    private func terminateRunningApp() {
+        #if os(macOS)
+            for running in NSWorkspace.shared.runningApplications
+            where running.bundleIdentifier == Self.bundleID {
+                running.terminate()
+            }
+        #endif
     }
 
     /// macOS exec's the binary directly: the XCUITest launch never attaches
@@ -59,13 +64,8 @@ final class NotesUITests: XCTestCase {
     }
 
     #if os(macOS)
-        /// A leftover instance would be adopted by XCUIApplication(bundleIdentifier:),
-        /// with the wrong temp directory and server, so nothing may be alive.
         private func spawnProcess() {
-            for running in NSWorkspace.shared.runningApplications
-            where running.bundleIdentifier == Self.bundleID {
-                running.terminate()
-            }
+            terminateRunningApp()
             for _ in 0..<50
             where NSWorkspace.shared.runningApplications.contains(where: {
                 $0.bundleIdentifier == Self.bundleID
@@ -152,21 +152,39 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(isListShown(app, timeout: 10), "list did not reappear")
     }
 
-    private func createNote(_ app: XCUIApplication, text: String) -> XCUIElement {
-        tapNewNote(app)
+    /// The editor of the note that just opened.
+    private func waitForEditor(_ app: XCUIApplication) -> XCUIElement {
         let editor = app.textViews.firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not appear")
+        return editor
+    }
+
+    private func createNote(_ app: XCUIApplication, text: String) {
+        tapNewNote(app)
+        let editor = waitForEditor(app)
         click(editor)
         editor.typeText(text)
-        return editor
+    }
+
+    /// The fake server's state file, beside the store in the temp directory.
+    private var serverStateFileURL: URL {
+        tempDirectory.appendingPathComponent("fake-server.json")
+    }
+
+    private func readServerState() throws -> [String: Any]? {
+        let data = try Data(contentsOf: serverStateFileURL)
+        return try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    private func writeServerState(_ state: [String: Any]) throws {
+        try JSONSerialization.data(withJSONObject: state).write(to: serverStateFileURL, options: .atomic)
     }
 
     /// Polls the fake server's state file until `check` holds: the debounced
     /// push has landed, so the store's rows have server versions.
-    private func waitForServerState(
-        _ check: @escaping ([String: Any]) -> Bool, timeout: TimeInterval = 10
-    ) {
-        let fileURL = tempDirectory.appendingPathComponent("fake-server.json")
+    private func waitForServerState(_ check: @escaping ([String: Any]) -> Bool) {
+        let timeout: TimeInterval = 10
+        let fileURL = serverStateFileURL
         let predicate = NSPredicate { _, _ in
             guard
                 let data = try? Data(contentsOf: fileURL),
@@ -182,15 +200,20 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    private func waitForServerPush(timeout: TimeInterval = 10) {
-        waitForServerState({ ($0["notes"] as? [String: Any])?.isEmpty == false }, timeout: timeout)
+    private func waitForServerPush() {
+        waitForServerState { ($0["notes"] as? [String: Any])?.isEmpty == false }
     }
 
-    private func deleteNote(_ app: XCUIApplication, row: XCUIElement) throws {
+    /// Swipes the row left and taps its Delete action.
+    private func swipeToDelete(_ app: XCUIApplication, row: XCUIElement) {
         row.swipeLeft()
         let swipeDelete = app.buttons["Delete"]
         XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), "swipe Delete action did not appear")
         swipeDelete.tap()
+    }
+
+    private func deleteNote(_ app: XCUIApplication, row: XCUIElement) {
+        swipeToDelete(app, row: row)
         // The delete lands at once; the undo offer is the visible trace that
         // the tap did.
         let undo = app.buttons["Undo"]
@@ -224,7 +247,7 @@ final class NotesUITests: XCTestCase {
     func testCreateEditDeleteNote() throws {
         let app = setUpThroughSetupFlow()
 
-        _ = createNote(app, text: "Bananas")
+        createNote(app, text: "Bananas")
         showList(app)
         XCTAssertTrue(app.staticTexts["Bananas"].exists, "new note did not appear in the list")
 
@@ -239,12 +262,8 @@ final class NotesUITests: XCTestCase {
         // The delete below must hit a pushed note: an unpushed one is hard
         // deleted, and no tombstone exists to keep it out of a broken list.
         waitForServerPush()
-        editedRow.swipeLeft()
-        let swipeDelete = app.buttons["Delete"]
-        XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), "swipe Delete action did not appear")
-        swipeDelete.tap()
-        let undo = app.buttons["Undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 5), "delete did not offer Undo")
+        swipeToDelete(app, row: editedRow)
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5), "delete did not offer Undo")
         // The row must vanish at once, before the debounced sync (2s) can
         // clean a tombstone out of the store: a longer wait would also pass
         // on a notes() that lists deleted rows, once the sync removes the
@@ -257,10 +276,10 @@ final class NotesUITests: XCTestCase {
     /// forever: five seconds after the delete the note is gone for good.
     func testUndoOfferExpiresAfterFiveSeconds() throws {
         let app = setUpThroughSetupFlow()
-        _ = createNote(app, text: "Ephemeral")
+        createNote(app, text: "Ephemeral")
         showList(app)
         waitForServerPush()
-        try deleteNote(app, row: app.staticTexts["Ephemeral"])
+        deleteNote(app, row: app.staticTexts["Ephemeral"])
         let undoGone = expectation(
             for: NSPredicate(format: "exists == 0"), evaluatedWith: app.buttons["Undo"]
         )
@@ -270,10 +289,10 @@ final class NotesUITests: XCTestCase {
     /// Tapping the Undo offer brings the deleted note back to the list.
     func testUndoRestoresTheDeletedNote() throws {
         let app = setUpThroughSetupFlow()
-        _ = createNote(app, text: "Undone")
+        createNote(app, text: "Undone")
         showList(app)
         waitForServerPush()
-        try deleteNote(app, row: app.staticTexts["Undone"])
+        deleteNote(app, row: app.staticTexts["Undone"])
         let undo = app.buttons["Undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "delete did not offer Undo")
         undo.tap()
@@ -286,8 +305,7 @@ final class NotesUITests: XCTestCase {
     func testNewNoteReusesTheEmptyNote() throws {
         let app = setUpThroughSetupFlow()
         tapNewNote(app)
-        let editor = app.textViews.firstMatch
-        XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not appear")
+        waitForEditor(app)
         showList(app)
         tapNewNote(app)
         showList(app)
@@ -324,13 +342,10 @@ final class NotesUITests: XCTestCase {
         createNote(app, text: "Plain note")
         showList(app)
         waitForServerPush()
-        let fileURL = tempDirectory.appendingPathComponent("fake-server.json")
 
         // Re-serve the pushed row with a blob the master key cannot open, at
         // a seq past the local cursor, so the next pull hits it.
-        var state = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
-        )
+        var state = try XCTUnwrap(readServerState())
         var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
         let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
         var row = try XCTUnwrap(notes[id], "the server state lost the note row")
@@ -341,7 +356,7 @@ final class NotesUITests: XCTestCase {
         notes[id] = row
         state["notes"] = notes
         state["nextSeq"] = nextSeq
-        try JSONSerialization.data(withJSONObject: state).write(to: fileURL, options: .atomic)
+        try writeServerState(state)
 
         app.terminate()
         let relaunched = launchApp()
@@ -379,22 +394,18 @@ final class NotesUITests: XCTestCase {
         createNote(app, text: "Resurrected")
         showList(app)
         waitForServerPush()
-        let fileURL = tempDirectory.appendingPathComponent("fake-server.json")
-        let captured = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        let captured = try readServerState()
         let capturedNotes = try XCTUnwrap(
             captured?["notes"] as? [String: [String: Any]], "no server notes after the push"
         )
 
-        try deleteNote(app, row: app.staticTexts["Resurrected"])
+        deleteNote(app, row: app.staticTexts["Resurrected"])
         app.terminate()
 
         // Rewind the server to the note's live blob, at a version and seq
         // past what the local cursor has seen: the relaunch's pull must
         // resurrect the note into the list.
-        var state = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any],
-            "server state unreadable at rewrite time"
-        )
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at rewrite time")
         var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
         let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
         var liveRow = try XCTUnwrap(capturedNotes[id], "the captured state lost the note row")
@@ -405,7 +416,7 @@ final class NotesUITests: XCTestCase {
         state["nextSeq"] = nextSeq
         notes[id] = liveRow
         state["notes"] = notes
-        try JSONSerialization.data(withJSONObject: state).write(to: fileURL, options: .atomic)
+        try writeServerState(state)
 
         let relaunched = launchApp()
         XCTAssertTrue(
@@ -438,13 +449,13 @@ final class NotesUITests: XCTestCase {
     /// Waits until the editor's text is exactly `expected`, so no step races
     /// the one before it. The wait failing is a test failure: an unasserted
     /// wait would let every toolbar action no-op unnoticed.
-    private func waitEditorText(_ editor: XCUIElement, expected: String, timeout: TimeInterval = 5) {
+    private func waitEditorText(_ editor: XCUIElement, expected: String) {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", expected),
             object: editor
         )
         XCTAssertTrue(
-            XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed,
+            XCTWaiter.wait(for: [expectation], timeout: 5) == .completed,
             "editor text never became \(expected); got \(editor.value as? String ?? "")"
         )
     }
@@ -453,8 +464,7 @@ final class NotesUITests: XCTestCase {
         func testMarkdownToolbar() throws {
             let app = setUpThroughSetupFlow()
             tapNewNote(app)
-            let editor = app.textViews.firstMatch
-            XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not appear")
+            let editor = waitForEditor(app)
             click(editor)
             let bold = app.buttons["Markdown Bold"]
             XCTAssertTrue(
@@ -488,10 +498,18 @@ final class NotesUITests: XCTestCase {
         }
     #endif
 
+    /// The lock sheet's own Lock button: it shares the toolbar item's "Lock"
+    /// label, and only the toolbar item carries an identifier.
+    private func lockSheetButton(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Lock", "")
+        ).firstMatch
+    }
+
     /// Creates a note, locks it through the password sheet, and returns with
     /// the list showing its locked row.
     private func createAndLockNote(_ app: XCUIApplication, text: String) -> XCUIElement {
-        _ = createNote(app, text: text)
+        createNote(app, text: text)
         // A note never locked has no session key, so the password sheet still
         // appears: a typo must not seal the note under a password nobody can
         // recover.
@@ -509,9 +527,7 @@ final class NotesUITests: XCTestCase {
         // own button, which carries no identifier. The locked detail's own
         // Password field would keep sheetPassword's query alive, so the
         // dismiss is waited on through that button instead.
-        let sheetLockButton = app.buttons.matching(
-            NSPredicate(format: "label == %@ AND identifier == %@", "Lock", "")
-        ).firstMatch
+        let sheetLockButton = lockSheetButton(app)
         XCTAssertTrue(sheetLockButton.waitForExistence(timeout: 5), "Lock sheet button did not appear")
         click(sheetLockButton)
         let sheetGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: sheetLockButton)
@@ -530,10 +546,7 @@ final class NotesUITests: XCTestCase {
         let app = setUpThroughSetupFlow()
         let lockedRow = createAndLockNote(app, text: "Secret stash")
 
-        lockedRow.swipeLeft()
-        let swipeDelete = app.buttons["Delete"]
-        XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), "swipe Delete action did not appear")
-        swipeDelete.tap()
+        swipeToDelete(app, row: lockedRow)
         XCTAssertTrue(
             app.secureTextFields["Password"].waitForExistence(timeout: 10),
             "the locked row's swipe did not open the unlock flow\n\(app.debugDescription)"
@@ -621,9 +634,7 @@ final class NotesUITests: XCTestCase {
 
         // The session holds the key: no sheet appears and no KDF runs.
         let lockToolbarButton = app.buttons["LockToolbar"]
-        let sheetLockButton = app.buttons.matching(
-            NSPredicate(format: "label == %@ AND identifier == %@", "Lock", "")
-        ).firstMatch
+        let sheetLockButton = lockSheetButton(app)
         lockToolbarButton.tap()
         let noSheet = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: sheetLockButton)
         wait(for: [noSheet], timeout: 3)
