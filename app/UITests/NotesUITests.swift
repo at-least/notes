@@ -558,6 +558,37 @@ final class NotesUITests: XCTestCase {
         return editor
     }
 
+    /// A locked note survives the relaunch with an edit made while it was
+    /// unlocked: the migration path must not rebuild the store, and the
+    /// reseal must reach it.
+    func testRelaunchKeepsAnUnlockedNoteEdit() throws {
+        let app = setUpThroughSetupFlow()
+        let lockedRow = createAndLockNote(app, text: "Secret stash")
+        lockedRow.tap()
+        let editor = unlockThroughDetail(app)
+        click(editor)
+        editor.typeText("\nedit after unlock")
+        waitForServerPush()
+        app.terminate()
+
+        let relaunched = launchApp()
+        // The restored selection pushes the locked detail over the list;
+        // return to the list where the row can be tapped again.
+        showList(relaunched)
+        let row = relaunched.staticTexts["Locked Note"]
+        XCTAssertTrue(
+            row.waitForExistence(timeout: 30),
+            "the locked note did not survive the relaunch\n\(relaunched.debugDescription)"
+        )
+        row.tap()
+        let reopened = unlockThroughDetail(relaunched)
+        let value = reopened.value as? String ?? ""
+        XCTAssertTrue(
+            value.contains("edit after unlock"),
+            "the edit did not survive the relaunch; editor value: \(value)"
+        )
+    }
+
     func testLockAndUnlockNote() throws {
         let app = setUpThroughSetupFlow()
         let lockedRow = createAndLockNote(app, text: "Secret stash")

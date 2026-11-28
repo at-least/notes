@@ -160,12 +160,17 @@ public final class LocalStore: Sendable {
             }
         }
         // ALTER cannot relax the old `text TEXT NOT NULL`: locking a row
-        // needs text NULL. A table created before locking keeps that
-        // constraint, so it is rebuilt once with the data copied over.
-        if try !rows(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes' AND sql LIKE '%locked%'",
+        // needs text NULL. The rebuild runs while the table still declares
+        // that constraint — having the `locked` column cannot be the test,
+        // because the ALTERs have already added it to an old table's sql.
+        // The pattern ignores the declaration's spacing. A pre-locking
+        // database cannot hold a locked note (locked text lives in the
+        // blob), so the copy loses nothing.
+        let needsRebuild = try !rows(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes' AND sql LIKE '%TEXT NOT NULL%'",
             read: { columnInt($0, 0) }
-        ).isEmpty {
+        ).isEmpty
+        if needsRebuild {
             try exec(
                 """
                 BEGIN IMMEDIATE;
