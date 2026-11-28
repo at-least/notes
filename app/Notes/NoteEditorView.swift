@@ -204,12 +204,14 @@ private struct MarkdownPreview: View {
             /// never stack markers into a broken heading.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
-                    textButton("#", "Markdown Heading") { self.toggleHeading() },
-                    symbolButton("bold", "Markdown Bold") { self.wrap("**", "**") },
-                    symbolButton("italic", "Markdown Italic") { self.wrap("*", "*") },
-                    symbolButton("chevron.left.forwardslash.chevron.right", "Markdown Code") { self.wrap("`", "`") },
-                    symbolButton("link", "Markdown Link") { self.makeLink() },
-                    symbolButton("list.bullet", "Markdown List") { self.prefixLine("- ") },
+                    textButton("#", identifier: "Markdown Heading") { self.toggleHeading() },
+                    symbolButton("bold", identifier: "Markdown Bold") { self.wrap(before: "**", after: "**") },
+                    symbolButton("italic", identifier: "Markdown Italic") { self.wrap(before: "*", after: "*") },
+                    symbolButton("chevron.left.forwardslash.chevron.right", identifier: "Markdown Code") {
+                        self.wrap(before: "`", after: "`")
+                    },
+                    symbolButton("link", identifier: "Markdown Link") { self.makeLink() },
+                    symbolButton("list.bullet", identifier: "Markdown List") { self.prefixLine("- ") },
                 ])
                 stack.axis = .horizontal
                 stack.distribution = .fillEqually
@@ -230,19 +232,19 @@ private struct MarkdownPreview: View {
                 return bar
             }
 
-            private func textButton(_ title: String, _ identifier: String, action: @escaping () -> Void) -> UIButton {
-                barButton(identifier, action) {
+            private func textButton(_ title: String, identifier: String, action: @escaping () -> Void) -> UIButton {
+                barButton(identifier, action: action) {
                     $0.setTitle(title, for: .normal)
                 }
             }
 
-            private func symbolButton(_ systemName: String, _ identifier: String, action: @escaping () -> Void) -> UIButton {
-                barButton(identifier, action) {
+            private func symbolButton(_ systemName: String, identifier: String, action: @escaping () -> Void) -> UIButton {
+                barButton(identifier, action: action) {
                     $0.setImage(UIImage(systemName: systemName), for: .normal)
                 }
             }
 
-            private func barButton(_ identifier: String, _ action: @escaping () -> Void, configure: (UIButton) -> Void)
+            private func barButton(_ identifier: String, action: @escaping () -> Void, configure: (UIButton) -> Void)
                 -> UIButton
             {
                 let button = UIButton(type: .system)
@@ -264,7 +266,7 @@ private struct MarkdownPreview: View {
 
             /// Wraps the selection in `before`…`after`; with an empty selection
             /// the markers land at the caret and the caret moves between them.
-            private func wrap(_ before: String, _ after: String) {
+            private func wrap(before: String, after: String) {
                 guard let textView else { return }
                 let nsText = textView.text as NSString
                 let range = textView.selectedRange

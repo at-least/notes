@@ -2,7 +2,6 @@ import CryptoKit
 import Foundation
 import Security
 
-/// The master key in this device's Keychain.
 enum MasterKeychain {
     private static let service: String = {
         #if DEBUG
