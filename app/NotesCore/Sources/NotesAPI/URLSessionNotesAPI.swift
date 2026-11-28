@@ -19,16 +19,16 @@ public struct URLSessionNotesAPI: NotesAPI {
         guard status == 200 else {
             throw httpError(status)
         }
-        return try decode(ChangesResponse.self, data)
+        return try decode(ChangesResponse.self, from: data)
     }
 
     public func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> Int {
         let body = PutNoteBody(baseVersion: baseVersion, deleted: deleted, blob: blob)
         return try await put(
             path: "v1/notes/\(id)", body: body,
-            onSuccess: { try decode(VersionResponse.self, $0).version },
+            onSuccess: { try decode(VersionResponse.self, from: $0).version },
             onConflict: { data in
-                let current = try decode(ConflictResponse<NoteRow>.self, data).current
+                let current = try decode(ConflictResponse<NoteRow>.self, from: data).current
                 return NotesAPIError.conflict(note: current)
             }
         )
@@ -42,16 +42,16 @@ public struct URLSessionNotesAPI: NotesAPI {
         guard status == 200 else {
             throw httpError(status)
         }
-        return try decode(KeyringResponse.self, data)
+        return try decode(KeyringResponse.self, from: data)
     }
 
     public func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
         let body = PutKeyringBody(baseVersion: baseVersion, blob: blob)
         return try await put(
             path: "v1/keyring", body: body,
-            onSuccess: { try decode(VersionResponse.self, $0).version },
+            onSuccess: { try decode(VersionResponse.self, from: $0).version },
             onConflict: { data in
-                NotesAPIError.conflictKeyring(version: try decode(VersionResponse.self, data).version)
+                NotesAPIError.conflictKeyring(version: try decode(VersionResponse.self, from: data).version)
             }
         )
     }
@@ -115,7 +115,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         }
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
