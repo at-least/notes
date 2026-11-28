@@ -284,6 +284,33 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(try reopened.notes().contains { $0.text == "late" })
 }
 
+@Test func aReopenedStoreDoesNotRepullRowsItsCursorAlreadyCovers() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    await fake.setMaxPageSize(2)
+    let path = tempStoreURL("cursor-advance")
+
+    let first = try LocalStore(path: path)
+    let firstSync = Sync(store: first, api: fake, masterKey: { key })
+    for index in 0..<3 {
+        let id = testID()
+        await fake.overwriteRow(
+            id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
+    }
+    #expect(await firstSync.syncNow() == .idle)
+    // The last page (one row, more=false) leaves the cursor at its end.
+    #expect(await fake.changeCalls() == [0, 2])
+
+    // Reopening and syncing with nothing new on the server asks for only the
+    // page after the cursor — not the last page's rows again.
+    let reopened = try LocalStore(path: path)
+    let reopenedSync = Sync(store: reopened, api: fake, masterKey: { key })
+    #expect(await reopenedSync.syncNow() == .idle)
+    #expect(await fake.changeCalls() == [0, 2, 3])
+    #expect(try reopened.notes().count == 3)
+}
+
 @Test func restoredServerReuploadsNewerAndLostNotes() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -578,6 +605,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     let restored = try #require(try store.note(id: uploaded))
     #expect(!restored.deleted && restored.text == "kept")
     #expect(restored.updatedAt == 100)
+    #expect(restored.baseVersion == 1)
     #expect(restored.isDirty)
     #expect(restored.localRev > captured.localRev + 1)
 
@@ -593,18 +621,35 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(recreated.isDirty)
 }
 
-@Test func restoreOfATombstonedNoteKeepsItsBaseVersion() throws {
-    let store = try LocalStore(path: tempStoreURL("restore-base"))
+@Test func restoringATombstoneThePushAlreadyRemovedRecreatesTheNoteDirty() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
     let id = testID()
     try store.createNote(id: id, text: "kept", now: 100)
-    try store.pushAccepted(try #require(try store.note(id: id)), version: 1)
+    #expect(await sync.syncNow() == .idle)
     let captured = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 200)
+    // The tombstone is uploaded, so the row is gone from the store: the
+    // restore recreates it from the capture.
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id) == nil)
+
     try store.restoreNote(captured)
     let restored = try #require(try store.note(id: id))
     #expect(!restored.deleted)
-    #expect(restored.baseVersion == 1)
+    #expect(restored.text == "kept")
     #expect(restored.isDirty)
+
+    // The undelete rebases onto nothing (the server row is the tombstone's,
+    // deleted) and then goes up as a create.
+    #expect(await sync.syncNow() == .idle)
+    #expect(await sync.syncNow() == .idle)
+    let row = try #require(await fake.row(id: id))
+    #expect(!row.deleted)
+    #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "kept")
 }
 
 @Test func restoreOfALockedNoteKeepsTheLockedPairingAndReuploadsTheBlob() async throws {
