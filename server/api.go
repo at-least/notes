@@ -151,7 +151,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
-	k, err := s.store.getKeyring()
+	k, err := s.store.keyring()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read keyring")
 		return
