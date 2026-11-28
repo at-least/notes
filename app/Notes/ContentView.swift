@@ -3,9 +3,10 @@ import SwiftUI
 
 struct ContentView: View {
     let model: AppModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showsSettings = false
-    @State private var showsDeleteConfirmation = false
-    @State private var pendingDeletion: IndexSet?
+    @State private var showsUndo = false
+    @State private var undoTimer: Task<Void, Never>?
     @State private var lockNote: Note?
     @State private var showsPreview = false
 
@@ -15,11 +16,7 @@ struct ContentView: View {
             List(selection: $model.selectedNoteID) {
                 if model.visibleNotes.isEmpty {
                     if model.searchQuery.isEmpty {
-                        ContentUnavailableView(
-                            "No Notes",
-                            systemImage: "square.and.pencil",
-                            description: Text("Write your first note with the New Note button.")
-                        )
+                        ContentUnavailableView("No Notes", systemImage: "square.and.pencil")
                     } else {
                         ContentUnavailableView.search
                     }
@@ -27,9 +24,9 @@ struct ContentView: View {
                     ForEach(model.visibleNotes) { note in
                         NoteRowView(note: note)
                     }
-                    .onDelete {
-                        pendingDeletion = $0
-                        showsDeleteConfirmation = true
+                    .onDelete { offsets in
+                        model.deleteNote(at: offsets)
+                        offerUndo()
                     }
                 }
             }
@@ -37,18 +34,31 @@ struct ContentView: View {
             .refreshable { await model.syncNow() }
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
+                // A failure arriving takes the line back from the undo offer.
                 if let attention = model.attentionText {
-                    Text(attention)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                        .padding(.vertical, 6)
-                        .background(.bar)
+                    attentionLine(Text(attention))
+                } else if showsUndo {
+                    attentionLine(
+                        HStack {
+                            Text("Deleted")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Undo") {
+                                undoTimer?.cancel()
+                                showsUndo = false
+                                model.undoDelete()
+                            }
+                        }
+                    )
                 }
             }
             #if os(iOS)
                 .toolbar { appToolbar }
+                // The gear tried the bottom bar and it broke searchable: with a
+                // bottom-bar item present the search field left the
+                // accessibility tree entirely (measured on the iOS 27.2
+                // simulator, 2026-11-28), so it stays in the top bar.
+                .toolbar { settingsToolbarItem }
             #endif
         } detail: {
             if let note = model.selectedNote {
@@ -66,17 +76,24 @@ struct ContentView: View {
                     showsPreview = false
                 }
                 .toolbar {
-                    ToolbarItem {
-                        Button {
-                            showsPreview.toggle()
-                        } label: {
-                            Label(
-                                showsPreview ? "Edit" : "Preview",
-                                systemImage: showsPreview ? "pencil" : "eye"
-                            )
+                    #if os(iOS)
+                        // Compact widths hide the sidebar's toolbar with the
+                        // sidebar, so compose stays reachable here too.
+                        if horizontalSizeClass == .compact {
+                            ToolbarItem(placement: .primaryAction) { newNoteButton }
                         }
-                    }
+                    #endif
                     if !note.isLocked || model.isOpen(note.id) {
+                        ToolbarItem {
+                            Button {
+                                showsPreview.toggle()
+                            } label: {
+                                Label(
+                                    showsPreview ? "Edit" : "Preview",
+                                    systemImage: showsPreview ? "pencil" : "eye"
+                                )
+                            }
+                        }
                         ToolbarItem {
                             Button {
                                 if model.isOpen(note.id) {
@@ -92,7 +109,9 @@ struct ContentView: View {
                         }
                     }
                 }
-            } else {
+            } else if !model.visibleNotes.isEmpty {
+                // An empty list already tells this story; a second empty state
+                // would repeat it.
                 ContentUnavailableView(
                     "No Note Selected",
                     systemImage: "doc.text",
@@ -105,7 +124,8 @@ struct ContentView: View {
         // menu at every window width, so they go on the split view itself.
         // iOS (iPhone, compact width) shows nothing for a toolbar on the
         // split view before a note is selected, so there they stay on the
-        // List.
+        // List; compact widths repeat New Note in the detail because the
+        // sidebar's bar hides with the sidebar.
         #if os(macOS)
             .toolbar { appToolbar }
         #endif
@@ -115,44 +135,56 @@ struct ContentView: View {
         .sheet(item: $lockNote) { note in
             LockNoteSheet(model: model, note: note)
         }
-        .confirmationDialog(
-            "Delete Note?",
-            isPresented: $showsDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                if let rows = pendingDeletion {
-                    model.deleteNote(at: rows)
-                    pendingDeletion = nil
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This note will be deleted on all your devices.")
-        }
     }
 
     @ToolbarContentBuilder
     private var appToolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Button {
-                model.createNote()
-            } label: {
-                Label("New Note", systemImage: "square.and.pencil")
-            }
-            .keyboardShortcut("n", modifiers: .command)
+            newNoteButton
         }
-        // The gear is iOS-only: macOS opens Settings from the app menu
-        // ("Settings… ⌘,", NotesApp's Settings scene).
-        #if os(iOS)
-            ToolbarItem {
-                Button {
-                    showsSettings = true
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-            }
-        #endif
+    }
+
+    private var newNoteButton: some View {
+        Button {
+            model.createNote()
+        } label: {
+            Label("New Note", systemImage: "square.and.pencil")
+        }
+        .keyboardShortcut("n", modifiers: .command)
+    }
+
+    // The gear is iOS-only: macOS opens Settings from the app menu
+    // ("Settings… ⌘,", NotesApp's Settings scene).
+    private var settingsButton: some View {
+        Button {
+            showsSettings = true
+        } label: {
+            Label("Settings", systemImage: "gearshape")
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var settingsToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) { settingsButton }
+    }
+
+    /// The undo offer stands about five seconds, then the delete stands.
+    private func offerUndo() {
+        showsUndo = true
+        undoTimer?.cancel()
+        undoTimer = Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            showsUndo = false
+        }
+    }
+
+    private func attentionLine(_ content: some View) -> some View {
+        content
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
     }
 }
 
@@ -166,6 +198,7 @@ private struct NoteRowView: View {
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
+                    .lineLimit(1)
                 Text(preview)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -252,13 +285,15 @@ private struct LockNoteSheet: View {
             .padding(24)
             .frame(maxWidth: 400, alignment: .leading)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("Lock")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
             }
         }
+        // .medium, not a .height detent: SwiftUI has no content-fitting
+        // detent, and a fixed height clips the form at accessibility text
+        // sizes (audit 2026-11-28, skipped on that cost).
         .presentationDetents([.medium])
     }
 

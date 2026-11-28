@@ -509,6 +509,38 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     }
 }
 
+@Test func restoreNoteUndoesBothDeleteShapes() throws {
+    let store = try LocalStore(path: tempStoreURL("restore"))
+    let uploaded = testID()
+    let neverUploaded = testID()
+
+    // A tombstoned note (base_version above 0): restore keeps the captured
+    // text and leaves it dirty, so the next push uploads the undelete. The
+    // local rev must move past the tombstone's, or a delete push already in
+    // flight could land after the restore and erase the undo.
+    try store.createNote(id: uploaded, text: "kept", now: 100)
+    try store.pushAccepted(id: uploaded, rememberedRev: 1, version: 1)
+    let captured = try #require(try store.note(id: uploaded))
+    try store.deleteNote(id: uploaded, now: 200)
+    try store.restoreNote(captured)
+    let restored = try #require(try store.note(id: uploaded))
+    #expect(!restored.deleted && restored.text == "kept")
+    #expect(restored.updatedAt == 100)
+    #expect(restored.isDirty)
+    #expect(restored.localRev > captured.localRev + 1)
+
+    // A hard-removed note (base_version 0): restore recreates it dirty, and
+    // the next push creates it on the server.
+    try store.createNote(id: neverUploaded, text: "new", now: 300)
+    let capturedNew = try #require(try store.note(id: neverUploaded))
+    try store.deleteNote(id: neverUploaded, now: 400)
+    #expect(try store.note(id: neverUploaded) == nil)
+    try store.restoreNote(capturedNew)
+    let recreated = try #require(try store.note(id: neverUploaded))
+    #expect(!recreated.deleted && recreated.text == "new" && recreated.baseVersion == 0)
+    #expect(recreated.isDirty)
+}
+
 @Test func storeListsNewestFirst() throws {
     let store = try LocalStore(path: tempStoreURL("order"))
     let a = testID()

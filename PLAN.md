@@ -273,15 +273,15 @@ restore: set `base_version = 0` and mark it dirty, so the next push re-creates i
 
 **When**: app launch, app becomes active, 2 s after the last edit, and pull-to-refresh.
 
-**Status**: no constant status display. A line at the bottom of the note list appears only when a sync fails: the
-failure message. A healthy sync, an offline device and a note waiting to sync show nothing; they resolve on their
-own.
+**Status**: no constant status display. A line at the bottom of the note list appears when a sync fails (the
+failure message) and for five seconds after a delete (the Undo offer); a failure takes the line back from an undo
+offer. A healthy sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
 - Server URL is a constant, `https://notes.example.com`. No setting.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
-  first, in-memory local search, New Note, swipe to delete behind a confirmation) and a
+  first, in-memory local search, New Note, swipe to delete with a five-second Undo offer (user 2026-11-28)) and a
   plain-text Markdown editor with a Preview toggle, and a Settings sheet with Change Password only. The sync status
   is the attention line
   at the bottom of the note list (see Status), not a Settings entry.

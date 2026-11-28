@@ -401,18 +401,54 @@ final class AppModel {
         return nil
     }
 
+    /// The notes of the last delete, captured whole before the delete went
+    /// through; undoDelete writes them back. A newer delete replaces these.
+    private var lastDeleted: [Note] = []
+    /// What deleteNote cleared from selectedNoteID, so undo can put it back.
+    private var lastDeletedSelection: String?
+
     func deleteNote(at offsets: IndexSet) {
         let ids = offsets.map { visibleNotes[$0].id }
+        var captured: [Note] = []
         for id in ids {
             do {
+                guard let note = try store?.note(id: id) else {
+                    fatalError("Deleting note \(id) that is not in the store")
+                }
+                captured.append(note)
                 try store?.deleteNote(id: id, now: nowMs())
             } catch {
                 fatalError("Could not delete note: \(error)")
             }
         }
+        lastDeleted = captured
+        lastDeletedSelection = nil
         if let selected = selectedNoteID, ids.contains(selected) {
+            lastDeletedSelection = selected
             self.selectedNoteID = nil
         }
+        reloadNotes()
+        scheduleSync()
+    }
+
+    /// Restores the last delete's notes to their exact pre-delete state, the
+    /// list's five-second Undo offer. Offline included: the next push
+    /// uploads the restore (an undelete, or a create for a never-uploaded
+    /// note). No-op once a newer delete replaced the capture.
+    func undoDelete() {
+        guard let store, !lastDeleted.isEmpty else { return }
+        for note in lastDeleted {
+            do {
+                try store.restoreNote(note)
+            } catch {
+                fatalError("Could not restore note: \(error)")
+            }
+        }
+        if selectedNoteID == nil, let cleared = lastDeletedSelection {
+            selectedNoteID = cleared
+        }
+        lastDeleted = []
+        lastDeletedSelection = nil
         reloadNotes()
         scheduleSync()
     }
