@@ -71,7 +71,17 @@ type noteRow struct {
 
 const noteColumns = `id, version, seq, deleted, blob, updated_at`
 
-func scanNote(scanner interface{ Scan(...any) error }) (*noteRow, error) {
+// rowScanner is the Scan half shared by *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(...any) error
+}
+
+var (
+	_ rowScanner = (*sql.Row)(nil)
+	_ rowScanner = (*sql.Rows)(nil)
+)
+
+func scanNote(scanner rowScanner) (*noteRow, error) {
 	var n noteRow
 	var deleted int
 	var blob []byte
@@ -236,7 +246,7 @@ func readKeyring(q rowQuerier) (*keyringRow, int64, error) {
 	return &k, k.Version, nil
 }
 
-func (s *store) getKeyring() (*keyringRow, error) {
+func (s *store) keyring() (*keyringRow, error) {
 	k, _, err := readKeyring(s.db)
 	return k, err
 }

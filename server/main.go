@@ -1,4 +1,4 @@
-// The notes server stores opaque encrypted blobs behind a tailnet-only
+// Command notes stores opaque encrypted blobs behind a tailnet-only
 // listener. See PLAN.md for the design.
 package main
 
