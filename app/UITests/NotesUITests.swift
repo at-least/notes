@@ -453,7 +453,6 @@ final class NotesUITests: XCTestCase {
             // GitHub's heading default: ###, not #.
             waitEditorText(editor, "**hi\n### *yo***")
             app.buttons["Markdown Heading"].tap()
-            // A second tap toggles the heading off; a third puts it back.
             waitEditorText(editor, "**hi\n*yo***")
             app.buttons["Markdown Heading"].tap()
             waitEditorText(editor, "**hi\n### *yo***")

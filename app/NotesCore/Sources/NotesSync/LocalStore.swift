@@ -47,6 +47,8 @@ private func columnTextOrNil(_ stmt: OpaquePointer, _ index: Int32) -> String? {
 
 private func columnBlobOrNil(_ stmt: OpaquePointer, _ index: Int32) -> Data? {
     guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+    // SQL NULL returned above; the SQLite driver scans a zero-length blob
+    // as a nil pointer too, so nil here still means Data().
     guard let bytes = sqlite3_column_blob(stmt, index) else { return Data() }
     return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, index)))
 }
@@ -55,8 +57,8 @@ private func columnInt(_ stmt: OpaquePointer, _ index: Int32) -> Int {
     Int(sqlite3_column_int64(stmt, index))
 }
 
-/// One note as the client keeps it. `isDirty` means an accepted upload has
-/// not caught up with the last local edit.
+/// `isDirty` means an accepted upload has not caught up with the last local
+/// edit.
 public struct Note: Identifiable, Sendable, Equatable {
     public let id: String
     /// The plaintext; nil exactly while the note is locked, so no plaintext

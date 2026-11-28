@@ -2,11 +2,10 @@ import Foundation
 import NotesAPI
 
 #if DEBUG
-    /// The server contract applied in process for UI tests. State persists to a
-    /// JSON file in the test's temp directory, so a relaunch keeps the server
-    /// state too.
+    /// State persists to a JSON file in the test's temp directory, so a
+    /// relaunch keeps the server state too.
     actor FakeServerAPI: NotesAPI {
-        /// The fixed changes page size, the same as the server's.
+        /// Matches the server's fixed changes page size.
         private let changesLimit = 500
 
         private struct Row: Codable {

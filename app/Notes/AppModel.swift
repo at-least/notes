@@ -13,7 +13,6 @@ private let serverURL: URL = {
     return url
 }()
 
-/// The user-facing failure messages, one copy of each.
 enum Message {
     static let noConnection = "Notes can't reach the server. Connect to your tailnet and try again."
     static let accountMissing = "Your notes aren't on the server."
@@ -231,10 +230,7 @@ final class AppModel {
             // note did not: report the failure, the caller keeps the sheet open.
             return Message.couldNotChangePassword
         }
-        // Phase 2: the keyring PUT, then the local commits. Once the PUT is
-        // through the server holds the new password while any uncommitted
-        // note stays sealed under the old one — the message says both facts
-        // and holds whether the PUT itself landed or not.
+        // Phase 2: the keyring PUT, then the local commits.
         do {
             _ = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
             for entry in rewrapped {
@@ -335,8 +331,7 @@ final class AppModel {
 
     /// The password is verified against the keyring first: a typo must not
     /// seal the note under a password no one can recover. An open locked
-    /// note goes through relockOpenNote instead. Returns an error message,
-    /// or nil on success.
+    /// note goes through relockOpenNote instead.
     func lockNote(id: String, password: String) async -> String? {
         isWorking = true
         defer { isWorking = false }
@@ -372,8 +367,6 @@ final class AppModel {
         return nil
     }
 
-    /// Opens a locked note for this session. Returns an error message, or
-    /// nil on success.
     func unlockNote(id: String, password: String) async -> String? {
         isWorking = true
         defer { isWorking = false }
@@ -404,7 +397,6 @@ final class AppModel {
     /// The notes of the last delete, captured whole before the delete went
     /// through; undoDelete writes them back. A newer delete replaces these.
     private var lastDeleted: [Note] = []
-    /// What deleteNote cleared from selectedNoteID, so undo can put it back.
     private var lastDeletedSelection: String?
 
     func deleteNote(at offsets: IndexSet) {

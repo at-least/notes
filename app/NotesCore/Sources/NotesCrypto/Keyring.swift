@@ -39,9 +39,7 @@ extension NotesCrypto {
         return try unseal(keyring.wraps.password, password: password, iterations: keyring.iterations)
     }
 
-    /// Other devices keep working: they hold the same master key. The new
-    /// wrap always uses pbkdf2Iterations, so a keyring made with fewer
-    /// upgrades to the current count.
+    /// Other devices keep working: they hold the same master key.
     public static func changePassword(
         _ keyringData: Data, currentPassword: String, newPassword: String
     ) throws -> Data {
