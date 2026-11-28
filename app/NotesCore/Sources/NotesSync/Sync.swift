@@ -66,7 +66,6 @@ public actor Sync {
 
             let pushed = try await push(key: key)
             try await pull(key: key)
-            let waiting = try store.dirtyNotes()
             if pushed.tooLarge {
                 // The 413 message wins: it tells the user a way out.
                 return .failed("A note is too large to sync. Shorten it or split it.")
@@ -74,6 +73,7 @@ public actor Sync {
             if pushed.failed > 0 {
                 return .failed("A note couldn't sync.")
             }
+            let waiting = try store.dirtyNotes()
             return waiting.isEmpty ? .synced : .waiting(waiting.count)
         } catch Stop.decryptFailed {
             return .failed("A note couldn't be decrypted.")
@@ -121,7 +121,7 @@ public actor Sync {
             do {
                 let version = try await api.putNote(
                     id: note.id, baseVersion: note.baseVersion, deleted: note.deleted, blob: blob)
-                try store.pushAccepted(id: note.id, rememberedRev: note.localRev, version: version)
+                try store.pushAccepted(note, version: version)
             } catch let error as NotesAPIError {
                 switch error {
                 case .conflict(let current):
@@ -144,19 +144,19 @@ public actor Sync {
         guard let current else {
             // The server database was restored: rebase on nothing, the push
             // goes up again as a create.
-            try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: 0)
+            try store.pushStaleBase(note, baseVersion: 0)
             return
         }
         if current.version < note.baseVersion {
-            try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
+            try store.pushStaleBase(note, baseVersion: current.version)
             return
         }
         if current.deleted {
             if note.deleted {
-                try store.pullRemove(id: note.id, rememberedRev: note.localRev)
+                try store.pullRemove(note)
             } else {
                 // edited | deleted: local text wins; the next push undeletes.
-                try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
+                try store.pushStaleBase(note, baseVersion: current.version)
             }
             return
         }
@@ -170,9 +170,9 @@ public actor Sync {
             // stays dirty — both versions survive in the server's revisions
             // table.
             if note.isLocked, serverBlob == note.blob {
-                try store.pushAccepted(id: note.id, rememberedRev: note.localRev, version: current.version)
+                try store.pushAccepted(note, version: current.version)
             } else {
-                try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
+                try store.pushStaleBase(note, baseVersion: current.version)
             }
             return
         }
@@ -180,19 +180,18 @@ public actor Sync {
         // Lost 200: the server already holds exactly what was sent, so the
         // earlier attempt was accepted and only its response went missing.
         if currentText == note.text {
-            try store.pushAccepted(id: note.id, rememberedRev: note.localRev, version: current.version)
+            try store.pushAccepted(note, version: current.version)
             return
         }
         if note.deleted {
             // deleted | edited: server text wins, clean.
             try store.pullOverwrite(
-                id: note.id, rememberedRev: note.localRev,
-                text: currentText, version: current.version, updatedAt: current.updatedAt
+                note, text: currentText, version: current.version, updatedAt: current.updatedAt
             )
         } else {
             // edited | edited: the original note keeps the local text; the
             // server text goes into a conflict copy (a new note, base 0).
-            try store.pushStaleBase(id: note.id, rememberedRev: note.localRev, baseVersion: current.version)
+            try store.pushStaleBase(note, baseVersion: current.version)
             try store.createNote(
                 id: UUID().uuidString.lowercased(),
                 text: Self.conflictCopyText(serverText: currentText, updatedAt: current.updatedAt),
@@ -239,44 +238,33 @@ public actor Sync {
                         // Dirty notes are skipped; their push resolves them.
                         if local.isDirty { continue }
                         if row.version < local.baseVersion {
-                            try store.markLocalNewer(id: row.id, rememberedRev: local.localRev, version: row.version)
+                            try store.markLocalNewer(local, version: row.version)
                             continue
                         }
                         if row.deleted {
-                            try store.pullRemove(id: row.id, rememberedRev: local.localRev)
+                            try store.pullRemove(local)
                             continue
-                        }
-                        if let rowBlob = row.blob, NotesCrypto.blobIsLockedNote(rowBlob) {
-                            // A locked row stores verbatim, without the
-                            // master key; it also replaces a locally locked
-                            // clean note with the server's newer blob.
-                            try store.pullOverwrite(
-                                id: row.id, rememberedRev: local.localRev,
-                                blob: rowBlob, version: row.version, updatedAt: row.updatedAt
-                            )
-                        } else {
-                            // A format-0x01 row unlocks a locally locked
-                            // clean note: the note was unlocked elsewhere.
-                            try store.pullOverwrite(
-                                id: row.id, rememberedRev: local.localRev,
-                                text: try decrypt(row.blob, id: row.id, key: key),
-                                version: row.version, updatedAt: row.updatedAt
-                            )
                         }
                     } else {
                         guard !row.deleted else { continue }
-                        if let rowBlob = row.blob, NotesCrypto.blobIsLockedNote(rowBlob) {
-                            try store.pullInsert(
-                                id: row.id, blob: rowBlob,
-                                version: row.version, updatedAt: row.updatedAt
-                            )
-                        } else {
-                            try store.pullInsert(
-                                id: row.id,
-                                text: try decrypt(row.blob, id: row.id, key: key),
-                                version: row.version, updatedAt: row.updatedAt
-                            )
-                        }
+                    }
+                    // A locked row (0x02) stores verbatim, without the master
+                    // key; it also replaces a locally locked clean note with
+                    // the server's newer blob. A format-0x01 row decrypts
+                    // into text, which unlocks a locally locked clean note.
+                    var text: String?
+                    var blob: Data?
+                    if let rowBlob = row.blob, NotesCrypto.blobIsLockedNote(rowBlob) {
+                        blob = rowBlob
+                    } else {
+                        text = try decrypt(row.blob, id: row.id, key: key)
+                    }
+                    if let local {
+                        try store.pullOverwrite(
+                            local, text: text, blob: blob, version: row.version, updatedAt: row.updatedAt)
+                    } else {
+                        try store.pullInsert(
+                            id: row.id, text: text, blob: blob, version: row.version, updatedAt: row.updatedAt)
                     }
                 }
                 // cursor and epoch commit together with the page's rows.
@@ -290,7 +278,7 @@ public actor Sync {
             // Clean uploaded notes the pull never returned were lost in the
             // restore: re-create them on the next push.
             for note in try store.cleanSyncedNotes() where !seenIDs.contains(note.id) {
-                try store.markLocalNewer(id: note.id, rememberedRev: note.localRev, version: 0)
+                try store.markLocalNewer(note, version: 0)
             }
         }
     }

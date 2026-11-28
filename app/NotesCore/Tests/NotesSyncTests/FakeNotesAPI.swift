@@ -23,9 +23,6 @@ actor FakeNotesAPI: NotesAPI {
     /// Runs before the compare-and-set: edits the store the way a user
     /// typing during the upload would.
     var editDuringPut: (@Sendable (String) -> Void)?
-    /// Runs before the response: an edit landing while the pull is in flight.
-    var editDuringChanges: (@Sendable () -> Void)?
-    var changesDown = false
     /// Awaited inside `changes` before the response; a test holds one sync
     /// mid-run here to prove the next trigger collapses into it.
     var changesWait: (@Sendable () async -> Void)?
@@ -44,10 +41,8 @@ actor FakeNotesAPI: NotesAPI {
 
     func changes(since: Int) async throws -> ChangesResponse {
         if networkDown { throw NotesAPIError.network }
-        if changesDown { throw NotesAPIError.network }
         changesSinces.append(since)
         await changesWait?()
-        editDuringChanges?()
         let matching =
             notes
             .filter { $0.value.seq > since }

@@ -265,23 +265,16 @@ public final class LocalStore: Sendable {
             NotesCrypto.blobIsLockedNote(blob),
             "setLockedBlob on \(id) with a blob without the 0x02 format byte"
         )
-        try transaction {
-            let locked = try self.rows(
-                "SELECT locked FROM notes WHERE id = ?",
-                bind: { bindText($0, 1, id) },
-                read: { columnInt($0, 0) == 1 }
-            ).first
-            guard locked == true else {
-                throw LocalStoreError.unexpectedState("setLockedBlob on missing or unlocked note \(id)")
+        let changed = try update(
+            "UPDATE notes SET blob = ?, updated_at = ?, local_rev = local_rev + 1 WHERE id = ? AND locked = 1",
+            bind: {
+                bindBlob($0, 1, blob)
+                bindInt($0, 2, now)
+                bindText($0, 3, id)
             }
-            try self.update(
-                "UPDATE notes SET blob = ?, updated_at = ?, local_rev = local_rev + 1 WHERE id = ?",
-                bind: {
-                    bindBlob($0, 1, blob)
-                    bindInt($0, 2, now)
-                    bindText($0, 3, id)
-                }
-            )
+        )
+        guard changed == 1 else {
+            throw LocalStoreError.unexpectedState("setLockedBlob on missing or unlocked note \(id)")
         }
     }
 
@@ -372,40 +365,31 @@ public final class LocalStore: Sendable {
 
     /// Push 200: accepted at `version`. A delete whose note was not edited
     /// during the upload removes the row.
-    func pushAccepted(id: String, rememberedRev: Int, version: Int) throws {
+    func pushAccepted(_ note: Note, version: Int) throws {
         try transaction {
             let changed = try self.update(
                 "UPDATE notes SET base_version = ?, synced_rev = ? WHERE id = ? AND local_rev = ?",
                 bind: {
                     bindInt($0, 1, version)
-                    bindInt($0, 2, rememberedRev)
-                    bindText($0, 3, id)
-                    bindInt($0, 4, rememberedRev)
+                    bindInt($0, 2, note.localRev)
+                    bindText($0, 3, note.id)
+                    bindInt($0, 4, note.localRev)
                 }
             )
             guard changed == 1 else { return }
-            let deleted = try self.rows(
-                "SELECT deleted FROM notes WHERE id = ? AND local_rev = ?",
-                bind: {
-                    bindText($0, 1, id)
-                    bindInt($0, 2, rememberedRev)
-                },
-                read: { columnInt($0, 0) }
-            ).first
-            if deleted == 1 {
-                try self.update("DELETE FROM notes WHERE id = ?", bind: { bindText($0, 1, id) })
-            }
+            try self.update(
+                "DELETE FROM notes WHERE id = ? AND deleted = 1", bind: { bindText($0, 1, note.id) })
         }
     }
 
     /// Push 409, current null or a restored older server: rebase, stay dirty.
-    func pushStaleBase(id: String, rememberedRev: Int, baseVersion: Int) throws {
+    func pushStaleBase(_ note: Note, baseVersion: Int) throws {
         try update(
             "UPDATE notes SET base_version = ? WHERE id = ? AND local_rev = ?",
             bind: {
                 bindInt($0, 1, baseVersion)
-                bindText($0, 2, id)
-                bindInt($0, 3, rememberedRev)
+                bindText($0, 2, note.id)
+                bindInt($0, 3, note.localRev)
             }
         )
     }
@@ -414,25 +398,25 @@ public final class LocalStore: Sendable {
     /// local note, or a clean uploaded note a full resync never saw returned
     /// after a server restore (version 0): keep the local text, mark dirty so
     /// the next push re-uploads it.
-    func markLocalNewer(id: String, rememberedRev: Int, version: Int) throws {
+    func markLocalNewer(_ note: Note, version: Int) throws {
         try update(
             "UPDATE notes SET base_version = ?, synced_rev = local_rev - 1 WHERE id = ? AND local_rev = ?",
             bind: {
                 bindInt($0, 1, version)
-                bindText($0, 2, id)
-                bindInt($0, 3, rememberedRev)
+                bindText($0, 2, note.id)
+                bindInt($0, 3, note.localRev)
             }
         )
     }
 
     /// Pull of a deleted row, or a conflict where both sides deleted: remove
     /// the local row unless the user edited it after the read.
-    func pullRemove(id: String, rememberedRev: Int) throws {
+    func pullRemove(_ note: Note) throws {
         try update(
             "DELETE FROM notes WHERE id = ? AND local_rev = ?",
             bind: {
-                bindText($0, 1, id)
-                bindInt($0, 2, rememberedRev)
+                bindText($0, 1, note.id)
+                bindInt($0, 2, note.localRev)
             }
         )
     }
@@ -443,12 +427,11 @@ public final class LocalStore: Sendable {
     /// note lost against a server edit, and a locked tombstone the server
     /// replaced — blob and locked flag go with the text.
     func pullOverwrite(
-        id: String, rememberedRev: Int, text: String? = nil, blob: Data? = nil,
-        version: Int, updatedAt: Int
+        _ local: Note, text: String? = nil, blob: Data? = nil, version: Int, updatedAt: Int
     ) throws {
         precondition(
             (text == nil) != (blob == nil),
-            "pullOverwrite on \(id) needs exactly one of text and locked blob"
+            "pullOverwrite on \(local.id) needs exactly one of text and locked blob"
         )
         try update(
             "UPDATE notes SET text = ?, blob = ?, locked = ?, deleted = 0, base_version = ?, synced_rev = local_rev, updated_at = ? WHERE id = ? AND local_rev = ?",
@@ -458,8 +441,8 @@ public final class LocalStore: Sendable {
                 bindInt($0, 3, blob == nil ? 0 : 1)
                 bindInt($0, 4, version)
                 bindInt($0, 5, updatedAt)
-                bindText($0, 6, id)
-                bindInt($0, 7, rememberedRev)
+                bindText($0, 6, local.id)
+                bindInt($0, 7, local.localRev)
             }
         )
     }
