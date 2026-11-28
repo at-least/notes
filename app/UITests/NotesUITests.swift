@@ -104,7 +104,7 @@ final class NotesUITests: XCTestCase {
         click(app.buttons["Set Password"])
 
         XCTAssertTrue(
-            listAppeared(app, timeout: 30),
+            isListShown(app, timeout: 30),
             "note list did not appear after setup"
         )
         return app
@@ -120,10 +120,10 @@ final class NotesUITests: XCTestCase {
         #endif
     }
 
-    /// The list is up when New Note exists — directly, or behind the toolbar
-    /// overflow popup: a narrow window hides it there (measured on a 900 pt
-    /// window, macOS 27.2).
-    private func listAppeared(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+    /// The list is shown when New Note exists — directly, or behind the
+    /// toolbar overflow popup: a narrow window hides it there (measured on a
+    /// 900 pt window, macOS 27.2).
+    private func isListShown(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
         if app.buttons["New Note"].waitForExistence(timeout: timeout) { return true }
         return app.popUpButtons["more toolbar items"].waitForExistence(timeout: 5)
     }
@@ -149,7 +149,7 @@ final class NotesUITests: XCTestCase {
         if back.exists {
             back.tap()
         }
-        XCTAssertTrue(listAppeared(app, timeout: 10), "list did not reappear")
+        XCTAssertTrue(isListShown(app, timeout: 10), "list did not reappear")
     }
 
     private func createNote(_ app: XCUIApplication, text: String) -> XCUIElement {
@@ -186,7 +186,7 @@ final class NotesUITests: XCTestCase {
         waitForServerState({ ($0["notes"] as? [String: Any])?.isEmpty == false }, timeout: timeout)
     }
 
-    private func deleteNote(app: XCUIApplication, row: XCUIElement) throws {
+    private func deleteNote(_ app: XCUIApplication, row: XCUIElement) throws {
         row.swipeLeft()
         let swipeDelete = app.buttons["Delete"]
         XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), "swipe Delete action did not appear")
@@ -260,7 +260,7 @@ final class NotesUITests: XCTestCase {
         _ = createNote(app, text: "Ephemeral")
         showList(app)
         waitForServerPush()
-        try deleteNote(app: app, row: app.staticTexts["Ephemeral"])
+        try deleteNote(app, row: app.staticTexts["Ephemeral"])
         let undoGone = expectation(
             for: NSPredicate(format: "exists == 0"), evaluatedWith: app.buttons["Undo"]
         )
@@ -273,7 +273,7 @@ final class NotesUITests: XCTestCase {
         _ = createNote(app, text: "Undone")
         showList(app)
         waitForServerPush()
-        try deleteNote(app: app, row: app.staticTexts["Undone"])
+        try deleteNote(app, row: app.staticTexts["Undone"])
         let undo = app.buttons["Undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "delete did not offer Undo")
         undo.tap()
@@ -385,7 +385,7 @@ final class NotesUITests: XCTestCase {
             captured?["notes"] as? [String: [String: Any]], "no server notes after the push"
         )
 
-        try deleteNote(app: app, row: app.staticTexts["Resurrected"])
+        try deleteNote(app, row: app.staticTexts["Resurrected"])
         app.terminate()
 
         // Rewind the server to the note's live blob, at a version and seq
@@ -432,13 +432,13 @@ final class NotesUITests: XCTestCase {
         app.buttons["Edit"].tap()
         let editor = app.textViews.firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not come back")
-        waitEditorText(editor, "# Heading one\n\n**bold** move")
+        waitEditorText(editor, expected: "# Heading one\n\n**bold** move")
     }
 
     /// Waits until the editor's text is exactly `expected`, so no step races
     /// the one before it. The wait failing is a test failure: an unasserted
     /// wait would let every toolbar action no-op unnoticed.
-    private func waitEditorText(_ editor: XCUIElement, _ expected: String, timeout: TimeInterval = 5) {
+    private func waitEditorText(_ editor: XCUIElement, expected: String, timeout: TimeInterval = 5) {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", expected),
             object: editor
@@ -461,30 +461,30 @@ final class NotesUITests: XCTestCase {
                 bold.waitForExistence(timeout: 10), "markdown toolbar did not appear above the keyboard\n\(app.debugDescription)")
 
             bold.tap()
-            waitEditorText(editor, "****")
+            waitEditorText(editor, expected: "****")
             // The caret sits between the pairs: "\n" and every later action
             // land inside the bold markers, not after them.
             editor.typeText("hi")
-            waitEditorText(editor, "**hi**")
+            waitEditorText(editor, expected: "**hi**")
             editor.typeText("\n")
-            waitEditorText(editor, "**hi\n**")
+            waitEditorText(editor, expected: "**hi\n**")
             app.buttons["Markdown Italic"].tap()
-            waitEditorText(editor, "**hi\n****")
+            waitEditorText(editor, expected: "**hi\n****")
             editor.typeText("yo")
-            waitEditorText(editor, "**hi\n*yo***")
+            waitEditorText(editor, expected: "**hi\n*yo***")
             app.buttons["Markdown Heading"].tap()
             // GitHub's heading default: ###, not #.
-            waitEditorText(editor, "**hi\n### *yo***")
+            waitEditorText(editor, expected: "**hi\n### *yo***")
             app.buttons["Markdown Heading"].tap()
-            waitEditorText(editor, "**hi\n*yo***")
+            waitEditorText(editor, expected: "**hi\n*yo***")
             app.buttons["Markdown Heading"].tap()
-            waitEditorText(editor, "**hi\n### *yo***")
+            waitEditorText(editor, expected: "**hi\n### *yo***")
             app.buttons["Markdown Link"].tap()
-            waitEditorText(editor, "**hi\n### *yo[text](url)***")
+            waitEditorText(editor, expected: "**hi\n### *yo[text](url)***")
             editor.typeText("example.com")
-            waitEditorText(editor, "**hi\n### *yo[example.com](url)***")
+            waitEditorText(editor, expected: "**hi\n### *yo[example.com](url)***")
             app.buttons["Markdown List"].tap()
-            waitEditorText(editor, "**hi\n- ### *yo[example.com](url)***")
+            waitEditorText(editor, expected: "**hi\n- ### *yo[example.com](url)***")
         }
     #endif
 
