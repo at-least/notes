@@ -187,9 +187,7 @@ public actor Sync {
         }
         if note.deleted {
             // deleted | edited: server text wins, clean.
-            try store.pullOverwrite(
-                note, text: currentText, version: current.version, updatedAt: current.updatedAt
-            )
+            try store.pullOverwrite(note, version: current.version, updatedAt: current.updatedAt, text: currentText)
         } else {
             // edited | edited: the original note keeps the local text; the
             // server text goes into a conflict copy (a new note, base 0).
@@ -263,10 +261,10 @@ public actor Sync {
                     }
                     if let local {
                         try store.pullOverwrite(
-                            local, text: text, blob: blob, version: row.version, updatedAt: row.updatedAt)
+                            local, version: row.version, updatedAt: row.updatedAt, text: text, blob: blob)
                     } else {
                         try store.pullInsert(
-                            id: row.id, text: text, blob: blob, version: row.version, updatedAt: row.updatedAt)
+                            id: row.id, version: row.version, updatedAt: row.updatedAt, text: text, blob: blob)
                     }
                 }
                 // cursor and epoch commit together with the page's rows.

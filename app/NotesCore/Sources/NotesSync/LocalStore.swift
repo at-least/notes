@@ -208,8 +208,8 @@ public final class LocalStore: Sendable {
     public func note(id: String) throws -> Note? {
         try rows(
             "SELECT \(Self.noteColumns) FROM notes WHERE id = ?",
-            bind: { bindText($0, 1, id) },
-            read: Self.readNote
+            read: Self.readNote,
+            bind: { bindText($0, 1, id) }
         ).first
     }
 
@@ -434,7 +434,7 @@ public final class LocalStore: Sendable {
     /// note lost against a server edit, and a locked tombstone the server
     /// replaced — blob and locked flag go with the text.
     func pullOverwrite(
-        _ local: Note, text: String? = nil, blob: Data? = nil, version: Int, updatedAt: Int
+        _ local: Note, version: Int, updatedAt: Int, text: String? = nil, blob: Data? = nil
     ) throws {
         precondition(
             (text == nil) != (blob == nil),
@@ -458,7 +458,7 @@ public final class LocalStore: Sendable {
     /// blob is stored verbatim — the master key never touches it, no
     /// plaintext exists.
     func pullInsert(
-        id: String, text: String? = nil, blob: Data? = nil, version: Int, updatedAt: Int
+        id: String, version: Int, updatedAt: Int, text: String? = nil, blob: Data? = nil
     ) throws {
         precondition(
             (text == nil) != (blob == nil),
@@ -480,8 +480,8 @@ public final class LocalStore: Sendable {
     func syncValue(forKey key: String) throws -> String? {
         try rows(
             "SELECT value FROM sync_state WHERE key = ?",
-            bind: { bindText($0, 1, key) },
-            read: { columnText($0, 0) }
+            read: { columnText($0, 0) },
+            bind: { bindText($0, 1, key) }
         ).first
     }
 
@@ -549,8 +549,8 @@ public final class LocalStore: Sendable {
         return prepared
     }
 
-    private func rows<T>(_ sql: String, bind: (OpaquePointer) throws -> Void = { _ in }, read: (OpaquePointer) throws -> T) throws
-        -> [T]
+    private func rows<T>(_ sql: String, read: (OpaquePointer) throws -> T, bind: (OpaquePointer) throws -> Void = { _ in })
+        throws -> [T]
     {
         let stmt = try prepare(sql, bind)
         defer { sqlite3_finalize(stmt) }
