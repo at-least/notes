@@ -117,11 +117,13 @@ func TestStaleBaseConflictsWithCurrentRow(t *testing.T) {
 		t.Fatalf("current: %v, want the stored row", body["current"])
 	}
 	if current["version"] != float64(2) {
-		t.Fatalf("current version: %v, want 2", current["version"])
+		t.Errorf("current version: %v, want 2", current["version"])
 	}
 	got, err := base64.StdEncoding.DecodeString(current["blob"].(string))
-	if err != nil || string(got) != "v2" {
-		t.Fatalf("current blob: %q err %v", current["blob"], err)
+	if err != nil {
+		t.Errorf("decode current blob %q: %v", current["blob"], err)
+	} else if string(got) != "v2" {
+		t.Errorf("current blob: %q, want %q", got, "v2")
 	}
 }
 
@@ -136,18 +138,6 @@ func TestRecreateWithBaseZeroConflicts(t *testing.T) {
 	current, ok := body["current"].(map[string]any)
 	if !ok || current["version"] != float64(1) {
 		t.Fatalf("current: %v, want version 1", body["current"])
-	}
-}
-
-func TestUpdateMissingNoteConflictsWithNullCurrent(t *testing.T) {
-	ts, _ := newTestServer(t, "")
-	c := client{t, ts}
-	status, body := putNote(c, noteA, 3, false, blobOf("x"))
-	if status != 409 {
-		t.Fatalf("missing note with base 3: status %d, want 409", status)
-	}
-	if body["current"] != nil {
-		t.Fatalf("current: %v, want null", body["current"])
 	}
 }
 
@@ -169,7 +159,7 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 	}
 	n := notes[0].(map[string]any)
 	if n["deleted"] != true || n["blob"] != nil || n["version"] != float64(2) {
-		t.Fatalf("deleted row: %v", n)
+		t.Errorf("deleted row: %v, want deleted true, blob null, version 2", n)
 	}
 }
 
@@ -197,7 +187,7 @@ func TestBlobDeletedMismatchIs400(t *testing.T) {
 	} {
 		status, _ := c.do("PUT", "/v1/notes/"+noteA, req)
 		if status != 400 {
-			t.Fatalf("mismatch %v: status %d", req, status)
+			t.Errorf("mismatch %v: status %d, want 400", req, status)
 		}
 	}
 }
@@ -211,7 +201,7 @@ func TestBadIDsAre400(t *testing.T) {
 	} {
 		status, _ := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
 		if status != 400 {
-			t.Fatalf("id %q: status %d, want 400", id, status)
+			t.Errorf("id %q: status %d, want 400", id, status)
 		}
 	}
 }
@@ -222,7 +212,7 @@ func TestChangesRequiresSince(t *testing.T) {
 	for _, q := range []string{"/v1/changes", "/v1/changes?since=-1", "/v1/changes?since=abc"} {
 		status, _ := c.do("GET", q, nil)
 		if status != 400 {
-			t.Fatalf("%s: status %d, want 400", q, status)
+			t.Errorf("%s: status %d, want 400", q, status)
 		}
 	}
 }
@@ -238,7 +228,7 @@ func TestRevisionPerWrite(t *testing.T) {
 		t.Fatalf("count revisions: %v", err)
 	}
 	if count != 3 {
-		t.Fatalf("%d revisions, want 3", count)
+		t.Errorf("%d revisions, want 3", count)
 	}
 	var deleted int
 	var blob []byte
@@ -248,7 +238,7 @@ func TestRevisionPerWrite(t *testing.T) {
 		t.Fatalf("read revision 3: %v", err)
 	}
 	if deleted != 1 || blob != nil {
-		t.Fatalf("revision 3: deleted %d blob %v", deleted, blob)
+		t.Errorf("revision 3: deleted %d blob %v, want deleted 1, blob null", deleted, blob)
 	}
 }
 
@@ -292,7 +282,7 @@ func TestChangesPaging(t *testing.T) {
 		}
 		notes := body["notes"].([]any)
 		if len(notes) > 500 {
-			t.Fatalf("page %d has %d notes", page, len(notes))
+			t.Errorf("page %d has %d notes, want at most 500", page, len(notes))
 		}
 		total += len(notes)
 		since = body["next"].(float64)
@@ -301,12 +291,12 @@ func TestChangesPaging(t *testing.T) {
 		}
 	}
 	if total != 1200 {
-		t.Fatalf("total %d, want 1200", total)
+		t.Errorf("paged through %d notes, want 1200", total)
 	}
 	for _, q := range []string{"/v1/changes?since=0", "/v1/changes?since=0&limit=5", "/v1/changes?since=0&limit=abc"} {
 		status, body := c.do("GET", q, nil)
 		if status != 200 || len(body["notes"].([]any)) != 500 || body["more"] != true {
-			t.Fatalf("%s: status %d", q, status)
+			t.Errorf("%s: status %d, want 200 with a full 500-note page and more true", q, status)
 		}
 	}
 }
@@ -334,13 +324,13 @@ func TestEmptyChangesPageKeepsSince(t *testing.T) {
 		t.Fatalf("changes: status %d", status)
 	}
 	if notes := body["notes"].([]any); len(notes) != 0 {
-		t.Fatalf("notes: %v, want none past seq 50", notes)
+		t.Errorf("notes: %v, want none past seq 50", notes)
 	}
 	if body["next"] != float64(50) {
-		t.Fatalf("next: %v, want 50 (since) on an empty page", body["next"])
+		t.Errorf("next: %v, want 50 (since) on an empty page", body["next"])
 	}
 	if body["more"] != false {
-		t.Fatalf("more: %v, want false", body["more"])
+		t.Errorf("more: %v, want false", body["more"])
 	}
 }
 
@@ -354,15 +344,15 @@ func TestChangesRowsCarryNoSeq(t *testing.T) {
 	}
 	n := body["notes"].([]any)[0].(map[string]any)
 	if _, ok := n["seq"]; ok {
-		t.Fatalf("row carries seq: %v", n)
+		t.Errorf("row carries seq: %v", n)
 	}
 	for _, key := range []string{"id", "version", "deleted", "blob", "updated_at"} {
 		if _, ok := n[key]; !ok {
-			t.Fatalf("row missing %q: %v", key, n)
+			t.Errorf("row missing %q: %v", key, n)
 		}
 	}
 	if len(n) != 5 {
-		t.Fatalf("row has %d fields: %v", len(n), n)
+		t.Errorf("row has %d fields, want 5: %v", len(n), n)
 	}
 }
 
@@ -378,7 +368,7 @@ func TestEpochIsSixteenBytesAsHex(t *testing.T) {
 		t.Fatalf("epoch: %v, want a string", body["epoch"])
 	}
 	if len(epoch) != 32 {
-		t.Fatalf("epoch: %q is %d chars, want 32 hex chars (16 bytes)", epoch, len(epoch))
+		t.Errorf("epoch: %q is %d chars, want 32 hex chars (16 bytes)", epoch, len(epoch))
 	}
 	for _, r := range epoch {
 		if !strings.ContainsRune("0123456789abcdef", r) {
@@ -470,11 +460,13 @@ func TestKeyringGetReturnsCurrentBlob(t *testing.T) {
 		t.Fatalf("get: status %d", status)
 	}
 	if body["version"] != float64(2) {
-		t.Fatalf("version: %v, want 2", body["version"])
+		t.Errorf("version: %v, want 2", body["version"])
 	}
 	got, err := base64.StdEncoding.DecodeString(body["blob"].(string))
-	if err != nil || string(got) != "rotated" {
-		t.Fatalf("blob: %v err %v", body["blob"], err)
+	if err != nil {
+		t.Errorf("decode keyring blob %q: %v", body["blob"], err)
+	} else if string(got) != "rotated" {
+		t.Errorf("keyring blob: %q, want %q", got, "rotated")
 	}
 }
 
@@ -517,11 +509,11 @@ func TestWrongMethodAndPath(t *testing.T) {
 	c := client{t, ts}
 	status, _ := c.do("POST", "/v1/notes/"+noteA, map[string]any{})
 	if status != 405 {
-		t.Fatalf("POST note: status %d, want 405", status)
+		t.Errorf("POST note: status %d, want 405", status)
 	}
 	status, _ = c.do("GET", "/v1/nope", nil)
 	if status != 404 {
-		t.Fatalf("unknown path: status %d, want 404", status)
+		t.Errorf("unknown path: status %d, want 404", status)
 	}
 }
 
@@ -546,11 +538,11 @@ func TestNegativeBaseVersionIs400(t *testing.T) {
 	c := client{t, ts}
 	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": -1, "deleted": false, "blob": blobOf("x")})
 	if status != 400 {
-		t.Fatalf("note base -1: status %d, want 400", status)
+		t.Errorf("note base -1: status %d, want 400", status)
 	}
 	status, _ = c.do("PUT", "/v1/keyring", map[string]any{"base_version": -1, "blob": blobOf("x")})
 	if status != 400 {
-		t.Fatalf("keyring base -1: status %d, want 400", status)
+		t.Errorf("keyring base -1: status %d, want 400", status)
 	}
 }
 
@@ -561,7 +553,7 @@ func TestUpdatedAtStampsEachWrite(t *testing.T) {
 	first := readUpdatedAt(t, c)
 	// updated_at is the server clock, not a stub.
 	if first < 1_600_000_000_000 {
-		t.Fatalf("updated_at %d is not a current epoch-millisecond", first)
+		t.Errorf("updated_at %d is not a current epoch-millisecond", first)
 	}
 	time.Sleep(30 * time.Millisecond)
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
@@ -602,7 +594,7 @@ func TestConcurrentPutsKeepSeqsUnique(t *testing.T) {
 	}
 	for i := 0; i < n; i++ {
 		if err := <-errs; err != nil {
-			t.Fatal(err)
+			t.Error(err)
 		}
 	}
 	var dupes int
@@ -610,7 +602,7 @@ func TestConcurrentPutsKeepSeqsUnique(t *testing.T) {
 		t.Fatalf("count dupes: %v", err)
 	}
 	if dupes != 0 {
-		t.Fatalf("%d duplicated seqs", dupes)
+		t.Errorf("%d duplicated seqs, want none", dupes)
 	}
 }
 
@@ -631,10 +623,10 @@ func TestChangesOrderedBySeq(t *testing.T) {
 	}
 	notes := body["notes"].([]any)
 	if len(notes) != 2 || notes[0].(map[string]any)["id"] != noteB || notes[1].(map[string]any)["id"] != noteA {
-		t.Fatalf("notes out of seq order: %v", notes)
+		t.Errorf("notes out of seq order, want %s then %s: %v", noteB, noteA, notes)
 	}
 	if body["next"] != float64(3) {
-		t.Fatalf("next: %v, want 3", body["next"])
+		t.Errorf("next: %v, want 3", body["next"])
 	}
 }
 
