@@ -303,6 +303,53 @@ public final class LocalStore: Sendable {
         }
     }
 
+    /// The editor's undo of deleteNote: writes the captured row back with
+    /// deleted = 0 and everything else exactly as captured. A row the
+    /// tombstone push already removed is recreated with synced_rev below
+    /// local_rev, so the note stays dirty and the next push uploads the
+    /// restore — an undelete for a base_version above 0, a create for 0.
+    public func restoreNote(_ note: Note) throws {
+        try transaction {
+            if try self.note(id: note.id) != nil {
+                // local_rev moves past any push already in flight (its
+                // remembered rev is the tombstone's), so an accepted delete
+                // cannot land after the restore and erase the undo.
+                try self.update(
+                    """
+                    UPDATE notes SET text = ?, deleted = 0, base_version = ?, local_rev = local_rev + 1,
+                      synced_rev = ?, updated_at = ?, locked = ?, blob = ? WHERE id = ?
+                    """,
+                    bind: {
+                        bindText($0, 1, note.text)
+                        bindInt($0, 2, note.baseVersion)
+                        bindInt($0, 3, note.syncedRev)
+                        bindInt($0, 4, note.updatedAt)
+                        bindInt($0, 5, note.isLocked ? 1 : 0)
+                        bindBlob($0, 6, note.blob)
+                        bindText($0, 7, note.id)
+                    }
+                )
+            } else {
+                try self.update(
+                    """
+                    INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at, locked, blob)
+                      VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)
+                    """,
+                    bind: {
+                        bindText($0, 1, note.id)
+                        bindText($0, 2, note.text)
+                        bindInt($0, 3, note.baseVersion)
+                        bindInt($0, 4, note.localRev + 1)
+                        bindInt($0, 5, note.syncedRev)
+                        bindInt($0, 6, note.updatedAt)
+                        bindInt($0, 7, note.isLocked ? 1 : 0)
+                        bindBlob($0, 8, note.blob)
+                    }
+                )
+            }
+        }
+    }
+
     // MARK: sync-internal API (Sync shares this target; every write on an
     // existing row is guarded by the local_rev read before the network call,
     // PLAN.md sync guard)

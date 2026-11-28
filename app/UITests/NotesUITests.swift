@@ -194,9 +194,10 @@ final class NotesUITests: XCTestCase {
         let swipeDelete = app.buttons["Delete"]
         XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), "swipe Delete action did not appear")
         swipeDelete.tap()
-        let dialogDelete = app.sheets.buttons["Delete"]
-        XCTAssertTrue(dialogDelete.waitForExistence(timeout: 5), "delete confirmation dialog did not appear")
-        dialogDelete.tap()
+        // The delete lands at once; the undo offer is the visible trace that
+        // the tap did.
+        let undo = app.buttons["Undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "delete did not offer Undo")
         waitForServerState { state in
             let notes = state["notes"] as? [String: [String: Any]] ?? [:]
             return !notes.isEmpty && notes.values.allSatisfy { ($0["deleted"] as? Bool) == true }
@@ -249,9 +250,8 @@ final class NotesUITests: XCTestCase {
         let swipeDelete = app.buttons["Delete"]
         XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), "swipe Delete action did not appear")
         swipeDelete.tap()
-        let dialogDelete = app.sheets.buttons["Delete"]
-        XCTAssertTrue(dialogDelete.waitForExistence(timeout: 5), "delete confirmation dialog did not appear")
-        dialogDelete.tap()
+        let undo = app.buttons["Undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "delete did not offer Undo")
         // The row must vanish at once, before the debounced sync (2s) can
         // clean a tombstone out of the store: a longer wait would also pass
         // on a notes() that lists deleted rows, once the sync removes the
