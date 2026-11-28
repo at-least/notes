@@ -7,7 +7,7 @@ struct ContentView: View {
     @State private var showsSettings = false
     @State private var showsUndo = false
     @State private var undoTimer: Task<Void, Never>?
-    @State private var lockNote: Note?
+    @State private var noteToLock: Note?
     @State private var showsPreview = false
 
     var body: some View {
@@ -67,7 +67,7 @@ struct ContentView: View {
                         LockedNoteDetailView(note: note, model: model)
                     } else {
                         NoteEditorView(note: note, text: model.editorText(for: note), showsPreview: showsPreview) { text in
-                            model.textChanged(id: note.id, to: text)
+                            model.saveText(id: note.id, to: text)
                         }
                     }
                 }
@@ -99,7 +99,7 @@ struct ContentView: View {
                                 if model.isOpen(note.id) {
                                     Task { await model.relockOpenNote(id: note.id) }
                                 } else {
-                                    lockNote = note
+                                    noteToLock = note
                                 }
                             } label: {
                                 Label("Lock", systemImage: "lock.fill")
@@ -132,7 +132,7 @@ struct ContentView: View {
         .sheet(isPresented: $showsSettings) {
             SettingsSheet(model: model)
         }
-        .sheet(item: $lockNote) { note in
+        .sheet(item: $noteToLock) { note in
             LockNoteSheet(model: model, note: note)
         }
     }

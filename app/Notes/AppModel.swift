@@ -273,7 +273,7 @@ final class AppModel {
         selectedNoteID = id
     }
 
-    func textChanged(id: String, to text: String) {
+    func saveText(id: String, to text: String) {
         do {
             if let unlocked = unlockedNotes[id] {
                 // The plaintext goes into the session copy, never into store
@@ -542,15 +542,15 @@ final class AppModel {
     private func makeStore() -> LocalStore {
         #if DEBUG
             if let uiTestDirectory = UITestHooks.tempStoreDirectory() {
-                return store(at: uiTestDirectory)
+                return makeStore(at: uiTestDirectory)
             }
         #endif
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Notes", isDirectory: true)
-        return store(at: directory)
+        return makeStore(at: directory)
     }
 
-    private func store(at directory: URL) -> LocalStore {
+    private func makeStore(at directory: URL) -> LocalStore {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             return try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))
