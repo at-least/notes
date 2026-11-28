@@ -16,11 +16,22 @@ private let serverURL: URL = {
 /// The user-facing failure messages, one copy of each.
 enum Message {
     static let noConnection = "Notes can't reach the server. Connect to your tailnet and try again."
-    static let accountMissing = "Your notes aren't on the server. Set up Notes to start over."
+    static let accountMissing = "Your notes aren't on the server."
     static let wrongPassword = "That password is incorrect."
     static let couldNotSetUp = "Setup failed. Try again."
     static let couldNotChangePassword = "Notes couldn't change the password. Try again."
-    static let couldNotLock = "Notes couldn't lock the note."
+    /// Change Password's second phase failed: the keyring PUT may already be
+    /// through (the new password opens the keyring) while uncommitted notes
+    /// stay sealed under the old one. The wording holds whether the PUT
+    /// landed or not.
+    static let changePasswordIncomplete =
+        "Notes couldn't finish changing the password. Your old password still opens your locked notes."
+    static let couldNotLock = "Notes couldn't lock the note. Try again."
+    /// Locking a note needs the server (it verifies the password against the
+    /// keyring); the general noConnection message would not say the note
+    /// stayed unlocked.
+    static let noConnectionToLock =
+        "Notes can't reach the server to lock this note. Connect to your tailnet and try again."
 }
 
 enum Phase {
@@ -54,6 +65,10 @@ final class AppModel {
     var searchQuery = ""
     private(set) var isWorking = false
     private(set) var actionError: String?
+    /// True when the unlock screen is up because a sync reported the device's
+    /// key as stale (the password changed on another device), not an ordinary
+    /// launch with no key yet.
+    private(set) var unlockAfterStaleKey = false
     private var unlockedNotes: [String: UnlockedNote] = [:]
 
     private var store: LocalStore?
@@ -159,54 +174,84 @@ final class AppModel {
     func changePassword(currentPassword: String, newPassword: String) async -> String? {
         isWorking = true
         defer { isWorking = false }
+        // Phase 1, nothing sent or stored yet: read the keyring, verify the
+        // current password against it, rewrap every locked note in memory.
+        // Any failure here leaves the old password working everywhere.
+        let keyring: KeyringResponse
+        let updated: Data
+        var rewrapped: [(id: String, blob: Data, opened: (text: String, key: LockedNoteKey)?)] = []
         do {
-            guard let keyring = try await api.getKeyring() else {
+            guard let fetched = try await api.getKeyring() else {
                 // Nil means the server has no keyring, not a wrong password.
                 return Message.accountMissing
             }
-            let blob = keyring.blob
-            let updated = try await runCrypto {
-                try NotesCrypto.changePassword(
-                    blob, currentPassword: currentPassword, newPassword: newPassword
-                )
+            keyring = fetched
+            // The keyring verifies the current password: a typo fails here,
+            // before anything is rewrapped or sent.
+            do {
+                updated = try await runCrypto {
+                    try NotesCrypto.changePassword(
+                        keyring.blob, currentPassword: currentPassword, newPassword: newPassword
+                    )
+                }
+            } catch NotesCrypto.Error.authenticationFailed {
+                return Message.wrongPassword
             }
-            _ = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
             // Locked notes are sealed under the password itself, not the
-            // master key: each one is rewrapped, or the new password would
-            // never open it again (no recovery).
+            // master key: each one is rewrapped in memory, or the new
+            // password would never open it again (no recovery).
             for note in notes where note.isLocked {
                 guard let oldBlob = note.blob else {
                     fatalError("locked note \(note.id) has no blob: store bug")
                 }
-                let rewrapped: Data = try await runCrypto {
+                let newBlob: Data = try await runCrypto {
                     try NotesCrypto.rewrapLockedNote(
                         oldBlob, id: note.id,
                         currentPassword: currentPassword, newPassword: newPassword
                     )
                 }
-                try store?.setLockedBlob(id: note.id, blob: rewrapped, now: nowMs())
                 // A rewrap makes a fresh note key, so an open session entry
                 // must follow it: its next reseal would otherwise seal under
                 // a key the blob's wrap no longer holds, and no password
                 // could open the note again.
+                let opened: (text: String, key: LockedNoteKey)?
                 if unlockedNotes[note.id] != nil {
-                    let opened: (text: String, key: LockedNoteKey) = try await runCrypto {
-                        try NotesCrypto.unlockLockedNote(rewrapped, id: note.id, password: newPassword)
+                    opened = try await runCrypto {
+                        try NotesCrypto.unlockLockedNote(newBlob, id: note.id, password: newPassword)
                     }
-                    unlockedNotes[note.id] = UnlockedNote(text: opened.text, key: opened.key, blob: rewrapped)
+                } else {
+                    opened = nil
                 }
+                rewrapped.append((note.id, newBlob, opened))
             }
-            return nil
-        } catch NotesAPIError.conflictKeyring {
-            return "Your password was changed on another device."
-        } catch NotesCrypto.Error.authenticationFailed {
-            return Message.wrongPassword
         } catch NotesAPIError.network {
             return Message.noConnection
         } catch {
             // The password may have changed on another device while a locked
             // note did not: report the failure, the caller keeps the sheet open.
             return Message.couldNotChangePassword
+        }
+        // Phase 2: the keyring PUT, then the local commits. Once the PUT is
+        // through the server holds the new password while any uncommitted
+        // note stays sealed under the old one — the message says both facts
+        // and holds whether the PUT itself landed or not.
+        do {
+            _ = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
+            for entry in rewrapped {
+                try store?.setLockedBlob(id: entry.id, blob: entry.blob, now: nowMs())
+                if let opened = entry.opened {
+                    unlockedNotes[entry.id] = UnlockedNote(
+                        text: opened.text, key: opened.key, blob: entry.blob
+                    )
+                }
+            }
+            return nil
+        } catch NotesAPIError.conflictKeyring {
+            return "Your password was changed on another device."
+        } catch NotesAPIError.network {
+            return Message.noConnection
+        } catch {
+            return Message.changePasswordIncomplete
         }
     }
 
@@ -302,7 +347,7 @@ final class AppModel {
             }
             blob = keyring.blob
         } catch {
-            return Message.noConnection
+            return Message.noConnectionToLock
         }
         do {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(blob, password: password) }
@@ -399,6 +444,7 @@ final class AppModel {
         dropStaleSessions()
         reloadNotes()
         guard case .needsUnlock = newStatus else { return }
+        unlockAfterStaleKey = true
         MasterKeychain.delete()
         store = nil
         sync = nil
