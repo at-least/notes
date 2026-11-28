@@ -49,7 +49,7 @@ extension NotesCrypto {
         let masterKey = try unseal(
             keyring.wraps.password, password: currentPassword, iterations: keyring.iterations
         )
-        let updated = try KeyringBlob(
+        let updated = KeyringBlob(
             format: keyring.format,
             keyID: keyring.keyID,
             kdf: keyring.kdf,
