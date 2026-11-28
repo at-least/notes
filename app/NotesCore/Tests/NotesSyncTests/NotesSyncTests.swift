@@ -552,7 +552,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(try store.note(id: id) == nil)
 
     try store.createNote(id: id, text: "again", now: 400)
-    try store.pushAccepted(id: id, rememberedRev: 1, version: 1)
+    try store.pushAccepted(try #require(try store.note(id: id)), version: 1)
     try store.deleteNote(id: id, now: 500)
     let tombstone = try #require(try store.note(id: id))
     #expect(tombstone.deleted)
@@ -577,7 +577,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     // local rev must move past the tombstone's, or a delete push already in
     // flight could land after the restore and erase the undo.
     try store.createNote(id: uploaded, text: "kept", now: 100)
-    try store.pushAccepted(id: uploaded, rememberedRev: 1, version: 1)
+    try store.pushAccepted(try #require(try store.note(id: uploaded)), version: 1)
     let captured = try #require(try store.note(id: uploaded))
     try store.deleteNote(id: uploaded, now: 200)
     try store.restoreNote(captured)
@@ -603,7 +603,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     let store = try LocalStore(path: tempStoreURL("restore-base"))
     let id = testID()
     try store.createNote(id: id, text: "kept", now: 100)
-    try store.pushAccepted(id: id, rememberedRev: 1, version: 1)
+    try store.pushAccepted(try #require(try store.note(id: id)), version: 1)
     let captured = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 200)
     try store.restoreNote(captured)
@@ -1094,7 +1094,6 @@ extension FakeNotesAPI {
     func setNetworkDown(_ down: Bool) { self.networkDown = down }
     func setLoseResponseAfterApply(_ lose: Bool) { self.loseResponseAfterApply = lose }
     func setEditDuringPut(_ hook: (@Sendable (String) -> Void)?) { self.editDuringPut = hook }
-    func setChangesDown(_ down: Bool) { self.changesDown = down }
     func setChangesWait(_ wait: (@Sendable () async -> Void)?) { self.changesWait = wait }
     func setPutError(id: String, error: NotesAPIError?) { self.putErrors[id] = error }
     func setMaxPageSize(_ size: Int) { self.maxPageSize = size }
