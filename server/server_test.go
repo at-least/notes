@@ -173,6 +173,22 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 	}
 }
 
+// An empty blob on a live note is rejected at the door: the driver scans an
+// empty stored blob back as nil, indistinguishable from NULL (measured), so
+// the store would answer a later read with "blob": null and deleted false —
+// breaking "blob is null exactly when deleted is true" from the read side.
+// Found by mutation m35; no shipped client sends an empty blob (a note
+// encrypts to at least a 28-byte box), but the contract must not depend on
+// that.
+func TestEmptyBlobWithLiveNoteIs400(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, body := putNote(c, noteA, 0, false, []byte{})
+	if status != 400 {
+		t.Fatalf("PUT with an empty blob: status %d, want 400 (%v)", status, body)
+	}
+}
+
 func TestBlobDeletedMismatchIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
