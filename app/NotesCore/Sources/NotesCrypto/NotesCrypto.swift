@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 
 public enum NotesCrypto {
-    static let noteFormatVersion: UInt8 = 0x01
+    private static let noteFormatVersion: UInt8 = 0x01
 
     public enum Error: Swift.Error, Equatable {
         case unsupportedBlobFormat
@@ -64,6 +64,8 @@ public enum NotesCrypto {
         return SymmetricKey(data: output)
     }
 
+    /// SecRandomCopyBytes reports an OSStatus, so its failure shares the
+    /// kdfFailed case.
     static func randomBytes(_ count: Int) throws -> Data {
         var bytes = [UInt8](repeating: 0, count: count)
         let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
@@ -88,5 +90,21 @@ public enum NotesCrypto {
         } catch {
             throw Error.authenticationFailed
         }
+    }
+
+    /// Seals bytes under the key a password derives with the salt kept
+    /// beside the box: one path for the keyring wrap and the locked-note wrap.
+    static func sealWithPassword(
+        _ secret: Data, password: String, salt: Data, iterations: Int, aad: Data
+    ) throws -> Data {
+        let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
+        return try sealBox(secret, key: wrappingKey, aad: aad)
+    }
+
+    static func openWithPassword(
+        _ sealed: Data, password: String, salt: Data, iterations: Int, aad: Data
+    ) throws -> Data {
+        let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
+        return try openBox(sealed, key: wrappingKey, aad: aad)
     }
 }
