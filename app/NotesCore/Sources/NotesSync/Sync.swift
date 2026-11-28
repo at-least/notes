@@ -163,7 +163,7 @@ public actor Sync {
             return
         }
         guard let serverBlob = current.blob else { throw Stop.decryptFailed }
-        if note.isLocked || NotesCrypto.blobIsLockedNote(serverBlob) {
+        if note.isLocked || NotesCrypto.isLockedNote(serverBlob) {
             // A locked side holds nothing the master key can read, so the
             // lost-200 text comparison and the conflict copy cannot run. The
             // stored blobs decide: equal blobs mean the earlier upload was
@@ -254,7 +254,7 @@ public actor Sync {
                     // into text, which unlocks a locally locked clean note.
                     var text: String?
                     var blob: Data?
-                    if let rowBlob = row.blob, NotesCrypto.blobIsLockedNote(rowBlob) {
+                    if let rowBlob = row.blob, NotesCrypto.isLockedNote(rowBlob) {
                         blob = rowBlob
                     } else {
                         text = try decrypt(row.blob, id: row.id, key: key)

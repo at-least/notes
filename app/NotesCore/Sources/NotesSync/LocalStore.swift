@@ -89,7 +89,7 @@ public struct Note: Identifiable, Sendable, Equatable {
         )
         if let blob {
             precondition(
-                NotesCrypto.blobIsLockedNote(blob),
+                NotesCrypto.isLockedNote(blob),
                 "locked note \(id) has a blob without the 0x02 format byte"
             )
         }
@@ -248,7 +248,7 @@ public final class LocalStore: Sendable {
     /// uploads it verbatim.
     public func lockNote(id: String, blob: Data, now: Int) throws {
         precondition(
-            NotesCrypto.blobIsLockedNote(blob),
+            NotesCrypto.isLockedNote(blob),
             "lockNote on \(id) with a blob without the 0x02 format byte"
         )
         let changed = try update(
@@ -269,7 +269,7 @@ public final class LocalStore: Sendable {
     /// no master-key encryption.
     public func setLockedBlob(id: String, blob: Data, now: Int) throws {
         precondition(
-            NotesCrypto.blobIsLockedNote(blob),
+            NotesCrypto.isLockedNote(blob),
             "setLockedBlob on \(id) with a blob without the 0x02 format byte"
         )
         let changed = try update(
