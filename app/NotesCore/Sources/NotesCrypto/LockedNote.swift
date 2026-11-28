@@ -4,11 +4,10 @@ import Foundation
 /// A locked note's own content key: a fresh random key per lock, wrapped by
 /// a KDF of the account password. The master key cannot open a locked note,
 /// so a device holding the Keychain key still cannot read it (user
-/// 2026-11-25: the password is the only way in).
+/// 2026-11-25: the password is the only way in). The wrap's salt and
+/// iterations stay in the blob's header, the one copy of them.
 public struct LockedNoteKey: Sendable, Equatable {
     let key: SymmetricKey
-    let salt: Data
-    let iterations: Int
 }
 
 extension NotesCrypto {
@@ -30,7 +29,7 @@ extension NotesCrypto {
     ) throws -> (blob: Data, key: LockedNoteKey) {
         let salt = try randomBytes(saltLength)
         let noteKey = SymmetricKey(size: .bits256)
-        let lockedKey = LockedNoteKey(key: noteKey, salt: salt, iterations: iterations)
+        let lockedKey = LockedNoteKey(key: noteKey)
         let wrapped = try wrapKey(noteKey, id: id, password: password, salt: salt, iterations: iterations)
         let blob =
             Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrapped
@@ -49,7 +48,7 @@ extension NotesCrypto {
             parsed.wrap, id: id, password: password,
             salt: parsed.salt, iterations: parsed.iterations
         )
-        let key = LockedNoteKey(key: noteKey, salt: parsed.salt, iterations: parsed.iterations)
+        let key = LockedNoteKey(key: noteKey)
         let text = try openLockedNote(blob, id: id, key: key)
         return (text, key)
     }

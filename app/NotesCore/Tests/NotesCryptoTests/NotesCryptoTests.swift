@@ -283,8 +283,6 @@ extension Data {
     let wrapStart = iterationsStart + NotesCrypto.lockedIterationsLength
     let noteStart = wrapStart + NotesCrypto.lockedWrapLength
     #expect(blob.first == NotesCrypto.lockedFormatVersion)
-    #expect(key.salt.count == 16)
-    #expect(blob.subdata(in: 1..<iterationsStart) == key.salt)
     #expect(NotesCrypto.u32BEValue(blob.subdata(in: iterationsStart..<wrapStart)) == 1000)
     // The note box is a combined AES-GCM box: 12-byte nonce, ciphertext,
     // 16-byte tag.
