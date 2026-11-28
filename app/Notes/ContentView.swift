@@ -155,17 +155,15 @@ struct ContentView: View {
 
     // The gear is iOS-only: macOS opens Settings from the app menu
     // ("Settings… ⌘,", NotesApp's Settings scene).
-    private var settingsButton: some View {
-        Button {
-            showsSettings = true
-        } label: {
-            Label("Settings", systemImage: "gearshape")
-        }
-    }
-
     @ToolbarContentBuilder
     private var settingsToolbarItem: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) { settingsButton }
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                showsSettings = true
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+        }
     }
 
     /// The undo offer stands about five seconds, then the delete stands.

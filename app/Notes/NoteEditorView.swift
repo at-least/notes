@@ -276,16 +276,22 @@ private struct MarkdownPreview: View {
                 apply(newText, selection: NSRange(location: range.location + inner, length: (selected as NSString).length))
             }
 
+            /// The start of the line containing `location` in `text`.
+            private func startOfLine(at location: Int, in text: NSString) -> Int {
+                var start = location
+                while start > 0, text.character(at: start - 1) != 0x0A {
+                    start -= 1
+                }
+                return start
+            }
+
             /// Puts `prefix` at the start of the line the caret sits on and keeps
             /// the selection covering the text it covered.
             private func prefixLine(_ prefix: String) {
                 guard let textView else { return }
                 let nsText = textView.text as NSString
                 let range = textView.selectedRange
-                var lineStart = range.location
-                while lineStart > 0, nsText.character(at: lineStart - 1) != 0x0A {
-                    lineStart -= 1
-                }
+                let lineStart = startOfLine(at: range.location, in: nsText)
                 let newText = nsText.replacingCharacters(
                     in: NSRange(location: lineStart, length: 0),
                     with: prefix
@@ -301,10 +307,7 @@ private struct MarkdownPreview: View {
                 guard let textView else { return }
                 let nsText = textView.text as NSString
                 let range = textView.selectedRange
-                var lineStart = range.location
-                while lineStart > 0, nsText.character(at: lineStart - 1) != 0x0A {
-                    lineStart -= 1
-                }
+                let lineStart = startOfLine(at: range.location, in: nsText)
                 let line = nsText.substring(from: lineStart)
                     .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)[0]
                 let hashes = line.prefix(while: { $0 == "#" }).count
