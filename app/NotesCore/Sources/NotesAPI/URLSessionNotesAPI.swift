@@ -1,8 +1,8 @@
 import Foundation
 
-/// Injected base URL so the end-to-end tests can run plain HTTP against a
-/// lab instance.
 public struct URLSessionNotesAPI: NotesAPI {
+    /// Injected base URL so the end-to-end tests can run plain HTTP against a
+    /// lab instance.
     let baseURL: URL
     let session: URLSession
 
