@@ -34,9 +34,10 @@ extension NotesCrypto {
             noteKey.withUnsafeBytes(Data.init), password: password,
             salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
         )
-        let blob =
-            Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrapped
-            + (try sealedNoteBox(text, id: id, key: noteKey))
+        let blob = lockedBlob(
+            salt: salt, iterations: iterations, wrap: wrapped,
+            noteBox: try sealedNoteBox(text, id: id, key: noteKey)
+        )
         return (blob, lockedKey)
     }
 
@@ -64,8 +65,10 @@ extension NotesCrypto {
         _ text: String, id: String, blob: Data, key: LockedNoteKey
     ) throws -> Data {
         let parsed = try parseLockedBlob(blob)
-        return Data([lockedFormatVersion]) + parsed.salt + u32BE(parsed.iterations)
-            + parsed.wrap + (try sealedNoteBox(text, id: id, key: key.key))
+        return lockedBlob(
+            salt: parsed.salt, iterations: parsed.iterations, wrap: parsed.wrap,
+            noteBox: try sealedNoteBox(text, id: id, key: key.key)
+        )
     }
 
     /// Opens the note box of a locked blob under a key the session holds.
@@ -99,6 +102,12 @@ extension NotesCrypto {
 
     private static func u32BE(_ value: Int) -> Data {
         withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
+    }
+
+    /// The locked blob's fixed layout: format byte, salt, big-endian
+    /// iteration count, wrap box, note box.
+    private static func lockedBlob(salt: Data, iterations: Int, wrap: Data, noteBox: Data) -> Data {
+        Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrap + noteBox
     }
 
     static func u32BEValue(_ data: Data) -> Int {
