@@ -57,9 +57,9 @@ struct NewPasswordFields: View {
 
     init(
         password: Binding<String>,
-        currentPassword: Binding<String>? = nil,
         passwordLabel: String,
-        onSubmit: @escaping () -> Void
+        onSubmit: @escaping () -> Void,
+        currentPassword: Binding<String>? = nil
     ) {
         _password = password
         self.currentPassword = currentPassword

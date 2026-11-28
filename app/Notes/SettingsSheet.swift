@@ -17,9 +17,9 @@ struct ChangePasswordForm: View {
         VStack(alignment: .leading, spacing: 16) {
             NewPasswordFields(
                 password: $newPassword,
-                currentPassword: $currentPassword,
                 passwordLabel: "New password",
-                onSubmit: changePassword
+                onSubmit: changePassword,
+                currentPassword: $currentPassword
             )
             ActionStatus(error: errorMessage, isWorking: model.isWorking)
             Button("Change Password") {

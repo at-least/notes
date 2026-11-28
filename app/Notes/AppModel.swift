@@ -535,7 +535,7 @@ final class AppModel {
 
     private static func makeAPI() -> NotesAPI {
         #if DEBUG
-            if UITestHooks.fakeAPIRequested {
+            if UITestHooks.isFakeAPIRequested {
                 // The temp store directory keys the fake's persisted state too.
                 guard let directory = UITestHooks.tempStoreDirectory() else {
                     fatalError("\(UITestHooks.fakeAPIFlag) needs \(UITestHooks.tempStoreFlag) <path>")

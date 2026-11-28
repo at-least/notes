@@ -78,7 +78,7 @@ private struct AppRootView: View {
                     // keystrokes then find no keyboard focus; the app pulls itself
                     // to the front (an app may always activate itself). One attempt
                     // races the test's first click, so retry until active.
-                    if UITestHooks.fakeAPIRequested {
+                    if UITestHooks.isFakeAPIRequested {
                         func activate() {
                             if NSApp.isActive { return }
                             NSApp.activate(ignoringOtherApps: true)

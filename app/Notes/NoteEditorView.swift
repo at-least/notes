@@ -197,14 +197,14 @@ private struct MarkdownPreview: View {
             /// contract is at toggleHeading.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
-                    textButton("#", identifier: "Markdown Heading") { self.toggleHeading() },
-                    symbolButton("bold", identifier: "Markdown Bold") { self.wrap(before: "**", after: "**") },
-                    symbolButton("italic", identifier: "Markdown Italic") { self.wrap(before: "*", after: "*") },
-                    symbolButton("chevron.left.forwardslash.chevron.right", identifier: "Markdown Code") {
+                    makeTextButton("#", identifier: "Markdown Heading") { self.toggleHeading() },
+                    makeSymbolButton("bold", identifier: "Markdown Bold") { self.wrap(before: "**", after: "**") },
+                    makeSymbolButton("italic", identifier: "Markdown Italic") { self.wrap(before: "*", after: "*") },
+                    makeSymbolButton("chevron.left.forwardslash.chevron.right", identifier: "Markdown Code") {
                         self.wrap(before: "`", after: "`")
                     },
-                    symbolButton("link", identifier: "Markdown Link") { self.makeLink() },
-                    symbolButton("list.bullet", identifier: "Markdown List") { self.prefixLine("- ") },
+                    makeSymbolButton("link", identifier: "Markdown Link") { self.makeLink() },
+                    makeSymbolButton("list.bullet", identifier: "Markdown List") { self.prefixLine("- ") },
                 ])
                 stack.axis = .horizontal
                 stack.distribution = .fillEqually
@@ -225,19 +225,21 @@ private struct MarkdownPreview: View {
                 return bar
             }
 
-            private func textButton(_ title: String, identifier: String, action: @escaping () -> Void) -> UIButton {
-                barButton(identifier, action: action) {
+            private func makeTextButton(_ title: String, identifier: String, action: @escaping () -> Void) -> UIButton {
+                makeBarButton(identifier, action: action) {
                     $0.setTitle(title, for: .normal)
                 }
             }
 
-            private func symbolButton(_ systemName: String, identifier: String, action: @escaping () -> Void) -> UIButton {
-                barButton(identifier, action: action) {
+            private func makeSymbolButton(
+                _ systemName: String, identifier: String, action: @escaping () -> Void
+            ) -> UIButton {
+                makeBarButton(identifier, action: action) {
                     $0.setImage(UIImage(systemName: systemName), for: .normal)
                 }
             }
 
-            private func barButton(_ identifier: String, action: @escaping () -> Void, configure: (UIButton) -> Void)
+            private func makeBarButton(_ identifier: String, action: @escaping () -> Void, configure: (UIButton) -> Void)
                 -> UIButton
             {
                 let button = UIButton(type: .system)

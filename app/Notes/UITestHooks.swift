@@ -11,7 +11,7 @@ import NotesAPI
 
         private static let arguments = ProcessInfo.processInfo.arguments
 
-        static var fakeAPIRequested: Bool {
+        static var isFakeAPIRequested: Bool {
             arguments.contains(fakeAPIFlag)
         }
 
