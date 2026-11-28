@@ -4,10 +4,6 @@ import Testing
 
 @testable import NotesCrypto
 
-extension Data {
-    fileprivate var hex: String { map { String(format: "%02x", $0) }.joined() }
-}
-
 // MARK: Note boxes (master key)
 
 @Test func noteRoundTripsThroughTheMasterKey() throws {
@@ -162,7 +158,7 @@ extension Data {
         password: Data("password".utf8), salt: Data("salt".utf8), iterations: 1
     )
     #expect(key.bitCount == 256)
-    #expect(key.withUnsafeBytes(Data.init).hex == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+    #expect(key.withUnsafeBytes(Data.init).hexEncoded == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
 }
 
 @Test func deriveKeyThrowsOnZeroIterations() {

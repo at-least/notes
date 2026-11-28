@@ -35,7 +35,7 @@ public enum NotesCrypto {
     /// without trying to decrypt a note.
     public static func keyID(for key: SymmetricKey) -> String {
         let digest = SHA256.hash(data: Data("notes/v1/key-id".utf8) + key.withUnsafeBytes(Data.init))
-        return Data(digest.prefix(8)).map { String(format: "%02x", $0) }.joined()
+        return Data(digest.prefix(8)).hexEncoded
     }
 
     /// OWASP's minimum for PBKDF2-HMAC-SHA256 is 600,000 iterations; the
@@ -106,5 +106,12 @@ public enum NotesCrypto {
     ) throws -> Data {
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
         return try openBox(sealed, key: wrappingKey, aad: aad)
+    }
+}
+
+extension Data {
+    /// Lowercase two hex digits per byte.
+    var hexEncoded: String {
+        map { String(format: "%02x", $0) }.joined()
     }
 }
