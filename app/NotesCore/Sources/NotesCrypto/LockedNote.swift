@@ -30,7 +30,10 @@ extension NotesCrypto {
         let salt = try randomBytes(saltLength)
         let noteKey = SymmetricKey(size: .bits256)
         let lockedKey = LockedNoteKey(key: noteKey)
-        let wrapped = try wrapKey(noteKey, id: id, password: password, salt: salt, iterations: iterations)
+        let wrapped = try sealWithPassword(
+            noteKey.withUnsafeBytes(Data.init), password: password,
+            salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
+        )
         let blob =
             Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrapped
             + (try sealedNoteBox(text, id: id, key: noteKey))
@@ -44,10 +47,11 @@ extension NotesCrypto {
         _ blob: Data, id: String, password: String
     ) throws -> (text: String, key: LockedNoteKey) {
         let parsed = try parseLockedBlob(blob)
-        let noteKey = try openKey(
-            parsed.wrap, id: id, password: password,
-            salt: parsed.salt, iterations: parsed.iterations
-        )
+        let noteKey = SymmetricKey(
+            data: try openWithPassword(
+                parsed.wrap, password: password, salt: parsed.salt,
+                iterations: parsed.iterations, aad: lockedWrapAAD(id)
+            ))
         let key = LockedNoteKey(key: noteKey)
         let text = try openLockedNote(blob, id: id, key: key)
         return (text, key)
@@ -119,20 +123,6 @@ extension NotesCrypto {
 
     private static func sealedNoteBox(_ text: String, id: String, key: SymmetricKey) throws -> Data {
         try sealBox(Data(text.utf8), key: key, aad: lockedNoteAAD(id))
-    }
-
-    private static func wrapKey(
-        _ key: SymmetricKey, id: String, password: String, salt: Data, iterations: Int
-    ) throws -> Data {
-        let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        return try sealBox(key.withUnsafeBytes(Data.init), key: wrappingKey, aad: lockedWrapAAD(id))
-    }
-
-    private static func openKey(
-        _ wrapped: Data, id: String, password: String, salt: Data, iterations: Int
-    ) throws -> SymmetricKey {
-        let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        return SymmetricKey(data: try openBox(wrapped, key: wrappingKey, aad: lockedWrapAAD(id)))
     }
 
     private static func lockedWrapAAD(_ id: String) -> Data {

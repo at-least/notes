@@ -67,16 +67,21 @@ extension NotesCrypto {
 
     private static func wrap(masterKey: SymmetricKey, password: String, iterations: Int) throws -> KeyringBlob.Wrap {
         let salt = try randomBytes(saltLength)
-        let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
         return KeyringBlob.Wrap(
             salt: salt,
-            sealed: try sealBox(masterKey.withUnsafeBytes(Data.init), key: wrappingKey, aad: wrapAAD)
+            sealed: try sealWithPassword(
+                masterKey.withUnsafeBytes(Data.init), password: password,
+                salt: salt, iterations: iterations, aad: wrapAAD
+            )
         )
     }
 
     private static func unseal(_ chosen: KeyringBlob.Wrap, password: String, iterations: Int) throws -> SymmetricKey {
-        let wrappingKey = try deriveKey(password: Data(password.utf8), salt: chosen.salt, iterations: iterations)
-        return SymmetricKey(data: try openBox(chosen.sealed, key: wrappingKey, aad: wrapAAD))
+        SymmetricKey(
+            data: try openWithPassword(
+                chosen.sealed, password: password, salt: chosen.salt,
+                iterations: iterations, aad: wrapAAD
+            ))
     }
 
     private static let wrapAAD = Data("notes/v1/keyring/password".utf8)
