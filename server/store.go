@@ -97,13 +97,14 @@ type putResult[T any] struct {
 
 // putWithBase applies the base-version rule shared by notes and the keyring
 // in one transaction: a missing row reads as version 0, so base 0 creates
-// the row at version 1 and any other base conflicts without writing.
+// the row at version 1 and any other base conflicts without writing. read
+// returns the stored row (nil when missing) with its version, 0 when missing.
 // write writes the resolved version and must not commit: the transaction is
 // over when putWithBase returns.
 func putWithBase[T any](
 	s *store,
 	base int64,
-	read func(rowQuerier) (*T, int64, bool, error),
+	read func(rowQuerier) (*T, int64, error),
 	write func(*sql.Tx, int64) error,
 ) (putResult[T], error) {
 	tx, err := s.db.Begin()
@@ -112,7 +113,7 @@ func putWithBase[T any](
 	}
 	defer tx.Rollback()
 
-	stored, version, _, err := read(tx)
+	stored, version, err := read(tx)
 	if err != nil {
 		return putResult[T]{}, err
 	}
@@ -127,20 +128,20 @@ func putWithBase[T any](
 	return putResult[T]{version: version + 1}, tx.Commit()
 }
 
-func readNote(q rowQuerier, id string) (*noteRow, int64, bool, error) {
+func readNote(q rowQuerier, id string) (*noteRow, int64, error) {
 	n, err := scanNote(q.QueryRow(`SELECT `+noteColumns+` FROM notes WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, 0, false, nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("read note: %w", err)
+		return nil, 0, fmt.Errorf("read note: %w", err)
 	}
-	return n, n.Version, true, nil
+	return n, n.Version, nil
 }
 
 func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now int64) (putResult[noteRow], error) {
 	return putWithBase(s, base,
-		func(q rowQuerier) (*noteRow, int64, bool, error) { return readNote(q, id) },
+		func(q rowQuerier) (*noteRow, int64, error) { return readNote(q, id) },
 		func(tx *sql.Tx, version int64) error { return writeNote(tx, id, version, deleted, now, blob) },
 	)
 }
@@ -219,20 +220,20 @@ type rowQuerier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-func readKeyring(q rowQuerier) (*keyringRow, int64, bool, error) {
+func readKeyring(q rowQuerier) (*keyringRow, int64, error) {
 	var k keyringRow
 	err := q.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &k.Blob)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, 0, false, nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("read keyring: %w", err)
+		return nil, 0, fmt.Errorf("read keyring: %w", err)
 	}
-	return &k, k.Version, true, nil
+	return &k, k.Version, nil
 }
 
 func (s *store) getKeyring() (*keyringRow, error) {
-	k, _, _, err := readKeyring(s.db)
+	k, _, err := readKeyring(s.db)
 	return k, err
 }
 
