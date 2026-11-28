@@ -194,6 +194,7 @@ func (s *store) changes(since int64) ([]noteRow, error) {
 		return nil, fmt.Errorf("query changes: %w", err)
 	}
 	defer rows.Close()
+	// Non-nil so an empty page marshals as [] on the wire, not null.
 	notes := []noteRow{}
 	for rows.Next() {
 		n, err := scanNote(rows)
@@ -202,7 +203,10 @@ func (s *store) changes(since int64) ([]noteRow, error) {
 		}
 		notes = append(notes, *n)
 	}
-	return notes, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate changes: %w", err)
+	}
+	return notes, nil
 }
 
 type keyringRow struct {
