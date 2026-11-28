@@ -11,10 +11,10 @@ actor FakeNotesAPI: NotesAPI {
     }
 
     private(set) var notes: [String: Row] = [:]
-    private(set) var keyringVersion = 0
-    private(set) var keyringBlob: Data?
+    private var keyringVersion = 0
+    private var keyringBlob: Data?
     var epoch: String
-    private(set) var clock: Int
+    private var clock: Int
     /// Page size for `changes`. There is no limit parameter on the wire;
     /// the paging tests lower this to exercise more than one page.
     var maxPageSize = 500
@@ -31,8 +31,8 @@ actor FakeNotesAPI: NotesAPI {
     var putErrors: [String: NotesAPIError] = [:]
 
     private var nextSeq = 0
-    private(set) var putNoteIDs: [String] = []
-    private(set) var changesSinces: [Int] = []
+    private var putNoteIDs: [String] = []
+    private var changesSinces: [Int] = []
 
     init(epoch: String = "epoch-1") {
         self.epoch = epoch
@@ -50,7 +50,7 @@ actor FakeNotesAPI: NotesAPI {
         let page = matching.prefix(maxPageSize)
         return ChangesResponse(
             epoch: epoch,
-            notes: page.map { rowValues($0.key, $0.value) },
+            notes: page.map { noteRow($0.key, $0.value) },
             next: page.last?.value.seq ?? since,
             more: page.count == maxPageSize
         )
@@ -64,7 +64,7 @@ actor FakeNotesAPI: NotesAPI {
         editDuringPut?(id)
         let existing = notes[id]
         if let existing, existing.version != baseVersion {
-            throw NotesAPIError.conflict(note: rowValues(id, existing))
+            throw NotesAPIError.conflict(note: noteRow(id, existing))
         }
         if existing == nil, baseVersion != 0 {
             throw NotesAPIError.conflict(note: nil)
@@ -137,7 +137,7 @@ actor FakeNotesAPI: NotesAPI {
         return clock
     }
 
-    private func rowValues(_ id: String, _ row: Row) -> NoteRow {
+    private func noteRow(_ id: String, _ row: Row) -> NoteRow {
         NoteRow(
             id: id, version: row.version,
             deleted: row.deleted, blob: row.blob, updatedAt: row.updatedAt
