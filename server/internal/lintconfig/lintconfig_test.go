@@ -13,7 +13,11 @@ import (
 
 // golangci-lint takes no "inherit", so .golangci.yml writes staticcheck's defaults as "all" less the quick fixes,
 // less each check honnef marks NonDefault: this fails when an upgraded staticcheck marks another check NonDefault,
-// which "all" would otherwise turn on.
+// which "all" would otherwise turn on. intentionalOn names the NonDefault checks the style file turns on anyway
+// (go.md decision 8); a name here that staticcheck stops marking NonDefault fails the test, so the list stays
+// honest.
+var intentionalOn = []string{"ST1003", "ST1016"}
+
 func TestStaticcheckChecksAreItsDefaults(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile("../../.golangci.yml")
@@ -34,7 +38,7 @@ func TestStaticcheckChecksAreItsDefaults(t *testing.T) {
 	}
 	want := []string{"all", "-QF*"}
 	for _, a := range slices.Concat(simple.Analyzers, staticcheck.Analyzers, stylecheck.Analyzers) {
-		if a.Doc.NonDefault {
+		if a.Doc.NonDefault && !slices.Contains(intentionalOn, a.Analyzer.Name) {
 			want = append(want, "-"+a.Analyzer.Name)
 		}
 	}
