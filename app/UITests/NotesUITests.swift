@@ -97,13 +97,10 @@ final class NotesUITests: XCTestCase {
     private func setUpThroughSetupFlow() -> XCUIApplication {
         let app = launchApp()
 
-        let firstPassword = app.secureTextFields.element(boundBy: 0)
-        XCTAssertTrue(firstPassword.waitForExistence(timeout: 30), "setup screen did not appear\n\(app.debugDescription)")
-        click(firstPassword)
-        firstPassword.typeText(Self.password)
-        let secondPassword = app.secureTextFields.element(boundBy: 1)
-        click(secondPassword)
-        secondPassword.typeText(Self.password)
+        let passwordField = app.secureTextFields.element(boundBy: 0)
+        XCTAssertTrue(passwordField.waitForExistence(timeout: 30), "setup screen did not appear\n\(app.debugDescription)")
+        click(passwordField)
+        passwordField.typeText(Self.password)
         click(app.buttons["Set Password"])
 
         XCTAssertTrue(

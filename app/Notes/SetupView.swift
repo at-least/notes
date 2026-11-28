@@ -1,30 +1,25 @@
 import SwiftUI
 
-/// The password is the only way in — forgotten means the notes stay
-/// encrypted (user 2026-11-25: no recovery code).
-///
 /// Plain VStack, not Form: on macOS 27.2 a WindowGroup whose content hosts
 /// a Form fails to create its window (reproduced with a two-line swiftc
 /// app), so the setup screen would never appear.
 struct SetupView: View {
     let model: AppModel
     @State private var password = ""
-    @State private var confirmedPassword = ""
 
     private var inputIsValid: Bool {
-        !password.isEmpty && password == confirmedPassword
+        !password.isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Text("Set Up Notes")
+                .font(.title2.weight(.semibold))
             NewPasswordFields(
                 password: $password,
-                confirmedPassword: $confirmedPassword,
                 passwordLabel: "Password",
-                onSubmitVerify: beginSetup
+                onSubmit: beginSetup
             )
-            Text("If you forget this password, your notes can't be recovered.")
-                .foregroundStyle(.secondary)
             ActionStatus(error: model.actionError, isWorking: model.isWorking)
             Button("Set Password") {
                 beginSetup()
@@ -43,33 +38,33 @@ struct SetupView: View {
     }
 }
 
-/// The password fields setup and change-password share.
+/// The password fields setup and change-password share: one field with a
+/// reveal toggle, not a verify field, plus the warning that the password is
+/// the only way in — forgotten means the notes stay encrypted
+/// (user 2026-11-25: no recovery code). Any non-empty password is accepted.
 struct NewPasswordFields: View {
     private enum Field {
         case currentPassword
         case password
-        case verify
     }
 
     @Binding var password: String
-    @Binding var confirmedPassword: String
     private var currentPassword: Binding<String>? = nil
     private let passwordLabel: String
-    private let onSubmitVerify: () -> Void
+    private let onSubmit: () -> Void
+    @State private var showsPassword = false
     @FocusState private var focusedField: Field?
 
     init(
         password: Binding<String>,
-        confirmedPassword: Binding<String>,
         currentPassword: Binding<String>? = nil,
         passwordLabel: String,
-        onSubmitVerify: @escaping () -> Void
+        onSubmit: @escaping () -> Void
     ) {
         _password = password
-        _confirmedPassword = confirmedPassword
         self.currentPassword = currentPassword
         self.passwordLabel = passwordLabel
-        self.onSubmitVerify = onSubmitVerify
+        self.onSubmit = onSubmit
     }
 
     var body: some View {
@@ -81,18 +76,32 @@ struct NewPasswordFields: View {
                         focusedField = .password
                     }
             }
-            SecureField(passwordLabel, text: $password)
-                .focused($focusedField, equals: .password)
-                .onSubmit {
-                    focusedField = .verify
+            Group {
+                if showsPassword {
+                    TextField(passwordLabel, text: $password)
+                } else {
+                    SecureField(passwordLabel, text: $password)
                 }
-            SecureField("Verify", text: $confirmedPassword)
-                .focused($focusedField, equals: .verify)
-                .onSubmit(onSubmitVerify)
-            if !confirmedPassword.isEmpty && password != confirmedPassword {
-                Text("Passwords do not match.")
-                    .foregroundStyle(.secondary)
             }
+            .focused($focusedField, equals: .password)
+            .onSubmit(onSubmit)
+            .overlay(alignment: .trailing) {
+                Button {
+                    showsPassword.toggle()
+                    // The toggle swaps the field view, which drops focus;
+                    // hand it back so typing continues (and the button never
+                    // keeps it).
+                    focusedField = .password
+                } label: {
+                    Image(systemName: showsPassword ? "eye.slash" : "eye")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .accessibilityLabel(showsPassword ? "Hide Password" : "Show Password")
+            }
+            Text("If you forget this password, your notes can't be recovered.")
+                .foregroundStyle(.secondary)
         }
         .onAppear {
             focusedField = currentPassword == nil ? .password : .currentPassword
