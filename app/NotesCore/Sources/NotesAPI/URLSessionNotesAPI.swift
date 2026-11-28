@@ -23,10 +23,9 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 
     public func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> Int {
-        let body = PutNoteBody(baseVersion: baseVersion, deleted: deleted, blob: blob)
         return try await put(
-            path: "v1/notes/\(id)", body: body,
-            onSuccess: { try decode(VersionResponse.self, from: $0).version },
+            path: "v1/notes/\(id)",
+            body: PutNoteBody(baseVersion: baseVersion, deleted: deleted, blob: blob),
             onConflict: { data in
                 let current = try decode(ConflictResponse<NoteRow>.self, from: data).current
                 return NotesAPIError.conflict(note: current)
@@ -46,10 +45,9 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 
     public func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
-        let body = PutKeyringBody(baseVersion: baseVersion, blob: blob)
         return try await put(
-            path: "v1/keyring", body: body,
-            onSuccess: { try decode(VersionResponse.self, from: $0).version },
+            path: "v1/keyring",
+            body: PutKeyringBody(baseVersion: baseVersion, blob: blob),
             onConflict: { data in
                 NotesAPIError.conflictKeyring(version: try decode(VersionResponse.self, from: data).version)
             }
@@ -71,18 +69,14 @@ public struct URLSessionNotesAPI: NotesAPI {
         return url
     }
 
-    private func put<Body: Encodable, Response>(
-        path: String, body: Body,
-        onSuccess: (Data) throws -> Response,
-        onConflict: (Data) throws -> NotesAPIError
-    ) async throws -> Response {
+    private func put(path: String, body: some Encodable, onConflict: (Data) throws -> NotesAPIError) async throws -> Int {
         var request = URLRequest(url: try url(path: path))
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         let (status, data) = try await send(request)
         if status == 200 {
-            return try onSuccess(data)
+            return try decode(VersionResponse.self, from: data).version
         }
         if status == 409 {
             throw try onConflict(data)
@@ -125,7 +119,9 @@ public struct URLSessionNotesAPI: NotesAPI {
 }
 
 /// `blob` is sent as null when deleted — Go would also decode an omitted
-/// key, but the contract states null.
+/// key, but the contract states null. The custom encode is what sends it:
+/// synthesized Codable would omit the key, because it encodes optionals
+/// with encodeIfPresent.
 private struct PutNoteBody: Encodable {
     let baseVersion: Int
     let deleted: Bool
@@ -141,11 +137,7 @@ private struct PutNoteBody: Encodable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(baseVersion, forKey: .baseVersion)
         try container.encode(deleted, forKey: .deleted)
-        if let blob {
-            try container.encode(blob, forKey: .blob)
-        } else {
-            try container.encodeNil(forKey: .blob)
-        }
+        try container.encode(blob, forKey: .blob)
     }
 }
 
