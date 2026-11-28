@@ -17,7 +17,7 @@ struct NotesApp: App {
             // (the same trap another project hit; user 2026-11-23).
             Window("Notes", id: "main") { root }
                 .windowResizability(.contentMinSize)
-            Settings { ChangePasswordForm(model: model) }
+            Settings { SettingsChangePassword(model: model) }
         #else
             WindowGroup { root }
         #endif
@@ -51,6 +51,17 @@ private struct AppRootView: View {
                 } actions: {
                     Button("Retry") { Task { await model.retryConnection() } }
                 }
+                // The tailnet can come back without the app ever
+                // deactivating, so appBecameActive alone may never fire:
+                // recheck on a timer. The Retry button stays for impatience.
+                .task {
+                    while case .noConnection = model.phase {
+                        try? await Task.sleep(for: .seconds(5))
+                        if case .noConnection = model.phase {
+                            await model.retryConnection()
+                        }
+                    }
+                }
             case .setup:
                 SetupView(model: model)
             case .unlock:
@@ -78,5 +89,17 @@ private struct AppRootView: View {
                 #endif
             }
         #endif
+    }
+}
+
+/// The macOS Settings scene's change-password form: closing the window is
+/// the success signal — a cleared form alone is indistinguishable from a
+/// reset. iOS's sheet dismisses through SettingsSheet's own onSuccess.
+private struct SettingsChangePassword: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ChangePasswordForm(model: model, onSuccess: { dismiss() })
     }
 }

@@ -35,17 +35,23 @@ struct UnlockView: View {
     @State private var password = ""
 
     var body: some View {
-        PasswordPrompt(
-            prompt: model.unlockAfterStaleKey
-                ? "Your password changed on another device. Enter it to keep syncing."
-                : nil,
-            password: $password,
-            error: model.actionError,
-            isWorking: model.isWorking,
-            buttonTitle: "Unlock"
-        ) {
-            guard !password.isEmpty, !model.isWorking else { return }
-            Task { await model.unlock(with: password) }
+        VStack(alignment: .leading, spacing: 16) {
+            // The title the screen states itself: no NavigationStack, so
+            // navigationTitle alone never renders on iOS.
+            Text("Unlock Notes")
+                .font(.title2.weight(.semibold))
+            PasswordPrompt(
+                prompt: model.unlockAfterStaleKey
+                    ? "Your password changed on another device. Enter it to keep syncing."
+                    : nil,
+                password: $password,
+                error: model.actionError,
+                isWorking: model.isWorking,
+                buttonTitle: "Unlock"
+            ) {
+                guard !password.isEmpty, !model.isWorking else { return }
+                Task { await model.unlock(with: password) }
+            }
         }
         .padding(24)
         .frame(maxWidth: 400, alignment: .leading)
