@@ -134,7 +134,10 @@ anchor, and the client cursor comes from `next`.
 page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
 
 `PUT /v1/notes/{id}` body `{"base_version":<int ≥ 0>, "deleted":<bool>, "blob":<base64 or null>}`
-- `blob` is null exactly when `deleted` is true; anything else is 400.
+- `blob` is null exactly when `deleted` is true; anything else is 400, an empty
+  blob included (the SQLite driver scans an empty stored blob back as nil, so a
+  read could not tell it from NULL and would answer `"blob": null` with
+  `deleted:false`).
 - `base_version` 0 means create. Accepted when the note does not exist.
 - Otherwise accepted when `base_version` equals the stored version.
 - Accepted → write the row with `version+1` (1 on create) and a new `seq`, append a `revisions` row, all in one

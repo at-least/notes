@@ -131,6 +131,13 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "blob must be null exactly when deleted is true")
 		return
 	}
+	// An empty blob never gets stored: the driver scans an empty stored blob
+	// back as nil, indistinguishable from NULL, so a read would answer
+	// "blob": null with deleted false. The store relies on the absence.
+	if !req.Deleted && len(req.Blob) == 0 {
+		writeError(w, http.StatusBadRequest, "blob must not be empty")
+		return
+	}
 	res, err := s.store.putNote(id, req.BaseVersion, req.Deleted, req.Blob, time.Now().UnixMilli())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "write note")
