@@ -4,7 +4,9 @@ import SwiftUI
 struct ContentView: View {
     let model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var showsSettings = false
+    #if os(iOS)
+        @State private var showsSettings = false
+    #endif
     @State private var showsUndo = false
     @State private var undoTimer: Task<Void, Never>?
     @State private var noteToLock: Note?
@@ -25,7 +27,18 @@ struct ContentView: View {
                         NoteRowView(note: note)
                     }
                     .onDelete { offsets in
-                        model.deleteNote(at: offsets)
+                        // A locked note's plaintext is nowhere on the device,
+                        // so one missed undo would lose it for good: its
+                        // swipe opens the unlock flow instead of deleting.
+                        var deletable = IndexSet()
+                        for offset in offsets where !model.visibleNotes[offset].isLocked {
+                            deletable.insert(offset)
+                        }
+                        if let locked = offsets.first(where: { model.visibleNotes[$0].isLocked }) {
+                            model.selectedNoteID = model.visibleNotes[locked].id
+                        }
+                        guard !deletable.isEmpty else { return }
+                        model.deleteNote(at: deletable)
                         offerUndo()
                     }
                 }
@@ -39,12 +52,12 @@ struct ContentView: View {
                 } else if showsUndo {
                     attentionLine(
                         HStack {
-                            Text("Deleted")
+                            Text("Note deleted.")
                                 .foregroundStyle(.secondary)
                             Spacer()
                             Button("Undo") {
                                 undoTimer?.cancel()
-                                showsUndo = false
+                                withAnimation { showsUndo = false }
                                 model.undoDelete()
                             }
                         }
@@ -128,9 +141,11 @@ struct ContentView: View {
         #if os(macOS)
             .toolbar { appToolbar }
         #endif
-        .sheet(isPresented: $showsSettings) {
-            SettingsSheet(model: model)
-        }
+        #if os(iOS)
+            .sheet(isPresented: $showsSettings) {
+                SettingsSheet(model: model)
+            }
+        #endif
         .sheet(item: $noteToLock) { note in
             LockNoteSheet(model: model, note: note)
         }
@@ -154,24 +169,26 @@ struct ContentView: View {
 
     // The gear is iOS-only: macOS opens Settings from the app menu
     // ("Settings… ⌘,", NotesApp's Settings scene).
-    @ToolbarContentBuilder
-    private var settingsToolbarItem: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                showsSettings = true
-            } label: {
-                Label("Settings", systemImage: "gearshape")
+    #if os(iOS)
+        @ToolbarContentBuilder
+        private var settingsToolbarItem: some ToolbarContent {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showsSettings = true
+                } label: {
+                    Label("Change Password", systemImage: "gearshape")
+                }
             }
         }
-    }
+    #endif
 
     private func offerUndo() {
-        showsUndo = true
+        withAnimation { showsUndo = true }
         undoTimer?.cancel()
         undoTimer = Task {
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
-            showsUndo = false
+            withAnimation { showsUndo = false }
         }
     }
 
@@ -181,6 +198,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal)
             .padding(.vertical, 6)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 

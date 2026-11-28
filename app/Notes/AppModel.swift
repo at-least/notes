@@ -15,7 +15,13 @@ private let serverURL: URL = {
 
 enum Message {
     static let noConnection = "Notes can't reach the server. Connect to your tailnet and try again."
-    static let accountMissing = "Your notes aren't on the server."
+    /// The server has no keyring, so the password the task needs does not
+    /// exist. One variant per task: each names the task's failure, never the
+    /// notes themselves.
+    static let noKeyringToChangePassword =
+        "Notes can't change the password. The server has no password to change."
+    static let noKeyringToLock =
+        "Notes can't lock the note. The server has no password to check against."
     static let wrongPassword = "That password is incorrect."
     static let couldNotSetUp = "Setup failed. Try again."
     static let couldNotChangePassword = "Notes couldn't change the password. Try again."
@@ -146,7 +152,16 @@ final class AppModel {
             MasterKeychain.save(key)
             await enterReady()
         } catch NotesAPIError.conflictKeyring {
-            await checkServerKeyring()
+            // Another device created the keyring first. The typed password
+            // was never verified against anything, so try it as the unlock
+            // password; only a failed unlock falls back to the unlock
+            // screen (its error shows there).
+            if let keyring = try? await api.getKeyring() {
+                phase = .unlock(keyring)
+                await unlock(with: password)
+            } else {
+                await checkServerKeyring()
+            }
         } catch NotesAPIError.network {
             actionError = Message.noConnection
         } catch {
@@ -182,7 +197,7 @@ final class AppModel {
         do {
             guard let fetched = try await api.getKeyring() else {
                 // Nil means the server has no keyring, not a wrong password.
-                return Message.accountMissing
+                return Message.noKeyringToChangePassword
             }
             keyring = fetched
             // The keyring verifies the current password: a typo fails here,
@@ -338,7 +353,7 @@ final class AppModel {
         let blob: Data
         do {
             guard let keyring = try await api.getKeyring() else {
-                return Message.accountMissing
+                return Message.noKeyringToLock
             }
             blob = keyring.blob
         } catch {
