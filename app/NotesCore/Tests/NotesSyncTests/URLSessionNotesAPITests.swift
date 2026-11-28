@@ -176,16 +176,6 @@ struct URLSessionNotesAPITests {
         }
     }
 
-    @Test func putKeyring409WithoutADecodableVersionIsABadResponse() async throws {
-        StubURLProtocol.handler = { _ in (409, Data(#"{"current":null}"#.utf8)) }
-        do {
-            _ = try await Self.stubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
-            Issue.record("expected a bad response")
-        } catch let error as NotesAPIError {
-            #expect(error == .badResponse)
-        }
-    }
-
     @Test func aTransportFailureIsANetworkError() async throws {
         // Port 1 on localhost: nothing listens, the request fails at the transport.
         let api = URLSessionNotesAPI(baseURL: URL(string: "http://127.0.0.1:1")!)

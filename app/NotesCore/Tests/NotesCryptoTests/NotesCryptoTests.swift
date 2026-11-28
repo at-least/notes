@@ -288,6 +288,20 @@ extension Data {
     }
 }
 
+@Test func aHeaderOnlyLockedBlobIsTamperingNotAnUnknownFormat() throws {
+    let id = "0b79ec50-8888-4fbd-8654-4566a6b1a888"
+    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
+    let headerLength =
+        1 + NotesCrypto.saltLength + NotesCrypto.lockedIterationsLength
+        + NotesCrypto.lockedWrapLength
+    // Exactly the wrap header with no note box: the wrap still opens, so the
+    // missing box is tampering — the same error a caller reads for a wrong
+    // password — not an unknown format.
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(blob.prefix(headerLength), id: id, password: "p 12345678")
+    }
+}
+
 @Test func lockedNoteBlobHasTheFixedWidthLayout() throws {
     let id = "0b79ec50-9999-4fbd-8654-4566a6b1a999"
     let text = "secret"
