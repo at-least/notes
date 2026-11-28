@@ -3,11 +3,12 @@ import Foundation
 import NotesAPI
 import NotesCrypto
 
+/// What a finished sync wants the app to know. Only the displayed cases
+/// survive: `.failed` carries the attention message, `.needsUnlock` asks for
+/// the Keychain. A healthy or offline sync reports `.idle` — the app shows
+/// nothing for either.
 public enum SyncStatus: Equatable, Sendable {
     case idle
-    case synced
-    case waiting(Int)
-    case offline
     case needsUnlock
     case failed(String)
 }
@@ -23,6 +24,9 @@ public actor Sync {
     private enum Stop: Error {
         case decryptFailed
     }
+
+    /// The message for a sync that stopped without a more specific cause.
+    private static let couldNotSync = "Notes couldn't sync."
 
     /// - Parameter masterKey: Returns the Keychain master key, or nil before
     ///   first unlock. Read on every run, so a changed key_id stops the run.
@@ -51,7 +55,7 @@ public actor Sync {
             guard let unlocked = try await masterKey() else { return .needsUnlock }
             key = unlocked
         } catch {
-            return .failed("Notes couldn't sync.")
+            return .failed(Self.couldNotSync)
         }
         do {
             // Stale key: the keyring's key_id tells whether the Keychain key
@@ -71,27 +75,27 @@ public actor Sync {
             if pushed.failed > 0 {
                 return .failed("A note couldn't sync.")
             }
-            let waiting = try store.dirtyNotes()
-            return waiting.isEmpty ? .synced : .waiting(waiting.count)
+            return .idle
         } catch Stop.decryptFailed {
             return .failed("A note couldn't be decrypted.")
         } catch let error as NotesAPIError {
             return Self.status(for: error)
         } catch {
-            return .failed("Notes couldn't sync.")
+            return .failed(Self.couldNotSync)
         }
     }
 
     private static func status(for error: NotesAPIError) -> SyncStatus {
         switch error {
         case .network:
-            return .offline
+            // Offline is deliberately silent, like a healthy sync.
+            return .idle
         case .serverError, .badResponse:
             return .failed("Notes couldn't sync. The server had a problem.")
         case .badRequest, .tooLarge, .conflict, .conflictKeyring:
             // These are handled where they are thrown; reaching the boundary
             // means a rule was applied in the wrong place.
-            return .failed("Notes couldn't sync.")
+            return .failed(Self.couldNotSync)
         }
     }
 
