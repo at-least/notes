@@ -215,10 +215,14 @@ type keyringRow struct {
 	Blob    []byte `json:"blob"`
 }
 
-// rowQuerier is *sql.DB or *sql.Tx.
 type rowQuerier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
+
+var (
+	_ rowQuerier = (*sql.DB)(nil)
+	_ rowQuerier = (*sql.Tx)(nil)
+)
 
 func readKeyring(q rowQuerier) (*keyringRow, int64, error) {
 	var k keyringRow
