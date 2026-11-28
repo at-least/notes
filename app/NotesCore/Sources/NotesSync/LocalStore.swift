@@ -105,6 +105,23 @@ public struct Note: Identifiable, Sendable, Equatable {
     }
 }
 
+/// What a pulled row carries: plaintext decrypted from a format-0x01 blob,
+/// or a locked blob (0x02) stored verbatim — exactly one, never both.
+enum PulledContent: Sendable {
+    case text(String)
+    case lockedBlob(Data)
+
+    var text: String? {
+        if case .text(let plain) = self { return plain }
+        return nil
+    }
+
+    var blob: Data? {
+        if case .lockedBlob(let stored) = self { return stored }
+        return nil
+    }
+}
+
 /// One SQLite connection. @unchecked because OpaquePointer is not Sendable;
 /// the handle is opened with SQLITE_OPEN_FULLMUTEX, which serializes access
 /// to it, so sharing it across threads is safe.
@@ -433,19 +450,13 @@ public final class LocalStore: Sendable {
     /// server has since unlocked, the push conflict where a deleted local
     /// note lost against a server edit, and a locked tombstone the server
     /// replaced — blob and locked flag go with the text.
-    func pullOverwrite(
-        _ local: Note, version: Int, updatedAt: Int, text: String? = nil, blob: Data? = nil
-    ) throws {
-        precondition(
-            (text == nil) != (blob == nil),
-            "pullOverwrite on \(local.id) needs exactly one of text and locked blob"
-        )
+    func pullOverwrite(_ local: Note, version: Int, updatedAt: Int, content: PulledContent) throws {
         try update(
             "UPDATE notes SET text = ?, blob = ?, locked = ?, deleted = 0, base_version = ?, synced_rev = local_rev, updated_at = ? WHERE id = ? AND local_rev = ?",
             bind: {
-                bindText($0, 1, text)
-                bindBlob($0, 2, blob)
-                bindInt($0, 3, blob == nil ? 0 : 1)
+                bindText($0, 1, content.text)
+                bindBlob($0, 2, content.blob)
+                bindInt($0, 3, content.blob == nil ? 0 : 1)
                 bindInt($0, 4, version)
                 bindInt($0, 5, updatedAt)
                 bindText($0, 6, local.id)
@@ -457,27 +468,39 @@ public final class LocalStore: Sendable {
     /// Pull of a row onto no local row: a text row, or a locked row whose
     /// blob is stored verbatim — the master key never touches it, no
     /// plaintext exists.
-    func pullInsert(
-        id: String, version: Int, updatedAt: Int, text: String? = nil, blob: Data? = nil
-    ) throws {
-        precondition(
-            (text == nil) != (blob == nil),
-            "pullInsert on \(id) needs exactly one of text and locked blob"
-        )
+    func pullInsert(id: String, version: Int, updatedAt: Int, content: PulledContent) throws {
         try update(
             "INSERT INTO notes (id, text, blob, locked, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, ?, ?, 0, ?, 1, 1, ?)",
             bind: {
                 bindText($0, 1, id)
-                bindText($0, 2, text)
-                bindBlob($0, 3, blob)
-                bindInt($0, 4, blob == nil ? 0 : 1)
+                bindText($0, 2, content.text)
+                bindBlob($0, 3, content.blob)
+                bindInt($0, 4, content.blob == nil ? 0 : 1)
                 bindInt($0, 5, version)
                 bindInt($0, 6, updatedAt)
             }
         )
     }
 
-    func syncValue(forKey key: String) throws -> String? {
+    /// The pull's resume cursor; nil before the first pull.
+    var pullCursor: Int? {
+        get throws { try syncValue(forKey: "cursor").flatMap(Int.init) }
+    }
+
+    func setPullCursor(_ cursor: Int) throws {
+        try setSyncValue(forKey: "cursor", value: String(cursor))
+    }
+
+    /// The server epoch the cursor belongs to; nil before the first pull.
+    var pullEpoch: String? {
+        get throws { try syncValue(forKey: "epoch") }
+    }
+
+    func setPullEpoch(_ epoch: String) throws {
+        try setSyncValue(forKey: "epoch", value: epoch)
+    }
+
+    private func syncValue(forKey key: String) throws -> String? {
         try rows(
             "SELECT value FROM sync_state WHERE key = ?",
             read: { columnText($0, 0) },
@@ -485,7 +508,7 @@ public final class LocalStore: Sendable {
         ).first
     }
 
-    func setSyncValue(forKey key: String, value: String) throws {
+    private func setSyncValue(forKey key: String, value: String) throws {
         try update(
             "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             bind: {

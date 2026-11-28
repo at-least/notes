@@ -187,7 +187,8 @@ public actor Sync {
         }
         if note.deleted {
             // deleted | edited: server text wins, clean.
-            try store.pullOverwrite(note, version: current.version, updatedAt: current.updatedAt, text: currentText)
+            try store.pullOverwrite(
+                note, version: current.version, updatedAt: current.updatedAt, content: .text(currentText))
         } else {
             // edited | edited: the original note keeps the local text; the
             // server text goes into a conflict copy (a new note, base 0).
@@ -211,8 +212,8 @@ public actor Sync {
     // MARK: pull
 
     private func pull(key: SymmetricKey) async throws {
-        var knownEpoch = try store.syncValue(forKey: "epoch")
-        var since = (try store.syncValue(forKey: "cursor")).flatMap(Int.init) ?? 0
+        var knownEpoch = try store.pullEpoch
+        var since = (try store.pullCursor) ?? 0
         var seenIDs = Set<String>()
         var fullResync = false
         var more = true
@@ -252,24 +253,23 @@ public actor Sync {
                     // key; it also replaces a locally locked clean note with
                     // the server's newer blob. A format-0x01 row decrypts
                     // into text, which unlocks a locally locked clean note.
-                    var text: String?
-                    var blob: Data?
+                    let content: PulledContent
                     if let rowBlob = row.blob, NotesCrypto.isLockedNote(rowBlob) {
-                        blob = rowBlob
+                        content = .lockedBlob(rowBlob)
                     } else {
-                        text = try decrypt(row.blob, id: row.id, key: key)
+                        content = .text(try decrypt(row.blob, id: row.id, key: key))
                     }
                     if let local {
                         try store.pullOverwrite(
-                            local, version: row.version, updatedAt: row.updatedAt, text: text, blob: blob)
+                            local, version: row.version, updatedAt: row.updatedAt, content: content)
                     } else {
                         try store.pullInsert(
-                            id: row.id, version: row.version, updatedAt: row.updatedAt, text: text, blob: blob)
+                            id: row.id, version: row.version, updatedAt: row.updatedAt, content: content)
                     }
                 }
                 // cursor and epoch commit together with the page's rows.
-                try store.setSyncValue(forKey: "cursor", value: String(page.next))
-                try store.setSyncValue(forKey: "epoch", value: page.epoch)
+                try store.setPullCursor(page.next)
+                try store.setPullEpoch(page.epoch)
             }
             more = page.more
             since = page.next

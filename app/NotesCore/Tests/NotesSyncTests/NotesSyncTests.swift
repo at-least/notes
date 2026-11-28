@@ -265,8 +265,9 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
             id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
     }
     #expect(await firstSync.syncNow() == .idle)
-    let cursorAfterFirst = try #require(try firstStore.syncValue(forKey: "cursor"))
-    #expect(Int(cursorAfterFirst)! > 0)
+    let cursor = try firstStore.pullCursor
+    let cursorAfterFirst = try #require(cursor)
+    #expect(cursorAfterFirst > 0)
 
     let reopened = try LocalStore(path: path)
     let lateID = testID()
@@ -453,7 +454,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
         id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("opaque", id: id, key: otherKey))
 
     #expect(await sync.syncNow() == .failed("A note couldn't be decrypted."))
-    #expect(try store.syncValue(forKey: "cursor") == nil)
+    #expect(try store.pullCursor == nil)
     #expect(await fake.changeCalls() == [0])
 }
 
