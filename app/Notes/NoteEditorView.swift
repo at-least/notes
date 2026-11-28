@@ -37,64 +37,80 @@ struct NoteEditorView: View {
                 // from another device and must not grab focus.
                 wantsFocus: note.isDirty && text.isEmpty
             )
-            .padding(8)
+            .padding(16)
         #else
             TextEditor(text: $text)
                 .focused($isTextFocused)
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
                 .padding([.top, .horizontal], 16)
+                // Same request as iOS: a brand-new note is dirty and empty; a
+                // clean empty note came from another device and must not grab
+                // focus.
+                .onAppear {
+                    if note.isDirty && text.isEmpty {
+                        isTextFocused = true
+                    }
+                }
         #endif
     }
 }
 
 /// The rendered form of a note's Markdown: inline syntax (`**bold**`,
 /// `*italic*`, `` `code` ``, `[text](url)`) goes through AttributedString's
-/// inline parser; a `#`–`###` heading prefix styles its whole line and loses
-/// its markers. Anything the inline parser does not know (lists, fences)
-/// stays literal, so the preview never lies about what the editor holds.
+/// inline parser; a `#`–`###` heading prefix styles its whole line, loses its
+/// markers, and gets space above and below. Anything the inline parser does
+/// not know (lists, fences) stays literal, so the preview never lies about
+/// what the editor holds.
 private struct MarkdownPreview: View {
     let text: String
 
     var body: some View {
         ScrollView {
-            Text(attributed)
-                .textSelection(.enabled)
-                #if os(iOS)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                #else
-                    .frame(maxWidth: 640, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                    .padding([.top, .horizontal], 16)
-                #endif
-        }
-    }
-
-    private var attributed: AttributedString {
-        var result = AttributedString()
-        for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-            if index > 0 {
-                result += AttributedString("\n")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(lines.indices, id: \.self) { index in
+                    let line = lines[index]
+                    Text(line.styled)
+                        .padding(.vertical, line.isHeading ? 6 : 0)
+                }
             }
-            result += Self.line(String(line))
+            .textSelection(.enabled)
+            #if os(iOS)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            #else
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding([.top, .horizontal], 16)
+            #endif
         }
-        return result
     }
 
-    private static func line(_ line: String) -> AttributedString {
+    private var lines: [(styled: AttributedString, isHeading: Bool)] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map {
+            Self.line(String($0))
+        }
+    }
+
+    private static func line(_ line: String) -> (styled: AttributedString, isHeading: Bool) {
         var styled =
             (try? AttributedString(
                 markdown: line,
                 options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
             )) ?? AttributedString(line)
         let markers = line.prefix(while: { $0 == "#" })
+        var isHeading = false
         if (1...3).contains(markers.count), line.dropFirst(markers.count).hasPrefix(" ") {
             styled.removeSubrange(
                 styled.startIndex..<styled.index(styled.startIndex, offsetByCharacters: markers.count + 1))
             styled.font = [.title, .title2, .title3][markers.count - 1]
+            isHeading = true
         }
-        return styled
+        // A blank line keeps its height: an empty Text would collapse to zero.
+        if styled.characters.isEmpty {
+            styled = AttributedString(" ")
+        }
+        return (styled, isHeading)
     }
 }
 
