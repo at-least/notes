@@ -240,6 +240,19 @@ extension Data {
     }
 }
 
+@Test func rewrapLockedNoteAppliesTheRequestedWorkFactor() throws {
+    let id = "0b79ec50-eeee-4fbd-8654-4566a6b1eeee"
+    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
+    let rewrapped = try NotesCrypto.rewrapLockedNote(
+        blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 1000
+    )
+    let iterationsStart = 1 + NotesCrypto.saltLength
+    let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
+    #expect(NotesCrypto.u32BEValue(rewrapped.subdata(in: iterationsRange)) == 1000)
+    let (text, _) = try NotesCrypto.unlockLockedNote(rewrapped, id: id, password: "new password 34")
+    #expect(text == "secret")
+}
+
 @Test func rewrapLockedNoteRefusesAWrongCurrentPassword() throws {
     let id = "0b79ec50-7777-4fbd-8654-4566a6b1a777"
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
