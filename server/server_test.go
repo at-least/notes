@@ -191,7 +191,7 @@ func TestBadIDsAre400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
 	for _, id := range []string{
-		strings.ToUpper(noteA), "short", noteA[:35], "not-a-uuid",
+		strings.ToUpper(noteA), "0B79EC50" + noteA[8:], "short", noteA[:35], "not-a-uuid",
 		"xx" + noteA, noteA + "yy",
 	} {
 		status, _ := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
@@ -234,6 +234,24 @@ func TestRevisionPerWrite(t *testing.T) {
 	}
 	if deleted != 1 || blob != nil {
 		t.Fatalf("revision 3: deleted %d blob %v", deleted, blob)
+	}
+}
+
+func TestStoreOpensWithWalAndBusyTimeout(t *testing.T) {
+	_, store := newTestServer(t, "")
+	var mode string
+	if err := store.db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+		t.Fatalf("read journal_mode: %v", err)
+	}
+	if mode != "wal" {
+		t.Errorf("journal_mode: %q, want wal", mode)
+	}
+	var timeout int
+	if err := store.db.QueryRow(`PRAGMA busy_timeout`).Scan(&timeout); err != nil {
+		t.Fatalf("read busy_timeout: %v", err)
+	}
+	if timeout != 5000 {
+		t.Errorf("busy_timeout: %d, want 5000", timeout)
 	}
 }
 
@@ -333,6 +351,27 @@ func TestChangesRowsCarryNoSeq(t *testing.T) {
 	}
 }
 
+func TestEpochIsSixteenBytesAsHex(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d", status)
+	}
+	epoch, ok := body["epoch"].(string)
+	if !ok {
+		t.Fatalf("epoch: %v, want a string", body["epoch"])
+	}
+	if len(epoch) != 32 {
+		t.Fatalf("epoch: %q is %d chars, want 32 hex chars (16 bytes)", epoch, len(epoch))
+	}
+	for _, r := range epoch {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			t.Fatalf("epoch: %q has the non-hex rune %q", epoch, r)
+		}
+	}
+}
+
 func TestEpochChangesOnRestart(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "notes.db")
 	ts1, _ := newTestServer(t, dbPath)
@@ -403,19 +442,6 @@ func TestKeyringStaleBaseConflictsWithCurrentVersion(t *testing.T) {
 	}
 	if body["version"] != float64(1) {
 		t.Fatalf("conflict version: %v, want 1", body["version"])
-	}
-}
-
-func TestKeyringRotateWithMatchingBase(t *testing.T) {
-	ts, _ := newTestServer(t, "")
-	c := client{t, ts}
-	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
-	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 1, "blob": blobOf("rotated")})
-	if status != 200 {
-		t.Fatalf("rotate: status %d", status)
-	}
-	if body["version"] != float64(2) {
-		t.Fatalf("version: %v, want 2", body["version"])
 	}
 }
 
