@@ -2,7 +2,8 @@
 
 A Markdown note app for one person (the user), native on macOS and iOS, readable and writable offline, end-to-end
 encrypted, synced through a small Go server on lab. This file is the implementer's brief: build it stage by stage, in
-order, and commit at the end of each stage with its gate in the `Gate:` trailer (global CLAUDE.md, "Commits").
+order, and commit at the end of each stage with its gate in the `Gate:` trailer (global CLAUDE.md, "Commits and
+pushes").
 
 ## User decisions (2026-11-24)
 
@@ -41,9 +42,9 @@ These are settled; do not reopen them in code or in questions.
  Mac app ────┘  NotesCore: crypto, store, sync    │   └─> 127.0.0.1:8790 notes.service       │
                                                   │         └─> /srv/db/notes/notes.db (ciphertext)│
                                                   └──────────────────────────────────────────┘
-                                                        │ hourly: VACUUM INTO, rsync
+                                                        │ hourly: zrepl snapshot, NAS pull
                                                         ▼
-                                                  NAS vault/notes ─> zrepl snapshots
+                                                  NAS vault/lab/rpool/db (snapshots)
 ```
 
 - The server stores opaque blobs plus the metadata it serves: id, version, deleted, updated_at, and an internal
@@ -56,8 +57,8 @@ These are settled; do not reopen them in code or in questions.
 
 ## Repository layout
 
-One repo, cloned on the mini and on lab. Go work happens on lab, Swift work on the mini (global CLAUDE.md, "Where
-work happens").
+One repo, cloned on the mini and on lab. Go work happens on lab, Swift work on the mini (global CLAUDE.md,
+"Machines").
 
 ```
 README.md               human-facing; first line per global CLAUDE.md
@@ -285,7 +286,8 @@ offer. A healthy sync, an offline device and a note waiting to sync show nothing
 - Server URL is a constant, `https://notes.least.at`. No setting.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, in-memory local search, New Note, swipe to delete with a five-second Undo offer (user 2026-11-28)) and a
-  plain-text Markdown editor with a Preview toggle, and a Settings sheet with Change Password only. The sync status
+  plain-text Markdown editor with a Preview toggle, and a Settings screen with Change Password only (a sheet on
+  iOS, the Settings scene on macOS). The sync status
   is the attention line
   at the bottom of the note list (see Status), not a Settings entry.
 - A locked note shows a lock in the list and a password prompt in the detail; unlocking opens it for this session
@@ -301,12 +303,10 @@ Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3
 1. **Server** (`server/`). Schema, handlers, `main.go`. Tests in `server/server_test.go`, one per rule of the
    contract above. Gate: `scripts/server-gate.sh` on lab.
 2. **Deploy**. `scripts/deploy.sh` on lab builds `~/go/bin/notes` and restarts `notes.service`, a unit in dotfiles
-   `nixos/lab/services.nix` copying ferry's (`User = newlix`, so the NAS pull's host `sqlite3` can read the WAL
-   database in `/srv/db/notes`, owned by newlix, as it does `/srv/db/muse.db`). A `notes.least.at` block in dotfiles
-   `config/caddy/Caddyfile` copies ferry's.
-   User steps (they hold the secrets; the NAS is reached from the air only): a Cloudflare DNS record
-   `notes.least.at → 100.88.226.90`, not proxied; a `notes-db-pull` entry in dotfiles `nixos/nas/pull.nix` copying
-   `muse-db-pull` (`/srv/db/notes/notes.db` → `/vault/notes`), with `zfs create vault/notes` and a zrepl snapshot entry.
+   `nixos/lab/services.nix` copying ferry's (`User = newlix`); a `notes.least.at` block in dotfiles
+   `config/caddy/Caddyfile` copies ferry's. The database's backups are the NAS's hourly zrepl pull of lab's
+   `rpool/db` (dotfiles `nixos/nas/zrepl.nix`, `lab_home_pull`), the dataset `/srv/db` sits on — there is no `notes`
+   entry in `pull.nix` (user 2026-11-25: ZFS snapshots of the dataset replaced the NAS's VACUUM INTO pulls).
    Gate: from the mini, `curl -fsS https://notes.least.at/healthz` prints `ok`, and `systemctl is-active notes` on
    lab prints `active`.
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.

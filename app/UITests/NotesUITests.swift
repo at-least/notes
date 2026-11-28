@@ -152,7 +152,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(isListShown(app, timeout: 10), "list did not reappear")
     }
 
-    /// The editor of the note that just opened.
     private func waitForEditor(_ app: XCUIApplication) -> XCUIElement {
         let editor = app.textViews.firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "editor did not appear")
@@ -166,7 +165,6 @@ final class NotesUITests: XCTestCase {
         editor.typeText(text)
     }
 
-    /// The fake server's state file, beside the store in the temp directory.
     private var serverStateFileURL: URL {
         tempDirectory.appendingPathComponent("fake-server.json")
     }
@@ -204,7 +202,6 @@ final class NotesUITests: XCTestCase {
         waitForServerState { ($0["notes"] as? [String: Any])?.isEmpty == false }
     }
 
-    /// Swipes the row left and taps its Delete action.
     private func swipeToDelete(_ app: XCUIApplication, row: XCUIElement) {
         row.swipeLeft()
         let swipeDelete = app.buttons["Delete"]
@@ -286,7 +283,6 @@ final class NotesUITests: XCTestCase {
         wait(for: [undoGone], timeout: 8)
     }
 
-    /// Tapping the Undo offer brings the deleted note back to the list.
     func testUndoRestoresTheDeletedNote() throws {
         let app = setUpThroughSetupFlow()
         createNote(app, text: "Undone")

@@ -15,9 +15,8 @@ private let serverURL: URL = {
 
 enum Message {
     static let noConnection = "Notes can't reach the server. Connect to your tailnet and try again."
-    /// The server has no keyring, so the password the task needs does not
-    /// exist. One variant per task: each names the task's failure, never the
-    /// notes themselves.
+    /// One variant per task: each names the task's failure, never the notes
+    /// themselves.
     static let noKeyringToChangePassword =
         "Notes can't change the password. The server has no password to change."
     static let noKeyringToLock =
@@ -89,8 +88,8 @@ final class AppModel {
 
     var visibleNotes: [Note] {
         guard !searchQuery.isEmpty else { return notes }
-        // A locked note never matches: its plaintext is not searched, not
-        // even an open session copy's; the unfiltered list still shows it.
+        // A locked note never matches, an open session copy's plaintext
+        // included; the unfiltered list still shows it.
         return notes.filter { note in
             guard !note.isLocked, let text = note.text else { return false }
             return text.localizedCaseInsensitiveContains(searchQuery)
@@ -196,7 +195,6 @@ final class AppModel {
         var rewrapped: [(id: String, blob: Data, opened: (text: String, key: LockedNoteKey)?)] = []
         do {
             guard let fetched = try await api.getKeyring() else {
-                // Nil means the server has no keyring, not a wrong password.
                 return Message.noKeyringToChangePassword
             }
             keyring = fetched

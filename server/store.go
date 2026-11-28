@@ -71,7 +71,6 @@ type noteRow struct {
 
 const noteColumns = `id, version, seq, deleted, blob, updated_at`
 
-// rowScanner is the Scan half shared by *sql.Row and *sql.Rows.
 type rowScanner interface {
 	Scan(...any) error
 }
