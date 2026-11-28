@@ -6,7 +6,8 @@ import SQLite3
 /// target needs to match on the case; tests reach it via @testable.
 enum LocalStoreError: Error {
     case sqlite(String)
-    /// An editor-facing call named a row that does not exist.
+    /// An editor-facing call named a row that does not exist, or whose
+    /// locked state the call excludes.
     case unexpectedState(String)
 }
 
