@@ -1,6 +1,8 @@
 import NotesSync
 import SwiftUI
 
+/// A brand-new note is dirty and empty and takes focus; a clean empty note
+/// came from another device and must not.
 struct NoteEditorView: View {
     let note: Note
     let showsPreview: Bool
@@ -33,8 +35,6 @@ struct NoteEditorView: View {
         #if os(iOS)
             MarkdownEditor(
                 text: $text, isFocused: $isTextFocused,
-                // A brand-new note is dirty and empty; a clean empty note came
-                // from another device and must not grab focus.
                 wantsFocus: note.isDirty && text.isEmpty
             )
             .padding(16)
@@ -44,9 +44,6 @@ struct NoteEditorView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
                 .padding([.top, .horizontal], 16)
-                // Same request as iOS: a brand-new note is dirty and empty; a
-                // clean empty note came from another device and must not grab
-                // focus.
                 .onAppear {
                     if note.isDirty && text.isEmpty {
                         isTextFocused = true
@@ -168,8 +165,6 @@ private struct MarkdownPreview: View {
         final class Coordinator: NSObject, UITextViewDelegate {
             var parent: MarkdownEditor
             weak var textView: UITextView?
-            /// Set when the editor is created for a note that wants focus;
-            /// spent once the keyboard actually comes up.
             var autofocusPending = false
 
             init(_ parent: MarkdownEditor) {
@@ -197,11 +192,9 @@ private struct MarkdownPreview: View {
                 parent.isFocused.wrappedValue = false
             }
 
-            /// The markdown bar above the keyboard, GitHub's set minus image (no
-            /// attachments in v1): heading, bold, italic, code, link, one list.
-            /// The heading is GitHub's default `### `: a ### line loses its
-            /// marker, a # or ## line normalizes to ###, so repeated taps can
-            /// never stack markers into a broken heading.
+            /// The markdown bar above the keyboard: heading, bold, italic,
+            /// code, link, one list; no attachments. The heading button's
+            /// contract is at toggleHeading.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
                     textButton("#", identifier: "Markdown Heading") { self.toggleHeading() },
@@ -276,7 +269,6 @@ private struct MarkdownPreview: View {
                 apply(newText, selection: NSRange(location: range.location + inner, length: (selected as NSString).length))
             }
 
-            /// The start of the line containing `location` in `text`.
             private func startOfLine(at location: Int, in text: NSString) -> Int {
                 var start = location
                 while start > 0, text.character(at: start - 1) != 0x0A {
@@ -300,9 +292,9 @@ private struct MarkdownPreview: View {
                 apply(newText, selection: NSRange(location: range.location + shift, length: range.length))
             }
 
-            /// The heading button, GitHub's default: a plain line gains `### `,
-            /// a `### ` line loses it, and `# `/`## ` normalize to `### ` — so
-            /// repeated taps can never stack markers into a broken heading.
+            /// A plain line gains `### `, a `### ` line loses it, and
+            /// `# `/`## ` normalize to `### ` — so repeated taps can never
+            /// stack markers into a broken heading.
             private func toggleHeading() {
                 guard let textView else { return }
                 let nsText = textView.text as NSString
@@ -322,9 +314,9 @@ private struct MarkdownPreview: View {
                 apply(newText, selection: NSRange(location: location, length: range.length))
             }
 
-            /// The link template, GitHub's: selected text becomes the label and
-            /// the selection moves onto `url` to type over; with nothing selected
-            /// `[text](url)` lands at the caret with `text` selected.
+            /// Selected text becomes the label and the selection moves onto
+            /// `url` to type over; with nothing selected `[text](url)` lands
+            /// at the caret with `text` selected.
             private func makeLink() {
                 guard let textView else { return }
                 let nsText = textView.text as NSString

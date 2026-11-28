@@ -215,8 +215,8 @@ extension Data {
 @Test func lockedNoteIsBoundToItsNoteID() throws {
     let id = "0b79ec50-4444-4fbd-8654-4566a6b1a444"
     let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "open sesame", iterations: 100)
-    // A locked blob moved to another id must not open: wrap and note are both
-    // bound to the id.
+    // Both the wrap and the note box carry the id, so the blob must fail
+    // through either path.
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
         try NotesCrypto.unlockLockedNote(blob, id: "0b79ec50-5555-4fbd-8654-4566a6b1a555", password: "open sesame")
     }

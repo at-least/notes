@@ -177,9 +177,8 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 // empty stored blob back as nil, indistinguishable from NULL (measured), so
 // the store would answer a later read with "blob": null and deleted false —
 // breaking "blob is null exactly when deleted is true" from the read side.
-// Found by mutation m35; no shipped client sends an empty blob (a note
-// encrypts to at least a 28-byte box), but the contract must not depend on
-// that.
+// No shipped client sends an empty blob (a note encrypts to at least a
+// 28-byte box), but the contract must not depend on that.
 func TestEmptyBlobWithLiveNoteIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}

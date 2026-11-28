@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Shared by the iOS settings sheet and the macOS Settings window. Plain
-/// VStack, not Form — see SetupView for why. The system closes the macOS
-/// Settings window itself, so that scene passes no onSuccess (nil).
+/// Plain VStack, not Form — see SetupView for why. The system closes the
+/// macOS Settings window itself, so that scene passes no onSuccess (nil).
 struct ChangePasswordForm: View {
     let model: AppModel
     var onSuccess: (() -> Void)? = nil

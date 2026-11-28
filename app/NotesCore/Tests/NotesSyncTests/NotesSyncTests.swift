@@ -105,8 +105,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(note.baseVersion == 1)
     #expect(note.isDirty)
 
-    // It rebases on a later sync and then uploads; the server text survives
-    // as a conflict copy.
     await fake.setEditDuringPut(nil)
     var status = await sync.syncNow()
     for _ in 0..<4 where status != .synced {
@@ -362,8 +360,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     let id = testID()
     try store.createNote(id: id, text: "original", now: 1)
     #expect(await sync.syncNow() == .synced)
-    // Both sides deleted while the push was in flight: the note is gone
-    // everywhere, so the local row goes too.
     await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
     try store.deleteNote(id: id, now: 2)
 
@@ -452,8 +448,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
     try store.lockNote(id: id, blob: blob, now: 200)
 
-    // Unlocking by typing: the plaintext replaces the blob, so no stale
-    // locked blob survives beside unlocked text.
     try store.setText(id: id, text: "typed after unlock", now: 300)
     let note = try #require(try store.note(id: id))
     #expect(!note.isLocked)
@@ -475,8 +469,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     try store.lockNote(id: id, blob: blob, now: 2)
     try store.deleteNote(id: id, now: 3)
 
-    // The tombstone must go up without the locked blob: the server stores
-    // no blob on a deleted row.
+    // The server stores no blob on a deleted row.
     #expect(await sync.syncNow() == .synced)
     let row = try #require(await fake.row(id: id))
     #expect(row.deleted)
@@ -607,9 +600,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     let captured = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 200)
     try store.restoreNote(captured)
-
-    // The captured base version rides along, so the next push is an
-    // undelete on the server, not a create.
     let restored = try #require(try store.note(id: id))
     #expect(!restored.deleted)
     #expect(restored.baseVersion == 1)
@@ -631,15 +621,12 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     try store.deleteNote(id: id, now: 3)
     try store.restoreNote(captured)
 
-    // The restore puts back exactly the captured locked row: no plaintext,
-    // the same blob, still dirty.
     let restored = try #require(try store.note(id: id))
     #expect(restored.isLocked)
     #expect(restored.text == nil)
     #expect(restored.blob == blob)
     #expect(restored.isDirty)
 
-    // The next push uploads the stored blob verbatim.
     #expect(await sync.syncNow() == .synced)
     let row = try #require(await fake.row(id: id))
     #expect(row.blob == blob)
@@ -654,8 +641,6 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     try store.createNote(id: b, text: "newer", now: 200)
     #expect(try store.notes().map(\.id) == [b, a])
 }
-
-// MARK: keyring stop rules
 
 @Test func syncWithoutAUsableKeyStopsBeforeAnyRequest() async throws {
     let key = NotesCrypto.generateMasterKey()
@@ -699,8 +684,6 @@ private struct UnreadableKeyError: Error {}
     while await fake.changeCalls().isEmpty {
         try await Task.sleep(for: .milliseconds(5))
     }
-    // The second trigger arrives while the first is inside its pull: it
-    // must collapse into the running sync, not start its own.
     let second = Task { await sync.syncNow() }
     await gate.release()
     #expect(await first.value == .synced)
@@ -708,8 +691,6 @@ private struct UnreadableKeyError: Error {}
     #expect(await fake.changeCalls() == [0])
     #expect(await fake.putCalls() == [id])
 }
-
-// MARK: push failure rules
 
 @Test func rejectedNoteMarksFailedAndOthersStillUpload() async throws {
     let key = NotesCrypto.generateMasterKey()

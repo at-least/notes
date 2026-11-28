@@ -98,8 +98,6 @@ actor FakeNotesAPI: NotesAPI {
         return keyringVersion
     }
 
-    // MARK: staging for tests
-
     func setKeyring(_ data: Data) {
         keyringBlob = data
         keyringVersion = 1
@@ -147,7 +145,6 @@ actor FakeNotesAPI: NotesAPI {
     }
 }
 
-/// Gates `changes` responses so a test can hold one sync mid-run.
 actor ChangesGate {
     private var released = false
     private var waiters: [CheckedContinuation<Void, Never>] = []

@@ -8,7 +8,6 @@ public enum SyncStatus: Equatable, Sendable {
     case synced
     case waiting(Int)
     case offline
-    /// The server's key_id differs from the Keychain key.
     case needsUnlock
     case failed(String)
 }
@@ -21,7 +20,6 @@ public actor Sync {
     private var lastStatus: SyncStatus = .idle
     private var isSyncing = false
 
-    /// Ends the whole sync; the case picks the shown message.
     private enum Stop: Error {
         case decryptFailed
     }

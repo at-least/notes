@@ -70,7 +70,7 @@ server/                 Go module `notes/server`
 scripts/deploy.sh       run on lab: build ~/go/bin/notes, restart notes.service
 scripts/server-gate.sh  run on lab
 scripts/app-gate.sh     run on the mini
-scripts/swift-format.sh lint|format over app/, with .swift-format (muse's: indentation 4, lineLength 130)
+scripts/swift-format.sh lint|format over app/, with .swift-format
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS) and a
                         UI-test bundle per platform

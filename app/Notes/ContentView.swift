@@ -34,7 +34,6 @@ struct ContentView: View {
             .refreshable { await model.syncNow() }
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
-                // A failure arriving takes the line back from the undo offer.
                 if let attention = model.attentionText {
                     attentionLine(Text(attention))
                 } else if showsUndo {
@@ -78,7 +77,7 @@ struct ContentView: View {
                 .toolbar {
                     #if os(iOS)
                         // Compact widths hide the sidebar's toolbar with the
-                        // sidebar, so compose stays reachable here too.
+                        // sidebar, so New Note stays reachable here too.
                         if horizontalSizeClass == .compact {
                             ToolbarItem(placement: .primaryAction) { newNoteButton }
                         }
@@ -166,7 +165,6 @@ struct ContentView: View {
         }
     }
 
-    /// The undo offer stands about five seconds, then the delete stands.
     private func offerUndo() {
         showsUndo = true
         undoTimer?.cancel()
@@ -261,7 +259,6 @@ private struct LockedNoteDetailView: View {
     }
 }
 
-/// The Lock toolbar item's password prompt: one field, the password.
 private struct LockNoteSheet: View {
     let model: AppModel
     let note: Note
