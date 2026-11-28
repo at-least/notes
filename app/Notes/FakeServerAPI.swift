@@ -46,7 +46,7 @@ import NotesAPI
             let page = matching.prefix(changesLimit)
             return ChangesResponse(
                 epoch: "epoch-ui",
-                notes: page.map { rowValues($0.key, $0.value) },
+                notes: page.map { noteRow(id: $0.key, row: $0.value) },
                 next: page.last?.value.seq ?? since,
                 more: page.count == changesLimit
             )
@@ -58,7 +58,7 @@ import NotesAPI
             }
             let existing = state.notes[id]
             if let existing, existing.version != baseVersion {
-                throw NotesAPIError.conflict(note: rowValues(id, existing))
+                throw NotesAPIError.conflict(note: noteRow(id: id, row: existing))
             }
             if existing == nil, baseVersion != 0 {
                 throw NotesAPIError.conflict(note: nil)
@@ -91,7 +91,7 @@ import NotesAPI
             return state.keyringVersion
         }
 
-        private func rowValues(_ id: String, _ row: Row) -> NoteRow {
+        private func noteRow(id: String, row: Row) -> NoteRow {
             NoteRow(
                 id: id, version: row.version,
                 deleted: row.deleted, blob: row.blob, updatedAt: row.updatedAt
