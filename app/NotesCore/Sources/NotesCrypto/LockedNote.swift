@@ -93,7 +93,7 @@ extension NotesCrypto {
 
     /// A blob starting with the locked format byte: the list shows a lock,
     /// search skips it, and only unlockLockedNote may read it.
-    public static func blobIsLockedNote(_ blob: Data) -> Bool {
+    public static func isLockedNote(_ blob: Data) -> Bool {
         blob.first == lockedFormatVersion
     }
 

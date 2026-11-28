@@ -184,12 +184,12 @@ extension Data {
     #expect(reopened == key)
 }
 
-@Test func blobIsLockedNoteTellsLockedBlobsFromNoteBlobs() throws {
+@Test func isLockedNoteTellsLockedBlobsFromNoteBlobs() throws {
     let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
     let (locked, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "pw 12345678", iterations: 100)
     let note = try NotesCrypto.encryptNote("text", id: id, key: NotesCrypto.generateMasterKey())
-    #expect(NotesCrypto.blobIsLockedNote(locked))
-    #expect(!NotesCrypto.blobIsLockedNote(note))
+    #expect(NotesCrypto.isLockedNote(locked))
+    #expect(!NotesCrypto.isLockedNote(note))
 }
 
 @Test func resealKeepsTheNoteOpenWithoutANewKDF() throws {
