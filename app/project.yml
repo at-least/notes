@@ -5,6 +5,10 @@ options:
   deploymentTarget:
     iOS: "26.0"
     macOS: "26.0"
+settings:
+  base:
+    # the gate refuses a warning as it does an error (swift.md decision 10)
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
 packages:
   NotesCore:
     path: NotesCore

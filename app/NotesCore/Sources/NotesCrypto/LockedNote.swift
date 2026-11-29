@@ -2,7 +2,9 @@ import CryptoKit
 import Foundation
 
 /// A locked note's own content key: a fresh random key per lock, wrapped by
-/// a KDF of the account password. The master key cannot open a locked note,
+/// a KDF of the account password.
+///
+/// The master key cannot open a locked note,
 /// so a device holding the Keychain key still cannot read it (user
 /// 2026-11-25: the password is the only way in). The wrap's salt and
 /// iterations stay in the blob's header, the one copy of them.
@@ -22,7 +24,9 @@ extension NotesCrypto {
     private static let lockedHeaderLength = 1 + saltLength + lockedIterationsLength + lockedWrapLength
 
     /// Encrypts a note under its own key and stores that key wrapped by the
-    /// password. Returns the blob and the key, so the caller can keep the
+    /// password.
+    ///
+    /// Returns the blob and the key, so the caller can keep the
     /// note open in memory without running the KDF again per edit.
     public static func makeLockedNote(
         _ text: String, id: String, password: String, iterations: Int = 600_000
@@ -41,7 +45,9 @@ extension NotesCrypto {
         return (blob, lockedKey)
     }
 
-    /// Decrypts a locked note with the account password. Throws
+    /// Decrypts a locked note with the account password.
+    ///
+    /// Throws
     /// authenticationFailed for a wrong password, a blob moved between notes,
     /// or any tampering — the caller treats them all the same way.
     public static func unlockLockedNote(
@@ -72,6 +78,7 @@ extension NotesCrypto {
     }
 
     /// Opens the note box of a locked blob under a key the session holds.
+    ///
     /// Internal so the tests can open a blob without running the KDF.
     static func openLockedNote(
         _ blob: Data, id: String, key: LockedNoteKey
@@ -83,7 +90,9 @@ extension NotesCrypto {
         return String(decoding: try openBox(body, key: key.key, aad: lockedNoteAAD(id)), as: UTF8.self)
     }
 
-    /// Change Password re-wraps every locked note. Throws
+    /// Change Password re-wraps every locked note.
+    ///
+    /// Throws
     /// authenticationFailed without producing anything when the current
     /// password is wrong.
     public static func rewrapLockedNote(

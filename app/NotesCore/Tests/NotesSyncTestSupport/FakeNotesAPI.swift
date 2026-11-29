@@ -18,7 +18,9 @@ public actor FakeNotesAPI: NotesAPI {
     private var keyringBlob: Data?
     var epoch: String
     private var clock: Int
-    /// Page size for `changes`. There is no limit parameter on the wire;
+    /// Page size for `changes`.
+    ///
+    /// There is no limit parameter on the wire;
     /// the paging tests lower this to exercise more than one page.
     var maxPageSize = 500
     var networkDown = false
@@ -88,7 +90,7 @@ public actor FakeNotesAPI: NotesAPI {
 
     public func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
         if networkDown { throw NotesAPIError.network }
-        if let keyringBlob, keyringVersion != baseVersion {
+        if keyringBlob != nil, keyringVersion != baseVersion {
             throw NotesAPIError.conflictKeyring(version: keyringVersion)
         }
         if keyringBlob == nil, baseVersion != 0 {

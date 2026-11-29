@@ -1,6 +1,8 @@
 # Every linter the server runs (global CLAUDE.md, "Go projects": one config), run by scripts/server-gate.sh as
 # `go tool golangci-lint run`. Each setting reproduced exactly what the separate tools reported before they went
 # (gofumpt -l, go vet, staticcheck, errcheck -blank -exclude errcheck_excludes.txt: no findings on this source).
+# The linter set is style/go.md's "Held by the gate" table, as muse's config holds it; the table's wording sits
+# beside what enables each row.
 version: "2"
 run:
   tests: true
@@ -10,18 +12,23 @@ issues:
   max-same-issues: 0
   uniq-by-line: false
 formatters:
-  enable: [gofumpt]
+  enable: [gofumpt, gci]
   settings:
     gofumpt:
       # what gofumpt reads from go.mod when run alone: its import grouping puts the module's own packages last
       module-path: notes/server
+    gci:
+      # standard library, the rest, side effects: the three groups imports sort into
+      sections: [standard, default, blank]
 linters:
   default: none
-  enable: [govet, staticcheck, unused, errcheck, exhaustive, errorlint, nilerr, rowserrcheck, sqlclosecheck, forbidigo]
+  enable: [govet, staticcheck, unused, errcheck, exhaustive, errorlint, nilerr, rowserrcheck, sqlclosecheck, forbidigo, revive, recvcheck, gocritic, nakedret, containedctx, forcetypeassert, ireturn, perfsprint, gosec, thelper]
   settings:
     govet:
       # go vet's analyzers: golangci-lint's default govet set is go vet's plus inline
       disable: [inline]
+      # a `:=` in an inner block shadowing a variable still used after it
+      enable: [shadow]
     staticcheck:
       # staticcheck's own defaults, which the old gate ran alone: "all" less the quick fixes (cmd/staticcheck runs
       # none), less every check honnef marks NonDefault — internal/lintconfig's test compares this list with the
@@ -29,6 +36,48 @@ linters:
       # on. ST1003 and ST1016 stay on despite being NonDefault (go.md decision 8); the test's intentional list names
       # them. U1000 is the linter unused.
       checks: ["all", "-QF*", "-SA9003", "-ST1000", "-ST1020", "-ST1021", "-ST1022", "-ST1023"]
+    revive:
+      rules:
+        # a package named util, common, helper and the like
+        - name: package-naming
+        # a local named like an imported package
+        - name: import-shadowing
+        # else after a branch that returns
+        - name: indent-error-flow
+        # context.Context not the first parameter
+        - name: context-as-argument
+        # interface{} for any
+        - name: use-any
+        # an exported name without a doc comment; a comment that only restates the name is not written (go.md
+        # decision 3), so one here must add what a caller cannot see — muse carries these disable arguments, which
+        # turn the rule off entirely and were not taken: the probe proved it
+        - name: exported
+        # os.Exit or a fatal log outside main
+        - name: deep-exit
+    gocritic:
+      disable-all: true
+      # an if-else-if chain that is a switch; "%s" in hand-written quotes
+      enabled-checks: [ifElseChain, sprintfQuotedString]
+    nakedret:
+      # a naked return in a function longer than a few lines
+      max-func-lines: 5
+    ireturn:
+      # an exported function returning an interface; error and the standard library's allowed
+      allow: [anon, error, empty, stdlib, generic]
+    perfsprint:
+      # only a string built with += in a loop; every other rewrite of a working fmt call is not asked for
+      int-conversion: false
+      integer-format: false
+      err-error: false
+      errorf: false
+      sprintf1: false
+      strconcat: false
+      bool-format: false
+      hex-format: false
+      concat-loop: true
+    gosec:
+      # math/rand
+      includes: [G404]
     errcheck:
       # `v, _ := f()` and `_ = err` are findings too
       check-blank: true
@@ -42,9 +91,9 @@ linters:
         - (io.Closer).Close
         # a reply's body after its status is sent: a failed write is the client gone, and nobody is left to tell
         - (net/http.ResponseWriter).Write
-    # no default-signifies-exhaustive: a switch on an enum type names every value and a default stands for none of
-    # them, so a value added later fails here
     exhaustive:
+      # no default-signifies-exhaustive: a switch on an enum type names every value and a default stands for none of
+      # them, so a value added later fails here
       default-signifies-exhaustive: false
     forbidigo:
       # the builtin print and println write past every caller: the server's output goes through its HTTP responses
@@ -55,5 +104,29 @@ linters:
         # no outside command exists or is wanted: the server's job is HTTP over its own SQLite store (go.md tools,
         # "depgard or forbidigo refusing os/exec")
         - pattern: ^exec\.(Command|CommandContext)$
-        # the environment is read only in package main, and main reads none (go.md decision 12)
+        # the environment is read only in package main (go.md decision 12)
         - pattern: ^os\.(Getenv|LookupEnv|Environ)$
+          msg: the environment is read in package main alone
+        # context.Background starts in main; take the caller's context (a test's is t.Context())
+        - pattern: ^context\.Background$
+          msg: context.Background starts in main
+        # flags are defined in package main alone
+        - pattern: ^flag\.
+          msg: flags are defined in package main alone
+        # compare with == or slices.Equal, maps.Equal
+        - pattern: ^reflect\.DeepEqual$
+  exclusions:
+    rules:
+      # package main here is the module root, library files beside the entry: the entry's own reads and flags are
+      # the edge go.md rows 12 and flag name, so main.go alone is let through
+      - path: ^main\.go$
+        linters: [forbidigo]
+        text: (flags are defined|environment is read|context\.Background starts)
+      # a test's cleanup reads nothing of the program's (go.md's exclusion on the context.Background row)
+      - path: _test\.go$
+        linters: [forbidigo]
+        text: (environment is read|context\.Background starts)
+      # a test's comparison is its assertion, which /tests changes and /style does not
+      - path: _test\.go$
+        linters: [forbidigo]
+        text: reflect\.DeepEqual

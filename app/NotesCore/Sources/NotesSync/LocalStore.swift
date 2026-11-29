@@ -66,7 +66,9 @@ public struct Note: Identifiable, Sendable, Equatable {
     public let text: String?
     public let updatedAt: Int
     /// While locked, the stored blob (NotesCrypto locked-note format, byte
-    /// 0x02); nil when unlocked. Sync uploads it verbatim.
+    /// 0x02); nil when unlocked.
+    ///
+    /// Sync uploads it verbatim.
     public let blob: Data?
     public let isLocked: Bool
 
@@ -296,7 +298,9 @@ public final class LocalStore: Sendable {
     }
 
     /// Stores a new blob for an already locked note: an edit made while the
-    /// note is open in a session (the caller reseals), or a rewrap. Verbatim,
+    /// note is open in a session (the caller reseals), or a rewrap.
+    ///
+    /// Verbatim,
     /// no master-key encryption.
     public func setLockedBlob(id: String, blob: Data, now: Int) throws {
         precondition(
@@ -336,12 +340,16 @@ public final class LocalStore: Sendable {
     }
 
     /// The editor's undo of deleteNote: writes the captured row back with
-    /// deleted = 0 and everything else exactly as captured. A row the
+    /// deleted = 0 and everything else exactly as captured.
+    ///
+    /// A row the
     /// tombstone push already removed is recreated with synced_rev below
     /// local_rev, so the note stays dirty and the next push uploads the
     /// restore — an undelete for a base_version above 0, a create for 0.
     public func restoreNote(_ note: Note) throws {
-        try transaction {
+        // The body's rows-changed count means nothing here; the throw on
+        // failure is the outcome.
+        _ = try transaction {
             if try self.note(id: note.id) != nil {
                 // local_rev moves past any push already in flight (its
                 // remembered rev is the tombstone's), so an accepted delete
@@ -401,7 +409,9 @@ public final class LocalStore: Sendable {
         )
     }
 
-    /// Push 200: accepted at `version`. A delete whose note was not edited
+    /// Push 200: accepted at `version`.
+    ///
+    /// A delete whose note was not edited
     /// during the upload removes the row.
     func pushAccepted(_ note: Note, version: Int) throws {
         try transaction {

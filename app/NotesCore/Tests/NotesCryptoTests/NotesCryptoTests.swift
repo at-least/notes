@@ -301,7 +301,7 @@ import Testing
 @Test func lockedNoteBlobHasTheFixedWidthLayout() throws {
     let id = "0b79ec50-9999-4fbd-8654-4566a6b1a999"
     let text = "secret"
-    let (blob, key) = try NotesCrypto.makeLockedNote(text, id: id, password: "p 12345678", iterations: 1000)
+    let (blob, _) = try NotesCrypto.makeLockedNote(text, id: id, password: "p 12345678", iterations: 1000)
     let iterationsStart = 1 + NotesCrypto.saltLength
     let wrapStart = iterationsStart + NotesCrypto.lockedIterationsLength
     let noteStart = wrapStart + NotesCrypto.lockedWrapLength

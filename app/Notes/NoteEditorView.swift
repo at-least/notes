@@ -56,7 +56,9 @@ struct NoteEditorView: View {
 /// The rendered form of a note's Markdown: inline syntax (`**bold**`,
 /// `*italic*`, `` `code` ``, `[text](url)`) goes through AttributedString's
 /// inline parser; a `#`–`###` heading prefix styles its whole line, loses its
-/// markers, and gets space above and below. Anything the inline parser does
+/// markers, and gets space above and below.
+///
+/// Anything the inline parser does
 /// not know (lists, fences) stays literal, so the preview never lies about
 /// what the editor holds.
 private struct MarkdownPreview: View {
@@ -115,7 +117,9 @@ private struct MarkdownPreview: View {
 }
 
 #if os(iOS)
-    /// The iOS editor is UITextView, not TextEditor. Measured across eight
+    /// The iOS editor is UITextView, not TextEditor.
+    ///
+    /// Measured across eight
     /// UI-test runs on the iOS 27.2 simulator: SwiftUI's keyboard toolbar
     /// swallowed taps on one of its buttons outright (never fired, hittable or
     /// not), TextEditor's selection binding raced its text update so the caret
@@ -125,7 +129,9 @@ private struct MarkdownPreview: View {
     private struct MarkdownEditor: UIViewRepresentable {
         @Binding var text: String
         var isFocused: FocusState<Bool>.Binding
-        /// Whether the editor should take focus when it can. The request must
+        /// Whether the editor should take focus when it can.
+        ///
+        /// The request must
         /// wait for the window arrival: becomeFirstResponder on a view outside
         /// the window fails silently (measured on an iPhone SE — the keyboard
         /// never came up after New Note), and a FocusState write from onAppear
@@ -195,7 +201,9 @@ private struct MarkdownPreview: View {
                 parent.isFocused.wrappedValue = false
             }
 
-            /// The markdown bar above the keyboard; no attachments. The
+            /// The markdown bar above the keyboard; no attachments.
+            ///
+            /// The
             /// heading button's contract is at toggleHeading.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
