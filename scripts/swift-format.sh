@@ -4,9 +4,7 @@ set -euo pipefail
 mode=$1
 shift
 files=()
-while IFS= read -r f; do
-  head -n 1 "$f" | grep -q 'Code generated .* DO NOT EDIT' || files+=("$f")
-done < <(find "$@" -name '*.swift' -not -path '*/.build/*' -not -path '*/build/*' -not -path '*/DerivedData/*' \
+while IFS= read -r f; do files+=("$f"); done < <(find "$@" -name '*.swift' -not -path '*/.build/*' -not -path '*/build/*' -not -path '*/DerivedData/*' \
   -not -path '*/SourcePackages/*' | sort)
 case $mode in
   lint) xcrun swift-format lint --strict --parallel "${files[@]}" ;;
