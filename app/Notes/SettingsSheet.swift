@@ -10,7 +10,7 @@ struct ChangePasswordForm: View {
     @State private var errorMessage: String?
 
     private var inputIsValid: Bool {
-        !newPassword.isEmpty && !currentPassword.isEmpty
+        !newPassword.isEmpty && (model.hasSessionPassword || !currentPassword.isEmpty)
     }
 
     var body: some View {
@@ -25,7 +25,11 @@ struct ChangePasswordForm: View {
                 password: $newPassword,
                 passwordLabel: "New password",
                 onSubmit: changePassword,
-                currentPassword: $currentPassword
+                // The session's verified password is the current one: the
+                // keyring check that changePassword runs verifies it all the
+                // same, so retyping it adds nothing. A cache dropped under
+                // the form (a stale-key sync) brings the field back.
+                currentPassword: model.hasSessionPassword ? nil : $currentPassword
             )
             ActionStatus(error: errorMessage, isWorking: model.isWorking)
             Button("Change Password") {
@@ -41,9 +45,15 @@ struct ChangePasswordForm: View {
     private func changePassword() {
         guard inputIsValid, !model.isWorking else { return }
         Task {
-            if let error = await model.changePassword(
-                currentPassword: currentPassword, newPassword: newPassword
-            ) {
+            let error: String?
+            if model.hasSessionPassword {
+                error = await model.changePassword(newPassword: newPassword)
+            } else {
+                error = await model.changePassword(
+                    currentPassword: currentPassword, newPassword: newPassword
+                )
+            }
+            if let error {
                 errorMessage = error
             } else {
                 errorMessage = nil
@@ -66,7 +76,9 @@ struct SettingsSheet: View {
             }
             .navigationTitle("Settings")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                // The confirmation slot: Done is this sheet's one affirmative
+                // action, not a cancel.
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }

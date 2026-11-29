@@ -190,8 +190,10 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ### Flows
 
-- **Setup screen**: `GET /v1/keyring`. 404 → first device; 200 → another device; anything else → "Notes can't reach
-  the server. Connect to your tailnet and try again."
+- **Setup screen**: `GET /v1/keyring`. 404 → first device; 200 → another device; anything else → the no-connection
+  screen, the short label "Can't Reach the Server" over "Notes can't reach the server. Connect to your tailnet.
+  Notes will keep trying." (the screen retries itself every 5 s); the same failure on a form says "Notes can't
+  reach the server. Connect to your tailnet and try again."
 - **First device**: password twice → generate master key and the wrap → `PUT /v1/keyring` base 0 → store the master
   key in the Keychain. On 409 another device won: show the unlock screen.
 - **Another device**: password → unwrap → Keychain.
@@ -287,12 +289,15 @@ offer. A healthy sync, an offline device and a note waiting to sync show nothing
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, in-memory local search, New Note, swipe to delete with a five-second Undo offer (user 2026-11-28)) and a
   plain-text Markdown editor with a Preview toggle, and a Settings screen with Change Password only (a sheet on
-  iOS, the Settings scene on macOS). The sync status
+  iOS, the Settings scene on macOS). macOS starts on the newest note and carries New Note and Lock in the menu bar
+  (File > New Note ⌘N; a Note menu with Lock Note ⌘L). The sync status
   is the attention line
   at the bottom of the note list (see Status), not a Settings entry.
 - A locked note shows a lock in the list and a password prompt in the detail; unlocking opens it for this session
-  only, and locking asks for the current account password (the same one the keyring verifies), because a typo there
-  would seal the note with no way back.
+  only, and locking asks for the current account password when the session has not verified it already (the same
+  one the keyring verifies), because a typo there would seal the note with no way back. With the session's
+  verified password, Lock seals straight away — the note reopens under the same password, so the confirm would
+  guard nothing (user 2026-11-29).
 - v1 edits Markdown as plain text; a Preview toggle (user 2026-11-26) renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal.
 

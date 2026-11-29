@@ -15,6 +15,11 @@ private let serverURL: URL = {
 
 enum Message {
     static let noConnection = "Notes can't reach the server. Connect to your tailnet and try again."
+    /// The full-screen variant: the app retries itself every five seconds,
+    /// so the instruction is not "try again"; the forms' one-shot variant
+    /// above keeps that.
+    static let noConnectionScreen =
+        "Notes can't reach the server. Connect to your tailnet. Notes will keep trying."
     /// One variant per task: each names the task's failure, never the notes
     /// themselves.
     static let noKeyringToChangePassword =
@@ -65,6 +70,13 @@ final class AppModel {
     private(set) var notes: [Note] = []
     var selectedNoteID: String?
     var searchQuery = ""
+    /// The session's reading mode: preview persists across note switches,
+    /// and creating (writing) returns to the editor. The toolbar toggle and
+    /// the New Note paths share it.
+    var showsPreview = false
+    /// The note the password sheet seals. Set only when the session holds no
+    /// verified password; otherwise lockPressed locks straight away.
+    var noteToLock: Note?
     private(set) var isWorking = false
     private(set) var actionError: String?
     /// True when the unlock screen is up because a sync reported the device's
@@ -288,6 +300,20 @@ final class AppModel {
         }
     }
 
+    /// Change Password with the session's verified password — no current
+    /// field. The keyring still verifies it; a stale cache fails with
+    /// wrongPassword and is dropped, so the form's current field returns.
+    /// The caller checks hasSessionPassword first, so the no-cache guard
+    /// here is a silent no-op it can never reach.
+    func changePassword(newPassword: String) async -> String? {
+        guard let currentPassword = sessionPassword else { return nil }
+        let error = await changePassword(currentPassword: currentPassword, newPassword: newPassword)
+        if error == Message.wrongPassword {
+            sessionPassword = nil
+        }
+        return error
+    }
+
     func createNote() {
         // The new note must be visible: an active search would filter it out
         // and break the empty-note reuse guard below.
@@ -304,6 +330,34 @@ final class AppModel {
         }
         reloadNotes()
         selectedNoteID = id
+    }
+
+    /// The New Note button and command's shared path. Creating is writing:
+    /// the editor opens even while the session is reading in preview.
+    func startNewNote() {
+        showsPreview = false
+        createNote()
+    }
+
+    /// The Lock button and command's shared path. An open session copy locks
+    /// again with its held key; a verified session password locks straight
+    /// away — no sheet, no confirm (locking is reversible, and the keyring
+    /// still verifies the password); otherwise the password sheet opens.
+    func lockPressed(for note: Note) {
+        if isOpen(note.id) {
+            Task { await relockOpenNote(id: note.id) }
+        } else if hasSessionPassword {
+            Task {
+                if let error = await lockNote(id: note.id) {
+                    // A failure says nothing was sealed: the note stays
+                    // unlocked on the attention line, and a dropped cache
+                    // brings the password sheet back on the next press.
+                    status = .failed(error)
+                }
+            }
+        } else {
+            noteToLock = note
+        }
     }
 
     func saveText(id: String, to text: String) {
@@ -586,6 +640,15 @@ final class AppModel {
         self.store = store
         sync = Sync(store: store, api: api, masterKey: { MasterKeychain.load() })
         reloadNotes()
+        #if os(macOS)
+            // The launch's most common intent is the newest note; without a
+            // selection the detail pane sits empty until a row is chosen.
+            // iPhone keeps the list foremost: auto-pushing the editor there
+            // adds a Back press.
+            if selectedNoteID == nil {
+                selectedNoteID = notes.first?.id
+            }
+        #endif
         phase = .ready
         await syncNow()
     }

@@ -11,8 +11,6 @@ struct ContentView: View {
     @State private var undoTimer: Task<Void, Never>?
     @State private var showsLockedNotice = false
     @State private var lockedNoticeTimer: Task<Void, Never>?
-    @State private var noteToLock: Note?
-    @State private var showsPreview = false
 
     var body: some View {
         @Bindable var model = model
@@ -74,7 +72,13 @@ struct ContentView: View {
                             }
                         )
                     } else if showsLockedNotice {
-                        attentionLine(Text("This note is locked. Unlock it to delete it."))
+                        // The notice explains; nothing on the line is
+                        // actionable, so it sits below the undo offer's
+                        // voice — the precedence the branches above state.
+                        attentionLine(
+                            Text("This note is locked. Unlock it to delete it.")
+                                .foregroundStyle(.secondary)
+                        )
                     }
                 }
                 .animation(.default, value: model.attentionText)
@@ -93,7 +97,7 @@ struct ContentView: View {
                     if note.isLocked, !model.isOpen(note.id) {
                         LockedNoteDetailView(note: note, model: model)
                     } else {
-                        NoteEditorView(note: note, text: model.editorText(for: note), showsPreview: showsPreview) { text in
+                        NoteEditorView(note: note, text: model.editorText(for: note), showsPreview: model.showsPreview) { text in
                             model.saveText(id: note.id, to: text)
                         }
                     }
@@ -110,25 +114,25 @@ struct ContentView: View {
                     if !note.isLocked || model.isOpen(note.id) {
                         ToolbarItem {
                             Button {
-                                showsPreview.toggle()
+                                model.showsPreview.toggle()
                             } label: {
                                 Label(
-                                    showsPreview ? "Edit" : "Preview",
-                                    systemImage: showsPreview ? "pencil" : "eye"
+                                    model.showsPreview ? "Edit" : "Preview",
+                                    systemImage: model.showsPreview ? "pencil" : "eye"
                                 )
                             }
                         }
                         ToolbarItem {
                             Button {
-                                if model.isOpen(note.id) {
-                                    Task { await model.relockOpenNote(id: note.id) }
-                                } else {
-                                    noteToLock = note
-                                }
+                                model.lockPressed(for: note)
                             } label: {
-                                Label("Lock", systemImage: "lock.fill")
+                                // The outline lock is the action; the list
+                                // row's lock.fill is the state.
+                                Label("Lock", systemImage: "lock")
                             }
-                            .keyboardShortcut("l", modifiers: .command)
+                            #if os(iOS)
+                                .keyboardShortcut("l", modifiers: .command)
+                            #endif
                             .accessibilityIdentifier("LockToolbar")
                         }
                     }
@@ -158,7 +162,7 @@ struct ContentView: View {
                 SettingsSheet(model: model)
             }
         #endif
-        .sheet(item: $noteToLock) { note in
+        .sheet(item: $model.noteToLock) { note in
             LockNoteSheet(model: model, note: note)
         }
     }
@@ -172,14 +176,15 @@ struct ContentView: View {
 
     private var newNoteButton: some View {
         Button {
-            // Creating is writing: the editor opens even while the session
-            // is reading in preview; switching notes keeps the mode.
-            showsPreview = false
-            model.createNote()
+            model.startNewNote()
         } label: {
             Label("New Note", systemImage: "square.and.pencil")
         }
-        .keyboardShortcut("n", modifiers: .command)
+        // The macOS shortcut lives in the File > New Note command; on iOS
+        // the button is the only holder.
+        #if os(iOS)
+            .keyboardShortcut("n", modifiers: .command)
+        #endif
     }
 
     // The gear is iOS-only: macOS opens Settings from the app menu
@@ -232,8 +237,18 @@ private struct NoteRowView: View {
 
     var body: some View {
         if note.isLocked {
-            Label("Locked Note", systemImage: "lock.fill")
-                .foregroundStyle(.secondary)
+            // The row stays selectable, so it keeps the primary voice — the
+            // dimmed look is Apple's for unavailable things. The title is
+            // inside the blob, so the generic label carries the row and the
+            // relative date tells two locked rows apart.
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Locked Note", systemImage: "lock.fill")
+                    .lineLimit(1)
+                Text(relativeUpdatedAt)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Text(note.title)
@@ -254,9 +269,13 @@ private struct NoteRowView: View {
     private var preview: String {
         let body = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespaces) : ""
         if body.isEmpty {
-            return Date(timeIntervalSince1970: Double(note.updatedAt) / 1000).formatted(.relative(presentation: .named))
+            return relativeUpdatedAt
         }
         return body
+    }
+
+    private var relativeUpdatedAt: String {
+        Date(timeIntervalSince1970: Double(note.updatedAt) / 1000).formatted(.relative(presentation: .named))
     }
 }
 
@@ -303,6 +322,10 @@ private struct LockedNoteDetailView: View {
     }
 }
 
+/// Seals one note under the typed password. The sheet only opens when the
+/// session holds no verified password — lockPressed locks straight away
+/// when it does — and the password is verified against the keyring before
+/// anything seals, so a typo can never produce a note nobody can open.
 private struct LockNoteSheet: View {
     let model: AppModel
     let note: Note
@@ -312,30 +335,14 @@ private struct LockNoteSheet: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if model.hasSessionPassword {
-                    // The session's cached password seals the note, so the
-                    // field is skipped; locking still verifies it against
-                    // the keyring, so the tailnet is still required.
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Lock this note? You'll need your password to open it again.")
-                        ActionStatus(error: errorMessage, isWorking: model.isWorking)
-                        Button("Lock") {
-                            lock()
-                        }
-                        .disabled(model.isWorking)
-                    }
-                } else {
-                    PasswordPrompt(
-                        prompt: "Enter your password to lock this note. You'll need the same password to open it again.",
-                        password: $password,
-                        error: errorMessage,
-                        isWorking: model.isWorking,
-                        buttonTitle: "Lock"
-                    ) {
-                        lock()
-                    }
-                }
+            PasswordPrompt(
+                prompt: "Enter your password to lock this note. You'll need the same password to open it again.",
+                password: $password,
+                error: errorMessage,
+                isWorking: model.isWorking,
+                buttonTitle: "Lock"
+            ) {
+                lock()
             }
             .padding(24)
             .frame(maxWidth: 400, alignment: .leading)
@@ -354,13 +361,7 @@ private struct LockNoteSheet: View {
 
     private func lock() {
         Task {
-            let error: String?
-            if model.hasSessionPassword {
-                error = await model.lockNote(id: note.id)
-            } else {
-                error = await model.lockNote(id: note.id, password: password)
-            }
-            if let error {
+            if let error = await model.lockNote(id: note.id, password: password) {
                 errorMessage = error
             } else {
                 dismiss()
