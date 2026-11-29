@@ -261,11 +261,18 @@ private struct NoteRowView: View {
         }
     }
 
+    /// The note's lines; a locked note has none.
+    ///
+    /// - Complexity: O(n) in the note text's length.
     private var lines: [Substring] {
         guard let text = note.text else { return [] }
         return text.split(whereSeparator: \.isNewline)
     }
 
+    /// The text's second line, trimmed; the row's relative date when there
+    /// is no second line or it is blank.
+    ///
+    /// - Complexity: O(n) in the note text's length.
     private var preview: String {
         let body = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespaces) : ""
         if body.isEmpty {

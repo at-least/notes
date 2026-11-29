@@ -48,8 +48,6 @@ struct SetupView: View {
 /// reveal toggle, not a verify field, plus the warning that the password is
 /// the only way in — forgotten means the notes stay encrypted
 /// (user 2026-11-25: no recovery code).
-///
-/// Any non-empty password is accepted.
 struct NewPasswordFields: View {
     private enum Field {
         case currentPassword

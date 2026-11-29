@@ -11,6 +11,9 @@ import NotesAPI
 
         private static let arguments = ProcessInfo.processInfo.arguments
 
+        /// Whether the fake API launch flag was passed.
+        ///
+        /// - Complexity: O(n) in the launch arguments.
         static var isFakeAPIRequested: Bool {
             arguments.contains(fakeAPIFlag)
         }
