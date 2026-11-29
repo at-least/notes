@@ -102,8 +102,8 @@ public actor FakeNotesAPI: NotesAPI {
         return keyringVersion
     }
 
-    public func setKeyring(_ data: Data) {
-        keyringBlob = data
+    public func setKeyring(_ blob: Data) {
+        keyringBlob = blob
         keyringVersion = 1
     }
 
