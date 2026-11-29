@@ -18,11 +18,11 @@ enum Message {
     /// One variant per task: each names the task's failure, never the notes
     /// themselves.
     static let noKeyringToChangePassword =
-        "Notes can't change the password. The server has no password to change."
+        "Notes can't change the password. No password is set up on the server yet."
     static let noKeyringToLock =
-        "Notes can't lock the note. The server has no password to check against."
+        "Notes can't lock the note. No password is set up on the server yet."
     static let wrongPassword = "That password is incorrect."
-    static let couldNotSetUp = "Setup failed. Try again."
+    static let couldNotSetUp = "Notes couldn't set up. Try again."
     static let couldNotChangePassword = "Notes couldn't change the password. Try again."
     /// Change Password's second phase failed: the keyring PUT may already be
     /// through (the new password opens the keyring) while uncommitted notes
@@ -63,9 +63,7 @@ final class AppModel {
     private(set) var phase: Phase = .checking
     private(set) var status: SyncStatus = .idle
     private(set) var notes: [Note] = []
-    var selectedNoteID: String? {
-        didSet { UserDefaults.standard.set(selectedNoteID, forKey: "selectedNoteID") }
-    }
+    var selectedNoteID: String?
     var searchQuery = ""
     private(set) var isWorking = false
     private(set) var actionError: String?
@@ -74,6 +72,17 @@ final class AppModel {
     /// launch with no key yet.
     private(set) var unlockAfterStaleKey = false
     private var unlockedNotes: [String: UnlockedNote] = [:]
+    /// The account password, verified against the server keyring this session
+    /// (first-device setup, app unlock, setup's reuse-the-typed-password
+    /// path, a locked-note unlock or seal). Memory only, process lifetime:
+    /// never persisted, never in the Keychain — the settled point that a
+    /// device holding only the Keychain key stays locked out must keep
+    /// holding, so the cache dies with the process.
+    private var sessionPassword: String?
+
+    /// Whether the session cache holds a verified password: the locked-note
+    /// unlock and seal flows skip their password prompts when it does.
+    var hasSessionPassword: Bool { sessionPassword != nil }
 
     private var store: LocalStore?
     private var sync: Sync?
@@ -149,12 +158,17 @@ final class AppModel {
             }
             _ = try await api.putKeyring(baseVersion: 0, blob: keyring)
             MasterKeychain.save(key)
+            // The keyring was created with this password: verified by
+            // construction, so it joins the session cache like any other
+            // verified entry.
+            sessionPassword = password
             await enterReady()
         } catch NotesAPIError.conflictKeyring {
             // Another device created the keyring first. The typed password
             // was never verified against anything, so try it as the unlock
-            // password; only a failed unlock falls back to the unlock
-            // screen (its error shows there).
+            // password (a successful unlock caches it for the session); only
+            // a failed unlock falls back to the unlock screen (its error
+            // shows there).
             if let keyring = try? await api.getKeyring() {
                 phase = .unlock(keyring)
                 await unlock(with: password)
@@ -181,6 +195,9 @@ final class AppModel {
             return
         }
         MasterKeychain.save(masterKey)
+        // The password is verified: it joins the session cache, so the
+        // locked-note flows stop prompting until the process ends.
+        sessionPassword = password
         await enterReady()
     }
 
@@ -254,9 +271,16 @@ final class AppModel {
                     )
                 }
             }
+            // The new password is the account password now: the cache moves
+            // with it, or the next locked-note flow would meet a prompt (or
+            // a wrong-password failure) for a password the user just retired.
+            sessionPassword = newPassword
             return nil
         } catch NotesAPIError.conflictKeyring {
-            return "Your password was changed on another device."
+            // Another device changed the password first: the cache may hold
+            // that older password, so it is dropped rather than trusted.
+            sessionPassword = nil
+            return "Your password was changed on another device. Enter that password to continue."
         } catch NotesAPIError.network {
             return Message.noConnection
         } catch {
@@ -377,9 +401,26 @@ final class AppModel {
         } catch {
             return Message.couldNotLock
         }
+        // The keyring verified the password: it joins the session cache.
+        sessionPassword = password
         reloadNotes()
         scheduleSync()
         return nil
+    }
+
+    /// Locks with the session's cached password — no prompt. The caller
+    /// checks hasSessionPassword first, so the no-cache guard here is a
+    /// silent no-op it can never reach.
+    func lockNote(id: String) async -> String? {
+        guard let password = sessionPassword else { return nil }
+        let error = await lockNote(id: id, password: password)
+        // A network or server failure says nothing about the password; only
+        // a failed verification makes the cache stale, and dropping it
+        // brings the prompt back.
+        if error == Message.wrongPassword {
+            sessionPassword = nil
+        }
+        return error
     }
 
     func unlockNote(id: String, password: String) async -> String? {
@@ -406,7 +447,25 @@ final class AppModel {
         } catch {
             fatalError("Could not read note: \(error)")
         }
+        // The password opened the note: it joins the session cache.
+        sessionPassword = password
         return nil
+    }
+
+    /// Unlocks with the session's cached password — no prompt, and the ~1 s
+    /// KDF shows as the caller's working state. The caller checks
+    /// hasSessionPassword first, so the no-cache guard here is a silent
+    /// no-op it can never reach.
+    func unlockNote(id: String) async -> String? {
+        guard let password = sessionPassword else { return nil }
+        let error = await unlockNote(id: id, password: password)
+        // Any failure is a failed decryption: the cache no longer opens the
+        // blob (the password changed on another device), so it is dropped
+        // and the detail's prompt comes back.
+        if error != nil {
+            sessionPassword = nil
+        }
+        return error
     }
 
     /// The notes of the last delete, captured whole before the delete went
@@ -488,6 +547,9 @@ final class AppModel {
         reloadNotes()
         guard case .needsUnlock = newStatus else { return }
         unlockAfterStaleKey = true
+        // The stale key means the password changed on another device: the
+        // cached password is stale with it.
+        sessionPassword = nil
         MasterKeychain.delete()
         store = nil
         sync = nil
@@ -524,11 +586,6 @@ final class AppModel {
         self.store = store
         sync = Sync(store: store, api: api, masterKey: { MasterKeychain.load() })
         reloadNotes()
-        if let saved = UserDefaults.standard.string(forKey: "selectedNoteID"),
-            notes.contains(where: { $0.id == saved })
-        {
-            selectedNoteID = saved
-        }
         phase = .ready
         await syncNow()
     }

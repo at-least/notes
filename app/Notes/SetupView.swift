@@ -13,8 +13,14 @@ struct SetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Set Up Notes")
-                .font(.title2.weight(.semibold))
+            #if os(iOS)
+                // The phase screens are the window's root on iOS: no
+                // NavigationStack, so navigationTitle alone never renders.
+                // macOS gets the title from navigationTitle, and the manual
+                // Text would double it.
+                Text("Set Up Notes")
+                    .font(.title2.weight(.semibold))
+            #endif
             NewPasswordFields(
                 password: $password,
                 passwordLabel: "Password",
