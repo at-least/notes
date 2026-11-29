@@ -100,7 +100,10 @@ private struct MarkdownPreview: View {
         if (1...3).contains(markers.count), line.dropFirst(markers.count).hasPrefix(" ") {
             styled.removeSubrange(
                 styled.startIndex..<styled.index(styled.startIndex, offsetByCharacters: markers.count + 1))
-            styled.font = [.title, .title2, .title3][markers.count - 1]
+            // Size alone leaves a heading weaker than the text around it;
+            // the weight is what makes the line scan as a heading.
+            let fonts: [Font] = [.title.weight(.bold), .title2.weight(.bold), .title3.weight(.semibold)]
+            styled.font = fonts[markers.count - 1]
             isHeading = true
         }
         // A blank line keeps its height: an empty Text would collapse to zero.
@@ -196,14 +199,18 @@ private struct MarkdownPreview: View {
             /// heading button's contract is at toggleHeading.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
-                    makeTextButton("#", identifier: "Markdown Heading") { self.toggleHeading() },
-                    makeSymbolButton("bold", identifier: "Markdown Bold") { self.wrap(before: "**", after: "**") },
-                    makeSymbolButton("italic", identifier: "Markdown Italic") { self.wrap(before: "*", after: "*") },
-                    makeSymbolButton("chevron.left.forwardslash.chevron.right", identifier: "Markdown Code") {
+                    makeTextButton("#", identifier: "Markdown Heading", label: "Heading") { self.toggleHeading() },
+                    makeSymbolButton("bold", identifier: "Markdown Bold", label: "Bold") {
+                        self.wrap(before: "**", after: "**")
+                    },
+                    makeSymbolButton("italic", identifier: "Markdown Italic", label: "Italic") {
+                        self.wrap(before: "*", after: "*")
+                    },
+                    makeSymbolButton("chevron.left.forwardslash.chevron.right", identifier: "Markdown Code", label: "Code") {
                         self.wrap(before: "`", after: "`")
                     },
-                    makeSymbolButton("link", identifier: "Markdown Link") { self.makeLink() },
-                    makeSymbolButton("list.bullet", identifier: "Markdown List") { self.prefixLine("- ") },
+                    makeSymbolButton("link", identifier: "Markdown Link", label: "Link") { self.makeLink() },
+                    makeSymbolButton("list.bullet", identifier: "Markdown List", label: "List") { self.prefixLine("- ") },
                 ])
                 stack.axis = .horizontal
                 stack.distribution = .fillEqually
@@ -224,28 +231,31 @@ private struct MarkdownPreview: View {
                 return bar
             }
 
-            private func makeTextButton(_ title: String, identifier: String, action: @escaping () -> Void) -> UIButton {
-                makeBarButton(identifier, action: action) {
+            private func makeTextButton(
+                _ title: String, identifier: String, label: String, action: @escaping () -> Void
+            ) -> UIButton {
+                makeBarButton(identifier, label: label, action: action) {
                     $0.setTitle(title, for: .normal)
                 }
             }
 
             private func makeSymbolButton(
-                _ systemName: String, identifier: String, action: @escaping () -> Void
+                _ systemName: String, identifier: String, label: String, action: @escaping () -> Void
             ) -> UIButton {
-                makeBarButton(identifier, action: action) {
+                makeBarButton(identifier, label: label, action: action) {
                     $0.setImage(UIImage(systemName: systemName), for: .normal)
                 }
             }
 
-            private func makeBarButton(_ identifier: String, action: @escaping () -> Void, configure: (UIButton) -> Void)
-                -> UIButton
-            {
+            private func makeBarButton(
+                _ identifier: String, label: String, action: @escaping () -> Void, configure: (UIButton) -> Void
+            ) -> UIButton {
                 let button = UIButton(type: .system)
                 configure(button)
                 button.accessibilityIdentifier = identifier
-                // The identifier is the human string; VoiceOver reads the same.
-                button.accessibilityLabel = identifier
+                // The identifier is the UI tests' query; VoiceOver reads the
+                // shorter label, the one Apple's own markup bar uses.
+                button.accessibilityLabel = label
                 button.addAction(UIAction { _ in action() }, for: .touchUpInside)
                 return button
             }
