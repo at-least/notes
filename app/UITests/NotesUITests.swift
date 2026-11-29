@@ -628,6 +628,26 @@ final class NotesUITests: XCTestCase {
         )
     }
 
+    /// A locked row's title is the generic "Locked Note", so the relative
+    /// date under it is what tells one locked row from another: the row
+    /// must carry that second line.
+    func testLockedRowCarriesARelativeDate() throws {
+        let app = setUpThroughSetupFlow()
+        _ = createAndLockNote(app, text: "Secret stash")
+        app.terminate()
+        let relaunched = launchApp()
+        let lockedTexts = relaunched.staticTexts.matching(
+            NSPredicate(format: "label == %@", "Locked Note"))
+        XCTAssertEqual(
+            lockedTexts.count, 1, "one locked row expected\n\(relaunched.debugDescription)")
+        let dateTexts = relaunched.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@", ".*(now|second|minute).*"))
+        XCTAssertEqual(
+            dateTexts.count, 1,
+            "the locked row lost its relative-date line\n\(relaunched.debugDescription)"
+        )
+    }
+
     /// Unlocks the locked detail in front (its row was tapped): types the
     /// password, taps Unlock, and returns the editor that opens.
     private func unlockThroughDetail(_ app: XCUIApplication) -> XCUIElement {
