@@ -436,12 +436,6 @@ public final class LocalStore: Sendable {
                         }
                     )
                     guard changed == 1 else { return false }
-                    if note.deleted {
-                        // The delete landed; the row's job is done.
-                        try self.update(
-                            "DELETE FROM notes WHERE id = ? AND deleted = 1",
-                            bind: { bindText(in: $0, at: 1, value: note.id) })
-                    }
                     return true
                 case .rebase(let baseVersion):
                     return try self.update(

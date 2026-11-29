@@ -20,9 +20,7 @@ enum ServerContent: Equatable {
 
 /// What the push does with one note's answer.
 enum PushPlan: Equatable {
-    /// Accepted at `version`: the base moves and the note goes clean — or,
-    /// when the upload was a tombstone, the row is removed outright: the
-    /// delete landed and the row's job is done.
+    /// Accepted at `version`: the base moves and the note goes clean.
     case ack(version: Int)
     /// Rebase onto `baseVersion` and stay dirty: the server is behind, or
     /// its row holds nothing readable. Nothing is copied or lost.
