@@ -624,7 +624,6 @@ final class NotesUITests: XCTestCase {
             "the locked swipe posted no notice\n\(relaunched.debugDescription)"
         )
 
-        // A delete takes the line back from a pending notice.
         createNote(relaunched, text: "Scratch")
         showList(relaunched)
         let scratchRow = relaunched.staticTexts["Scratch"]
