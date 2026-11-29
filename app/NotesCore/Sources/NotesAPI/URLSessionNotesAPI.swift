@@ -22,10 +22,10 @@ public struct URLSessionNotesAPI: NotesAPI {
         return try decode(ChangesResponse.self, from: data)
     }
 
-    public func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> Int {
+    public func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int {
         return try await put(
             path: "v1/notes/\(id)",
-            body: PutNoteBody(baseVersion: baseVersion, deleted: deleted, blob: blob),
+            body: PutNoteBody(baseVersion: baseVersion, blob: blob),
             onConflict: { data in
                 let current = try decode(ConflictResponse<NoteRow>.self, from: data).current
                 return NotesAPIError.conflict(note: current)
@@ -121,10 +121,9 @@ public struct URLSessionNotesAPI: NotesAPI {
 /// `blob` is sent as null when deleted — Go would also decode an omitted
 /// key, but the contract states null. The custom encode is what sends it:
 /// synthesized Codable would omit the key, because it encodes optionals
-/// with encodeIfPresent.
+/// with encodeIfPresent. `deleted` goes on the wire as the null blob.
 private struct PutNoteBody: Encodable {
     let baseVersion: Int
-    let deleted: Bool
     let blob: Data?
 
     enum CodingKeys: String, CodingKey {
@@ -136,7 +135,7 @@ private struct PutNoteBody: Encodable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(baseVersion, forKey: .baseVersion)
-        try container.encode(deleted, forKey: .deleted)
+        try container.encode(blob == nil, forKey: .deleted)
         try container.encode(blob, forKey: .blob)
     }
 }

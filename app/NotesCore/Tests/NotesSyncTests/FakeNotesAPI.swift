@@ -56,11 +56,10 @@ actor FakeNotesAPI: NotesAPI {
         )
     }
 
-    func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> Int {
+    func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int {
         if networkDown { throw NotesAPIError.network }
         putNoteIDs.append(id)
         if let forced = putErrors[id] { throw forced }
-        if (blob == nil) != deleted { throw NotesAPIError.badRequest }
         editDuringPut?(id)
         let existing = notes[id]
         if let existing, existing.version != baseVersion {
@@ -71,7 +70,7 @@ actor FakeNotesAPI: NotesAPI {
         }
         let version = (existing?.version ?? 0) + 1
         nextSeq += 1
-        notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
+        notes[id] = Row(version: version, seq: nextSeq, deleted: blob == nil, blob: blob, updatedAt: tick())
         if loseResponseAfterApply {
             throw NotesAPIError.network
         }

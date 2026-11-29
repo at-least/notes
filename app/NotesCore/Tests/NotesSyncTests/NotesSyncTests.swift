@@ -78,7 +78,11 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(await sync.syncNow() == .idle)
     let notes = try store.notes()
     #expect(notes.contains { $0.id == id && $0.text == "typed during upload" && $0.isDirty })
-    #expect(notes.contains { $0.text?.hasPrefix("Conflict copy, ") == true && $0.text?.contains("original") == true })
+    #expect(
+        notes.contains {
+            $0.text?.hasPrefix("Conflicted copy of “typed during upload”, ") == true
+                && $0.text?.contains("original") == true
+        })
 }
 
 @Test func anEditDuringAConflictPushKeepsItsOwnBase() async throws {
@@ -140,7 +144,7 @@ func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalSt
     #expect(original.baseVersion == 2)
     #expect(original.isDirty)
     let copy = try #require(try store.notes().first { $0.id != id })
-    #expect(copy.text?.hasPrefix("Conflict copy, ") == true)
+    #expect(copy.text?.hasPrefix("Conflicted copy of “local text”, ") == true)
     #expect(copy.text?.hasSuffix("\n\nserver text") == true)
     #expect(copy.baseVersion == 0)
     #expect(copy.isDirty)
@@ -712,7 +716,7 @@ private struct UnreadableKeyError: Error {}
     let store = try LocalStore(path: tempStoreURL("key-error"))
     let sync = Sync(store: store, api: fake, masterKey: { throw UnreadableKeyError() })
 
-    #expect(await sync.syncNow() == .failed("Notes couldn't sync."))
+    #expect(await sync.syncNow() == .failed("Notes couldn't sync. It will try again."))
     #expect(await fake.changeCalls().isEmpty)
 }
 
@@ -751,7 +755,7 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: badRequestID, text: "bad request", now: 2)
 
     await fake.setPutError(id: tooLargeID, error: .tooLarge)
-    #expect(await sync.syncNow() == .failed("A note is too large to sync. Shorten it or split it."))
+    #expect(await sync.syncNow() == .failed("“too large” is too large to sync. Shorten it or split it."))
     #expect(try store.note(id: tooLargeID)!.isDirty)
     let badRow = await fake.row(id: badRequestID)!
     #expect(try NotesCrypto.decryptNote(badRow.blob!, id: badRequestID, key: key) == "bad request")
@@ -759,7 +763,7 @@ private struct UnreadableKeyError: Error {}
     await fake.setPutError(id: tooLargeID, error: nil)
     try store.setText(id: badRequestID, text: "bad request v2", now: 3)
     await fake.setPutError(id: badRequestID, error: .badRequest)
-    #expect(await sync.syncNow() == .failed("A note couldn't sync."))
+    #expect(await sync.syncNow() == .failed("“bad request v2” couldn't sync. It will try again."))
     #expect(try store.note(id: badRequestID)!.isDirty)
     let largeRow = await fake.row(id: tooLargeID)!
     #expect(try NotesCrypto.decryptNote(largeRow.blob!, id: tooLargeID, key: key) == "too large")
@@ -767,6 +771,27 @@ private struct UnreadableKeyError: Error {}
     await fake.setPutError(id: badRequestID, error: nil)
     #expect(await sync.syncNow() == .idle)
     #expect(try store.notes().allSatisfy { !$0.isDirty })
+}
+
+/// The 413's message names the too-large note even when a 400 failed
+/// earlier in the same push: each message must tell the truth about its
+/// own note, and the 413's way out wins.
+@Test func aTooLargeAndABadRequestNoteNameTheTooLargeOne() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let badRequestID = testID()
+    let tooLargeID = testID()
+    try store.createNote(id: badRequestID, text: "bad request", now: 1)
+    try store.createNote(id: tooLargeID, text: "too large", now: 2)
+    await fake.setPutError(id: badRequestID, error: .badRequest)
+    await fake.setPutError(id: tooLargeID, error: .tooLarge)
+
+    #expect(await sync.syncNow() == .failed("“too large” is too large to sync. Shorten it or split it."))
+    #expect(try store.note(id: badRequestID)!.isDirty)
+    #expect(try store.note(id: tooLargeID)!.isDirty)
 }
 
 @Test func aServerErrorDuringPushReportsTheServerProblem() async throws {
@@ -779,7 +804,7 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "queued", now: 1)
     await fake.setPutError(id: id, error: .serverError(500))
 
-    #expect(await sync.syncNow() == .failed("Notes couldn't sync. The server had a problem."))
+    #expect(await sync.syncNow() == .failed("Notes couldn't sync. The server had a problem. It will try again."))
     #expect(try store.note(id: id)!.isDirty)
 
     await fake.setPutError(id: id, error: nil)

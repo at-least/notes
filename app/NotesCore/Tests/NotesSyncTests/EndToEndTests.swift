@@ -96,7 +96,7 @@ import Testing
     let textsB = Set(try deviceB.store.notes().compactMap(\.text))
     #expect(textsA == textsB)
     #expect(textsA.contains("B text"))
-    #expect(textsA.contains { $0.hasPrefix("Conflict copy, ") && $0.contains("A text") })
+    #expect(textsA.contains { $0.hasPrefix("Conflicted copy of “B text”, ") && $0.contains("A text") })
 }
 
 private struct CommandError: Error {

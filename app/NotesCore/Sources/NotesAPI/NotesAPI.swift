@@ -62,7 +62,10 @@ public enum NotesAPIError: Error, Sendable, Equatable {
 public protocol NotesAPI: Sendable {
     /// The server pages at a fixed 500 rows; there is no limit parameter.
     func changes(since: Int) async throws -> ChangesResponse
-    func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) async throws -> Int
+    /// A nil `blob` deletes the note — the wire's `deleted` flag exists
+    /// exactly when the blob is null, so one parameter cannot lie about the
+    /// other.
+    func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int
     /// nil: the keyring is not set up yet — this is the first device.
     func getKeyring() async throws -> KeyringResponse?
     func putKeyring(baseVersion: Int, blob: Data) async throws -> Int
