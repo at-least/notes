@@ -14,7 +14,8 @@ let package = Package(
         .target(name: "NotesCrypto", swiftSettings: warningsAreErrors),
         .target(name: "NotesAPI", swiftSettings: warningsAreErrors),
         // LocalStore and Sync stay in one target: the sync rules touch store
-        // internals (baseVersion, localRevision, cursor) that must not be public.
+        // internals (baseVersion, revision, dirty, the resume keys) that must
+        // not be public.
         .target(
             name: "NotesSync", dependencies: ["NotesCrypto", "NotesAPI"],
             swiftSettings: warningsAreErrors

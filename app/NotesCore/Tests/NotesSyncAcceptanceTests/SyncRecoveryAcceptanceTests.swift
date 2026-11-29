@@ -4,6 +4,7 @@
 // and reads back through it, with the server faked in process.
 import CryptoKit
 import Foundation
+import NotesAPI
 import NotesCrypto
 import NotesSync
 import NotesSyncTestSupport
@@ -267,4 +268,105 @@ import Testing
     #expect(!row.deleted)
     let blob = try #require(row.blob)
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "keep")
+}
+
+/// Drops the `drop`-th `changes` call and forwards everything else: a walk
+/// that has committed its first resync page then loses the network mid-walk.
+private final class ChangesDrop: NotesAPI, @unchecked Sendable {
+    private let inner: NotesAPI
+    private let drop: Int
+    private let lock = NSLock()
+    private var calls = 0
+
+    init(_ inner: NotesAPI, drop: Int) {
+        self.inner = inner
+        self.drop = drop
+    }
+
+    func changes(since: Int) async throws -> ChangesResponse {
+        let n = lock.withLock {
+            calls += 1
+            return calls
+        }
+        if n == drop { throw NotesAPIError.network }
+        return try await inner.changes(since: since)
+    }
+
+    func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
+        try await inner.putNote(id: id, baseVersion: baseVersion, content: content)
+    }
+
+    func getKeyring() async throws -> KeyringState {
+        try await inner.getKeyring()
+    }
+
+    func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+        try await inner.putKeyring(baseVersion: baseVersion, blob: blob)
+    }
+}
+
+@Test func aFullResyncInterruptedMidWalkStillSweepsWhenItResumes() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    await fake.setMaxPageSize(1)
+    let (store, _) = try makeClient(fake: fake, key: key)
+    // Calls 1–4 are the first walk (page size one, so its last page claims
+    // more and the walk ends on an empty page); call 5 probes the restored
+    // epoch, call 6 refetches from 0 and commits the first resync page, and
+    // call 7 — the one dropped — would have fetched the second.
+    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 7), masterKey: { key })
+
+    let keptID = testID()
+    let otherID = testID()
+    let lostID = testID()
+    try store.createNote(id: keptID, text: "kept", now: 1)
+    try store.createNote(id: otherID, text: "other", now: 2)
+    try store.createNote(id: lostID, text: "lost", now: 3)
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+
+    // The restore keeps the kept and other notes and loses the lost one; the
+    // walk pages one row at a time, so the sweep can only land on the walk's
+    // last page.
+    let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
+    let otherBlob = try NotesCrypto.encryptNote("other", id: otherID, key: key)
+    await fake.replaceEpoch(
+        "epoch-restored",
+        rows: [
+            (id: keptID, version: 2, deleted: false, blob: keptBlob),
+            (id: otherID, version: 2, deleted: false, blob: otherBlob),
+        ])
+
+    // The walk commits the kept row's page (.start, no sweep), then the
+    // network drops before the other row's page: the sync fails silently and
+    // nothing has swept.
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: lostID)!.isDirty == false)
+    #expect(try store.note(id: keptID)!.isDirty == false)
+
+    // The resumed walk continues from the committed page's cursor, fetches
+    // the other row's page, finishes, and sweeps: the lost note is marked
+    // for re-creation, the kept and other notes untouched.
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: lostID)!.isDirty)
+    #expect(try store.note(id: otherID)!.isDirty == false)
+    #expect(try store.note(id: keptID)!.isDirty == false)
+    // Sinces 0,1,2,3: the first walk — page size one, so its last page
+    // claims more and the walk ends on an empty page. 3: the restore probe
+    // (the restored rows sit below the cursor). 0: the refetch that commits
+    // the first resync page. 1: the dropped request never reached the fake,
+    // and the resumed walk's own request, from the committed page's cursor
+    // rather than from before the crash. 2: the empty page that ends the
+    // resumed walk and fires its sweep.
+    let calls = await fake.changeCalls()
+    #expect(calls == [0, 1, 2, 3, 3, 0, 1, 2])
+
+    // The next push re-creates the lost note on the server.
+    #expect(await sync.syncNow() == .idle)
+    let row = try #require(await fake.row(id: lostID))
+    #expect(row.version == 1)
+    let blob = try #require(row.blob)
+    #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "lost")
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
 }
