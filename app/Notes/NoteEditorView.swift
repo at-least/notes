@@ -43,7 +43,7 @@ struct NoteEditorView: View {
                 .focused($isTextFocused)
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
-                .padding([.top, .horizontal], 16)
+                .padding(16)
                 .onAppear {
                     if note.isDirty && text.isEmpty {
                         isTextFocused = true
@@ -78,7 +78,7 @@ private struct MarkdownPreview: View {
             #else
                 .frame(maxWidth: 640, alignment: .leading)
                 .frame(maxWidth: .infinity)
-                .padding([.top, .horizontal], 16)
+                .padding(16)
             #endif
         }
     }

@@ -9,6 +9,8 @@ struct ContentView: View {
     #endif
     @State private var showsUndo = false
     @State private var undoTimer: Task<Void, Never>?
+    @State private var showsLockedNotice = false
+    @State private var lockedNoticeTimer: Task<Void, Never>?
     @State private var noteToLock: Note?
     @State private var showsPreview = false
 
@@ -18,7 +20,7 @@ struct ContentView: View {
             List(selection: $model.selectedNoteID) {
                 if model.visibleNotes.isEmpty {
                     if model.searchQuery.isEmpty {
-                        ContentUnavailableView("No Notes", systemImage: "square.and.pencil")
+                        ContentUnavailableView("No Notes", systemImage: "doc")
                     } else {
                         ContentUnavailableView.search
                     }
@@ -36,6 +38,7 @@ struct ContentView: View {
                         }
                         if let locked = offsets.first(where: { model.visibleNotes[$0].isLocked }) {
                             model.selectedNoteID = model.visibleNotes[locked].id
+                            offerLockedNotice()
                         }
                         guard !deletable.isEmpty else { return }
                         model.deleteNote(at: deletable)
@@ -47,22 +50,34 @@ struct ContentView: View {
             .refreshable { await model.syncNow() }
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
-                if let attention = model.attentionText {
-                    attentionLine(Text(attention))
-                } else if showsUndo {
-                    attentionLine(
-                        HStack {
-                            Text("Note deleted.")
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Undo") {
-                                undoTimer?.cancel()
-                                withAnimation { showsUndo = false }
-                                model.undoDelete()
+                Group {
+                    // One line, newest need first: a sync failure outranks
+                    // the undo offer (it can expire unseen), and the undo
+                    // offer outranks the locked-swipe notice — the swipe
+                    // already answered in the detail pane (the unlock
+                    // prompt), so the notice may wait.
+                    if let attention = model.attentionText {
+                        // The failure gets the forms' error voice; the undo
+                        // offer stays secondary.
+                        attentionLine(Text(attention).foregroundStyle(.red))
+                    } else if showsUndo {
+                        attentionLine(
+                            HStack {
+                                Text("Note deleted.")
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Undo") {
+                                    undoTimer?.cancel()
+                                    withAnimation { showsUndo = false }
+                                    model.undoDelete()
+                                }
                             }
-                        }
-                    )
+                        )
+                    } else if showsLockedNotice {
+                        attentionLine(Text("This note is locked. Unlock it to delete it."))
+                    }
                 }
+                .animation(.default, value: model.attentionText)
             }
             #if os(iOS)
                 .toolbar { appToolbar }
@@ -84,9 +99,6 @@ struct ContentView: View {
                     }
                 }
                 .id(note.id)
-                .onChange(of: note.id) {
-                    showsPreview = false
-                }
                 .toolbar {
                     #if os(iOS)
                         // Compact widths hide the sidebar's toolbar with the
@@ -160,6 +172,9 @@ struct ContentView: View {
 
     private var newNoteButton: some View {
         Button {
+            // Creating is writing: the editor opens even while the session
+            // is reading in preview; switching notes keeps the mode.
+            showsPreview = false
             model.createNote()
         } label: {
             Label("New Note", systemImage: "square.and.pencil")
@@ -176,7 +191,7 @@ struct ContentView: View {
                 Button {
                     showsSettings = true
                 } label: {
-                    Label("Change Password", systemImage: "gearshape")
+                    Label("Settings", systemImage: "gearshape")
                 }
             }
         }
@@ -189,6 +204,16 @@ struct ContentView: View {
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
             withAnimation { showsUndo = false }
+        }
+    }
+
+    private func offerLockedNotice() {
+        withAnimation { showsLockedNotice = true }
+        lockedNoticeTimer?.cancel()
+        lockedNoticeTimer = Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            withAnimation { showsLockedNotice = false }
         }
     }
 
@@ -211,7 +236,7 @@ private struct NoteRowView: View {
                 .foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title)
+                Text(note.title)
                     .lineLimit(1)
                 Text(preview)
                     .font(.footnote)
@@ -224,16 +249,6 @@ private struct NoteRowView: View {
     private var lines: [Substring] {
         guard let text = note.text else { return [] }
         return text.split(whereSeparator: \.isNewline)
-    }
-
-    private var title: String {
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if !trimmed.isEmpty {
-                return trimmed
-            }
-        }
-        return "New Note"
     }
 
     private var preview: String {
@@ -252,14 +267,26 @@ private struct LockedNoteDetailView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        PasswordPrompt(
-            prompt: "This note is locked. Enter your password to read it.",
-            password: $password,
-            error: errorMessage,
-            isWorking: model.isWorking,
-            buttonTitle: "Unlock"
-        ) {
-            unlock()
+        Group {
+            if model.hasSessionPassword {
+                // The session already verified the password (the app unlock,
+                // a previous note unlock or seal): open straight away, no
+                // prompt. The ~1 s KDF is the progress below.
+                ProgressView()
+                    .task {
+                        errorMessage = await model.unlockNote(id: note.id)
+                    }
+            } else {
+                PasswordPrompt(
+                    prompt: "This note is locked. Enter your password to read it.",
+                    password: $password,
+                    error: errorMessage,
+                    isWorking: model.isWorking,
+                    buttonTitle: "Unlock"
+                ) {
+                    unlock()
+                }
+            }
         }
         .padding(24)
         .frame(maxWidth: 400, alignment: .leading)
@@ -285,14 +312,30 @@ private struct LockNoteSheet: View {
 
     var body: some View {
         NavigationStack {
-            PasswordPrompt(
-                prompt: "Enter your password to lock this note. You'll need the same password to open it again.",
-                password: $password,
-                error: errorMessage,
-                isWorking: model.isWorking,
-                buttonTitle: "Lock"
-            ) {
-                lock()
+            Group {
+                if model.hasSessionPassword {
+                    // The session's cached password seals the note, so the
+                    // field is skipped; locking still verifies it against
+                    // the keyring, so the tailnet is still required.
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Lock this note? You'll need your password to open it again.")
+                        ActionStatus(error: errorMessage, isWorking: model.isWorking)
+                        Button("Lock") {
+                            lock()
+                        }
+                        .disabled(model.isWorking)
+                    }
+                } else {
+                    PasswordPrompt(
+                        prompt: "Enter your password to lock this note. You'll need the same password to open it again.",
+                        password: $password,
+                        error: errorMessage,
+                        isWorking: model.isWorking,
+                        buttonTitle: "Lock"
+                    ) {
+                        lock()
+                    }
+                }
             }
             .padding(24)
             .frame(maxWidth: 400, alignment: .leading)
@@ -311,7 +354,13 @@ private struct LockNoteSheet: View {
 
     private func lock() {
         Task {
-            if let error = await model.lockNote(id: note.id, password: password) {
+            let error: String?
+            if model.hasSessionPassword {
+                error = await model.lockNote(id: note.id)
+            } else {
+                error = await model.lockNote(id: note.id, password: password)
+            }
+            if let error {
                 errorMessage = error
             } else {
                 dismiss()

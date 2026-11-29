@@ -48,12 +48,10 @@ private struct AppRootView: View {
             case .noConnection:
                 ContentUnavailableView {
                     Label(Message.noConnection, systemImage: "network.slash")
-                } actions: {
-                    Button("Retry") { Task { await model.retryConnection() } }
                 }
                 // The tailnet can come back without the app ever
                 // deactivating, so appBecameActive alone may never fire:
-                // recheck on a timer. The Retry button stays for impatience.
+                // recheck on a timer.
                 .task {
                     while case .noConnection = model.phase {
                         try? await Task.sleep(for: .seconds(5))

@@ -15,6 +15,12 @@ struct ChangePasswordForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            // One destination, one name: Settings is the destination (the
+            // gear, the sheet's title), Change Password is the task this
+            // form names — on the iOS sheet and the macOS Settings window
+            // alike.
+            Text("Change Password")
+                .font(.title2.weight(.semibold))
             NewPasswordFields(
                 password: $newPassword,
                 passwordLabel: "New password",
@@ -58,7 +64,7 @@ struct SettingsSheet: View {
             ScrollView {
                 ChangePasswordForm(model: model, onSuccess: { dismiss() })
             }
-            .navigationTitle("Change Password")
+            .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }

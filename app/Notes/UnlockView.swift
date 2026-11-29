@@ -45,13 +45,17 @@ struct UnlockView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // The title the screen states itself: no NavigationStack, so
-            // navigationTitle alone never renders on iOS.
-            Text("Unlock Notes")
-                .font(.title2.weight(.semibold))
+            #if os(iOS)
+                // The title the screen states itself: the phase screens are
+                // the window's root on iOS, no NavigationStack, so
+                // navigationTitle alone never renders. macOS gets the title
+                // from navigationTitle, and the manual Text would double it.
+                Text("Unlock Notes")
+                    .font(.title2.weight(.semibold))
+            #endif
             PasswordPrompt(
                 prompt: model.unlockAfterStaleKey
-                    ? "Your password changed on another device. Enter it to keep syncing."
+                    ? "Your password was changed on another device. Enter it to keep syncing."
                     : nil,
                 password: $password,
                 error: model.actionError,
