@@ -9,7 +9,7 @@ import Foundation
 /// 2026-11-25: the password is the only way in). The wrap's salt and
 /// iterations stay in the blob's header, the one copy of them.
 public struct LockedNoteKey: Sendable, Equatable {
-    let key: SymmetricKey
+    let symmetricKey: SymmetricKey
 }
 
 extension NotesCrypto {
@@ -33,7 +33,7 @@ extension NotesCrypto {
     ) throws -> (blob: Data, key: LockedNoteKey) {
         let salt = try randomBytes(saltLength)
         let noteKey = SymmetricKey(size: .bits256)
-        let lockedKey = LockedNoteKey(key: noteKey)
+        let lockedKey = LockedNoteKey(symmetricKey: noteKey)
         let wrapped = try sealWithPassword(
             noteKey.withUnsafeBytes(Data.init), password: password,
             salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
@@ -59,7 +59,7 @@ extension NotesCrypto {
                 parsed.wrap, password: password, salt: parsed.salt,
                 iterations: parsed.iterations, aad: lockedWrapAAD(id)
             ))
-        let key = LockedNoteKey(key: noteKey)
+        let key = LockedNoteKey(symmetricKey: noteKey)
         let text = try openLockedNote(blob, id: id, key: key)
         return (text, key)
     }
@@ -73,7 +73,7 @@ extension NotesCrypto {
         let parsed = try parseLockedBlob(blob)
         return lockedBlob(
             salt: parsed.salt, iterations: parsed.iterations, wrap: parsed.wrap,
-            noteBox: try sealedNoteBox(text, id: id, key: key.key)
+            noteBox: try sealedNoteBox(text, id: id, key: key.symmetricKey)
         )
     }
 
@@ -87,7 +87,7 @@ extension NotesCrypto {
             throw Error.unsupportedBlobFormat
         }
         let body = blob.dropFirst(lockedHeaderLength)
-        return String(decoding: try openBox(body, key: key.key, aad: lockedNoteAAD(id)), as: UTF8.self)
+        return String(decoding: try openBox(body, key: key.symmetricKey, aad: lockedNoteAAD(id)), as: UTF8.self)
     }
 
     /// Change Password re-wraps every locked note.
@@ -109,16 +109,16 @@ extension NotesCrypto {
         blob.first == lockedFormatVersion
     }
 
-    private static func u32BE(_ value: Int) -> Data {
+    private static func bigEndianUInt32(_ value: Int) -> Data {
         withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
     }
 
     private static func lockedBlob(salt: Data, iterations: Int, wrap: Data, noteBox: Data) -> Data {
-        Data([lockedFormatVersion]) + salt + u32BE(iterations) + wrap + noteBox
+        Data([lockedFormatVersion]) + salt + bigEndianUInt32(iterations) + wrap + noteBox
     }
 
-    static func u32BEValue(_ data: Data) -> Int {
-        data.reduce(0) { ($0 << 8) | Int($1) }
+    static func bigEndianUInt32Value(_ bytes: Data) -> Int {
+        bytes.reduce(0) { ($0 << 8) | Int($1) }
     }
 
     private static func parseLockedBlob(_ blob: Data) throws -> (
@@ -132,7 +132,7 @@ extension NotesCrypto {
         let wrapRange = iterationsStart + lockedIterationsLength..<lockedHeaderLength
         return (
             salt: blob.subdata(in: saltStart..<iterationsStart),
-            iterations: u32BEValue(blob.subdata(in: iterationsStart..<wrapRange.lowerBound)),
+            iterations: bigEndianUInt32Value(blob.subdata(in: iterationsStart..<wrapRange.lowerBound)),
             wrap: blob.subdata(in: wrapRange)
         )
     }

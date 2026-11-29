@@ -244,7 +244,7 @@ import Testing
     )
     let iterationsStart = 1 + NotesCrypto.saltLength
     let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
-    #expect(NotesCrypto.u32BEValue(rewrapped.subdata(in: iterationsRange)) == 1000)
+    #expect(NotesCrypto.bigEndianUInt32Value(rewrapped.subdata(in: iterationsRange)) == 1000)
     let (text, _) = try NotesCrypto.unlockLockedNote(rewrapped, id: id, password: "new password 34")
     #expect(text == "secret")
 }
@@ -306,7 +306,7 @@ import Testing
     let wrapStart = iterationsStart + NotesCrypto.lockedIterationsLength
     let noteStart = wrapStart + NotesCrypto.lockedWrapLength
     #expect(blob.first == NotesCrypto.lockedFormatVersion)
-    #expect(NotesCrypto.u32BEValue(blob.subdata(in: iterationsStart..<wrapStart)) == 1000)
+    #expect(NotesCrypto.bigEndianUInt32Value(blob.subdata(in: iterationsStart..<wrapStart)) == 1000)
     // The note box is a combined AES-GCM box: 12-byte nonce, ciphertext,
     // 16-byte tag.
     #expect(blob.count == noteStart + 12 + text.utf8.count + 16)
@@ -329,7 +329,7 @@ import Testing
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678")
     let iterationsStart = 1 + NotesCrypto.saltLength
     let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
-    #expect(NotesCrypto.u32BEValue(blob.subdata(in: iterationsRange)) == 600_000)
+    #expect(NotesCrypto.bigEndianUInt32Value(blob.subdata(in: iterationsRange)) == 600_000)
 }
 
 @Test func rewrapLockedNoteDefaultsToTheCurrentWorkFactor() throws {
@@ -340,5 +340,5 @@ import Testing
     )
     let iterationsStart = 1 + NotesCrypto.saltLength
     let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
-    #expect(NotesCrypto.u32BEValue(rewrapped.subdata(in: iterationsRange)) == 600_000)
+    #expect(NotesCrypto.bigEndianUInt32Value(rewrapped.subdata(in: iterationsRange)) == 600_000)
 }

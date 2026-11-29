@@ -34,16 +34,16 @@ extension NotesCrypto {
         ).encoded()
     }
 
-    public static func unwrapKeyring(_ keyringData: Data, password: String) throws -> SymmetricKey {
-        let keyring = try KeyringBlob(decoded: keyringData)
+    public static func unwrapKeyring(_ keyringBlob: Data, password: String) throws -> SymmetricKey {
+        let keyring = try KeyringBlob(decoded: keyringBlob)
         return try unwrap(keyring.wraps.password, password: password, iterations: keyring.iterations)
     }
 
     /// Other devices keep working: they hold the same master key.
     public static func changePassword(
-        _ keyringData: Data, currentPassword: String, newPassword: String
+        _ keyringBlob: Data, currentPassword: String, newPassword: String
     ) throws -> Data {
-        let keyring = try KeyringBlob(decoded: keyringData)
+        let keyring = try KeyringBlob(decoded: keyringBlob)
         let masterKey = try unwrap(
             keyring.wraps.password, password: currentPassword, iterations: keyring.iterations
         )
@@ -59,8 +59,8 @@ extension NotesCrypto {
         return try updated.encoded()
     }
 
-    public static func keyringKeyID(_ keyringData: Data) throws -> String {
-        try KeyringBlob(decoded: keyringData).keyID
+    public static func keyringKeyID(_ keyringBlob: Data) throws -> String {
+        try KeyringBlob(decoded: keyringBlob).keyID
     }
 
     private static func wrap(masterKey: SymmetricKey, password: String, iterations: Int) throws -> KeyringBlob.Wrap {
