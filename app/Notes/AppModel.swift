@@ -31,7 +31,9 @@ enum Message {
     static let couldNotChangePassword = "Notes couldn't change the password. Try again."
     /// Change Password's second phase failed: the keyring PUT may already be
     /// through (the new password opens the keyring) while uncommitted notes
-    /// stay sealed under the old one. The wording holds whether the PUT
+    /// stay sealed under the old one.
+    ///
+    /// The wording holds whether the PUT
     /// landed or not.
     static let changePasswordIncomplete =
         "Notes couldn't finish changing the password. Your old password still opens your locked notes."
@@ -51,7 +53,9 @@ enum Phase {
     case ready
 }
 
-/// A locked note the session has opened. Memory only: a locked note's
+/// A locked note the session has opened.
+///
+/// Memory only: a locked note's
 /// plaintext never persists (PLAN.md, Locked note blob), so this map is the
 /// only place it lives and process exit is the lock again. `blob` is the
 /// stored blob the session is current with: a sync that replaces or removes
@@ -71,10 +75,14 @@ final class AppModel {
     var selectedNoteID: String?
     var searchQuery = ""
     /// The session's reading mode: preview persists across note switches,
-    /// and creating (writing) returns to the editor. The toolbar toggle and
+    /// and creating (writing) returns to the editor.
+    ///
+    /// The toolbar toggle and
     /// the New Note paths share it.
     var showsPreview = false
-    /// The note the password sheet seals. Set only when the session holds no
+    /// The note the password sheet seals.
+    ///
+    /// Set only when the session holds no
     /// verified password; otherwise lockPressed locks straight away.
     var noteToLock: Note?
     private(set) var isWorking = false
@@ -86,7 +94,9 @@ final class AppModel {
     private var unlockedNotes: [String: UnlockedNote] = [:]
     /// The account password, verified against the server keyring this session
     /// (first-device setup, app unlock, setup's reuse-the-typed-password
-    /// path, a locked-note unlock or seal). Memory only, process lifetime:
+    /// path, a locked-note unlock or seal).
+    ///
+    /// Memory only, process lifetime:
     /// never persisted, never in the Keychain — the settled point that a
     /// device holding only the Keychain key stays locked out must keep
     /// holding, so the cache dies with the process.
@@ -301,7 +311,9 @@ final class AppModel {
     }
 
     /// Change Password with the session's verified password — no current
-    /// field. The keyring still verifies it; a stale cache fails with
+    /// field.
+    ///
+    /// The keyring still verifies it; a stale cache fails with
     /// wrongPassword and is dropped, so the form's current field returns.
     /// The caller checks hasSessionPassword first, so the no-cache guard
     /// here is a silent no-op it can never reach.
@@ -332,14 +344,18 @@ final class AppModel {
         selectedNoteID = id
     }
 
-    /// The New Note button and command's shared path. Creating is writing:
+    /// The New Note button and command's shared path.
+    ///
+    /// Creating is writing:
     /// the editor opens even while the session is reading in preview.
     func startNewNote() {
         showsPreview = false
         createNote()
     }
 
-    /// The Lock button and command's shared path. An open session copy locks
+    /// The Lock button and command's shared path.
+    ///
+    /// An open session copy locks
     /// again with its held key; a verified session password locks straight
     /// away — no sheet, no confirm (locking is reversible, and the keyring
     /// still verifies the password); otherwise the password sheet opens.
@@ -421,7 +437,9 @@ final class AppModel {
     }
 
     /// The password is verified against the keyring first: a typo must not
-    /// seal the note under a password no one can recover. An open locked
+    /// seal the note under a password no one can recover.
+    ///
+    /// An open locked
     /// note goes through relockOpenNote instead.
     func lockNote(id: String, password: String) async -> String? {
         isWorking = true
@@ -462,7 +480,9 @@ final class AppModel {
         return nil
     }
 
-    /// Locks with the session's cached password — no prompt. The caller
+    /// Locks with the session's cached password — no prompt.
+    ///
+    /// The caller
     /// checks hasSessionPassword first, so the no-cache guard here is a
     /// silent no-op it can never reach.
     func lockNote(id: String) async -> String? {
@@ -507,7 +527,9 @@ final class AppModel {
     }
 
     /// Unlocks with the session's cached password — no prompt, and the ~1 s
-    /// KDF shows as the caller's working state. The caller checks
+    /// KDF shows as the caller's working state.
+    ///
+    /// The caller checks
     /// hasSessionPassword first, so the no-cache guard here is a silent
     /// no-op it can never reach.
     func unlockNote(id: String) async -> String? {
@@ -523,7 +545,9 @@ final class AppModel {
     }
 
     /// The notes of the last delete, captured whole before the delete went
-    /// through; undoDelete writes them back. A newer delete replaces these.
+    /// through; undoDelete writes them back.
+    ///
+    /// A newer delete replaces these.
     private var lastDeleted: [Note] = []
     private var lastDeletedSelection: String?
 
@@ -552,7 +576,9 @@ final class AppModel {
     }
 
     /// Restores the last delete's notes to their exact pre-delete state, the
-    /// list's five-second Undo offer. Offline included: the next push
+    /// list's five-second Undo offer.
+    ///
+    /// Offline included: the next push
     /// uploads the restore (an undelete, or a create for a never-uploaded
     /// note). No-op once a newer delete replaced the capture.
     func undoDelete() {
@@ -612,7 +638,9 @@ final class AppModel {
         await checkServerKeyring()
     }
 
-    /// Closes a session copy the store no longer backs. A sync can replace
+    /// Closes a session copy the store no longer backs.
+    ///
+    /// A sync can replace
     /// a locked note's blob (another device locked it again), unlock it
     /// remotely, or delete it; the copy's key then seals edits into a blob
     /// whose wrap holds a different key — no password would open the note.

@@ -3,7 +3,9 @@ import Foundation
 import NotesAPI
 import NotesCrypto
 
-/// What a finished sync wants the app to know. Only the displayed cases
+/// What a finished sync wants the app to know.
+///
+/// Only the displayed cases
 /// survive: `.failed` carries the attention message, `.needsUnlock` asks for
 /// the Keychain. A healthy or offline sync reports `.idle` — the app shows
 /// nothing for either.
@@ -26,6 +28,7 @@ public actor Sync {
     }
 
     /// The message for a sync that stopped without a more specific cause.
+    ///
     /// The sync always retries on its triggers; the sentence says so.
     private static let couldNotSync = "Notes couldn't sync. It will try again."
 

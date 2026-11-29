@@ -6,7 +6,9 @@ import NotesSync
 import Testing
 
 /// End-to-end: a real Go server on lab, two Sync instances with separate
-/// LocalStores. Run with NOTES_E2E=1; without it the test returns
+/// LocalStores.
+///
+/// Run with NOTES_E2E=1; without it the test returns
 /// immediately so the ordinary gate stays hermetic.
 @Test func twoDevicesSyncThroughLabServer() async throws {
     guard ProcessInfo.processInfo.environment["NOTES_E2E"] == "1" else { return }
@@ -28,7 +30,7 @@ import Testing
 
     defer {
         let kill = serverPID.map { "kill \($0) 2>/dev/null;" } ?? ""
-        try? runCommand("/usr/bin/ssh", ["lab", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
+        _ = try? runCommand("/usr/bin/ssh", ["lab", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
     }
 
     try runCommand(

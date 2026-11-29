@@ -119,7 +119,9 @@ public struct URLSessionNotesAPI: NotesAPI {
 }
 
 /// `blob` is sent as null when deleted — Go would also decode an omitted
-/// key, but the contract states null. The custom encode is what sends it:
+/// key, but the contract states null.
+///
+/// The custom encode is what sends it:
 /// synthesized Codable would omit the key, because it encodes optionals
 /// with encodeIfPresent. `deleted` goes on the wire as the null blob.
 private struct PutNoteBody: Encodable {

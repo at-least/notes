@@ -39,7 +39,9 @@ final class NotesUITests: XCTestCase {
 
     /// macOS exec's the binary directly: the XCUITest launch never attaches
     /// a window scene on this machine, and NSWorkspace openApplication drops
-    /// configuration.arguments (measured 2026-11-25). The app pulls itself
+    /// configuration.arguments (measured 2026-11-25).
+    ///
+    /// The app pulls itself
     /// to the front on launch (NotesApp's -uitest hook).
     private func launchApp() -> XCUIApplication {
         #if os(macOS)
@@ -143,7 +145,9 @@ final class NotesUITests: XCTestCase {
     }
 
     /// On iPhone the editor pushes over the list; on macOS both panes are
-    /// always visible. Returns to the list where a list assertion can run.
+    /// always visible.
+    ///
+    /// Returns to the list where a list assertion can run.
     private func showList(_ app: XCUIApplication) {
         let back = app.buttons["BackButton"]
         if back.exists {
@@ -187,7 +191,7 @@ final class NotesUITests: XCTestCase {
             guard
                 let data = try? Data(contentsOf: fileURL),
                 let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                let notes = state["notes"] as? [String: Any]
+                state["notes"] is [String: Any]
             else { return false }
             return check(state)
         }
@@ -301,7 +305,7 @@ final class NotesUITests: XCTestCase {
     func testNewNoteReusesTheEmptyNote() throws {
         let app = setUpThroughSetupFlow()
         tapNewNote(app)
-        waitForEditor(app)
+        _ = waitForEditor(app)
         showList(app)
         tapNewNote(app)
         showList(app)
@@ -461,7 +465,9 @@ final class NotesUITests: XCTestCase {
     }
 
     /// Waits until the editor's text is exactly `expected`, so no step races
-    /// the one before it. The wait failing is a test failure: an unasserted
+    /// the one before it.
+    ///
+    /// The wait failing is a test failure: an unasserted
     /// wait would let every toolbar action no-op unnoticed.
     private func waitEditorText(_ editor: XCUIElement, expected: String) {
         let expectation = XCTNSPredicateExpectation(
@@ -564,7 +570,7 @@ final class NotesUITests: XCTestCase {
     /// never delete.
     func testLockedNoteSwipeOpensUnlockInsteadOfDeleting() throws {
         let app = setUpThroughSetupFlow()
-        let lockedRow = createAndLockNote(app, text: "Secret stash")
+        _ = createAndLockNote(app, text: "Secret stash")
 
         // The seal cached the password for the session; only a fresh process
         // (no cache) meets the prompt the swipe must open.
@@ -589,7 +595,9 @@ final class NotesUITests: XCTestCase {
     }
 
     /// The locked swipe's notice appears on the line, and a later delete
-    /// takes the line back. The other precedence — the undo offer holding
+    /// takes the line back.
+    ///
+    /// The other precedence — the undo offer holding
     /// the line against a pending notice — is stated at the safeAreaInset
     /// in ContentView, not pinned here: on iPhone the detail covers the
     /// list while both are pending, and by the time showList brings the

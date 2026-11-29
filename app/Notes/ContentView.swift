@@ -322,7 +322,9 @@ private struct LockedNoteDetailView: View {
     }
 }
 
-/// Seals one note under the typed password. The sheet only opens when the
+/// Seals one note under the typed password.
+///
+/// The sheet only opens when the
 /// session holds no verified password — lockPressed locks straight away
 /// when it does — and the password is verified against the keyring before
 /// anything seals, so a typo can never produce a note nobody can open.

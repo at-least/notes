@@ -40,7 +40,9 @@ public enum NotesCrypto {
 
     /// OWASP's minimum for PBKDF2-HMAC-SHA256 is 600,000 iterations; the
     /// count travels inside the keyring blob, so a later raise needs no
-    /// format change. The public default arguments repeat the literal because
+    /// format change.
+    ///
+    /// The public default arguments repeat the literal because
     /// a default argument cannot reference an internal symbol.
     static let pbkdf2Iterations = 600_000
 
