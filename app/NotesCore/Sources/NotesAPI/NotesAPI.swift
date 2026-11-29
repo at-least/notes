@@ -60,8 +60,12 @@ public enum NotesAPIError: Error, Sendable, Equatable {
 }
 
 public protocol NotesAPI: Sendable {
+    /// Returns one page of the server's changes after `since`.
+    ///
     /// The server pages at a fixed 500 rows; there is no limit parameter.
     func changes(since: Int) async throws -> ChangesResponse
+    /// Puts one note row and returns its new version.
+    ///
     /// A nil `blob` deletes the note — the wire's `deleted` flag exists
     /// exactly when the blob is null, so one parameter cannot lie about the
     /// other.

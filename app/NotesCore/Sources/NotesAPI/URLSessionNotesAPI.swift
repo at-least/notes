@@ -12,44 +12,44 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 
     public func changes(since: Int) async throws -> ChangesResponse {
-        let (status, data) = try await get(
+        let (status, body) = try await get(
             "v1/changes",
             query: [URLQueryItem(name: "since", value: String(since))]
         )
         guard status == 200 else {
             throw httpError(status)
         }
-        return try decode(ChangesResponse.self, from: data)
+        return try decode(ChangesResponse.self, from: body)
     }
 
     public func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int {
         return try await put(
             path: "v1/notes/\(id)",
             body: PutNoteBody(baseVersion: baseVersion, blob: blob),
-            onConflict: { data in
-                let current = try decode(ConflictResponse<NoteRow>.self, from: data).current
+            onConflict: { body in
+                let current = try decode(ConflictResponse<NoteRow>.self, from: body).current
                 return NotesAPIError.conflict(note: current)
             }
         )
     }
 
     public func getKeyring() async throws -> KeyringResponse? {
-        let (status, data) = try await get("v1/keyring")
+        let (status, body) = try await get("v1/keyring")
         if status == 404 {
             return nil
         }
         guard status == 200 else {
             throw httpError(status)
         }
-        return try decode(KeyringResponse.self, from: data)
+        return try decode(KeyringResponse.self, from: body)
     }
 
     public func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
         return try await put(
             path: "v1/keyring",
             body: PutKeyringBody(baseVersion: baseVersion, blob: blob),
-            onConflict: { data in
-                NotesAPIError.conflictKeyring(version: try decode(VersionResponse.self, from: data).version)
+            onConflict: { body in
+                NotesAPIError.conflictKeyring(version: try decode(VersionResponse.self, from: body).version)
             }
         )
     }
@@ -74,21 +74,21 @@ public struct URLSessionNotesAPI: NotesAPI {
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
-        let (status, data) = try await send(request)
+        let (status, body) = try await send(request)
         if status == 200 {
-            return try decode(VersionResponse.self, from: data).version
+            return try decode(VersionResponse.self, from: body).version
         }
         if status == 409 {
-            throw try onConflict(data)
+            throw try onConflict(body)
         }
         throw httpError(status)
     }
 
     private func send(_ request: URLRequest) async throws -> (status: Int, data: Data) {
-        let data: Data
+        let body: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (body, response) = try await session.data(for: request)
         } catch is URLError {
             throw NotesAPIError.network
         } catch {
@@ -97,7 +97,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         guard let http = response as? HTTPURLResponse else {
             throw NotesAPIError.badResponse
         }
-        return (http.statusCode, data)
+        return (http.statusCode, body)
     }
 
     private func httpError(_ status: Int) -> NotesAPIError {
