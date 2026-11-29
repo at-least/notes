@@ -103,7 +103,11 @@ struct NewPasswordFields: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .padding(.trailing, 8)
+                // A 44 pt accessory lands on first tap, the size Apple's own
+                // password fields give this toggle.
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .padding(.trailing, 4)
                 .accessibilityLabel(showsPassword ? "Hide Password" : "Show Password")
             }
             Text("If you forget this password, your notes can't be recovered.")

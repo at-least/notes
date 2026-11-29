@@ -17,10 +17,37 @@ struct NotesApp: App {
             // (the same trap muse hit; user 2026-11-23).
             Window("Notes", id: "main") { root }
                 .windowResizability(.contentMinSize)
+                .commands {
+                    // New Note and Lock sit in the menu bar where macOS
+                    // users reach for them; at narrow window widths the
+                    // toolbar alone parks them in the ">>" overflow.
+                    CommandGroup(replacing: .newItem) {
+                        Button("New Note") {
+                            model.startNewNote()
+                        }
+                        .keyboardShortcut("n")
+                    }
+                    CommandMenu("Note") {
+                        Button("Lock Note") {
+                            if let note = model.selectedNote {
+                                model.lockPressed(for: note)
+                            }
+                        }
+                        .keyboardShortcut("l")
+                        .disabled(lockCommandUnavailable)
+                    }
+                }
             Settings { SettingsChangePassword(model: model) }
         #else
             WindowGroup { root }
         #endif
+    }
+
+    /// The Lock command is enabled exactly where the toolbar's Lock button
+    /// is: a selected note that is either unlocked or open in the session.
+    private var lockCommandUnavailable: Bool {
+        guard let note = model.selectedNote else { return true }
+        return note.isLocked && !model.isOpen(note.id)
     }
 
     private var root: some View {
@@ -46,8 +73,14 @@ private struct AppRootView: View {
             case .checking:
                 ProgressView()
             case .noConnection:
+                // The short label carries the screen; the whole sentence
+                // would render large and bold, out-shouting the errors that
+                // need action. The state heals itself (the retry below), so
+                // the description names that instead of ordering a retry.
                 ContentUnavailableView {
-                    Label(Message.noConnection, systemImage: "network.slash")
+                    Label("Can't Reach the Server", systemImage: "network.slash")
+                } description: {
+                    Text(Message.noConnectionScreen)
                 }
                 // The tailnet can come back without the app ever
                 // deactivating, so appBecameActive alone may never fire:
