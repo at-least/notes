@@ -22,36 +22,52 @@ public struct URLSessionNotesAPI: NotesAPI {
         return try decode(ChangesResponse.self, from: body)
     }
 
-    public func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int {
-        return try await put(
-            path: "v1/notes/\(id)",
-            body: PutNoteBody(baseVersion: baseVersion, blob: blob),
-            onConflict: { body in
-                let current = try decode(ConflictResponse<NoteRow>.self, from: body).current
-                return NotesAPIError.conflict(note: current)
-            }
-        )
-    }
-
-    public func getKeyring() async throws -> KeyringResponse? {
-        let (status, body) = try await get("v1/keyring")
-        if status == 404 {
-            return nil
-        }
-        guard status == 200 else {
+    public func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
+        var request = URLRequest(url: try url(path: "v1/notes/\(id.lowercased())"))
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(PutNoteBody(baseVersion: baseVersion, content: content))
+        let (status, body) = try await send(request)
+        switch status {
+        case 200:
+            return .applied(version: try decode(VersionResponse.self, from: body).version)
+        case 409:
+            // Nothing was written; the answer carries the row that beat this
+            // one, null when the server has none.
+            return .conflict(current: try decode(ConflictResponse<NoteRow>.self, from: body).current)
+        default:
             throw httpError(status)
         }
-        return try decode(KeyringResponse.self, from: body)
     }
 
-    public func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
-        return try await put(
-            path: "v1/keyring",
-            body: PutKeyringBody(baseVersion: baseVersion, blob: blob),
-            onConflict: { body in
-                NotesAPIError.conflictKeyring(version: try decode(VersionResponse.self, from: body).version)
-            }
-        )
+    public func getKeyring() async throws -> KeyringState {
+        let (status, body) = try await get("v1/keyring")
+        switch status {
+        case 200:
+            return .present(try decode(KeyringResponse.self, from: body))
+        case 404:
+            // Not a failure: no keyring is the first device's answer.
+            return .absent
+        default:
+            throw httpError(status)
+        }
+    }
+
+    public func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+        var request = URLRequest(url: try url(path: "v1/keyring"))
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(PutKeyringBody(baseVersion: baseVersion, blob: blob))
+        let (status, body) = try await send(request)
+        switch status {
+        case 200:
+            return .applied(version: try decode(VersionResponse.self, from: body).version)
+        case 409:
+            // Both the 200 and the 409 answer the same `{"version"}` shape.
+            return .conflict(currentVersion: try decode(VersionResponse.self, from: body).version)
+        default:
+            throw httpError(status)
+        }
     }
 
     // MARK: plumbing
@@ -69,28 +85,13 @@ public struct URLSessionNotesAPI: NotesAPI {
         return url
     }
 
-    private func put(path: String, body: some Encodable, onConflict: (Data) throws -> NotesAPIError) async throws -> Int {
-        var request = URLRequest(url: try url(path: path))
-        request.httpMethod = "PUT"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
-        let (status, body) = try await send(request)
-        if status == 200 {
-            return try decode(VersionResponse.self, from: body).version
-        }
-        if status == 409 {
-            throw try onConflict(body)
-        }
-        throw httpError(status)
-    }
-
     private func send(_ request: URLRequest) async throws -> (status: Int, data: Data) {
         let body: Data
         let response: URLResponse
         do {
             (body, response) = try await session.data(for: request)
-        } catch is URLError {
-            throw NotesAPIError.network
+        } catch let error as URLError {
+            throw Self.connectionLostCodes.contains(error.code) ? NotesAPIError.network : NotesAPIError.badResponse
         } catch {
             throw NotesAPIError.badResponse
         }
@@ -99,6 +100,17 @@ public struct URLSessionNotesAPI: NotesAPI {
         }
         return (http.statusCode, body)
     }
+
+    /// The codes that mean the connection never produced a server answer.
+    ///
+    /// Nothing listening, no route, DNS, TLS, timeout, connection lost. Any
+    /// other transport failure — a cancelled task above all — is not "the
+    /// network is down", and reads as a response this client cannot use.
+    private static let connectionLostCodes: Set<URLError.Code> = [
+        .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+        .notConnectedToInternet, .networkConnectionLost, .secureConnectionFailed,
+        .serverCertificateUntrusted,
+    ]
 
     private func httpError(_ status: Int) -> NotesAPIError {
         switch status {
@@ -118,15 +130,28 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 }
 
-/// `blob` is sent as null when deleted — Go would also decode an omitted
-/// key, but the contract states null.
+/// The wire's put body: all three keys always present, `blob` null exactly
+/// when `deleted` is true.
 ///
-/// The custom encode is what sends it:
-/// synthesized Codable would omit the key, because it encodes optionals
-/// with encodeIfPresent. `deleted` goes on the wire as the null blob.
+/// Both fields derive from one `NoteContent`, so they cannot disagree. The
+/// custom encode is what sends the literal null: synthesized Codable would
+/// omit the key (`encodeIfPresent`), and the contract states null.
 private struct PutNoteBody: Encodable {
     let baseVersion: Int
+    let deleted: Bool
     let blob: Data?
+
+    init(baseVersion: Int, content: NoteContent) {
+        self.baseVersion = baseVersion
+        switch content {
+        case .live(let blob):
+            deleted = false
+            self.blob = blob
+        case .deleted:
+            deleted = true
+            self.blob = nil
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
         case baseVersion = "base_version"
@@ -137,7 +162,7 @@ private struct PutNoteBody: Encodable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(baseVersion, forKey: .baseVersion)
-        try container.encode(blob == nil, forKey: .deleted)
+        try container.encode(deleted, forKey: .deleted)
         try container.encode(blob, forKey: .blob)
     }
 }

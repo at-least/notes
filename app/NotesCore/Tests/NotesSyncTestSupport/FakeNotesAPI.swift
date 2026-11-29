@@ -61,37 +61,47 @@ public actor FakeNotesAPI: NotesAPI {
         )
     }
 
-    public func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int {
+    public func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
         if networkDown { throw NotesAPIError.network }
         putNoteIDs.append(id)
         if let forced = putErrors[id] { throw forced }
         editDuringPut?(id)
         let existing = notes[id]
         if let existing, existing.version != baseVersion {
-            throw NotesAPIError.conflict(note: noteRow(id, existing))
+            return .conflict(current: noteRow(id, existing))
         }
         if existing == nil, baseVersion != 0 {
-            throw NotesAPIError.conflict(note: nil)
+            return .conflict(current: nil)
+        }
+        let blob: Data?
+        let deleted: Bool
+        switch content {
+        case .live(let data):
+            blob = data
+            deleted = false
+        case .deleted:
+            blob = nil
+            deleted = true
         }
         let version = (existing?.version ?? 0) + 1
         nextSeq += 1
-        notes[id] = Row(version: version, seq: nextSeq, deleted: blob == nil, blob: blob, updatedAt: tick())
+        notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
         if loseResponseAfterApply {
             throw NotesAPIError.network
         }
-        return version
+        return .applied(version: version)
     }
 
-    public func getKeyring() async throws -> KeyringResponse? {
+    public func getKeyring() async throws -> KeyringState {
         if networkDown { throw NotesAPIError.network }
-        guard let blob = keyringBlob else { return nil }
-        return KeyringResponse(version: keyringVersion, blob: blob)
+        guard let blob = keyringBlob else { return .absent }
+        return .present(KeyringResponse(version: keyringVersion, blob: blob))
     }
 
-    public func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
+    public func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
         if networkDown { throw NotesAPIError.network }
         if keyringBlob != nil, keyringVersion != baseVersion {
-            throw NotesAPIError.conflictKeyring(version: keyringVersion)
+            return .conflict(currentVersion: keyringVersion)
         }
         if keyringBlob == nil, baseVersion != 0 {
             // The server answers 400 for this base: no keyring row exists.
@@ -99,7 +109,7 @@ public actor FakeNotesAPI: NotesAPI {
         }
         keyringVersion = baseVersion + 1
         keyringBlob = blob
-        return keyringVersion
+        return .applied(version: keyringVersion)
     }
 
     public func setKeyring(_ blob: Data) {

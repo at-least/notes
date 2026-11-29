@@ -66,7 +66,7 @@ public actor Sync {
             // is the current one without decrypting a note. The app deletes
             // the Keychain item on .needsUnlock; local plaintext stays and
             // dirty notes upload after unlock.
-            guard let keyring = try await api.getKeyring() else { return .needsUnlock }
+            guard case .present(let keyring) = try await api.getKeyring() else { return .needsUnlock }
             let serverKeyID = try? NotesCrypto.keyringKeyID(keyring.blob)
             guard serverKeyID == NotesCrypto.keyID(for: key) else { return .needsUnlock }
 
@@ -97,7 +97,7 @@ public actor Sync {
             return .idle
         case .serverError, .badResponse:
             return .failed("Notes couldn't sync. The server had a problem. It will try again.")
-        case .badRequest, .tooLarge, .conflict, .conflictKeyring:
+        case .badRequest, .tooLarge:
             // These are handled where they are thrown; reaching the boundary
             // means a rule was applied in the wrong place.
             return .failed(Self.couldNotSync)
@@ -113,31 +113,37 @@ public actor Sync {
         var badRequestTitle: String?
         var tooLargeTitle: String?
         for note in try store.dirtyNotes() {
-            let blob: Data?
+            let content: NoteContent
             if note.deleted {
-                blob = nil
+                content = .deleted
             } else if note.isLocked {
                 // A locked note uploads its stored blob verbatim; the master
                 // key never touches it.
-                blob = note.blob
+                guard let stored = note.blob else {
+                    fatalError("locked dirty note \(note.id) has no blob: store bug")
+                }
+                content = .live(stored)
             } else {
                 guard let text = note.text else {
                     fatalError("unlocked dirty note \(note.id) has no text: store bug")
                 }
-                blob = try NotesCrypto.encryptNote(text, id: note.id, key: key)
+                content = .live(try NotesCrypto.encryptNote(text, id: note.id, key: key))
             }
             do {
-                let version = try await api.putNote(id: note.id, baseVersion: note.baseVersion, blob: blob)
-                try store.pushAccepted(note, version: version)
-            } catch let error as NotesAPIError {
-                switch error {
+                let outcome = try await api.putNote(id: note.id, baseVersion: note.baseVersion, content: content)
+                switch outcome {
+                case .applied(let version):
+                    try store.pushAccepted(note, version: version)
                 case .conflict(let current):
                     try resolvePushConflict(note: note, current: current, key: key)
+                }
+            } catch let error as NotesAPIError {
+                switch error {
                 case .tooLarge:
                     tooLargeTitle = tooLargeTitle ?? note.title
                 case .badRequest:
                     badRequestTitle = badRequestTitle ?? note.title
-                case .network, .serverError, .badResponse, .conflictKeyring:
+                case .network, .serverError, .badResponse:
                     // Nothing is lost; the next trigger retries.
                     throw error
                 }

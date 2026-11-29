@@ -52,31 +52,41 @@ import NotesAPI
             )
         }
 
-        func putNote(id: String, baseVersion: Int, blob: Data?) throws -> Int {
+        func putNote(id: String, baseVersion: Int, content: NoteContent) throws -> PutNoteOutcome {
             let existing = state.notes[id]
             if let existing, existing.version != baseVersion {
-                throw NotesAPIError.conflict(note: noteRow(id: id, row: existing))
+                return .conflict(current: noteRow(id: id, row: existing))
             }
             if existing == nil, baseVersion != 0 {
-                throw NotesAPIError.conflict(note: nil)
+                return .conflict(current: nil)
+            }
+            let blob: Data?
+            let deleted: Bool
+            switch content {
+            case .live(let data):
+                blob = data
+                deleted = false
+            case .deleted:
+                blob = nil
+                deleted = true
             }
             let version = (existing?.version ?? 0) + 1
             state.nextSeq += 1
             state.notes[id] = Row(
-                version: version, seq: state.nextSeq, deleted: blob == nil, blob: blob, updatedAt: nowMs()
+                version: version, seq: state.nextSeq, deleted: deleted, blob: blob, updatedAt: nowMs()
             )
             try save()
-            return version
+            return .applied(version: version)
         }
 
-        func getKeyring() throws -> KeyringResponse? {
-            guard let blob = state.keyringBlob else { return nil }
-            return KeyringResponse(version: state.keyringVersion, blob: blob)
+        func getKeyring() throws -> KeyringState {
+            guard let blob = state.keyringBlob else { return .absent }
+            return .present(KeyringResponse(version: state.keyringVersion, blob: blob))
         }
 
-        func putKeyring(baseVersion: Int, blob: Data) throws -> Int {
+        func putKeyring(baseVersion: Int, blob: Data) throws -> PutKeyringOutcome {
             if state.keyringBlob != nil, state.keyringVersion != baseVersion {
-                throw NotesAPIError.conflictKeyring(version: state.keyringVersion)
+                return .conflict(currentVersion: state.keyringVersion)
             }
             if state.keyringBlob == nil, baseVersion != 0 {
                 // The server answers 400 for this base: no keyring row exists.
@@ -85,7 +95,7 @@ import NotesAPI
             state.keyringVersion = baseVersion + 1
             state.keyringBlob = blob
             try save()
-            return state.keyringVersion
+            return .applied(version: state.keyringVersion)
         }
 
         private func noteRow(id: String, row: Row) -> NoteRow {
