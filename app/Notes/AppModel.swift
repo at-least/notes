@@ -113,14 +113,21 @@ final class AppModel {
     /// the actor, the URLSession one is stateless.
     private let api = AppModel.makeAPI()
 
+    /// The note `selectedNoteID` names, or nil when no loaded note has it
+    /// (a selection left stale by a delete or a sync).
+    ///
+    /// - Complexity: O(n) in the note count.
     var selectedNote: Note? {
         notes.first { $0.id == selectedNoteID }
     }
 
+    /// The notes matching `searchQuery`; a locked note never matches.
+    ///
+    /// - Complexity: O(n) in the note count.
     var visibleNotes: [Note] {
         guard !searchQuery.isEmpty else { return notes }
-        // A locked note never matches, an open session copy's plaintext
-        // included; the unfiltered list still shows it.
+        // Not even an open session copy's plaintext matches; the unfiltered
+        // list still shows the note.
         return notes.filter { note in
             guard !note.isLocked, let text = note.text else { return false }
             return text.localizedCaseInsensitiveContains(searchQuery)

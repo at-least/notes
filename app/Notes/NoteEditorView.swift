@@ -85,6 +85,10 @@ private struct MarkdownPreview: View {
         }
     }
 
+    /// Each line of the text, parsed to its rendered form with its heading
+    /// flag.
+    ///
+    /// - Complexity: O(n) in the text's length.
     private var lines: [(styled: AttributedString, isHeading: Bool)] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map {
             Self.line(String($0))
