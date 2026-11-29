@@ -214,16 +214,16 @@ struct URLSessionNotesAPITests {
         }
         stream.open()
         defer { stream.close() }
-        var data = Data()
+        var body = Data()
         let bufferSize = 4096
         let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
         defer { buffer.deallocate() }
         while stream.hasBytesAvailable {
             let read = stream.read(buffer, maxLength: bufferSize)
             if read <= 0 { break }
-            data.append(buffer, count: read)
+            body.append(buffer, count: read)
         }
-        return data
+        return body
     }
 }
 
@@ -246,13 +246,13 @@ final class StubURLProtocol: URLProtocol {
         guard let handler = Self.handler else {
             fatalError("no stub handler installed")
         }
-        let (status, data) = handler(request)
+        let (status, body) = handler(request)
         let response = HTTPURLResponse(
             url: url, statusCode: status,
             httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data ?? Data())
+        client?.urlProtocol(self, didLoad: body ?? Data())
         client?.urlProtocolDidFinishLoading(self)
     }
 
