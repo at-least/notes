@@ -112,6 +112,9 @@ public enum NotesCrypto {
 }
 
 extension Data {
+    /// The bytes as lowercase hex.
+    ///
+    /// - Complexity: O(*n*) in the byte count.
     var hexEncoded: String {
         map { String(format: "%02x", $0) }.joined()
     }
