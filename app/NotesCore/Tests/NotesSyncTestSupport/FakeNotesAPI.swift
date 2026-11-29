@@ -1,13 +1,16 @@
 import Foundation
 import NotesAPI
 
-actor FakeNotesAPI: NotesAPI {
-    struct Row: Sendable {
-        var version: Int
+/// The server faked in process: both test packages drive it the way the
+/// wire would — rows carry versions and a fresh seq per change, puts run a
+/// compare-and-set, and the hooks let a test hold or race a sync mid-run.
+public actor FakeNotesAPI: NotesAPI {
+    public struct Row: Sendable {
+        public var version: Int
         var seq: Int
-        var deleted: Bool
-        var blob: Data?
-        var updatedAt: Int
+        public var deleted: Bool
+        public var blob: Data?
+        public var updatedAt: Int
     }
 
     private(set) var notes: [String: Row] = [:]
@@ -34,12 +37,12 @@ actor FakeNotesAPI: NotesAPI {
     private var putNoteIDs: [String] = []
     private var changesSinces: [Int] = []
 
-    init(epoch: String = "epoch-1") {
+    public init(epoch: String = "epoch-1") {
         self.epoch = epoch
         self.clock = 1_700_000_000_000
     }
 
-    func changes(since: Int) async throws -> ChangesResponse {
+    public func changes(since: Int) async throws -> ChangesResponse {
         if networkDown { throw NotesAPIError.network }
         changesSinces.append(since)
         await changesWait?()
@@ -56,7 +59,7 @@ actor FakeNotesAPI: NotesAPI {
         )
     }
 
-    func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int {
+    public func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int {
         if networkDown { throw NotesAPIError.network }
         putNoteIDs.append(id)
         if let forced = putErrors[id] { throw forced }
@@ -77,13 +80,13 @@ actor FakeNotesAPI: NotesAPI {
         return version
     }
 
-    func getKeyring() async throws -> KeyringResponse? {
+    public func getKeyring() async throws -> KeyringResponse? {
         if networkDown { throw NotesAPIError.network }
         guard let blob = keyringBlob else { return nil }
         return KeyringResponse(version: keyringVersion, blob: blob)
     }
 
-    func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
+    public func putKeyring(baseVersion: Int, blob: Data) async throws -> Int {
         if networkDown { throw NotesAPIError.network }
         if let keyringBlob, keyringVersion != baseVersion {
             throw NotesAPIError.conflictKeyring(version: keyringVersion)
@@ -97,24 +100,24 @@ actor FakeNotesAPI: NotesAPI {
         return keyringVersion
     }
 
-    func setKeyring(_ data: Data) {
+    public func setKeyring(_ data: Data) {
         keyringBlob = data
         keyringVersion = 1
     }
 
-    func row(id: String) -> Row? {
+    public func row(id: String) -> Row? {
         notes[id]
     }
 
     /// Overwrite one row the way another device's write would, with a fresh
     /// seq so a pull returns it.
-    func overwriteRow(id: String, version: Int, deleted: Bool, blob: Data?) {
+    public func overwriteRow(id: String, version: Int, deleted: Bool, blob: Data?) {
         nextSeq += 1
         notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
     }
 
     /// A restored server: new epoch, the rows rolled back, everything else gone.
-    func replaceEpoch(_ newEpoch: String, rows: [(id: String, version: Int, deleted: Bool, blob: Data?)]) {
+    public func replaceEpoch(_ newEpoch: String, rows: [(id: String, version: Int, deleted: Bool, blob: Data?)]) {
         epoch = newEpoch
         notes = [:]
         nextSeq = 0
@@ -123,11 +126,11 @@ actor FakeNotesAPI: NotesAPI {
         }
     }
 
-    func putCalls() -> [String] {
+    public func putCalls() -> [String] {
         putNoteIDs
     }
 
-    func changeCalls() -> [Int] {
+    public func changeCalls() -> [Int] {
         changesSinces
     }
 
@@ -144,16 +147,20 @@ actor FakeNotesAPI: NotesAPI {
     }
 }
 
-actor ChangesGate {
+/// Holds every waiter until release: a test parks one sync inside
+/// `changes` with it and proves a second sync collapses into the first.
+public actor ChangesGate {
     private var released = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    func wait() async {
+    public init() {}
+
+    public func wait() async {
         guard !released else { return }
         await withCheckedContinuation { waiters.append($0) }
     }
 
-    func release() {
+    public func release() {
         released = true
         for waiter in waiters { waiter.resume() }
         waiters = []

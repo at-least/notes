@@ -9,6 +9,14 @@ scripts/swift-format.sh lint app
 echo "== swift test (NotesCore)"
 ( cd app/NotesCore && swift test )
 
+# The acceptance tests enter and read back through the entry points alone:
+# no @testable import, no store-file access. A hit here means a test that
+# asserts how the store is made moved into the wrong package.
+if grep -rnE '@testable|import SQLite3' app/NotesCore/Tests/NotesSyncAcceptanceTests/; then
+    echo "NotesSyncAcceptanceTests reaches past the entry points" >&2
+    exit 1
+fi
+
 echo "== xcodegen generate"
 ( cd app && xcodegen generate )
 
