@@ -14,7 +14,7 @@ enum LocalStoreError: Error {
 // -1 is SQLITE_TRANSIENT: SQLite copies the bound bytes before returning.
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-private func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String?) {
+private func bindText(in stmt: OpaquePointer, at index: Int32, value: String?) {
     guard let value else {
         sqlite3_bind_null(stmt, index)
         return
@@ -22,11 +22,11 @@ private func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String?) {
     sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
 }
 
-private func bindInt(_ stmt: OpaquePointer, _ index: Int32, _ value: Int) {
+private func bindInt(in stmt: OpaquePointer, at index: Int32, value: Int) {
     sqlite3_bind_int64(stmt, index, Int64(value))
 }
 
-private func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ value: Data?) {
+private func bindBlob(in stmt: OpaquePointer, at index: Int32, value: Data?) {
     guard let value else {
         sqlite3_bind_null(stmt, index)
         return
@@ -36,16 +36,16 @@ private func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ value: Data?) {
     }
 }
 
-private func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String {
+private func columnText(from stmt: OpaquePointer, at index: Int32) -> String {
     String(cString: sqlite3_column_text(stmt, index))
 }
 
-private func columnTextOrNil(_ stmt: OpaquePointer, _ index: Int32) -> String? {
+private func columnTextOrNil(from stmt: OpaquePointer, at index: Int32) -> String? {
     guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
-    return columnText(stmt, index)
+    return columnText(from: stmt, at: index)
 }
 
-private func columnBlobOrNil(_ stmt: OpaquePointer, _ index: Int32) -> Data? {
+private func columnBlobOrNil(from stmt: OpaquePointer, at index: Int32) -> Data? {
     guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
     // SQL NULL returned above; the SQLite driver scans a zero-length blob
     // as a nil pointer too, so nil here still means Data().
@@ -53,7 +53,7 @@ private func columnBlobOrNil(_ stmt: OpaquePointer, _ index: Int32) -> Data? {
     return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, index)))
 }
 
-private func columnInt(_ stmt: OpaquePointer, _ index: Int32) -> Int {
+private func columnInt(from stmt: OpaquePointer, at index: Int32) -> Int {
     Int(sqlite3_column_int64(stmt, index))
 }
 
@@ -72,11 +72,14 @@ public struct Note: Identifiable, Sendable, Equatable {
     public let blob: Data?
     public let isLocked: Bool
 
-    public var isDirty: Bool { localRev > syncedRev }
+    public var isDirty: Bool { localRevision > syncedRevision }
 
     /// The title the list rows and the sync failure messages show: the
     /// first non-empty trimmed line of the text, or `New Note` when there
     /// is none.
+    ///
+    /// - Complexity: O(n) in the text's length; it stops at the first
+    ///   non-empty line.
     public var title: String {
         guard let text else { return "New Note" }
         for line in text.split(whereSeparator: \.isNewline) {
@@ -90,8 +93,8 @@ public struct Note: Identifiable, Sendable, Equatable {
 
     let deleted: Bool
     let baseVersion: Int
-    let localRev: Int
-    let syncedRev: Int
+    let localRevision: Int
+    let syncedRevision: Int
 
     /// A locked/text/blob pairing violation is a store bug, not input to
     /// recover from.
@@ -113,8 +116,8 @@ public struct Note: Identifiable, Sendable, Equatable {
         self.text = text
         self.deleted = deleted
         self.baseVersion = baseVersion
-        self.localRev = localRev
-        self.syncedRev = syncedRev
+        self.localRevision = localRev
+        self.syncedRevision = syncedRev
         self.updatedAt = updatedAt
         self.isLocked = isLocked
         self.blob = blob
@@ -146,7 +149,7 @@ private struct Connection: @unchecked Sendable {
 }
 
 /// Writes made by sync on existing rows must use the compare-and-set
-/// helpers that check localRev; every other caller uses the editor-facing
+/// helpers that check localRevision; every other caller uses the editor-facing
 /// API.
 public final class LocalStore: Sendable {
     private static let noteColumns = "id, text, deleted, base_version, local_rev, synced_rev, updated_at, locked, blob"
@@ -201,7 +204,7 @@ public final class LocalStore: Sendable {
         // blob), so the copy loses nothing.
         let needsRebuild = try !rows(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes' AND sql LIKE '%TEXT NOT NULL%'",
-            read: { columnInt($0, 0) }
+            read: { columnInt(from: $0, at: 0) }
         ).isEmpty
         if needsRebuild {
             try exec(
@@ -242,7 +245,7 @@ public final class LocalStore: Sendable {
         try rows(
             "SELECT \(Self.noteColumns) FROM notes WHERE id = ?",
             read: Self.readNote,
-            bind: { bindText($0, 1, id) }
+            bind: { bindText(in: $0, at: 1, value: id) }
         ).first
     }
 
@@ -252,9 +255,9 @@ public final class LocalStore: Sendable {
         try update(
             "INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, 0, 0, 1, 0, ?)",
             bind: {
-                bindText($0, 1, id)
-                bindText($0, 2, text)
-                bindInt($0, 3, now)
+                bindText(in: $0, at: 1, value: id)
+                bindText(in: $0, at: 2, value: text)
+                bindInt(in: $0, at: 3, value: now)
             }
         )
     }
@@ -265,9 +268,9 @@ public final class LocalStore: Sendable {
         let changed = try update(
             "UPDATE notes SET text = ?, blob = NULL, locked = 0, updated_at = ?, local_rev = local_rev + 1 WHERE id = ?",
             bind: {
-                bindText($0, 1, text)
-                bindInt($0, 2, now)
-                bindText($0, 3, id)
+                bindText(in: $0, at: 1, value: text)
+                bindInt(in: $0, at: 2, value: now)
+                bindText(in: $0, at: 3, value: id)
             }
         )
         guard changed == 1 else {
@@ -287,9 +290,9 @@ public final class LocalStore: Sendable {
         let changed = try update(
             "UPDATE notes SET text = NULL, blob = ?, locked = 1, updated_at = ?, local_rev = local_rev + 1 WHERE id = ? AND locked = 0",
             bind: {
-                bindBlob($0, 1, blob)
-                bindInt($0, 2, now)
-                bindText($0, 3, id)
+                bindBlob(in: $0, at: 1, value: blob)
+                bindInt(in: $0, at: 2, value: now)
+                bindText(in: $0, at: 3, value: id)
             }
         )
         guard changed == 1 else {
@@ -310,9 +313,9 @@ public final class LocalStore: Sendable {
         let changed = try update(
             "UPDATE notes SET blob = ?, updated_at = ?, local_rev = local_rev + 1 WHERE id = ? AND locked = 1",
             bind: {
-                bindBlob($0, 1, blob)
-                bindInt($0, 2, now)
-                bindText($0, 3, id)
+                bindBlob(in: $0, at: 1, value: blob)
+                bindInt(in: $0, at: 2, value: now)
+                bindText(in: $0, at: 3, value: id)
             }
         )
         guard changed == 1 else {
@@ -326,13 +329,13 @@ public final class LocalStore: Sendable {
                 throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
             }
             if note.baseVersion == 0 {
-                try self.update("DELETE FROM notes WHERE id = ?", bind: { bindText($0, 1, id) })
+                try self.update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: id) })
             } else {
                 try self.update(
                     "UPDATE notes SET deleted = 1, local_rev = local_rev + 1, updated_at = ? WHERE id = ?",
                     bind: {
-                        bindInt($0, 1, now)
-                        bindText($0, 2, id)
+                        bindInt(in: $0, at: 1, value: now)
+                        bindText(in: $0, at: 2, value: id)
                     }
                 )
             }
@@ -360,13 +363,13 @@ public final class LocalStore: Sendable {
                       synced_rev = ?, updated_at = ?, locked = ?, blob = ? WHERE id = ?
                     """,
                     bind: {
-                        bindText($0, 1, note.text)
-                        bindInt($0, 2, note.baseVersion)
-                        bindInt($0, 3, note.syncedRev)
-                        bindInt($0, 4, note.updatedAt)
-                        bindInt($0, 5, note.isLocked ? 1 : 0)
-                        bindBlob($0, 6, note.blob)
-                        bindText($0, 7, note.id)
+                        bindText(in: $0, at: 1, value: note.text)
+                        bindInt(in: $0, at: 2, value: note.baseVersion)
+                        bindInt(in: $0, at: 3, value: note.syncedRevision)
+                        bindInt(in: $0, at: 4, value: note.updatedAt)
+                        bindInt(in: $0, at: 5, value: note.isLocked ? 1 : 0)
+                        bindBlob(in: $0, at: 6, value: note.blob)
+                        bindText(in: $0, at: 7, value: note.id)
                     }
                 )
             } else {
@@ -376,14 +379,14 @@ public final class LocalStore: Sendable {
                       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)
                     """,
                     bind: {
-                        bindText($0, 1, note.id)
-                        bindText($0, 2, note.text)
-                        bindInt($0, 3, note.baseVersion)
-                        bindInt($0, 4, note.localRev + 1)
-                        bindInt($0, 5, note.syncedRev)
-                        bindInt($0, 6, note.updatedAt)
-                        bindInt($0, 7, note.isLocked ? 1 : 0)
-                        bindBlob($0, 8, note.blob)
+                        bindText(in: $0, at: 1, value: note.id)
+                        bindText(in: $0, at: 2, value: note.text)
+                        bindInt(in: $0, at: 3, value: note.baseVersion)
+                        bindInt(in: $0, at: 4, value: note.localRevision + 1)
+                        bindInt(in: $0, at: 5, value: note.syncedRevision)
+                        bindInt(in: $0, at: 6, value: note.updatedAt)
+                        bindInt(in: $0, at: 7, value: note.isLocked ? 1 : 0)
+                        bindBlob(in: $0, at: 8, value: note.blob)
                     }
                 )
             }
@@ -418,15 +421,15 @@ public final class LocalStore: Sendable {
             let changed = try self.update(
                 "UPDATE notes SET base_version = ?, synced_rev = ? WHERE id = ? AND local_rev = ?",
                 bind: {
-                    bindInt($0, 1, version)
-                    bindInt($0, 2, note.localRev)
-                    bindText($0, 3, note.id)
-                    bindInt($0, 4, note.localRev)
+                    bindInt(in: $0, at: 1, value: version)
+                    bindInt(in: $0, at: 2, value: note.localRevision)
+                    bindText(in: $0, at: 3, value: note.id)
+                    bindInt(in: $0, at: 4, value: note.localRevision)
                 }
             )
             guard changed == 1 else { return }
             try self.update(
-                "DELETE FROM notes WHERE id = ? AND deleted = 1", bind: { bindText($0, 1, note.id) })
+                "DELETE FROM notes WHERE id = ? AND deleted = 1", bind: { bindText(in: $0, at: 1, value: note.id) })
         }
     }
 
@@ -435,9 +438,9 @@ public final class LocalStore: Sendable {
         try update(
             "UPDATE notes SET base_version = ? WHERE id = ? AND local_rev = ?",
             bind: {
-                bindInt($0, 1, baseVersion)
-                bindText($0, 2, note.id)
-                bindInt($0, 3, note.localRev)
+                bindInt(in: $0, at: 1, value: baseVersion)
+                bindText(in: $0, at: 2, value: note.id)
+                bindInt(in: $0, at: 3, value: note.localRevision)
             }
         )
     }
@@ -450,9 +453,9 @@ public final class LocalStore: Sendable {
         try update(
             "UPDATE notes SET base_version = ?, synced_rev = local_rev - 1 WHERE id = ? AND local_rev = ?",
             bind: {
-                bindInt($0, 1, version)
-                bindText($0, 2, note.id)
-                bindInt($0, 3, note.localRev)
+                bindInt(in: $0, at: 1, value: version)
+                bindText(in: $0, at: 2, value: note.id)
+                bindInt(in: $0, at: 3, value: note.localRevision)
             }
         )
     }
@@ -463,8 +466,8 @@ public final class LocalStore: Sendable {
         try update(
             "DELETE FROM notes WHERE id = ? AND local_rev = ?",
             bind: {
-                bindText($0, 1, note.id)
-                bindInt($0, 2, note.localRev)
+                bindText(in: $0, at: 1, value: note.id)
+                bindInt(in: $0, at: 2, value: note.localRevision)
             }
         )
     }
@@ -478,13 +481,13 @@ public final class LocalStore: Sendable {
         try update(
             "UPDATE notes SET text = ?, blob = ?, locked = ?, deleted = 0, base_version = ?, synced_rev = local_rev, updated_at = ? WHERE id = ? AND local_rev = ?",
             bind: {
-                bindText($0, 1, content.text)
-                bindBlob($0, 2, content.blob)
-                bindInt($0, 3, content.blob == nil ? 0 : 1)
-                bindInt($0, 4, version)
-                bindInt($0, 5, updatedAt)
-                bindText($0, 6, local.id)
-                bindInt($0, 7, local.localRev)
+                bindText(in: $0, at: 1, value: content.text)
+                bindBlob(in: $0, at: 2, value: content.blob)
+                bindInt(in: $0, at: 3, value: content.blob == nil ? 0 : 1)
+                bindInt(in: $0, at: 4, value: version)
+                bindInt(in: $0, at: 5, value: updatedAt)
+                bindText(in: $0, at: 6, value: local.id)
+                bindInt(in: $0, at: 7, value: local.localRevision)
             }
         )
     }
@@ -496,12 +499,12 @@ public final class LocalStore: Sendable {
         try update(
             "INSERT INTO notes (id, text, blob, locked, deleted, base_version, local_rev, synced_rev, updated_at) VALUES (?, ?, ?, ?, 0, ?, 1, 1, ?)",
             bind: {
-                bindText($0, 1, id)
-                bindText($0, 2, content.text)
-                bindBlob($0, 3, content.blob)
-                bindInt($0, 4, content.blob == nil ? 0 : 1)
-                bindInt($0, 5, version)
-                bindInt($0, 6, updatedAt)
+                bindText(in: $0, at: 1, value: id)
+                bindText(in: $0, at: 2, value: content.text)
+                bindBlob(in: $0, at: 3, value: content.blob)
+                bindInt(in: $0, at: 4, value: content.blob == nil ? 0 : 1)
+                bindInt(in: $0, at: 5, value: version)
+                bindInt(in: $0, at: 6, value: updatedAt)
             }
         )
     }
@@ -527,8 +530,8 @@ public final class LocalStore: Sendable {
     private func syncValue(forKey key: String) throws -> String? {
         try rows(
             "SELECT value FROM sync_state WHERE key = ?",
-            read: { columnText($0, 0) },
-            bind: { bindText($0, 1, key) }
+            read: { columnText(from: $0, at: 0) },
+            bind: { bindText(in: $0, at: 1, value: key) }
         ).first
     }
 
@@ -536,8 +539,8 @@ public final class LocalStore: Sendable {
         try update(
             "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             bind: {
-                bindText($0, 1, key)
-                bindText($0, 2, value)
+                bindText(in: $0, at: 1, value: key)
+                bindText(in: $0, at: 2, value: value)
             }
         )
     }
@@ -559,17 +562,17 @@ public final class LocalStore: Sendable {
 
     // MARK: plumbing
 
-    private static func readNote(_ stmt: OpaquePointer) -> Note {
+    private static func readNote(from stmt: OpaquePointer) -> Note {
         Note(
-            id: columnText(stmt, 0),
-            text: columnTextOrNil(stmt, 1),
-            deleted: columnInt(stmt, 2) == 1,
-            baseVersion: columnInt(stmt, 3),
-            localRev: columnInt(stmt, 4),
-            syncedRev: columnInt(stmt, 5),
-            updatedAt: columnInt(stmt, 6),
-            isLocked: columnInt(stmt, 7) == 1,
-            blob: columnBlobOrNil(stmt, 8)
+            id: columnText(from: stmt, at: 0),
+            text: columnTextOrNil(from: stmt, at: 1),
+            deleted: columnInt(from: stmt, at: 2) == 1,
+            baseVersion: columnInt(from: stmt, at: 3),
+            localRev: columnInt(from: stmt, at: 4),
+            syncedRev: columnInt(from: stmt, at: 5),
+            updatedAt: columnInt(from: stmt, at: 6),
+            isLocked: columnInt(from: stmt, at: 7) == 1,
+            blob: columnBlobOrNil(from: stmt, at: 8)
         )
     }
 
@@ -582,7 +585,7 @@ public final class LocalStore: Sendable {
         }
     }
 
-    private func prepare(_ sql: String, _ bind: (OpaquePointer) throws -> Void) throws -> OpaquePointer {
+    private func prepare(_ sql: String, bind: (OpaquePointer) throws -> Void) throws -> OpaquePointer {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db.handle, sql, -1, &stmt, nil) == SQLITE_OK, let prepared = stmt else {
             throw LocalStoreError.sqlite("\(String(cString: sqlite3_errmsg(db.handle))): \(sql)")
@@ -599,7 +602,7 @@ public final class LocalStore: Sendable {
     private func rows<T>(_ sql: String, read: (OpaquePointer) throws -> T, bind: (OpaquePointer) throws -> Void = { _ in })
         throws -> [T]
     {
-        let stmt = try prepare(sql, bind)
+        let stmt = try prepare(sql, bind: bind)
         defer { sqlite3_finalize(stmt) }
         var result: [T] = []
         var step = sqlite3_step(stmt)
@@ -615,7 +618,7 @@ public final class LocalStore: Sendable {
 
     @discardableResult
     private func update(_ sql: String, bind: (OpaquePointer) throws -> Void = { _ in }) throws -> Int {
-        let stmt = try prepare(sql, bind)
+        let stmt = try prepare(sql, bind: bind)
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw LocalStoreError.sqlite("\(String(cString: sqlite3_errmsg(db.handle))): \(sql)")
