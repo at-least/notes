@@ -72,7 +72,7 @@ struct URLSessionNotesAPITests {
             #expect(request.url!.path == "/v1/notes/abc")
             return (200, Data(#"{"version":1}"#.utf8))
         }
-        _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, deleted: false, blob: Data())
+        _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, blob: Data())
     }
 
     @Test func putNoteSendsAJSONPutRequest() async throws {
@@ -81,7 +81,7 @@ struct URLSessionNotesAPITests {
             #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
             return (200, Data(#"{"version":1}"#.utf8))
         }
-        _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, deleted: false, blob: Data())
+        _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, blob: Data())
     }
 
     @Test func putNoteEncodesADeletedNoteWithANullBlob() async throws {
@@ -92,7 +92,7 @@ struct URLSessionNotesAPITests {
             #expect(body["blob"] is NSNull)
             return (200, Data(#"{"version":4}"#.utf8))
         }
-        _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 3, deleted: true, blob: nil)
+        _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 3, blob: nil)
     }
 
     @Test func putNoteEncodesTheBlobAsBase64ForALivingNote() async throws {
@@ -103,12 +103,12 @@ struct URLSessionNotesAPITests {
             #expect(body["blob"] as! String == blob.base64EncodedString())
             return (200, Data(#"{"version":1}"#.utf8))
         }
-        _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, deleted: false, blob: blob)
+        _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, blob: blob)
     }
 
     @Test func putNoteReturnsTheNewVersion() async throws {
         StubURLProtocol.handler = { _ in (200, Data(#"{"version":4}"#.utf8)) }
-        let version = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 3, deleted: true, blob: nil)
+        let version = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 3, blob: nil)
         #expect(version == 4)
     }
 
@@ -119,7 +119,7 @@ struct URLSessionNotesAPITests {
             """
         StubURLProtocol.handler = { _ in (409, Data(#"{"current":\#(rowJSON)}"#.utf8)) }
         do {
-            _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 1, deleted: false, blob: Data())
+            _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 1, blob: Data())
             Issue.record("expected the conflict to carry the current row")
         } catch let NotesAPIError.conflict(current) {
             let row = try #require(current)
@@ -131,7 +131,7 @@ struct URLSessionNotesAPITests {
     @Test func putNote409WithoutACurrentRowYieldsConflictWithoutANote() async throws {
         StubURLProtocol.handler = { _ in (409, Data(#"{"current":null}"#.utf8)) }
         do {
-            _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 1, deleted: false, blob: Data())
+            _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 1, blob: Data())
             Issue.record("expected a conflict without a note")
         } catch let NotesAPIError.conflict(current) {
             #expect(current == nil)

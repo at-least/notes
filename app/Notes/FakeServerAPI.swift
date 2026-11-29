@@ -52,10 +52,7 @@ import NotesAPI
             )
         }
 
-        func putNote(id: String, baseVersion: Int, deleted: Bool, blob: Data?) throws -> Int {
-            if (blob == nil) != deleted {
-                throw NotesAPIError.badRequest
-            }
+        func putNote(id: String, baseVersion: Int, blob: Data?) throws -> Int {
             let existing = state.notes[id]
             if let existing, existing.version != baseVersion {
                 throw NotesAPIError.conflict(note: noteRow(id: id, row: existing))
@@ -66,7 +63,7 @@ import NotesAPI
             let version = (existing?.version ?? 0) + 1
             state.nextSeq += 1
             state.notes[id] = Row(
-                version: version, seq: state.nextSeq, deleted: deleted, blob: blob, updatedAt: nowMs()
+                version: version, seq: state.nextSeq, deleted: blob == nil, blob: blob, updatedAt: nowMs()
             )
             try save()
             return version

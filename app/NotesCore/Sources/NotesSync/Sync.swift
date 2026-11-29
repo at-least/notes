@@ -26,7 +26,8 @@ public actor Sync {
     }
 
     /// The message for a sync that stopped without a more specific cause.
-    private static let couldNotSync = "Notes couldn't sync."
+    /// The sync always retries on its triggers; the sentence says so.
+    private static let couldNotSync = "Notes couldn't sync. It will try again."
 
     /// - Parameter masterKey: Returns the Keychain master key, or nil before
     ///   first unlock. Read on every run, so a changed key_id stops the run.
@@ -68,12 +69,13 @@ public actor Sync {
 
             let pushed = try await push(key: key)
             try await pull(key: key)
-            if pushed.tooLarge {
-                // The 413 message wins: it tells the user a way out.
-                return .failed("A note is too large to sync. Shorten it or split it.")
+            // The 413 message wins over the 400: it tells the user a way
+            // out. Each names its own note's title.
+            if let title = pushed.tooLargeTitle {
+                return .failed("“\(title)” is too large to sync. Shorten it or split it.")
             }
-            if pushed.failed > 0 {
-                return .failed("A note couldn't sync.")
+            if let title = pushed.badRequestTitle {
+                return .failed("“\(title)” couldn't sync. It will try again.")
             }
             return .idle
         } catch Stop.decryptFailed {
@@ -91,7 +93,7 @@ public actor Sync {
             // Offline is deliberately silent, like a healthy sync.
             return .idle
         case .serverError, .badResponse:
-            return .failed("Notes couldn't sync. The server had a problem.")
+            return .failed("Notes couldn't sync. The server had a problem. It will try again.")
         case .badRequest, .tooLarge, .conflict, .conflictKeyring:
             // These are handled where they are thrown; reaching the boundary
             // means a rule was applied in the wrong place.
@@ -101,11 +103,12 @@ public actor Sync {
 
     // MARK: push
 
-    /// Returns how many notes failed with 400, and whether any failed with
-    /// 413; the sync continues with the next note.
-    private func push(key: SymmetricKey) async throws -> (failed: Int, tooLarge: Bool) {
-        var failedNotes = 0
-        var tooLarge = false
+    /// Returns the title of the first note that failed with 400 and of the
+    /// first that failed with 413 (nil when none did); the sync continues
+    /// with the next note.
+    private func push(key: SymmetricKey) async throws -> (badRequestTitle: String?, tooLargeTitle: String?) {
+        var badRequestTitle: String?
+        var tooLargeTitle: String?
         for note in try store.dirtyNotes() {
             let blob: Data?
             if note.deleted {
@@ -121,25 +124,23 @@ public actor Sync {
                 blob = try NotesCrypto.encryptNote(text, id: note.id, key: key)
             }
             do {
-                let version = try await api.putNote(
-                    id: note.id, baseVersion: note.baseVersion, deleted: note.deleted, blob: blob)
+                let version = try await api.putNote(id: note.id, baseVersion: note.baseVersion, blob: blob)
                 try store.pushAccepted(note, version: version)
             } catch let error as NotesAPIError {
                 switch error {
                 case .conflict(let current):
                     try resolvePushConflict(note: note, current: current, key: key)
                 case .tooLarge:
-                    failedNotes += 1
-                    tooLarge = true
+                    tooLargeTitle = tooLargeTitle ?? note.title
                 case .badRequest:
-                    failedNotes += 1
+                    badRequestTitle = badRequestTitle ?? note.title
                 case .network, .serverError, .badResponse, .conflictKeyring:
                     // Nothing is lost; the next trigger retries.
                     throw error
                 }
             }
         }
-        return (failed: failedNotes, tooLarge: tooLarge)
+        return (badRequestTitle: badRequestTitle, tooLargeTitle: tooLargeTitle)
     }
 
     private func resolvePushConflict(note: Note, current: NoteRow?, key: SymmetricKey) throws {
@@ -195,18 +196,19 @@ public actor Sync {
             try store.pushStaleBase(note, baseVersion: current.version)
             try store.createNote(
                 id: UUID().uuidString.lowercased(),
-                text: Self.conflictCopyText(serverText: currentText, updatedAt: current.updatedAt),
+                text: Self.conflictCopyText(
+                    localTitle: note.title, serverText: currentText, updatedAt: current.updatedAt),
                 now: current.updatedAt
             )
         }
     }
 
-    private static func conflictCopyText(serverText: String, updatedAt: Int) -> String {
+    private static func conflictCopyText(localTitle: String, serverText: String, updatedAt: Int) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         let date = Date(timeIntervalSince1970: Double(updatedAt) / 1000)
-        return "Conflict copy, \(formatter.string(from: date))\n\n\(serverText)"
+        return "Conflicted copy of “\(localTitle)”, \(formatter.string(from: date))\n\n\(serverText)"
     }
 
     // MARK: pull

@@ -72,6 +72,20 @@ public struct Note: Identifiable, Sendable, Equatable {
 
     public var isDirty: Bool { localRev > syncedRev }
 
+    /// The title the list rows and the sync failure messages show: the
+    /// first non-empty trimmed line of the text, or `New Note` when there
+    /// is none.
+    public var title: String {
+        guard let text else { return "New Note" }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return "New Note"
+    }
+
     let deleted: Bool
     let baseVersion: Int
     let localRev: Int
