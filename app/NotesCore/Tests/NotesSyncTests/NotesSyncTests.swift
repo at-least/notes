@@ -345,12 +345,12 @@ import Testing
     try store.createNote(id: id, text: "first", now: 100)
     var note = try #require(try store.note(id: id))
     #expect(note.isDirty)
-    #expect(note.baseVersion == 0 && note.localRev == 1 && note.syncedRev == 0)
+    #expect(note.baseVersion == 0 && note.localRevision == 1 && note.syncedRevision == 0)
 
     try store.setText(id: id, text: "second", now: 200)
     note = try #require(try store.note(id: id))
     #expect(note.text == "second")
-    #expect(note.localRev == 2)
+    #expect(note.localRevision == 2)
     #expect(note.updatedAt == 200)
 
     try store.deleteNote(id: id, now: 300)
@@ -391,7 +391,7 @@ import Testing
     #expect(restored.updatedAt == 100)
     #expect(restored.baseVersion == 1)
     #expect(restored.isDirty)
-    #expect(restored.localRev > captured.localRev + 1)
+    #expect(restored.localRevision > captured.localRevision + 1)
 
     // A hard-removed note (base_version 0): restore recreates it dirty, and
     // the next push creates it on the server.
@@ -647,7 +647,7 @@ import Testing
     #expect(note.isLocked)
     #expect(note.text == nil)
     #expect(note.blob == secondBlob)
-    #expect(note.localRev == 3)  // create, lock, edit
+    #expect(note.localRevision == 3)  // create, lock, edit
     #expect(note.isDirty)
     #expect(note.updatedAt == 300)
 
