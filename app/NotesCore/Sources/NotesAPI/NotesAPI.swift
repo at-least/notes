@@ -16,6 +16,29 @@ public struct NoteRow: Decodable, Sendable, Equatable {
         self.updatedAt = updatedAt
     }
 
+    /// The wire's shape rule is enforced on decode: a row whose `deleted`
+    /// flag and `blob` disagree, or that omits `blob`, is a shape failure —
+    /// never a row with defaults filled in.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        version = try container.decode(Int.self, forKey: .version)
+        deleted = try container.decode(Bool.self, forKey: .deleted)
+        guard container.contains(.blob) else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.blob,
+                .init(codingPath: decoder.codingPath, debugDescription: "blob is missing"))
+        }
+        blob = try container.decode(Data?.self, forKey: .blob)
+        updatedAt = try container.decode(Int.self, forKey: .updatedAt)
+        guard deleted == (blob == nil) else {
+            throw DecodingError.dataCorrupted(
+                .init(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "deleted is true exactly when blob is null"))
+        }
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, version, deleted, blob
         case updatedAt = "updated_at"
@@ -36,7 +59,7 @@ public struct ChangesResponse: Decodable, Sendable {
     }
 }
 
-public struct KeyringResponse: Decodable, Sendable {
+public struct KeyringResponse: Decodable, Sendable, Equatable {
     public let version: Int
     public let blob: Data
 
@@ -46,12 +69,43 @@ public struct KeyringResponse: Decodable, Sendable {
     }
 }
 
+/// What a note put writes: a living note's blob, or the delete.
+///
+/// The wire has no separate delete call — deletion rides an upload whose
+/// `blob` is null — so one value carries the decision and the body's
+/// `deleted` flag and `blob` cannot disagree.
+public enum NoteContent: Sendable, Equatable {
+    case live(Data)
+    case deleted
+}
+
+/// PUT note's answer: the write landed at this version, or the server's
+/// current row beat it and the caller decides what to keep.
+public enum PutNoteOutcome: Sendable, Equatable {
+    case applied(version: Int)
+    /// The current row is nil when the server has none — a positive base
+    /// against a restored database.
+    case conflict(current: NoteRow?)
+}
+
+/// The account keyring's presence, asked for at every sync and before every
+/// password flow.
+public enum KeyringState: Sendable, Equatable {
+    case present(KeyringResponse)
+    /// Not set up yet — this is the first device.
+    case absent
+}
+
+/// PUT keyring's answer: the write landed at this version, or another device
+/// changed the password first and nothing was written.
+public enum PutKeyringOutcome: Sendable, Equatable {
+    case applied(version: Int)
+    case conflict(currentVersion: Int)
+}
+
+/// A transport or server failure the caller branches on; a conflict is not
+/// one of these — it is an outcome of the put that got it.
 public enum NotesAPIError: Error, Sendable, Equatable {
-    /// PUT note 409. The current row is null when the note is gone but
-    /// baseVersion was positive (server database restored).
-    case conflict(note: NoteRow?)
-    /// PUT keyring 409: another device changed the password.
-    case conflictKeyring(version: Int)
     case badRequest
     case tooLarge
     case network
@@ -64,13 +118,17 @@ public protocol NotesAPI: Sendable {
     ///
     /// The server pages at a fixed 500 rows; there is no limit parameter.
     func changes(since: Int) async throws -> ChangesResponse
-    /// Puts one note row and returns its new version.
+    /// Puts one note and answers what the server did with it.
     ///
-    /// A nil `blob` deletes the note — the wire's `deleted` flag exists
-    /// exactly when the blob is null, so one parameter cannot lie about the
-    /// other.
-    func putNote(id: String, baseVersion: Int, blob: Data?) async throws -> Int
-    /// nil: the keyring is not set up yet — this is the first device.
-    func getKeyring() async throws -> KeyringResponse?
-    func putKeyring(baseVersion: Int, blob: Data) async throws -> Int
+    /// A `.deleted` content is the wire's delete: the body's `deleted` flag
+    /// rides true and the `blob` null. A conflict is a branch-on answer, not
+    /// a thrown failure.
+    func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome
+    /// Asks whether the account keyring exists.
+    func getKeyring() async throws -> KeyringState
+    /// Replaces the keyring at a base version.
+    ///
+    /// A conflict means another device changed the password first; nothing
+    /// was written.
+    func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome
 }

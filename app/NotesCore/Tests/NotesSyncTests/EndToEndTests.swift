@@ -70,7 +70,7 @@ import Testing
     let keyringData = try NotesCrypto.makeKeyring(
         masterKey: key, password: "e2e password 12", iterations: 100
     )
-    #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == 1)
+    #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied(version: 1))
 
     func client() throws -> (store: LocalStore, sync: Sync) {
         let store = try LocalStore(path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))

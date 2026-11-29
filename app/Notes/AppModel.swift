@@ -165,7 +165,7 @@ final class AppModel {
 
     private func checkServerKeyring() async {
         do {
-            if let keyring = try await api.getKeyring() {
+            if case .present(let keyring) = try await api.getKeyring() {
                 phase = .unlock(keyring)
             } else {
                 phase = .setup
@@ -185,24 +185,27 @@ final class AppModel {
                 let blob = try NotesCrypto.makeKeyring(masterKey: masterKey, password: password)
                 return (masterKey, blob)
             }
-            _ = try await api.putKeyring(baseVersion: 0, blob: keyring)
-            MasterKeychain.save(key)
-            // The keyring was created with this password: verified by
-            // construction, so it joins the session cache like any other
-            // verified entry.
-            sessionPassword = password
-            await enterReady()
-        } catch NotesAPIError.conflictKeyring {
-            // Another device created the keyring first. The typed password
-            // was never verified against anything, so try it as the unlock
-            // password (a successful unlock caches it for the session); only
-            // a failed unlock falls back to the unlock screen (its error
-            // shows there).
-            if let keyring = try? await api.getKeyring() {
-                phase = .unlock(keyring)
-                await unlock(with: password)
-            } else {
-                await checkServerKeyring()
+            let outcome = try await api.putKeyring(baseVersion: 0, blob: keyring)
+            switch outcome {
+            case .applied:
+                MasterKeychain.save(key)
+                // The keyring was created with this password: verified by
+                // construction, so it joins the session cache like any other
+                // verified entry.
+                sessionPassword = password
+                await enterReady()
+            case .conflict:
+                // Another device created the keyring first. The typed password
+                // was never verified against anything, so try it as the unlock
+                // password (a successful unlock caches it for the session); only
+                // a failed unlock falls back to the unlock screen (its error
+                // shows there).
+                if case .present(let existing) = try? await api.getKeyring() {
+                    phase = .unlock(existing)
+                    await unlock(with: password)
+                } else {
+                    await checkServerKeyring()
+                }
             }
         } catch NotesAPIError.network {
             actionError = Message.noConnection
@@ -240,7 +243,7 @@ final class AppModel {
         let updated: Data
         var rewrapped: [(id: String, blob: Data, opened: (text: String, key: LockedNoteKey)?)] = []
         do {
-            guard let fetched = try await api.getKeyring() else {
+            guard case .present(let fetched) = try await api.getKeyring() else {
                 return Message.noKeyringToChangePassword
             }
             keyring = fetched
@@ -291,25 +294,28 @@ final class AppModel {
         }
         // Phase 2: the keyring PUT, then the local commits.
         do {
-            _ = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
-            for entry in rewrapped {
-                try store?.setLockedBlob(id: entry.id, blob: entry.blob, now: nowMs())
-                if let opened = entry.opened {
-                    unlockedNotes[entry.id] = UnlockedNote(
-                        text: opened.text, key: opened.key, blob: entry.blob
-                    )
+            let outcome = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
+            switch outcome {
+            case .applied:
+                for entry in rewrapped {
+                    try store?.setLockedBlob(id: entry.id, blob: entry.blob, now: nowMs())
+                    if let opened = entry.opened {
+                        unlockedNotes[entry.id] = UnlockedNote(
+                            text: opened.text, key: opened.key, blob: entry.blob
+                        )
+                    }
                 }
+                // The new password is the account password now: the cache moves
+                // with it, or the next locked-note flow would meet a prompt (or
+                // a wrong-password failure) for a password the user just retired.
+                sessionPassword = newPassword
+                return nil
+            case .conflict:
+                // Another device changed the password first: the cache may hold
+                // that older password, so it is dropped rather than trusted.
+                sessionPassword = nil
+                return "Your password was changed on another device. Enter that password to continue."
             }
-            // The new password is the account password now: the cache moves
-            // with it, or the next locked-note flow would meet a prompt (or
-            // a wrong-password failure) for a password the user just retired.
-            sessionPassword = newPassword
-            return nil
-        } catch NotesAPIError.conflictKeyring {
-            // Another device changed the password first: the cache may hold
-            // that older password, so it is dropped rather than trusted.
-            sessionPassword = nil
-            return "Your password was changed on another device. Enter that password to continue."
         } catch NotesAPIError.network {
             return Message.noConnection
         } catch {
@@ -453,7 +459,7 @@ final class AppModel {
         defer { isWorking = false }
         let blob: Data
         do {
-            guard let keyring = try await api.getKeyring() else {
+            guard case .present(let keyring) = try await api.getKeyring() else {
                 return Message.noKeyringToLock
             }
             blob = keyring.blob
