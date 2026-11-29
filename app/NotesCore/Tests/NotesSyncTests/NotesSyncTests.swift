@@ -633,7 +633,7 @@ import Testing
     #expect(await fake.row(id: id)?.blob == secondBlob)
 }
 
-@Test func setLockedBlobBumpsLocalRevAndStaysDirty() throws {
+@Test func setLockedBlobBumpsLocalRevisionAndStaysDirty() throws {
     let store = try LocalStore(path: tempStoreURL("locked-blob"))
     let id = testID()
     try store.createNote(id: id, text: "first", now: 100)
