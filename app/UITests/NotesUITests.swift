@@ -290,8 +290,6 @@ final class NotesUITests: XCTestCase {
         return (app.textViews.firstMatch, rowShown)
     }
 
-    /// A brand-new note is dirty and empty, so its editor takes focus on its
-    /// own: the keyboard comes up with no tap on the editor.
     func testNewNoteFocusesTheEditor() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -663,7 +661,7 @@ final class NotesUITests: XCTestCase {
         ).firstMatch
     }
 
-    /// Creates a note, locks it through the password sheet, and returns with
+    /// Creates a note, locks it through the lock sheet, and returns with
     /// the list showing its locked row.
     ///
     /// The waits stay here; the caller asserts each screen appeared and the
@@ -690,11 +688,9 @@ final class NotesUITests: XCTestCase {
             sheetPassword.typeText(Self.password)
         }
         // Locking runs the KDF twice (verify, then seal); the sheet stays up
-        // while it works. The sheet's button shares the toolbar item's "Lock"
-        // label: the toolbar's identifier narrows the query to the sheet's
-        // own button, which carries no identifier. The locked detail's own
-        // Password field would keep sheetPassword's query alive, so the
-        // dismiss is waited on through that button instead.
+        // while it works. The locked detail's own Password field would keep
+        // sheetPassword's query alive, so the dismiss is waited on through
+        // that button instead.
         let sheetLockButton = lockSheetButton(app)
         let lockSheetButtonShown = sheetLockButton.waitForExistence(timeout: 5)
         if lockSheetButtonShown {
@@ -709,14 +705,10 @@ final class NotesUITests: XCTestCase {
         return (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown)
     }
 
-    /// A locked note's plaintext lives nowhere on the device, so one missed
-    /// undo would lose it for good: its swipe must route to the unlock flow,
-    /// never delete.
     func testLockedNoteSwipeOpensUnlockInsteadOfDeleting() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-        // A fresh process for the lock: the setup session cached the password.
         app.terminate()
         let fresh = try launchApp()
         XCTAssertTrue(fresh.exists, "spawned app did not appear")
@@ -761,7 +753,6 @@ final class NotesUITests: XCTestCase {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-        // A fresh process for the lock: the setup session cached the password.
         app.terminate()
         let fresh = try launchApp()
         XCTAssertTrue(fresh.exists, "spawned app did not appear")
@@ -801,14 +792,10 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// A locked row's title is the generic "Locked Note", so the relative
-    /// date under it is what tells one locked row from another: the row
-    /// must carry that second line.
     func testLockedRowCarriesARelativeDate() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-        // A fresh process for the lock: the setup session cached the password.
         app.terminate()
         let fresh = try launchApp()
         XCTAssertTrue(fresh.exists, "spawned app did not appear")
@@ -858,7 +845,6 @@ final class NotesUITests: XCTestCase {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-        // A fresh process for the lock: the setup session cached the password.
         app.terminate()
         let fresh = try launchApp()
         XCTAssertTrue(fresh.exists, "spawned app did not appear")
@@ -910,7 +896,6 @@ final class NotesUITests: XCTestCase {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-        // A fresh process for the lock: the setup session cached the password.
         app.terminate()
         let fresh = try launchApp()
         XCTAssertTrue(fresh.exists, "spawned app did not appear")

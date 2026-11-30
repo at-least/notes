@@ -129,7 +129,7 @@ serialized, so `max(seq)+1` cannot race.
 
 A note row in responses is `{"id","version","deleted","blob","updated_at"}`; deleted rows have `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
-anchor, and the client cursor comes from `next`.
+anchor, and the client's resume point comes from `next`.
 
 `GET /v1/changes?since=<seq>`: `since` is required, an integer ≥ 0, else 400. There is no `limit` parameter; every
 page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
@@ -171,8 +171,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   blob it is current with; a sync that replaces or removes that blob (another device locked, unlocked or deleted the
   note) closes the copy, because its key would otherwise seal edits into a blob no password opens.
 - **Keyring blob** (JSON; opaque to the server):
-  `{"format":1, "key_id", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
-  `key_id` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
+  `{"format":1, "keyID", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
+  `keyID` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
   device tell that its Keychain key is not the current one without trying to decrypt a note.
   Each `sealed` is the combined AES-GCM box of the master key's 32 bytes; salt is 16 random bytes; authenticated
   data `"notes/v1/keyring/password"`. Unwrapping reads `iterations` from the blob,
@@ -182,7 +182,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   length: the user chose any password they like (2026-11-25); the only rule is non-empty, because an empty password
   leaves the notes effectively unencrypted. A short password weakens the offline brute-force resistance the KDF
   provides; that trade is the user's to make.
-- **No recovery code** (user 2026-11-25: 「就直接忘了密碼就打不開就好」): the password is the only wrap. A
+- **No recovery code** (user 2026-11-25): the password is the only wrap. A
   forgotten password means the notes stay encrypted; every copy of the keyring blob, in backups included, is
   equally unreadable. Rejected: keeping a recovery wrap — two secrets to record outweighs one recovery path.
 - **Keychain**: the master key's 32 bytes, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
@@ -194,15 +194,17 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   screen, the short label "Can't Reach the Server" over "Notes can't reach the server. Connect to your tailnet.
   Notes will keep trying." (the screen retries itself every 5 s); the same failure on a form says "Notes can't
   reach the server. Connect to your tailnet and try again."
-- **First device**: password twice → generate master key and the wrap → `PUT /v1/keyring` base 0 → store the master
-  key in the Keychain. On 409 another device won: show the unlock screen.
+- **First device**: password once → generate master key and the wrap → `PUT /v1/keyring` base 0 → store the master
+  key in the Keychain. On 409 another device created the keyring first: re-read it — present, the typed password
+  is tried as the unlock password against it; absent or read-failed, the server check routes the phase again.
 - **Another device**: password → unwrap → Keychain.
-- **Change Password**: the current password, then the new password twice → unwrap the master key with the current
-  one (wrong → "That password is incorrect.", nothing sent) → replace `wraps.password` with a new 16-byte salt and a
-  new sealed box → `PUT /v1/keyring` with the version read. On 409: "Your password was changed on another device."
-  and nothing else. Other devices are unaffected: they hold the master key. A forgotten password has no path back;
-  the keyring can only be replaced by wiping the notes (out of v1).
-- **Stale key**: every sync first `GET /v1/keyring`. If its `key_id` differs from the Keychain key's, delete the
+- **Change Password**: the current password — the session's verified one when the session holds it — then the new
+  password once → unwrap the master key with the current one (wrong → "That password is incorrect.", nothing sent) →
+  replace `wraps.password` with a new 16-byte salt and a new sealed box → `PUT /v1/keyring` with the version read.
+  On 409: "Your password was changed on another device. Enter that password to continue." and nothing else. Other
+  devices are unaffected: they hold the master key. A forgotten password has no path back; the keyring can only be
+  replaced by wiping the notes (out of v1).
+- **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, delete the
   Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty notes upload after unlock.
 - Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
   password and an old keyring from a NAS snapshot; rotation is the answer to that and will use the format byte.
@@ -213,48 +215,54 @@ System SQLite through `import SQLite3`, in the app container; no third-party dep
 
 ```sql
 CREATE TABLE notes (
-  id           TEXT PRIMARY KEY,
-  text         TEXT,               -- NULL exactly when locked = 1
-  deleted      INTEGER NOT NULL,
-  base_version INTEGER NOT NULL,   -- server version this text was based on; 0 = never uploaded
-  local_rev    INTEGER NOT NULL,   -- +1 on every local edit
-  synced_rev   INTEGER NOT NULL,   -- local_rev at the last accepted upload; dirty when local_rev > synced_rev
-  updated_at   INTEGER NOT NULL,   -- unix ms, local clock, for list order
-  locked       INTEGER NOT NULL DEFAULT 0,
-  blob         BLOB                -- non-null exactly when locked = 1: the note's 0x02 locked blob
+  id           TEXT PRIMARY KEY,   -- lowercase UUID, chosen by the caller
+  text         TEXT,               -- NULL exactly while locked and on tombstones
+  blob         BLOB,               -- locked-note blob; non-NULL exactly while locked
+  edited_at    INTEGER NOT NULL,   -- unix ms, caller-given at each write, server-given on pull
+  base_version INTEGER NOT NULL,   -- server version this content was based on; 0 = never uploaded
+  deleted      INTEGER NOT NULL,   -- 1 = tombstone awaiting its delete upload
+  dirty        INTEGER NOT NULL,   -- 1 = no accepted upload has caught up with the last edit
+  revision     INTEGER NOT NULL,   -- guard token, bumped by every editor write
+  CHECK (
+    (deleted = 1 AND text IS NULL AND blob IS NULL)
+    OR (deleted = 0 AND (text IS NULL) != (blob IS NULL))
+  )
 );
-CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "cursor" = last applied seq, "epoch"
+CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "resume" = pull point, "epoch", "resync" flag
+CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the current resync walk has returned
 ```
 
-**Editing**: the editor writes to the store on every change (`local_rev += 1`, `updated_at = now`), so the store
-always holds what is on screen. Only the sync trigger waits 2 s. Deleting a note with `base_version = 0` removes
-the local row; otherwise it sets `deleted = 1` and `local_rev += 1`.
+**Editing**: the editor writes to the store on every change (`revision += 1`, `edited_at = now`, dirty), so the
+store always holds what is on screen. Only the sync trigger waits 2 s. Deleting a note with `base_version = 0`
+removes the local row; otherwise it becomes a tombstone (`deleted = 1`, no content).
 
-**Sync guard**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND local_rev = ?`
-with the `local_rev` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
+**Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
+with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
 next sync handles it. This is the only protection against sync overwriting typing, so it applies to every rule below.
 
 `Sync` is an actor; one sync runs at a time. A sync is: keyring check (see Stale key), push, then pull.
 
-**Push**: for each dirty note, remember `local_rev`, encrypt, `PUT` with `base_version`.
-- 200: `base_version = version`, `synced_rev = remembered local_rev`; if the note is deleted, remove the local row.
+**Push**: for each dirty note, remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `PUT`
+with `base_version`.
+- 200: `base_version = version`, the note goes clean; if the note is deleted, remove the local row.
   An edit made during the upload stays dirty.
-- 409, `current` decrypts to exactly what was sent (same text and deleted flag): the earlier attempt was accepted and
-  its response lost. Treat it as 200 with `current.version`.
+- 409, `current` holds exactly what was sent (the same text for a living note, the same stored blob for a locked
+  one): the earlier attempt was accepted and its response lost. Treat it as 200 with `current.version`.
 - 409, `current` is null, or `current.version < base_version` (the server database was restored): set
   `base_version` to `current.version` (0 when null); the note stays dirty and goes up on the next sync.
 - Other 409: resolve by this table, then continue with the next note.
-- 413 on one note: mark it failed in memory, show "A note is too large to sync. Shorten it or split it.", continue
-  with the next note.
-- 400 on one note: mark it failed in memory, show "A note couldn't sync.", continue with the next note. A 413 anywhere
-  in the sync makes its message win.
-- Network error: end the sync as offline; nothing is lost, the next trigger retries. 5xx or a bad response: end it
-  with "Notes couldn't sync. The server had a problem.".
-- A blob that fails to decrypt ends the sync with "A note couldn't be decrypted." and does not move `cursor`.
+- 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
+  continue with the next note.
+- 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. It will try again.", continue with the
+  next note. A 413 anywhere in the sync makes its message win.
+- Network error: end the sync silent; nothing is lost, the next trigger retries. 5xx or a bad response: end it
+  with "Notes couldn't sync. The server had a problem. It will try again.".
+- A blob that fails to decrypt ends the sync with "A note couldn't be decrypted."; nothing past that row is
+  written, and the resume point never passes it.
 
 | Local | Server (`current`) | Result |
 |---|---|---|
-| edited | edited | The original note keeps the local text: `base_version = current.version`, stays dirty. A new note (new id, base 0, dirty, `updated_at` = current's) holds the server text under the line `Conflict copy, <yyyy-MM-dd HH:mm local time>` and a blank line. |
+| edited | edited | The original note keeps the local text: `base_version = current.version`, stays dirty. A new note (new id, base 0, dirty, `edited_at` = current's) holds the server text under the line `Conflicted copy of “<local title>”, <yyyy-MM-dd HH:mm>` (device-local time to the minute), separated from it by a blank line. |
 | edited | deleted | Local text wins: `base_version = current.version`, stays dirty; next push undeletes it. |
 | deleted | edited | Server text wins: take it, not deleted, not dirty. |
 | deleted | deleted | Remove the local row. |
@@ -264,15 +272,15 @@ note holds no plaintext, so the copy rule is impossible for it: when a locked di
 note rebases onto `current.version` and stays dirty, and both versions survive in the server's revisions table
 (equal stored blobs still mean a lost 200, treated as accepted).
 
-**Pull**: if `epoch` in the response differs from the stored one, this is a full resync: restart from `cursor = 0`,
-and remember every id the pull returns. `GET /v1/changes?since=cursor` until `more` is false; one local transaction
-per page, saving `cursor = next` and `epoch` in it. Per row:
+**Pull**: if `epoch` in the response differs from the stored one, this is a full resync: restart from `resume = 0`,
+and remember every id the pull returns. `GET /v1/changes?since=resume` until `more` is false; one local transaction
+per page, saving `resume = next` and `epoch` in it. Per row:
 - local note dirty → skip; its push resolves it.
 - local note clean and `row.version < base_version` (server restored) → keep the local text, set
   `base_version = row.version`, mark dirty.
 - row deleted → remove the local row.
 - otherwise → a row whose blob byte is 0x02 (locked elsewhere) stores its blob verbatim, without the master key;
-  a 0x01 row decrypts into `text`. Either way `base_version = row.version`, `updated_at = row.updated_at`, on the
+  a 0x01 row decrypts into `text`. Either way `base_version = row.version`, `edited_at = row.updated_at`, on the
   local row or inserted as a new one.
 After a full resync, every clean local note with `base_version > 0` whose id the pull did not return was lost in the
 restore: set `base_version = 0` and mark it dirty, so the next push re-creates it.
@@ -280,19 +288,21 @@ restore: set `base_version = 0` and mark it dirty, so the next push re-creates i
 **When**: app launch, app becomes active, 2 s after the last edit, and pull-to-refresh.
 
 **Status**: no constant status display. A line at the bottom of the note list appears when a sync fails (the
-failure message) and for five seconds after a delete (the Undo offer); a failure takes the line back from an undo
-offer. A healthy sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
+failure message), for five seconds after a delete (the Undo offer), and for five seconds after a locked note's
+swipe (a notice to unlock it — that swipe deletes nothing); a failure takes the line back from an undo offer, an
+undo offer from the notice. A healthy sync, an offline device and a note waiting to sync show nothing; they
+resolve on their own.
 
 ## App (app/Notes)
 
 - Server URL is a constant, `https://notes.least.at`. No setting.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
-  first, in-memory local search, New Note, swipe to delete with a five-second Undo offer (user 2026-11-28)) and a
-  plain-text Markdown editor with a Preview toggle, and a Settings screen with Change Password only (a sheet on
-  iOS, the Settings scene on macOS). macOS starts on the newest note and carries New Note and Lock in the menu bar
-  (File > New Note ⌘N; a Note menu with Lock Note ⌘L). The sync status
-  is the attention line
-  at the bottom of the note list (see Status), not a Settings entry.
+  first, in-memory local search, New Note, swipe to delete with a five-second Undo offer (user 2026-11-28); a
+  locked note's swipe opens the unlock flow instead of deleting) and a plain-text Markdown editor with a Preview
+  toggle, and a Settings screen with Change Password only (a sheet on iOS, the Settings scene on macOS). macOS
+  starts on the newest note and carries New Note and Lock in the menu bar (File > New Note ⌘N; a Note menu with
+  Lock Note ⌘L). The sync status is the attention line at the bottom of the note list (see Status), not a Settings
+  entry.
 - A locked note shows a lock in the list and a password prompt in the detail; unlocking opens it for this session
   only, and locking asks for the current account password when the session has not verified it already (the same
   one the keyring verifies), because a typo there would seal the note with no way back. With the session's

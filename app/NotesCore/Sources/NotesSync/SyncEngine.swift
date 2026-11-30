@@ -58,7 +58,7 @@ public actor Sync {
             let refused = try await push(key: key)
             try await pull(key: key)
             // The too-large message wins over the rejected one: it tells the
-            // user a way out. Each names its own note's title.
+            // user a way out.
             if let title = refused.tooLarge {
                 return .failed(SyncMessages.tooLarge(title))
             }
@@ -126,8 +126,6 @@ public actor Sync {
                         copyID: UUID().uuidString.lowercased())
                 }
                 guard try store.applyPush(plan, note: note) else {
-                    // A raced edit won between the read and the write; the
-                    // note's next push resolves it.
                     continue
                 }
             } catch let error as NotesAPIError {
@@ -201,8 +199,8 @@ public actor Sync {
             // Decide every row before writing any: each decision sees what
             // the earlier decisions of this page leave, so two rows for one
             // id compose instead of colliding. A row the engine cannot read
-            // ends the sync here — nothing of the page is written and the
-            // resume point never passes the row; the retry meets it again.
+            // ends the sync here — nothing of the page is written; the
+            // retry meets it again.
             var fold: [String: Folded] = [:]
             var actions: [PageAction] = []
             for row in page.notes {

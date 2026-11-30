@@ -14,8 +14,6 @@ public struct Note: Identifiable, Sendable, Equatable {
     ///
     /// Sync uploads it verbatim.
     public let blob: Data?
-    /// Locked exactly while a blob is stored: the plaintext lives only
-    /// inside the blob.
     public var isLocked: Bool { blob != nil }
     /// Whether an accepted upload has caught up with the last local edit.
     public var isDirty: Bool { dirty }
@@ -23,9 +21,6 @@ public struct Note: Identifiable, Sendable, Equatable {
     /// The title the list rows and the sync failure messages show: the
     /// first non-empty trimmed line of the text, or `New Note` when there
     /// is none.
-    ///
-    /// - Complexity: O(n) in the text's length; it stops at the first
-    ///   non-empty line.
     public var title: String {
         guard let text else { return "New Note" }
         for line in text.split(whereSeparator: \.isNewline) {
@@ -43,8 +38,5 @@ public struct Note: Identifiable, Sendable, Equatable {
     /// Compare-and-set token for every guarded write: an editor write bumps
     /// it, sync writes never do, so a sync's read stays valid until an edit
     /// lands.
-    ///
-    /// The CHECK constraint in the file holds the locking invariant; a row
-    /// that violates it cannot be read into this value.
     let revision: Int
 }

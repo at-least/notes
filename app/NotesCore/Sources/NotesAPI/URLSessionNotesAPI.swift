@@ -32,8 +32,6 @@ public struct URLSessionNotesAPI: NotesAPI {
         case 200:
             return .applied(version: try decode(VersionResponse.self, from: body).version)
         case 409:
-            // Nothing was written; the answer carries the row that beat this
-            // one, null when the server has none.
             return .conflict(current: try decode(ConflictResponse<NoteRow>.self, from: body).current)
         default:
             throw httpError(status)
@@ -103,9 +101,8 @@ public struct URLSessionNotesAPI: NotesAPI {
 
     /// The codes that mean the connection never produced a server answer.
     ///
-    /// Nothing listening, no route, DNS, TLS, timeout, connection lost. Any
-    /// other transport failure — a cancelled task above all — is not "the
-    /// network is down", and reads as a response this client cannot use.
+    /// Any other transport failure — a cancelled task above all — is not
+    /// "the network is down", and reads as a response this client cannot use.
     private static let connectionLostCodes: Set<URLError.Code> = [
         .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
         .notConnectedToInternet, .networkConnectionLost, .secureConnectionFailed,
@@ -133,9 +130,8 @@ public struct URLSessionNotesAPI: NotesAPI {
 /// The wire's put body: all three keys always present, `blob` null exactly
 /// when `deleted` is true.
 ///
-/// Both fields derive from one `NoteContent`, so they cannot disagree. The
-/// custom encode is what sends the literal null: synthesized Codable would
-/// omit the key (`encodeIfPresent`), and the contract states null.
+/// The custom encode is what sends the literal null: synthesized Codable
+/// would omit the key (`encodeIfPresent`), and the contract states null.
 private struct PutNoteBody: Encodable {
     let baseVersion: Int
     let deleted: Bool
