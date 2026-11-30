@@ -21,6 +21,8 @@ public struct Note: Identifiable, Sendable, Equatable {
     /// The title the list rows and the sync failure messages show: the
     /// first non-empty trimmed line of the text, or `New Note` when there
     /// is none.
+    ///
+    /// - Complexity: O(n) where n is the text's length.
     public var title: String {
         guard let text else { return "New Note" }
         for line in text.split(whereSeparator: \.isNewline) {
