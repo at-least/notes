@@ -17,10 +17,14 @@ struct ChangePasswordForm: View {
         VStack(alignment: .leading, spacing: 16) {
             // One destination, one name: Settings is the destination (the
             // gear, the sheet's title), Change Password is the task this
-            // form names — on the iOS sheet and the macOS Settings window
-            // alike.
-            Text("Change Password")
-                .font(.title2.weight(.semibold))
+            // form names — the submit button says it, so iOS needs no
+            // heading beside the sheet's large "Settings" title. macOS's
+            // Settings window has no title of its own, so the heading is
+            // the pane's name there.
+            #if os(macOS)
+                Text("Change Password")
+                    .font(.title2.weight(.semibold))
+            #endif
             NewPasswordFields(
                 password: $newPassword,
                 passwordLabel: "New password",
