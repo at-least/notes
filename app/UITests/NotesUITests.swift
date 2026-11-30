@@ -962,4 +962,190 @@ final class NotesUITests: XCTestCase {
             "the edit did not survive the relock; editor value: \(resealedValue)"
         )
     }
+
+    /// The server lost its keyring row (a restored database): no password
+    /// opens a keyring that is not there, so the next sync tears the session
+    /// down and setup returns — the only screen that can create a keyring.
+    func testWipedServerKeyringReturnsToSetup() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at wipe time")
+        state["keyringBlob"] = nil
+        state["keyringVersion"] = 0
+        try writeServerState(state)
+
+        let relaunched = try launchApp()
+        XCTAssertTrue(relaunched.exists, "spawned app did not appear")
+        let setupField = relaunched.secureTextFields["Password"]
+        XCTAssertTrue(
+            setupField.waitForExistence(timeout: 30),
+            "the app did not return to setup after the server lost its keyring\n\(relaunched.debugDescription)"
+        )
+        XCTAssertTrue(
+            relaunched.buttons["Set Password"].exists,
+            "the screen is not setup (no Set Password button)\n\(relaunched.debugDescription)"
+        )
+    }
+
+    /// The lock sheet verifies the typed password against the keyring before
+    /// anything seals: a typo must be refused with nothing sealed, because a
+    /// note sealed under a typo can never be opened again.
+    func testLockWithATypoSealsNothing() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+        // A fresh process holds no verified password, so the lock goes
+        // through the sheet this test types the typo into.
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "spawned app did not appear")
+        createNote(fresh, text: "Precious")
+        let lockToolbar = fresh.buttons["LockToolbar"]
+        XCTAssertTrue(
+            lockToolbar.waitForExistence(timeout: 10),
+            "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)"
+        )
+        lockToolbar.tap()
+        let sheetPassword = fresh.secureTextFields["Password"]
+        XCTAssertTrue(sheetPassword.waitForExistence(timeout: 10), "lock sheet did not appear\n\(fresh.debugDescription)")
+        click(sheetPassword)
+        sheetPassword.typeText("wrong password")
+        click(lockSheetButton(fresh))
+        let refused = fresh.staticTexts["That password is incorrect."]
+        XCTAssertTrue(refused.waitForExistence(timeout: 10), "the typo was never refused\n\(fresh.debugDescription)")
+        // Nothing was sealed: canceling the sheet brings back the plain row.
+        click(fresh.buttons["Cancel"])
+        XCTAssertTrue(showList(fresh), "list did not reappear")
+        XCTAssertTrue(
+            fresh.staticTexts["Precious"].waitForExistence(timeout: 10),
+            "the note lost its title: a typo sealed it\n\(fresh.debugDescription)"
+        )
+        XCTAssertEqual(
+            fresh.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 0,
+            "a typo sealed the note\n\(fresh.debugDescription)"
+        )
+    }
+
+    /// The sheet's verified password joins the session cache: the next lock
+    /// seals straight away, with no sheet and no retyped password.
+    func testSecondLockUsesTheSessionPassword() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+        // A fresh process seals the first note through the sheet; the sheet's
+        // verified password joins the session cache.
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "spawned app did not appear")
+        let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
+            createAndLockNote(fresh, text: "First stash")
+        XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
+        XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
+
+        createNote(fresh, text: "Second stash")
+        let secondToolbar = fresh.buttons["LockToolbar"]
+        XCTAssertTrue(
+            secondToolbar.waitForExistence(timeout: 10),
+            "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)"
+        )
+        secondToolbar.tap()
+        let sheetField = fresh.secureTextFields["Password"]
+        XCTAssertFalse(
+            sheetField.waitForExistence(timeout: 3),
+            "the second lock asked for the password again\n\(fresh.debugDescription)"
+        )
+        XCTAssertTrue(showList(fresh), "list did not reappear")
+        XCTAssertEqual(
+            fresh.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 2,
+            "the second note did not seal under the session password\n\(fresh.debugDescription)"
+        )
+    }
+
+    /// Change Password rewraps every locked note under the new password and
+    /// retires the old one: the locked note opens under the new password, and
+    /// the old one is refused.
+    func testChangePasswordRewrapsLockedNotesAndRetiresTheOldPassword() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+        // A fresh process seals through the sheet; the test then relaunches
+        // again, because the seal caches the password and the change form
+        // must ask for the current one.
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "spawned app did not appear")
+        let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
+            createAndLockNote(fresh, text: "Secret stash")
+        XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
+        XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
+        // The seal cached the typed password for that session; a fresh
+        // process holds no cache, so the change form asks for the current
+        // password.
+        fresh.terminate()
+        let changed = try launchApp()
+        XCTAssertTrue(changed.exists, "spawned app did not appear")
+
+        let settings = changed.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "the gear did not appear\n\(changed.debugDescription)")
+        settings.tap()
+        let currentField = changed.secureTextFields["Current password"]
+        XCTAssertTrue(
+            currentField.waitForExistence(timeout: 10),
+            "the change form did not ask for the current password\n\(changed.debugDescription)"
+        )
+        click(currentField)
+        currentField.typeText(Self.password)
+        let newField = changed.secureTextFields["New password"]
+        XCTAssertTrue(newField.waitForExistence(timeout: 5), "the change form has no new-password field")
+        click(newField)
+        newField.typeText("harbor window lamp")
+        click(changed.buttons["Change Password"])
+        // Success dismisses the sheet; the KDFs (verify, rewrap, seal) keep
+        // it up a while first.
+        let changeGone = expectation(
+            for: NSPredicate(format: "exists == 0"), evaluatedWith: changed.buttons["Change Password"]
+        )
+        wait(for: [changeGone], timeout: 60)
+
+        // The detail opens on its own: the change cached the new password,
+        // and the store's blob only opens under it — the rewrap reached the
+        // store.
+        XCTAssertTrue(showList(changed), "list did not reappear")
+        XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row lost the locked state\n\(changed.debugDescription)")
+        lockedRow.tap()
+        let editor = waitForEditor(changed)
+        XCTAssertTrue(
+            editor.exists,
+            "the note did not open under the new password: the rewrap never reached the store\n\(changed.debugDescription)"
+        )
+
+        // A fresh process holds no cached password: the old password must be
+        // refused there.
+        changed.terminate()
+        let second = try launchApp()
+        XCTAssertTrue(second.exists, "spawned app did not appear")
+        let row = second.staticTexts["Locked Note"]
+        XCTAssertTrue(
+            row.waitForExistence(timeout: 30),
+            "the locked note did not survive the relaunch\n\(second.debugDescription)"
+        )
+        row.tap()
+        let prompt = second.secureTextFields["Password"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10), "locked detail did not appear\n\(second.debugDescription)")
+        click(prompt)
+        prompt.typeText(Self.password)
+        click(second.buttons["Unlock"])
+        let refused = second.staticTexts["That password is incorrect."]
+        XCTAssertTrue(
+            refused.waitForExistence(timeout: 10),
+            "the old password still opened the note\n\(second.debugDescription)"
+        )
+    }
 }

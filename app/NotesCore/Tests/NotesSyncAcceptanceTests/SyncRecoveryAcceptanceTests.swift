@@ -321,6 +321,127 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     }
 }
 
+@Test func aLockedDirtyNoteRebasesOntoTheMovedServerRowWithoutACopy() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 1)
+    let (seal, _) = try NotesCrypto.makeLockedNote(
+        "secret", id: id, password: "lock password 12", iterations: 100)
+    try store.lockNote(id: id, blob: seal, now: 2)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.row(id: id)?.version == 1)
+
+    // Another device seals a different text over the row while this device
+    // reseals its open copy (the app's edit of an open locked note): the
+    // row is dirty at base 1 while the server sits at version 2.
+    let (moved, _) = try NotesCrypto.makeLockedNote(
+        "moved", id: id, password: "lock password 12", iterations: 100)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: moved)
+    let (resealed, _) = try NotesCrypto.makeLockedNote(
+        "secret v2", id: id, password: "lock password 12", iterations: 100)
+    try store.setLockedBlob(id: id, blob: resealed, now: 3)
+
+    // The sealed blobs cannot be compared or merged, so the push rebases
+    // onto the server's version and stays dirty: a locked note makes no
+    // conflict copy, and the move is not acked away.
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(note.blob == resealed)
+    #expect(note.isDirty)
+    #expect(try store.notes().count == 1)
+    #expect(await fake.row(id: id)?.version == 2)
+    #expect(await fake.row(id: id)?.blob == moved)
+
+    // The rebased push wins on the retry — base 2 now applies — with no
+    // loop and still no copy.
+    #expect(await sync.syncNow() == .idle)
+    let row = try #require(await fake.row(id: id))
+    #expect(row.version == 3)
+    #expect(row.blob == resealed)
+    #expect(try #require(try store.note(id: id)).isDirty == false)
+    #expect(try store.notes().count == 1)
+}
+
+@Test func aTombstoneLosingToAServerEditKeepsTheServerText() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "mine", now: 1)
+    #expect(await sync.syncNow() == .idle)
+
+    // Another device edits the note; this device deletes its copy offline.
+    let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+    try store.deleteNote(id: id, now: 2)
+
+    // The edit outranks the delete: the server's text comes back as the
+    // note, clean — the row is not a tombstone any more, and the server's
+    // version stands with nothing more to upload.
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "theirs")
+    #expect(!note.isDirty)
+    #expect(try store.notes().map(\.id) == [id])
+
+    #expect(await sync.syncNow() == .idle)
+    let pushes = await fake.putCalls()
+    #expect(pushes == [id, id])
+    #expect(await fake.row(id: id)?.version == 2)
+}
+
+@Test func aConflictAgainstNoRowRebasesOntoZeroAndCreates() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    await fake.setMaxPageSize(1)
+    let (store, _) = try makeClient(fake: fake, key: key)
+    // Calls 1–3 are the first sync's paged pull; calls 4–6 are the restored
+    // walk — the probe, the refetch from zero, and the dropped second page.
+    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 6), masterKey: { key })
+
+    let keptID = testID()
+    let lostID = testID()
+    try store.createNote(id: keptID, text: "kept", now: 1)
+    try store.createNote(id: lostID, text: "precious", now: 2)
+    #expect(await sync.syncNow() == .idle)
+
+    // The restore keeps one note and loses the other; the one-row pages
+    // make the walk two pages, and it drops before its sweep can run.
+    let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
+    await fake.replaceEpoch(
+        "epoch-restored",
+        rows: [(id: keptID, version: 1, deleted: false, blob: keptBlob)])
+    #expect(await sync.syncNow() == .idle)
+    // The sweep never ran: the lost note is still clean on its old base.
+    #expect(try #require(try store.note(id: lostID)).isDirty == false)
+
+    // An offline edit while the server holds no row for the note: the next
+    // sync's push — which runs before the pull — conflicts against a null
+    // current, and the note rebases onto zero and stays dirty.
+    try store.setText(id: lostID, text: "edited offline", now: 3)
+    #expect(await sync.syncNow() == .idle)
+    #expect(try #require(try store.note(id: lostID)).isDirty)
+    #expect(try #require(try store.note(id: lostID)).text == "edited offline")
+
+    // Rebased onto zero, the next push creates the note, and the resumed
+    // walk has swept nothing else.
+    #expect(await sync.syncNow() == .idle)
+    let row = try #require(await fake.row(id: lostID))
+    #expect(row.version == 1)
+    let blob = try #require(row.blob)
+    #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "edited offline")
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+    let calls = await fake.changeCalls()
+    #expect(calls == [0, 1, 2, 2, 0, 1, 1, 2])
+}
+
 @Test func aFullResyncInterruptedMidWalkStillSweepsWhenItResumes() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()

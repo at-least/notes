@@ -290,9 +290,17 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "queued", now: 1)
 
     let first = Task { await sync.syncNow() }
-    while await fake.changeCalls().isEmpty {
+    // The ordering point is the first sync entering changes(); the deadline
+    // keeps a dead-request regression a failure, not a hang.
+    var entered = false
+    for _ in 0..<400 {
+        if await !fake.changeCalls().isEmpty {
+            entered = true
+            break
+        }
         try await Task.sleep(for: .milliseconds(5))
     }
+    try #require(entered, "the first sync never called changes within 2 s")
     let second = Task { await sync.syncNow() }
     await gate.release()
     #expect(await first.value == .idle)

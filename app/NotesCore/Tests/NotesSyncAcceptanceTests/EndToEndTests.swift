@@ -8,10 +8,10 @@ import Testing
 /// End-to-end: a real Go server on lab, two Sync instances with separate
 /// LocalStores.
 ///
-/// Run with NOTES_E2E=1; without it the test returns
-/// immediately so the ordinary gate stays hermetic.
-@Test func twoDevicesSyncThroughLabServer() async throws {
-    guard ProcessInfo.processInfo.environment["NOTES_E2E"] == "1" else { return }
+/// The ordinary gate stays hermetic: without NOTES_E2E=1 the trait skips
+/// the test — reported as skipped, never as a green pass.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTES_E2E"] == "1", "rehearsal: run with NOTES_E2E=1"))
+func twoDevicesSyncThroughLabServer() async throws {
 
     let runID = UUID().uuidString.prefix(8)
     let remote = "/tmp/notes-e2e-\(runID)"
