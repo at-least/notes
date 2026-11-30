@@ -359,7 +359,10 @@ struct URLSessionNotesAPITests {
             return body
         }
         guard let stream = request.httpBodyStream else {
-            fatalError("no request body reached the stub")
+            Issue.record("no request body reached the stub")
+            // An empty body fails the handler's own JSON assertions: the stub
+            // answers, but no test can pass on a body that never arrived.
+            return Data()
         }
         stream.open()
         defer { stream.close() }
@@ -388,7 +391,11 @@ final class StubURLProtocol: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url else {
-            fatalError("no request url reached the stub")
+            // A failed load reads as a response the client rejects, so the
+            // one test fails instead of the run crashing.
+            Issue.record("no request url reached the stub")
+            client?.urlProtocol(self, didFailWithError: NSError(domain: "StubURLProtocol", code: 1))
+            return
         }
         if let failure = Self.failure {
             client?.urlProtocol(self, didFailWithError: failure as NSError)
@@ -401,13 +408,22 @@ final class StubURLProtocol: URLProtocol {
             return
         }
         guard let handler = Self.handler else {
-            fatalError("no stub handler installed")
+            // A failed load reads as a response the client rejects, so the
+            // one test fails instead of the run crashing.
+            Issue.record("no stub handler installed")
+            client?.urlProtocol(self, didFailWithError: NSError(domain: "StubURLProtocol", code: 1))
+            return
         }
         let (status, body) = handler(request)
         let response = HTTPURLResponse(
             url: url, statusCode: status,
             httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]
-        )!
+        )
+        guard let response else {
+            Issue.record("the stub could not build its HTTP response")
+            client?.urlProtocol(self, didFailWithError: NSError(domain: "StubURLProtocol", code: 1))
+            return
+        }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body ?? Data())
         client?.urlProtocolDidFinishLoading(self)

@@ -35,8 +35,8 @@ private struct UnreadableKeyError: Error {}
     #expect(await fake.putCalls() == [first, second])
     #expect(try store.notes().allSatisfy { !$0.isDirty })
     for (id, text) in [(first, "first"), (second, "second")] {
-        let row = await fake.row(id: id)
-        let uploaded = try NotesCrypto.decryptNote(row!.blob!, id: id, key: key)
+        let row = try #require(await fake.row(id: id))
+        let uploaded = try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key)
         #expect(uploaded == text)
     }
 }
@@ -117,7 +117,7 @@ private struct UnreadableKeyError: Error {}
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    let row = await fake.row(id: id)!
+    let row = try #require(await fake.row(id: id))
     #expect(row.deleted)
     #expect(row.blob == nil)
 }
@@ -314,17 +314,17 @@ private struct UnreadableKeyError: Error {}
 
     await fake.setPutError(id: tooLargeID, error: .tooLarge)
     #expect(await sync.syncNow() == .failed("“too large” is too large to sync. Shorten it or split it."))
-    #expect(try store.note(id: tooLargeID)!.isDirty)
-    let badRow = await fake.row(id: badRequestID)!
-    #expect(try NotesCrypto.decryptNote(badRow.blob!, id: badRequestID, key: key) == "bad request")
+    #expect(try #require(try store.note(id: tooLargeID)).isDirty)
+    let badRow = try #require(await fake.row(id: badRequestID))
+    #expect(try NotesCrypto.decryptNote(try #require(badRow.blob), id: badRequestID, key: key) == "bad request")
 
     await fake.setPutError(id: tooLargeID, error: nil)
     try store.setText(id: badRequestID, text: "bad request v2", now: 3)
     await fake.setPutError(id: badRequestID, error: .badRequest)
     #expect(await sync.syncNow() == .failed("“bad request v2” couldn't sync. It will try again."))
-    #expect(try store.note(id: badRequestID)!.isDirty)
-    let largeRow = await fake.row(id: tooLargeID)!
-    #expect(try NotesCrypto.decryptNote(largeRow.blob!, id: tooLargeID, key: key) == "too large")
+    #expect(try #require(try store.note(id: badRequestID)).isDirty)
+    let largeRow = try #require(await fake.row(id: tooLargeID))
+    #expect(try NotesCrypto.decryptNote(try #require(largeRow.blob), id: tooLargeID, key: key) == "too large")
 
     await fake.setPutError(id: badRequestID, error: nil)
     #expect(await sync.syncNow() == .idle)
@@ -348,8 +348,8 @@ private struct UnreadableKeyError: Error {}
     await fake.setPutError(id: tooLargeID, error: .tooLarge)
 
     #expect(await sync.syncNow() == .failed("“too large” is too large to sync. Shorten it or split it."))
-    #expect(try store.note(id: badRequestID)!.isDirty)
-    #expect(try store.note(id: tooLargeID)!.isDirty)
+    #expect(try #require(try store.note(id: badRequestID)).isDirty)
+    #expect(try #require(try store.note(id: tooLargeID)).isDirty)
 }
 
 @Test func aServerErrorDuringPushReportsTheServerProblem() async throws {
@@ -363,7 +363,7 @@ private struct UnreadableKeyError: Error {}
     await fake.setPutError(id: id, error: .serverError(500))
 
     #expect(await sync.syncNow() == .failed("Notes couldn't sync. The server had a problem. It will try again."))
-    #expect(try store.note(id: id)!.isDirty)
+    #expect(try #require(try store.note(id: id)).isDirty)
 
     await fake.setPutError(id: id, error: nil)
     #expect(await sync.syncNow() == .idle)
@@ -405,9 +405,9 @@ private struct UnreadableKeyError: Error {}
     #expect(await sync.syncNow() == .idle)
     try store.setText(id: id, text: "v4", now: 3)
     #expect(await sync.syncNow() == .idle)
-    let row = await fake.row(id: id)!
+    let row = try #require(await fake.row(id: id))
     #expect(row.version == 4)
-    #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "v4")
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v4")
 }
 
 @Test func lockedPushUploadsTheStoredBlobVerbatim() async throws {
@@ -425,7 +425,7 @@ private struct UnreadableKeyError: Error {}
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(row.blob == blob)
-    #expect(try NotesCrypto.unlockLockedNote(row.blob!, id: id, password: "lock password 12").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(try #require(row.blob), id: id, password: "lock password 12").text == "secret")
     let note = try #require(try store.note(id: id))
     #expect(!note.isDirty)
 }
