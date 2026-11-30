@@ -22,7 +22,12 @@ public actor Sync {
 
     /// Stops the run: nothing past the unreadable row or row answer is
     /// written, and the resume point never passes it.
-    private struct DecryptFailed: Error {}
+    ///
+    /// The message names the
+    /// row by its arrival, so the failure carries `receivedAt`.
+    private struct DecryptFailed: Error {
+        let receivedAt: Int
+    }
 
     /// Safe to call from any trigger: a call while a sync runs returns at
     /// once with that sync's previous status, and only one set of requests
@@ -66,8 +71,8 @@ public actor Sync {
                 return .failed(SyncMessages.rejected(title))
             }
             return .idle
-        } catch is DecryptFailed {
-            return .failed(SyncMessages.decryptFailed)
+        } catch let failure as DecryptFailed {
+            return .failed(SyncMessages.decryptFailed(receivedAt: failure.receivedAt))
         } catch let error as NotesAPIError {
             return Self.status(for: error)
         } catch {
@@ -152,11 +157,11 @@ public actor Sync {
     private func serverContent(_ outcome: PutNoteOutcome, key: SymmetricKey) throws -> ServerContent? {
         guard case .conflict(let current) = outcome else { return nil }
         guard let current, !current.deleted else { return nil }
-        guard let blob = current.blob else { throw DecryptFailed() }
+        guard let blob = current.blob else { throw DecryptFailed(receivedAt: current.updatedAt) }
         if NotesCrypto.isLockedNote(blob) {
             return .locked(blob)
         }
-        return .text(try decrypt(blob, id: current.id, key: key))
+        return .text(try decrypt(blob, id: current.id, receivedAt: current.updatedAt, key: key))
     }
 
     // MARK: pull
@@ -206,8 +211,6 @@ public actor Sync {
             for row in page.notes {
                 let prior: Folded?
                 switch fold[row.id] {
-                case .raced:
-                    continue
                 case .absent:
                     prior = .absent
                 case .row(let note):
@@ -253,9 +256,6 @@ public actor Sync {
     private enum Folded {
         case absent
         case row(FoldedNote)
-        /// An editor write won the row's compare-and-set: every later
-        /// decision for the id is skipped, the note's own push resolves it.
-        case raced
 
         var note: FoldedNote? {
             if case .row(let existing) = self { return existing }
@@ -282,15 +282,15 @@ public actor Sync {
         if let blob = row.blob, NotesCrypto.isLockedNote(blob) {
             return .lockedBlob(blob)
         }
-        return .text(try decrypt(row.blob, id: row.id, key: key))
+        return .text(try decrypt(row.blob, id: row.id, receivedAt: row.updatedAt, key: key))
     }
 
-    private func decrypt(_ blob: Data?, id: String, key: SymmetricKey) throws -> String {
-        guard let blob else { throw DecryptFailed() }
+    private func decrypt(_ blob: Data?, id: String, receivedAt: Int, key: SymmetricKey) throws -> String {
+        guard let blob else { throw DecryptFailed(receivedAt: receivedAt) }
         do {
             return try NotesCrypto.decryptNote(blob, id: id, key: key)
         } catch {
-            throw DecryptFailed()
+            throw DecryptFailed(receivedAt: receivedAt)
         }
     }
 }

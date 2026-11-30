@@ -284,7 +284,12 @@ private let utcDeviceTime: Void = {
     await fake.overwriteRow(
         id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("opaque", id: id, key: otherKey))
 
-    #expect(await sync.syncNow() == .failed("A note couldn't be decrypted."))
+    // The fake's clock starts at 1_700_000_000_000 and the overwrite is
+    // its first tick: the message names that arrival, and both sides
+    // format it in this process, so the equality holds at any run date.
+    #expect(
+        await sync.syncNow()
+            == .failed(SyncMessages.decryptFailed(receivedAt: 1_700_000_000_001)))
     #expect(try store.pullCursor == nil)
     #expect(await fake.changeCalls() == [0])
 }
@@ -812,9 +817,13 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
 @Test func theSyncMessagesAreByteExact() {
     #expect(SyncMessages.couldNotSync == "Notes couldn't sync. It will try again.")
     #expect(SyncMessages.serverProblem == "Notes couldn't sync. The server had a problem. It will try again.")
-    #expect(SyncMessages.decryptFailed == "A note couldn't be decrypted.")
+    // The decrypt failure names the row by its arrival; the date is the
+    // locale's, so the stable words pin at the message's ends.
+    let decryptFailed = SyncMessages.decryptFailed(receivedAt: 0)
+    #expect(decryptFailed.hasPrefix("Notes stopped syncing on a note received "))
+    #expect(decryptFailed.hasSuffix("That note couldn't be decrypted."))
     #expect(SyncMessages.tooLarge("Trip") == "“Trip” is too large to sync. Shorten it or split it.")
-    #expect(SyncMessages.rejected("Trip") == "“Trip” couldn't sync. It will try again.")
+    #expect(SyncMessages.rejected("Trip") == "“Trip” couldn't sync. Copy its text into a new note.")
 }
 
 @Test func aNoteTitlesItselfFromItsFirstNonEmptyLine() {

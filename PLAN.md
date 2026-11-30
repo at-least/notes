@@ -253,11 +253,13 @@ with `base_version`.
 - Other 409: resolve by this table, then continue with the next note.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
   continue with the next note.
-- 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. It will try again.", continue with the
+- 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. Copy its text into a new note.", continue with the
   next note. A 413 anywhere in the sync makes its message win.
 - Network error: end the sync silent; nothing is lost, the next trigger retries. 5xx or a bad response: end it
   with "Notes couldn't sync. The server had a problem. It will try again.".
-- A blob that fails to decrypt ends the sync with "A note couldn't be decrypted."; nothing past that row is
+- A blob that fails to decrypt ends the sync with "Notes stopped syncing on a note received <relative date>. That
+  note couldn't be decrypted." — the title is unreadable, so the row is named by when it arrived, and the retry
+  meets the same row, so no retry is promised; nothing past that row is
   written, and the resume point never passes it.
 
 | Local | Server (`current`) | Result |
@@ -307,7 +309,8 @@ resolve on their own.
   only, and locking asks for the current account password when the session has not verified it already (the same
   one the keyring verifies), because a typo there would seal the note with no way back. With the session's
   verified password, Lock seals straight away — the note reopens under the same password, so the confirm would
-  guard nothing (user 2026-11-29).
+  guard nothing (user 2026-11-29) — and the sealed note's detail stays on the locked state (an Open press
+  reopens it): the press ending back in the editor would read as nothing happening.
 - v1 edits Markdown as plain text; a Preview toggle (user 2026-11-26) renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal.
 
