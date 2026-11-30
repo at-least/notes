@@ -72,7 +72,7 @@ import Testing
         _ = await sync.syncNow()
     }
     #expect(try store.notes().allSatisfy { !$0.isDirty })
-    let uploaded = try NotesCrypto.decryptNote(await fake.row(id: id)!.blob!, id: id, key: key)
+    let uploaded = try NotesCrypto.decryptNote(try #require(await fake.row(id: id)?.blob), id: id, key: key)
     #expect(uploaded == "typed during the push")
     let copies = try store.notes().filter { $0.id != id }
     #expect(!copies.isEmpty)
@@ -91,7 +91,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     let blob = try NotesCrypto.encryptNote("server text", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: blob)
-    let currentUpdatedAt = await fake.row(id: id)!.updatedAt
+    let currentUpdatedAt = try #require(await fake.row(id: id)?.updatedAt)
     try store.setText(id: id, text: "local text", now: 2)
 
     #expect(await sync.syncNow() == .idle)
@@ -108,11 +108,11 @@ import Testing
 
     // The conflict copy must not loop: both notes go up on the next sync.
     #expect(await sync.syncNow() == .idle)
-    let uploadedOriginal = try NotesCrypto.decryptNote(await fake.row(id: id)!.blob!, id: id, key: key)
+    let uploadedOriginal = try NotesCrypto.decryptNote(try #require(await fake.row(id: id)?.blob), id: id, key: key)
     #expect(uploadedOriginal == "local text")
     let copyID = copy.id
     let uploadedCopy = await fake.row(id: copyID)
-    #expect(try NotesCrypto.decryptNote(uploadedCopy!.blob!, id: copyID, key: key).hasSuffix("server text"))
+    #expect(try NotesCrypto.decryptNote(try #require(uploadedCopy?.blob), id: copyID, key: key).hasSuffix("server text"))
 }
 
 @Test func conflictEditedDeletedLocalTextWinsAndUndeletes() async throws {
@@ -134,9 +134,9 @@ import Testing
     #expect(note.isDirty)
 
     #expect(await sync.syncNow() == .idle)
-    let row = await fake.row(id: id)!
+    let row = try #require(await fake.row(id: id))
     #expect(!row.deleted)
-    #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "local text")
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "local text")
 }
 
 @Test func conflictDeletedEditedServerTextWins() async throws {
@@ -150,7 +150,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     let blob = try NotesCrypto.encryptNote("server text v2", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: blob)
-    let currentUpdatedAt = await fake.row(id: id)!.updatedAt
+    let currentUpdatedAt = try #require(await fake.row(id: id)?.updatedAt)
     try store.deleteNote(id: id, now: 2)
 
     #expect(await sync.syncNow() == .idle)
@@ -184,9 +184,9 @@ import Testing
     #expect(note.text == "text v2")
     #expect(!note.isDirty)
     #expect(note.baseVersion == 2)
-    let row = await fake.row(id: id)!
+    let row = try #require(await fake.row(id: id))
     #expect(row.version == 2)
-    #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "text v2")
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "text v2")
 }
 
 @Test func cursorSurvivesReopeningTheStore() async throws {
@@ -238,7 +238,7 @@ import Testing
     await fake.overwriteRow(id: newerID, version: 2, deleted: false, blob: v2Blob)
     try store.createNote(id: lostID, text: "lost note", now: 2)
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.note(id: newerID)!.baseVersion == 2)
+    #expect(try #require(try store.note(id: newerID)).baseVersion == 2)
 
     let oldBlob = try NotesCrypto.encryptNote("old text", id: newerID, key: key)
     await fake.replaceEpoch("epoch-2", rows: [(newerID, 1, false, oldBlob)])
@@ -251,12 +251,15 @@ import Testing
     let recreated = try #require(try store.note(id: lostID))
     #expect(recreated.isDirty)
     #expect(recreated.baseVersion == 0)
+    // The walk finished in one page, so nothing is pending: a stuck flag
+    // would sweep clean notes again on every later sync.
+    #expect(try store.resyncPending == false)
 
     #expect(await sync.syncNow() == .idle)
-    let uploaded = try NotesCrypto.decryptNote(await fake.row(id: newerID)!.blob!, id: newerID, key: key)
+    let uploaded = try NotesCrypto.decryptNote(try #require(await fake.row(id: newerID)?.blob), id: newerID, key: key)
     #expect(uploaded == "v2 text")
     let row = await fake.row(id: lostID)
-    #expect(try NotesCrypto.decryptNote(row!.blob!, id: lostID, key: key) == "lost note")
+    #expect(try NotesCrypto.decryptNote(try #require(row?.blob), id: lostID, key: key) == "lost note")
 }
 
 @Test func undecryptableBlobEndsSyncWithoutMovingCursor() async throws {
@@ -338,7 +341,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(!row.deleted)
-    #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "kept")
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "kept")
 }
 
 // MARK: server restore rules
@@ -362,9 +365,9 @@ import Testing
     #expect(note.baseVersion == 0)
 
     #expect(await sync.syncNow() == .idle)
-    let row = await fake.row(id: id)!
+    let row = try #require(await fake.row(id: id))
     #expect(row.version == 1)
-    #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "v2 typed offline")
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v2 typed offline")
 }
 
 @Test func aDirtyNoteAgainstARestoredOlderServerRowRebasesWithoutACopy() async throws {
@@ -395,7 +398,7 @@ import Testing
     #expect(try store.notes().count == 1)
 
     #expect(await sync.syncNow() == .idle)
-    let uploaded = try NotesCrypto.decryptNote(await fake.row(id: id)!.blob!, id: id, key: key)
+    let uploaded = try NotesCrypto.decryptNote(try #require(await fake.row(id: id)?.blob), id: id, key: key)
     #expect(uploaded == "v3 typed offline")
 }
 
@@ -503,7 +506,7 @@ import Testing
 
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
-    #expect(try NotesCrypto.decryptNote(row.blob!, id: id, key: key) == "typed offline")
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "typed offline")
 }
 
 @Test func aLockedDirtyNoteRebasesOnAPlainServerRowWithoutAConflictCopy() async throws {
@@ -536,6 +539,102 @@ import Testing
 
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.row(id: id)?.blob == secondBlob)
+}
+
+@Test func setTextOnALockedNoteIsTheUnlock() throws {
+    let store = try LocalStore(path: tempStoreURL("unlock-by-edit"))
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 1)
+    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    try store.lockNote(id: id, blob: blob, now: 2)
+
+    // The plaintext replaces the blob, so the locked/text pairing never
+    // breaks and no plaintext of the locked form survives.
+    try store.setText(id: id, text: "typed in the open", now: 3)
+    let note = try #require(try store.note(id: id))
+    #expect(!note.isLocked)
+    #expect(note.text == "typed in the open")
+    #expect(note.blob == nil)
+    #expect(note.isDirty)
+}
+
+@Test func theListIsNewestEditFirst() throws {
+    let store = try LocalStore(path: tempStoreURL("list-order"))
+    let older = testID()
+    let newer = testID()
+    try store.createNote(id: older, text: "older", now: 1)
+    try store.createNote(id: newer, text: "newer", now: 2)
+    #expect(try store.notes().map(\.id) == [newer, older])
+}
+
+@Test func thePushUploadsOldestEditFirst() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    let older = testID()
+    let newer = testID()
+    try store.createNote(id: older, text: "older", now: 1)
+    try store.createNote(id: newer, text: "newer", now: 2)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.putCalls() == [older, newer])
+}
+
+@Test func aMultipageResyncClearsItsPendingFlagWhenItFinishes() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    await fake.setMaxPageSize(1)
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    for index in 0..<2 {
+        let id = testID()
+        await fake.overwriteRow(
+            id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("row \(index)", id: id, key: key))
+    }
+
+    // The first sync is the resync walk: its first page sets the flag, its
+    // last page carries the sweep and clears it — so a crash mid-walk
+    // resumes the same walk, and a finished one leaves nothing pending.
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.resyncPending == false)
+}
+
+@Test func aTooLargeRefusalWinsOverARejectedOneAndNamesItsNote() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    let large = testID()
+    let malformed = testID()
+    try store.createNote(id: large, text: "large", now: 1)
+    try store.createNote(id: malformed, text: "malformed", now: 2)
+    await fake.setPutError(id: large, error: .tooLarge)
+    await fake.setPutError(id: malformed, error: .badRequest)
+
+    // The too-large message tells the user a way out, so it wins when one
+    // sync met both refusals; each name comes from its own note.
+    #expect(
+        await sync.syncNow() == .failed("“large” is too large to sync. Shorten it or split it."))
+}
+
+@Test func aServerProblemFailsTheSyncAndKeepsTheNoteDirty() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    let id = testID()
+    try store.createNote(id: id, text: "kept", now: 1)
+    await fake.setPutError(id: id, error: .serverError(500))
+
+    // A give-up fails the sync loudly and loses nothing: the note stays
+    // dirty on no base for the next trigger to retry.
+    #expect(
+        await sync.syncNow()
+            == .failed("Notes couldn't sync. The server had a problem. It will try again."))
+    let note = try #require(try store.note(id: id))
+    #expect(note.isDirty)
+    #expect(note.baseVersion == 0)
 }
 
 // MARK: decision tables
@@ -685,6 +784,18 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     #expect(
         text.range(of: #"^Conflicted copy of “Trip”, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\n\nserver text$"#, options: .regularExpression)
             != nil)
+}
+
+@Test func theConflictCopyDateIsTheServerEditTimeToTheMinute() throws {
+    let saved = NSTimeZone.default
+    let utc = try #require(TimeZone(identifier: "UTC"))
+    NSTimeZone.default = utc
+    defer { NSTimeZone.default = saved }
+    // 1_700_000_000_000 ms is 2023-11-14 22:13 UTC; the copy pins it to the
+    // minute so the same edit reads the same on every device.
+    #expect(
+        SyncDecisions.conflictCopyText(localTitle: "Trip", serverEditedAt: 1_700_000_000_000, serverText: "server text")
+            == "Conflicted copy of “Trip”, 2023-11-14 22:13\n\nserver text")
 }
 
 @Test func theSyncMessagesAreByteExact() {
