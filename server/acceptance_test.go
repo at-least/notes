@@ -10,6 +10,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,11 +26,11 @@ func TestUpdateWithMatchingBaseWritesNewVersion(t *testing.T) {
 	c := client{t, ts}
 	status, _ := putNote(c, noteA, 0, false, blobOf("v1"))
 	if status != 200 {
-		t.Fatalf("create: status %d", status)
+		t.Fatalf("create: status %d, want 200", status)
 	}
 	status, body := putNote(c, noteA, 1, false, blobOf("v2"))
 	if status != 200 {
-		t.Fatalf("update with the current version as base: status %d", status)
+		t.Fatalf("update with the current version as base: status %d, want 200", status)
 	}
 	if body["version"] != float64(2) {
 		t.Fatalf("version: %v, want 2", body["version"])
@@ -84,18 +85,18 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 	putNote(c, noteA, 0, false, blobOf("v1"))
 	status, _ := putNote(c, noteA, 1, true, nil)
 	if status != 200 {
-		t.Fatalf("delete: status %d", status)
+		t.Fatalf("delete: status %d, want 200", status)
 	}
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
-		t.Fatalf("changes: status %d", status)
+		t.Fatalf("changes: status %d, want 200", status)
 	}
 	notes, ok := body["notes"].([]any)
 	if !ok {
 		t.Fatalf("notes: %v, want an array", body["notes"])
 	}
 	if len(notes) != 1 {
-		t.Fatalf("notes: %v", notes)
+		t.Fatalf("notes: %v, want one row", notes)
 	}
 	n, ok := notes[0].(map[string]any)
 	if !ok {
@@ -113,8 +114,8 @@ func TestEmptyBlobWithLiveNoteIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
 	status, body := putNote(c, noteA, 0, false, []byte{})
-	if status != 400 {
-		t.Fatalf("PUT with an empty blob: status %d, want 400 (%v)", status, body)
+	if status != 400 || body["error"] != "blob must not be empty" {
+		t.Fatalf("PUT with an empty blob: status %d body %v, want 400 {\"error\": \"blob must not be empty\"}", status, body)
 	}
 }
 
@@ -125,9 +126,9 @@ func TestBlobDeletedMismatchIs400(t *testing.T) {
 		{"base_version": 0, "deleted": false, "blob": nil},
 		{"base_version": 0, "deleted": true, "blob": blobOf("x")},
 	} {
-		status, _ := c.do("PUT", "/v1/notes/"+noteA, req)
-		if status != 400 {
-			t.Errorf("mismatch %v: status %d, want 400", req, status)
+		status, body := c.do("PUT", "/v1/notes/"+noteA, req)
+		if status != 400 || body["error"] != "blob must be null exactly when deleted is true" {
+			t.Errorf("mismatch %v: status %d body %v, want 400 {\"error\": \"blob must be null exactly when deleted is true\"}", req, status, body)
 		}
 	}
 }
@@ -139,9 +140,9 @@ func TestBadIDsAre400(t *testing.T) {
 		strings.ToUpper(noteA), "0B79EC50" + noteA[8:], "short", noteA[:35], "not-a-uuid",
 		"xx" + noteA, noteA + "yy",
 	} {
-		status, _ := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
-		if status != 400 {
-			t.Errorf("id %q: status %d, want 400", id, status)
+		status, body := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
+		if status != 400 || body["error"] != "id must be a lowercase UUID" {
+			t.Errorf("id %q: status %d body %v, want 400 {\"error\": \"id must be a lowercase UUID\"}", id, status, body)
 		}
 	}
 }
@@ -149,10 +150,17 @@ func TestBadIDsAre400(t *testing.T) {
 func TestChangesRequiresSince(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	for _, q := range []string{"/v1/changes", "/v1/changes?since=-1", "/v1/changes?since=abc"} {
-		status, _ := c.do("GET", q, nil)
-		if status != 400 {
-			t.Errorf("%s: status %d, want 400", q, status)
+	for _, tt := range []struct {
+		q    string
+		want string
+	}{
+		{"/v1/changes", "since is required"},
+		{"/v1/changes?since=-1", "since must be a non-negative integer"},
+		{"/v1/changes?since=abc", "since must be a non-negative integer"},
+	} {
+		status, body := c.do("GET", tt.q, nil)
+		if status != 400 || body["error"] != tt.want {
+			t.Errorf("GET %s: status %d body %v, want 400 {\"error\": %q}", tt.q, status, body, tt.want)
 		}
 	}
 }
@@ -164,7 +172,7 @@ func TestChangesPaging(t *testing.T) {
 		id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
 		status, _ := putNote(c, id, 0, false, blobOf("x"))
 		if status != 200 {
-			t.Fatalf("create %d: status %d", i, status)
+			t.Fatalf("create %d: status %d, want 200", i, status)
 		}
 	}
 	var since float64
@@ -175,7 +183,7 @@ func TestChangesPaging(t *testing.T) {
 		}
 		status, body := c.do("GET", fmt.Sprintf("/v1/changes?since=%v", since), nil)
 		if status != 200 {
-			t.Fatalf("page %d: status %d", page, status)
+			t.Fatalf("page %d: status %d, want 200", page, status)
 		}
 		notes, ok := body["notes"].([]any)
 		if !ok {
@@ -213,7 +221,7 @@ func TestPartialPageSaysNoMore(t *testing.T) {
 	putNote(c, noteB, 0, false, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
-		t.Fatalf("changes: status %d", status)
+		t.Fatalf("changes: status %d, want 200", status)
 	}
 	if body["more"] != false {
 		t.Fatalf("more: %v, want false on a partial page", body["more"])
@@ -226,7 +234,7 @@ func TestEmptyChangesPageKeepsSince(t *testing.T) {
 	putNote(c, noteA, 0, false, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=50", nil)
 	if status != 200 {
-		t.Fatalf("changes: status %d", status)
+		t.Fatalf("changes: status %d, want 200", status)
 	}
 	notes, ok := body["notes"].([]any)
 	if !ok {
@@ -241,6 +249,19 @@ func TestEmptyChangesPageKeepsSince(t *testing.T) {
 	if body["more"] != false {
 		t.Errorf("more: %v, want false", body["more"])
 	}
+	// since is int64: an offset no 32-bit int holds still parses and comes
+	// back unchanged.
+	status, body = c.do("GET", "/v1/changes?since=5000000000", nil)
+	if status != 200 {
+		t.Fatalf("changes since 5,000,000,000: status %d, want 200", status)
+	}
+	notes, ok = body["notes"].([]any)
+	if !ok || len(notes) != 0 {
+		t.Errorf("notes past 5,000,000,000: %v, want none", body["notes"])
+	}
+	if body["next"] != float64(5_000_000_000) {
+		t.Errorf("next: %v, want 5,000,000,000 (since) on an empty page", body["next"])
+	}
 }
 
 func TestChangesRowsCarryNoSeq(t *testing.T) {
@@ -249,7 +270,7 @@ func TestChangesRowsCarryNoSeq(t *testing.T) {
 	putNote(c, noteA, 0, false, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
-		t.Fatalf("changes: status %d", status)
+		t.Fatalf("changes: status %d, want 200", status)
 	}
 	notes, ok := body["notes"].([]any)
 	if !ok || len(notes) == 0 {
@@ -277,7 +298,7 @@ func TestEpochIsSixteenBytesAsHex(t *testing.T) {
 	c := client{t, ts}
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
-		t.Fatalf("changes: status %d", status)
+		t.Fatalf("changes: status %d, want 200", status)
 	}
 	epoch, ok := body["epoch"].(string)
 	if !ok {
@@ -303,7 +324,7 @@ func TestEpochChangesOnRestart(t *testing.T) {
 		t.Fatalf("epoch: %v, want a string", body["epoch"])
 	}
 	if epoch1 == "" {
-		t.Fatal("empty epoch")
+		t.Fatalf("epoch %q is empty, want a non-empty epoch", epoch1)
 	}
 	ts2, _ := newTestServer(t, dbPath)
 	second := client{t, ts2}
@@ -313,7 +334,7 @@ func TestEpochChangesOnRestart(t *testing.T) {
 		t.Fatalf("epoch after restart: %v, want a string", body["epoch"])
 	}
 	if epoch2 == epoch1 {
-		t.Fatal("epoch did not change across restarts on the same database")
+		t.Fatalf("epoch %q repeated across restarts on the same database, want a fresh epoch", epoch1)
 	}
 }
 
@@ -329,9 +350,9 @@ func TestKeyringMissingIs404(t *testing.T) {
 func TestKeyringMissingWithBaseIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, _ := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 2, "blob": blobOf("x")})
-	if status != 400 {
-		t.Fatalf("base on a missing keyring: status %d, want 400", status)
+	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 2, "blob": blobOf("x")})
+	if status != 400 || body["error"] != "base_version must be 0 when no keyring exists" {
+		t.Fatalf("base on a missing keyring: status %d body %v, want 400 {\"error\": \"base_version must be 0 when no keyring exists\"}", status, body)
 	}
 }
 
@@ -340,7 +361,7 @@ func TestKeyringCreateReturnsVersionOne(t *testing.T) {
 	c := client{t, ts}
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	if status != 200 {
-		t.Fatalf("create keyring: status %d", status)
+		t.Fatalf("create keyring: status %d, want 200", status)
 	}
 	if body["version"] != float64(1) {
 		t.Fatalf("version: %v, want 1", body["version"])
@@ -380,7 +401,7 @@ func TestKeyringGetReturnsCurrentBlob(t *testing.T) {
 	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 1, "blob": blobOf("rotated")})
 	status, body := c.do("GET", "/v1/keyring", nil)
 	if status != 200 {
-		t.Fatalf("get: status %d", status)
+		t.Fatalf("get: status %d, want 200", status)
 	}
 	if body["version"] != float64(2) {
 		t.Errorf("version: %v, want 2", body["version"])
@@ -400,9 +421,9 @@ func TestKeyringGetReturnsCurrentBlob(t *testing.T) {
 func TestKeyringRequiresBlob(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, _ := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0})
-	if status != 400 {
-		t.Fatalf("empty blob: status %d, want 400", status)
+	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0})
+	if status != 400 || body["error"] != "blob is required" {
+		t.Fatalf("keyring with no blob: status %d body %v, want 400 {\"error\": \"blob is required\"}", status, body)
 	}
 }
 
@@ -410,9 +431,9 @@ func TestBodyOver4MiBIs413(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
 	huge := blobOf(strings.Repeat("x", 5<<20))
-	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": huge})
-	if status != 413 {
-		t.Fatalf("status %d, want 413", status)
+	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": huge})
+	if status != 413 || body["error"] != "body over 4 MiB" {
+		t.Fatalf("PUT with a 5 MiB blob: status %d body %v, want 413 {\"error\": \"body over 4 MiB\"}", status, body)
 	}
 }
 
@@ -424,7 +445,7 @@ func TestBodyUnder4MiBIsAccepted(t *testing.T) {
 	big := blobOf(strings.Repeat("x", 3_000_000))
 	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": big})
 	if status != 200 {
-		t.Fatalf("a 4,000,002-byte body: status %d, want 200", status)
+		t.Fatalf("a 4,000,044-byte body: status %d, want 200", status)
 	}
 	if body["version"] != float64(1) {
 		t.Fatalf("version: %v, want 1", body["version"])
@@ -456,20 +477,20 @@ func TestHealthz(t *testing.T) {
 		t.Fatalf("read body: %v", err)
 	}
 	if resp.StatusCode != 200 || string(raw) != "ok\n" {
-		t.Fatalf("healthz: status %d body %q", resp.StatusCode, raw)
+		t.Fatalf("healthz: status %d body %q, want 200 and \"ok\\n\"", resp.StatusCode, raw)
 	}
 }
 
 func TestNegativeBaseVersionIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": -1, "deleted": false, "blob": blobOf("x")})
-	if status != 400 {
-		t.Errorf("note base -1: status %d, want 400", status)
+	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": -1, "deleted": false, "blob": blobOf("x")})
+	if status != 400 || body["error"] != "base_version must be >= 0" {
+		t.Errorf("note base -1: status %d body %v, want 400 {\"error\": \"base_version must be >= 0\"}", status, body)
 	}
-	status, _ = c.do("PUT", "/v1/keyring", map[string]any{"base_version": -1, "blob": blobOf("x")})
-	if status != 400 {
-		t.Errorf("keyring base -1: status %d, want 400", status)
+	status, body = c.do("PUT", "/v1/keyring", map[string]any{"base_version": -1, "blob": blobOf("x")})
+	if status != 400 || body["error"] != "base_version must be >= 0" {
+		t.Errorf("keyring base -1: status %d body %v, want 400 {\"error\": \"base_version must be >= 0\"}", status, body)
 	}
 }
 
@@ -506,14 +527,14 @@ func readUpdatedAt(t *testing.T, c client) int64 {
 	t.Helper()
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
-		t.Fatalf("changes: status %d", status)
+		t.Fatalf("changes: status %d, want 200", status)
 	}
 	notes, ok := body["notes"].([]any)
 	if !ok {
 		t.Fatalf("notes: %v, want an array", body["notes"])
 	}
 	if len(notes) != 1 {
-		t.Fatalf("notes: %v", notes)
+		t.Fatalf("notes: %v, want one row", notes)
 	}
 	n, ok := notes[0].(map[string]any)
 	if !ok {
@@ -533,13 +554,13 @@ func TestChangesOrderedBySeq(t *testing.T) {
 	c.do("PUT", "/v1/notes/"+noteB, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
 	status, _ := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
 	if status != 200 {
-		t.Fatalf("update: status %d", status)
+		t.Fatalf("update: status %d, want 200", status)
 	}
 	// The update moves noteA past noteB in seq: seq order and insert order
 	// differ.
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
-		t.Fatalf("changes: status %d", status)
+		t.Fatalf("changes: status %d, want 200", status)
 	}
 	notes, ok := body["notes"].([]any)
 	if !ok || len(notes) != 2 {
@@ -563,16 +584,89 @@ func TestChangesOrderedBySeq(t *testing.T) {
 
 func TestBadJSONIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
-	req, err := http.NewRequest("PUT", ts.URL+"/v1/notes/"+noteA, strings.NewReader("{oops"))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
+	for _, path := range []string{"/v1/notes/" + noteA, "/v1/keyring"} {
+		req, err := http.NewRequest("PUT", ts.URL+path, strings.NewReader("{oops"))
+		if err != nil {
+			t.Fatalf("new request %s: %v", path, err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do %s: %v", path, err)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("unmarshal %q: %v", raw, err)
+		}
+		if resp.StatusCode != 400 || body["error"] != "bad JSON body" {
+			t.Fatalf("PUT %s with {oops: status %d body %v, want 400 {\"error\": \"bad JSON body\"}", path, resp.StatusCode, body)
+		}
 	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("do: %v", err)
+}
+
+// The JSON answers a client parses declare application/json in their
+// headers: a full page and an error body both.
+func TestJSONContentType(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	for _, tt := range []struct {
+		path   string
+		status int
+	}{
+		{"/v1/changes?since=0", 200},
+		{"/v1/keyring", 404},
+	} {
+		resp, err := http.Get(ts.URL + tt.path)
+		if err != nil {
+			t.Fatalf("get %s: %v", tt.path, err)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read %s body: %v", tt.path, err)
+		}
+		if resp.StatusCode != tt.status {
+			t.Fatalf("%s: status %d body %q, want %d", tt.path, resp.StatusCode, raw, tt.status)
+		}
+		if got := resp.Header.Get("Content-Type"); got != "application/json" {
+			t.Errorf("%s: Content-Type %q, want application/json", tt.path, got)
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 400 {
-		t.Fatalf("bad JSON: status %d, want 400", resp.StatusCode)
+}
+
+// A one-byte blob is the smallest write: the driver scans an empty stored
+// blob back as null, so the read side must keep the byte and not collapse
+// it.
+func TestOneByteBlobRoundTrips(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, _ := putNote(c, noteA, 0, false, blobOf("x"))
+	if status != 200 {
+		t.Fatalf("create: status %d, want 200", status)
+	}
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d, want 200", status)
+	}
+	notes, ok := body["notes"].([]any)
+	if !ok || len(notes) != 1 {
+		t.Fatalf("notes: %v, want one row", body["notes"])
+	}
+	n, ok := notes[0].(map[string]any)
+	if !ok {
+		t.Fatalf("row 0: %v, want an object", notes[0])
+	}
+	blobText, ok := n["blob"].(string)
+	if !ok {
+		t.Fatalf("stored blob: %v, want a base64 string", n["blob"])
+	}
+	got, err := base64.StdEncoding.DecodeString(blobText)
+	if err != nil {
+		t.Errorf("decode blob %q: %v", blobText, err)
+	} else if string(got) != "x" {
+		t.Errorf("stored blob: %q, want %q", got, "x")
 	}
 }
