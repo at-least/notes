@@ -2,17 +2,24 @@ import NotesSync
 import SwiftUI
 
 /// A brand-new note is dirty and empty and takes focus; a clean empty note
-/// came from another device and must not.
+/// came from another device and must not — unless the New Note press reused
+/// it and asked for the focus itself (`wantsAutofocus`).
 struct NoteEditorView: View {
     let note: Note
     let showsPreview: Bool
+    /// The New Note press's focus request for a reused empty note.
+    let wantsAutofocus: Bool
     let onTextChange: (String) -> Void
     @State private var text: String
     @FocusState private var isTextFocused: Bool
 
-    init(note: Note, text: String, showsPreview: Bool, onTextChange: @escaping (String) -> Void) {
+    init(
+        note: Note, text: String, showsPreview: Bool, wantsAutofocus: Bool,
+        onTextChange: @escaping (String) -> Void
+    ) {
         self.note = note
         self.showsPreview = showsPreview
+        self.wantsAutofocus = wantsAutofocus
         self.onTextChange = onTextChange
         _text = State(initialValue: text)
     }
@@ -35,7 +42,7 @@ struct NoteEditorView: View {
         #if os(iOS)
             MarkdownEditor(
                 text: $text, isFocused: $isTextFocused,
-                wantsFocus: note.isDirty && text.isEmpty
+                wantsFocus: wantsAutofocus || (note.isDirty && text.isEmpty)
             )
             .padding(16)
         #else
@@ -45,7 +52,7 @@ struct NoteEditorView: View {
                 .frame(maxWidth: .infinity)
                 .padding(16)
                 .onAppear {
-                    if note.isDirty && text.isEmpty {
+                    if wantsAutofocus || (note.isDirty && text.isEmpty) {
                         isTextFocused = true
                     }
                 }

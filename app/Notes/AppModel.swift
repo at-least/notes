@@ -15,9 +15,11 @@ enum Message {
     /// One variant per task: each names the task's failure, never the notes
     /// themselves.
     static let noKeyringToChangePassword =
-        "Notes can't change the password. No password is set up on the server yet."
+        "Notes can't change the password. The server has no password set up. "
+        + "Notes will return to setup on its next sync."
     static let noKeyringToLock =
-        "Notes can't lock the note. No password is set up on the server yet."
+        "Notes can't lock the note. The server has no password set up. "
+        + "Notes will return to setup on its next sync."
     static let wrongPassword = "That password is incorrect."
     static let couldNotSetUp = "Notes couldn't set up. Try again."
     static let couldNotChangePassword = "Notes couldn't change the password. Try again."
@@ -91,7 +93,17 @@ final class AppModel {
     private(set) var phase: Phase = .checking
     private(set) var status: SyncStatus = .idle
     private(set) var notes: [Note] = []
-    var selectedNoteID: String?
+    var selectedNoteID: String? {
+        didSet {
+            // Leaving a note ends its press-scoped states: the sealed
+            // note's stay-locked detail and the New Note focus request
+            // belong to the view of that note alone.
+            if selectedNoteID != oldValue {
+                justSealedNoteIDs = []
+                pendingAutofocusID = nil
+            }
+        }
+    }
     var searchQuery = ""
     /// The session's reading mode: preview persists across note switches,
     /// and creating (writing) returns to the editor.
@@ -110,6 +122,19 @@ final class AppModel {
     /// key as stale (the password changed on another device), not an ordinary
     /// launch with no key yet.
     private(set) var unlockAfterStaleKey = false
+    /// Notes this session sealed.
+    ///
+    /// Their detail stays on the
+    /// locked state until the selection moves, because the lock press
+    /// ending back in the editor would read as nothing happening. Opening
+    /// removes the note again.
+    private var justSealedNoteIDs: Set<String> = []
+    /// The note a New Note press wants focused.
+    ///
+    /// A reused empty
+    /// note is clean, so the editor's own dirty-and-empty rule alone would
+    /// leave it unfocused. Selecting a note from the list never sets this.
+    private(set) var pendingAutofocusID: String?
     private var unlockedNotes: [String: UnlockedNote] = [:]
     /// The account password, verified against the server keyring this session
     /// (first-device setup, app unlock, setup's reuse-the-typed-password
@@ -285,7 +310,7 @@ final class AppModel {
         // Any failure here leaves the old password working everywhere.
         let keyring: KeyringResponse
         let updated: Data
-        var rewrapped: [(id: String, blob: Data, opened: (text: String, key: LockedNoteKey)?)] = []
+        let rewrapped: [(id: String, blob: Data, opened: (text: String, key: LockedNoteKey)?)]
         do {
             guard case .present(let fetched) = try await api.getKeyring() else {
                 return .failed(Message.noKeyringToChangePassword)
@@ -305,30 +330,9 @@ final class AppModel {
             // Locked notes are sealed under the password itself, not the
             // master key: each one is rewrapped in memory, or the new
             // password would never open it again (no recovery).
-            for note in notes where note.isLocked {
-                guard let oldBlob = note.blob else {
-                    fatalError("locked note \(note.id) has no blob: store bug")
-                }
-                let newBlob: Data = try await runCrypto {
-                    try NotesCrypto.rewrapLockedNote(
-                        oldBlob, id: note.id,
-                        currentPassword: currentPassword, newPassword: newPassword
-                    )
-                }
-                // A rewrap makes a fresh note key, so an open session copy
-                // must follow it: its next reseal would otherwise seal under
-                // a key the blob's wrap no longer holds, and no password
-                // could open the note again.
-                let opened: (text: String, key: LockedNoteKey)?
-                if unlockedNotes[note.id] != nil {
-                    opened = try await runCrypto {
-                        try NotesCrypto.unlockLockedNote(newBlob, id: note.id, password: newPassword)
-                    }
-                } else {
-                    opened = nil
-                }
-                rewrapped.append((note.id, newBlob, opened))
-            }
+            rewrapped = try await rewrapLockedNotes(
+                notes.filter(\.isLocked), currentPassword: currentPassword, newPassword: newPassword
+            )
         } catch NotesAPIError.network {
             return .failed(Message.noConnection)
         } catch {
@@ -386,13 +390,15 @@ final class AppModel {
         return outcome
     }
 
-    func createNote() {
+    /// Creates a note, or reuses the newest one when it is a clean empty
+    /// note, and returns the id it left selected.
+    func createNote() -> String {
         // The new note must be visible: an active search would filter it out
         // and break the empty-note reuse guard below.
         searchQuery = ""
         if let newest = notes.first, newest.text == "" {
             selectedNoteID = newest.id
-            return
+            return newest.id
         }
         let id = UUID().uuidString.lowercased()
         do {
@@ -402,15 +408,18 @@ final class AppModel {
         }
         reloadNotes()
         selectedNoteID = id
+        return id
     }
 
     /// The New Note button and command's shared path.
     ///
     /// Creating is writing:
-    /// the editor opens even while the session is reading in preview.
+    /// the editor opens even while the session is reading in preview. The
+    /// press also leaves the focus request: a reused empty note is clean,
+    /// so the editor's own rule would leave the keyboard down.
     func startNewNote() {
         showsPreview = false
-        createNote()
+        pendingAutofocusID = createNote()
     }
 
     /// The Lock button and command's shared path.
@@ -491,6 +500,13 @@ final class AppModel {
         unlockedNotes[id] != nil
     }
 
+    /// True while the selection sits on a note this session sealed and has
+    /// not opened again: its detail shows the locked state with an Open
+    /// press instead of opening itself.
+    func wasJustSealed(_ id: String) -> Bool {
+        justSealedNoteIDs.contains(id)
+    }
+
     /// Resealing is symmetric-only (no KDF), so it stays on the calling
     /// actor like textChanged's other writes.
     private func resealOpenNote(id: String, text: String, key: LockedNoteKey) throws -> Data {
@@ -521,6 +537,8 @@ final class AppModel {
             return
         }
         unlockedNotes[id] = nil
+        // The seal's result should show, exactly as for a first-time lock.
+        justSealedNoteIDs.insert(id)
         reloadNotes()
         scheduleSync()
     }
@@ -564,6 +582,9 @@ final class AppModel {
         }
         // The keyring verified the password: it joins the session cache.
         sessionPassword = password
+        // The seal's result should show: the detail stays on the locked
+        // state instead of reopening the note this press just sealed.
+        justSealedNoteIDs.insert(id)
         reloadNotes()
         scheduleSync()
         return .done
@@ -603,6 +624,7 @@ final class AppModel {
                 try NotesCrypto.unlockLockedNote(blob, id: id, password: password)
             }
             unlockedNotes[id] = UnlockedNote(text: opened.text, key: opened.key, blob: blob)
+            justSealedNoteIDs.remove(id)
         } catch is NotesCrypto.Error {
             // Wrong password, a blob moved between notes, tampering: the
             // caller treats them all the same way (LockedNote.swift).
@@ -799,6 +821,57 @@ final class AppModel {
             return try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))
         } catch {
             fatalError("Could not open the local store: \(error)")
+        }
+    }
+
+    /// Rewraps every locked note under the new password, side by side.
+    ///
+    /// Each is an
+    /// independent KDF, and serial awaits would hold the form on a bare
+    /// spinner for about a second per note. The results keep the notes'
+    /// order, each with its reopened session content when the session held
+    /// one.
+    private func rewrapLockedNotes(
+        _ notes: [Note], currentPassword: String, newPassword: String
+    ) async throws -> [(id: String, blob: Data, opened: (text: String, key: LockedNoteKey)?)] {
+        try await withThrowingTaskGroup(of: (Int, Data, (text: String, key: LockedNoteKey)?).self) {
+            group in
+            for (index, note) in notes.enumerated() {
+                guard let oldBlob = note.blob else {
+                    fatalError("locked note \(note.id) has no blob: store bug")
+                }
+                // The session-copy check reads on the main actor; the KDFs
+                // run detached below.
+                let wasOpen = unlockedNotes[note.id] != nil
+                group.addTask {
+                    let newBlob = try await self.runCrypto {
+                        try NotesCrypto.rewrapLockedNote(
+                            oldBlob, id: note.id,
+                            currentPassword: currentPassword, newPassword: newPassword
+                        )
+                    }
+                    // A rewrap makes a fresh note key, so an open session copy
+                    // must follow it: its next reseal would otherwise seal under
+                    // a key the blob's wrap no longer holds, and no password
+                    // could open the note again.
+                    let opened = try await self.runCrypto {
+                        try NotesCrypto.unlockLockedNote(newBlob, id: note.id, password: newPassword)
+                    }
+                    return (index, newBlob, wasOpen ? opened : nil)
+                }
+            }
+            // Every index is submitted, and the group either completes them
+            // all or throws: the lookup cannot miss.
+            var byIndex: [Int: (Data, (text: String, key: LockedNoteKey)?)] = [:]
+            for try await (index, blob, opened) in group {
+                byIndex[index] = (blob, opened)
+            }
+            return notes.indices.map { index in
+                guard let (blob, opened) = byIndex[index] else {
+                    fatalError("rewrap of note \(notes[index].id) produced no result: task group bug")
+                }
+                return (id: notes[index].id, blob: blob, opened: opened)
+            }
         }
     }
 

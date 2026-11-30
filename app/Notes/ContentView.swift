@@ -97,7 +97,11 @@ struct ContentView: View {
                     if note.isLocked, !model.isOpen(note.id) {
                         LockedNoteDetailView(note: note, model: model)
                     } else {
-                        NoteEditorView(note: note, text: model.editorText(for: note), showsPreview: model.showsPreview) { text in
+                        NoteEditorView(
+                            note: note, text: model.editorText(for: note),
+                            showsPreview: model.showsPreview,
+                            wantsAutofocus: model.pendingAutofocusID == note.id
+                        ) { text in
                             // An open locked note's text reseals into its
                             // blob; a plain note's is stored as text.
                             if model.isOpen(note.id) {
@@ -300,22 +304,35 @@ private struct LockedNoteDetailView: View {
     var body: some View {
         Group {
             if model.hasSessionPassword {
-                // The session already verified the password (the app unlock,
-                // a previous note unlock or seal): open straight away, no
-                // prompt. The ~1 s KDF is the progress below.
-                ProgressView()
-                    .task {
-                        switch await model.unlockNote(id: note.id) {
-                        case .done:
-                            break  // the detail flips to the editor on its own
-                        case .failed(let error):
-                            errorMessage = error
-                        case .noNote:
-                            break  // nothing to open; the list drops the row on its next reload
-                        case .noSessionPassword:
-                            break  // the cache dropped: the render above flips to the prompt
-                        }
+                if model.wasJustSealed(note.id) {
+                    // This session sealed the note a press ago: the seal's
+                    // result should show, and ending the press back in the
+                    // editor would read as nothing happening. Open re-runs
+                    // the session's own unlock — the cached password, the
+                    // KDF being the progress.
+                    VStack(alignment: .leading, spacing: 16) {
+                        Label("Locked Note", systemImage: "lock.fill")
+                        Button("Open") { open() }
+                        ActionStatus(error: errorMessage, isWorking: model.isWorking)
                     }
+                } else {
+                    // The session already verified the password (the app
+                    // unlock, a previous note unlock or seal): open straight
+                    // away, no prompt. The ~1 s KDF is the progress below.
+                    ProgressView()
+                        .task {
+                            switch await model.unlockNote(id: note.id) {
+                            case .done:
+                                break  // the detail flips to the editor on its own
+                            case .failed(let error):
+                                errorMessage = error
+                            case .noNote:
+                                break  // nothing to open; the list drops the row on its next reload
+                            case .noSessionPassword:
+                                break  // the cache dropped: the render above flips to the prompt
+                            }
+                        }
+                }
             } else {
                 PasswordPrompt(
                     prompt: "This note is locked. Enter your password to read it.",
@@ -331,6 +348,22 @@ private struct LockedNoteDetailView: View {
         .padding(24)
         .frame(maxWidth: 400, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Opens the sealed note with the session's cached password.
+    private func open() {
+        Task {
+            switch await model.unlockNote(id: note.id) {
+            case .done:
+                break  // the detail flips to the editor on its own
+            case .failed(let error):
+                errorMessage = error
+            case .noNote:
+                break  // nothing to open; the list drops the row on its next reload
+            case .noSessionPassword:
+                break  // unreachable: the placeholder is the cached-password branch
+            }
+        }
     }
 
     private func unlock() {
