@@ -213,7 +213,10 @@ final class NotesUITests: XCTestCase {
         swipeDelete.tap()
     }
 
-    private func deleteNote(_ app: XCUIApplication, row: XCUIElement) {
+    /// Deletes the note and waits for the tombstone push: it returns only
+    /// after the debounced push has reached the fake server (up to 10 s), so
+    /// a later readServerState() sees the deletion.
+    private func deleteNoteAndWaitForTheTombstonePush(_ app: XCUIApplication, row: XCUIElement) {
         swipeToDelete(app, row: row)
         // The delete lands at once; the undo offer is the visible trace that
         // the tap did.
@@ -280,7 +283,7 @@ final class NotesUITests: XCTestCase {
         createNote(app, text: "Ephemeral")
         showList(app)
         waitForServerPush()
-        deleteNote(app, row: app.staticTexts["Ephemeral"])
+        deleteNoteAndWaitForTheTombstonePush(app, row: app.staticTexts["Ephemeral"])
         let undoGone = expectation(
             for: NSPredicate(format: "exists == 0"), evaluatedWith: app.buttons["Undo"]
         )
@@ -292,7 +295,7 @@ final class NotesUITests: XCTestCase {
         createNote(app, text: "Undone")
         showList(app)
         waitForServerPush()
-        deleteNote(app, row: app.staticTexts["Undone"])
+        deleteNoteAndWaitForTheTombstonePush(app, row: app.staticTexts["Undone"])
         let undo = app.buttons["Undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "delete did not offer Undo")
         undo.tap()
@@ -396,7 +399,7 @@ final class NotesUITests: XCTestCase {
             captured?["notes"] as? [String: [String: Any]], "no server notes after the push"
         )
 
-        deleteNote(app, row: app.staticTexts["Resurrected"])
+        deleteNoteAndWaitForTheTombstonePush(app, row: app.staticTexts["Resurrected"])
         app.terminate()
 
         // Rewind the server to the note's live blob, at a version and seq
@@ -528,23 +531,22 @@ final class NotesUITests: XCTestCase {
 
     /// Creates a note, locks it through the password sheet, and returns with
     /// the list showing its locked row.
+    ///
+    /// Call it on a fresh process: setup or unlock cached the typed password
+    /// for the session, and the lock sheet skips its field while the cache
+    /// holds; a fresh process clears the cache, so the lock still exercises
+    /// the password path — a typo must not seal the note under a password
+    /// nobody can recover.
     private func createAndLockNote(_ app: XCUIApplication, text: String) -> XCUIElement {
-        // Setup or unlock cached the typed password for the session, and the
-        // lock sheet skips its field while the cache holds; a fresh process
-        // clears the cache, so the lock below still exercises the password
-        // path — a typo must not seal the note under a password nobody can
-        // recover.
-        app.terminate()
-        let fresh = launchApp()
-        createNote(fresh, text: text)
-        let lockToolbarButton = fresh.buttons["LockToolbar"]
+        createNote(app, text: text)
+        let lockToolbarButton = app.buttons["LockToolbar"]
         XCTAssertTrue(
             lockToolbarButton.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\n\(app.debugDescription)")
         lockToolbarButton.tap()
-        let sheetPassword = fresh.secureTextFields["Password"]
+        let sheetPassword = app.secureTextFields["Password"]
         XCTAssertTrue(
             sheetPassword.waitForExistence(timeout: 10),
-            "lock password sheet did not appear\n\(fresh.debugDescription)")
+            "lock password sheet did not appear\n\(app.debugDescription)")
         click(sheetPassword)
         sheetPassword.typeText(Self.password)
         // Locking runs the KDF twice (verify, then seal); the sheet stays up
@@ -553,15 +555,15 @@ final class NotesUITests: XCTestCase {
         // own button, which carries no identifier. The locked detail's own
         // Password field would keep sheetPassword's query alive, so the
         // dismiss is waited on through that button instead.
-        let sheetLockButton = lockSheetButton(fresh)
+        let sheetLockButton = lockSheetButton(app)
         XCTAssertTrue(sheetLockButton.waitForExistence(timeout: 5), "Lock sheet button did not appear")
         click(sheetLockButton)
         let sheetGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: sheetLockButton)
         wait(for: [sheetGone], timeout: 30)
 
-        showList(fresh)
-        let lockedRow = fresh.staticTexts["Locked Note"]
-        XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row did not show the locked state\n\(fresh.debugDescription)")
+        showList(app)
+        let lockedRow = app.staticTexts["Locked Note"]
+        XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row did not show the locked state\n\(app.debugDescription)")
         return lockedRow
     }
 
@@ -570,11 +572,13 @@ final class NotesUITests: XCTestCase {
     /// never delete.
     func testLockedNoteSwipeOpensUnlockInsteadOfDeleting() throws {
         let app = setUpThroughSetupFlow()
-        _ = createAndLockNote(app, text: "Secret stash")
+        // A fresh process for the lock: the setup session cached the password.
+        app.terminate()
+        let fresh = launchApp()
+        _ = createAndLockNote(fresh, text: "Secret stash")
 
         // The seal cached the password for the session; only a fresh process
         // (no cache) meets the prompt the swipe must open.
-        app.terminate()
         let relaunched = launchApp()
         let row = relaunched.staticTexts["Locked Note"]
         XCTAssertTrue(
@@ -604,8 +608,10 @@ final class NotesUITests: XCTestCase {
     /// line back the offer's five seconds have usually run out (measured).
     func testLockedSwipeNoticeYieldsToTheUndoOffer() throws {
         let app = setUpThroughSetupFlow()
-        _ = createAndLockNote(app, text: "Secret stash")
+        // A fresh process for the lock: the setup session cached the password.
         app.terminate()
+        let fresh = launchApp()
+        _ = createAndLockNote(fresh, text: "Secret stash")
         let relaunched = launchApp()
         let row = relaunched.staticTexts["Locked Note"]
         XCTAssertTrue(
@@ -640,8 +646,10 @@ final class NotesUITests: XCTestCase {
     /// must carry that second line.
     func testLockedRowCarriesARelativeDate() throws {
         let app = setUpThroughSetupFlow()
-        _ = createAndLockNote(app, text: "Secret stash")
+        // A fresh process for the lock: the setup session cached the password.
         app.terminate()
+        let fresh = launchApp()
+        _ = createAndLockNote(fresh, text: "Secret stash")
         let relaunched = launchApp()
         let lockedTexts = relaunched.staticTexts.matching(
             NSPredicate(format: "label == %@", "Locked Note"))
@@ -673,11 +681,13 @@ final class NotesUITests: XCTestCase {
     /// reseal must reach it.
     func testRelaunchKeepsAnUnlockedNoteEdit() throws {
         let app = setUpThroughSetupFlow()
-        _ = createAndLockNote(app, text: "Secret stash")
+        // A fresh process for the lock: the setup session cached the password.
+        app.terminate()
+        let fresh = launchApp()
+        _ = createAndLockNote(fresh, text: "Secret stash")
         // The seal cached the password for that session: the detail would
         // open on its own. A fresh process meets the prompt this test
         // unlocks through.
-        app.terminate()
         let relaunched = launchApp()
         let row = relaunched.staticTexts["Locked Note"]
         XCTAssertTrue(
@@ -708,12 +718,15 @@ final class NotesUITests: XCTestCase {
 
     func testLockAndUnlockNote() throws {
         let app = setUpThroughSetupFlow()
-        let lockedRow = createAndLockNote(app, text: "Secret stash")
+        // A fresh process for the lock: the setup session cached the password.
+        app.terminate()
+        let fresh = launchApp()
+        let lockedRow = createAndLockNote(fresh, text: "Secret stash")
 
         // The seal verified the password into the session cache: the locked
         // detail opens on its own, with no password field.
         lockedRow.tap()
-        let editor = waitForEditor(app)
+        let editor = waitForEditor(fresh)
         let value = editor.value as? String ?? ""
         XCTAssertTrue(
             value.contains("Secret stash"),
@@ -726,18 +739,17 @@ final class NotesUITests: XCTestCase {
         editor.typeText("\nedit after unlock")
 
         // The session holds the key: no sheet appears and no KDF runs.
-        let lockToolbarButton = app.buttons["LockToolbar"]
-        let sheetLockButton = lockSheetButton(app)
+        let lockToolbarButton = fresh.buttons["LockToolbar"]
+        let sheetLockButton = lockSheetButton(fresh)
         lockToolbarButton.tap()
         let noSheet = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: sheetLockButton)
         wait(for: [noSheet], timeout: 3)
-        showList(app)
+        showList(fresh)
         XCTAssertTrue(
-            lockedRow.waitForExistence(timeout: 10), "row did not show the locked state after relock\n\(app.debugDescription)")
+            lockedRow.waitForExistence(timeout: 10), "row did not show the locked state after relock\n\(fresh.debugDescription)")
 
         // A fresh process has no cached password: the locked detail prompts,
         // and a typo is reported there while the note stays shut.
-        app.terminate()
         let relaunched = launchApp()
         let row = relaunched.staticTexts["Locked Note"]
         XCTAssertTrue(
