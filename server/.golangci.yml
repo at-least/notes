@@ -22,8 +22,16 @@ formatters:
       sections: [standard, default, blank]
 linters:
   default: none
-  enable: [govet, staticcheck, unused, errcheck, exhaustive, errorlint, nilerr, rowserrcheck, sqlclosecheck, forbidigo, revive, recvcheck, gocritic, nakedret, containedctx, forcetypeassert, ireturn, perfsprint, gosec, thelper]
+  enable: [govet, staticcheck, unused, errcheck, exhaustive, errorlint, nilerr, rowserrcheck, sqlclosecheck, forbidigo, revive, recvcheck, gocritic, nakedret, containedctx, forcetypeassert, ireturn, perfsprint, gosec, thelper, depguard]
   settings:
+    depguard:
+      rules:
+        no-database-mock:
+          deny:
+            # a test writes a real database of its own (global CLAUDE.md, user 2026-11-29); go.md's
+            # minimum holds the refusal even where no such import exists yet
+            - pkg: github.com/DATA-DOG
+              desc: a test writes a real database of its own, not a mock library
     govet:
       # go vet's analyzers: golangci-lint's default govet set is go vet's plus inline
       disable: [inline]
