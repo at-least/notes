@@ -12,9 +12,17 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
+	t.Helper()
+	return newStampedTestServer(t, dbPath, func() int64 { return time.Now().UnixMilli() })
+}
+
+// newStampedTestServer is newTestServer with the clock given: each PUT
+// stamps updated_at with the value now returns.
+func newStampedTestServer(t *testing.T, dbPath string, now func() int64) (*httptest.Server, *store) {
 	t.Helper()
 	if dbPath == "" {
 		dbPath = filepath.Join(t.TempDir(), "notes.db")
@@ -32,7 +40,7 @@ func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
 	if err != nil {
 		t.Fatalf("make epoch: %v", err)
 	}
-	ts := httptest.NewServer((&server{store: store, epoch: epoch}).routes())
+	ts := httptest.NewServer((&server{store: store, epoch: epoch, now: now}).routes())
 	t.Cleanup(ts.Close)
 	return ts, store
 }

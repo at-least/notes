@@ -8,6 +8,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"time"
 )
 
 func main() {
@@ -25,7 +26,11 @@ func main() {
 	}
 	// A fresh epoch on every start tells clients that seqs may have gone
 	// backwards (a database restored from backup): they resync from 0.
-	server := &server{store: store, epoch: epoch}
+	server := &server{
+		store: store,
+		epoch: epoch,
+		now:   func() int64 { return time.Now().UnixMilli() },
+	}
 	log.Printf("listening on %s", *addr)
 	log.Fatal(http.ListenAndServe(*addr, server.routes()))
 }
