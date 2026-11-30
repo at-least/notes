@@ -45,21 +45,38 @@ struct ChangePasswordForm: View {
     private func changePassword() {
         guard inputIsValid, !model.isWorking else { return }
         Task {
-            let error: String?
             if model.hasSessionPassword {
-                error = await model.changePassword(newPassword: newPassword)
+                switch await model.changePassword(newPassword: newPassword) {
+                case .done:
+                    errorMessage = nil
+                    currentPassword = ""
+                    newPassword = ""
+                    onSuccess()
+                case .failed(let message):
+                    errorMessage = message
+                case .noSessionPassword:
+                    // The cache dropped mid-call and nothing was sent; the
+                    // form's current field is back (the drop re-rendered
+                    // it). The flow's standing failure line says to try
+                    // again.
+                    errorMessage = Message.couldNotChangePassword
+                case .noNote:
+                    break  // unreachable: changePassword produces no .noNote
+                }
             } else {
-                error = await model.changePassword(
+                switch await model.changePassword(
                     currentPassword: currentPassword, newPassword: newPassword
-                )
-            }
-            if let error {
-                errorMessage = error
-            } else {
-                errorMessage = nil
-                currentPassword = ""
-                newPassword = ""
-                onSuccess()
+                ) {
+                case .done:
+                    errorMessage = nil
+                    currentPassword = ""
+                    newPassword = ""
+                    onSuccess()
+                case .failed(let message):
+                    errorMessage = message
+                case .noNote, .noSessionPassword:
+                    break  // unreachable: the password was in hand
+                }
             }
         }
     }
