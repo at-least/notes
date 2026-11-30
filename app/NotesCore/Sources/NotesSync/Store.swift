@@ -47,8 +47,8 @@ private func columnTextOrNil(from stmt: OpaquePointer, at index: Int32) -> Strin
 
 private func columnBlobOrNil(from stmt: OpaquePointer, at index: Int32) -> Data? {
     guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
-    // SQL NULL returned above; the SQLite driver scans a zero-length blob
-    // as a nil pointer too, so nil here still means Data().
+    // The driver scans a zero-length blob as a nil pointer too, so nil
+    // here still means Data().
     guard let bytes = sqlite3_column_blob(stmt, index) else { return Data() }
     return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, index)))
 }
@@ -385,8 +385,7 @@ public final class LocalStore: Sendable {
         }
     }
 
-    // MARK: sync-facing API (Sync shares this target; every guarded write
-    // below checks the revision the engine read before the network call)
+    // MARK: sync-facing API (Sync shares this target)
 
     /// Everything dirty, oldest edit first: the push snapshot.
     func dirtyNotes() throws -> [Note] {
@@ -409,8 +408,7 @@ public final class LocalStore: Sendable {
     }
 
     /// Whether a full-resync walk is unfinished — set with its first page,
-    /// cleared with its last, so a crash mid-walk resumes the same walk and
-    /// its sweep instead of silently dropping it.
+    /// cleared with its last.
     var resyncPending: Bool {
         get throws { try locked { try stateValue(forKey: "resync") == "1" } }
     }
@@ -495,9 +493,6 @@ public final class LocalStore: Sendable {
     /// Applies one pulled page: the rows' guarded writes, then the resume
     /// point and epoch, then the resync bookkeeping — one transaction, the
     /// crash boundary.
-    ///
-    /// Each write is conditional on the revision the engine read; a lost
-    /// write is simply skipped.
     func applyPage(resume: Int, epoch: String, actions: [PageAction], resync: ResyncStep) throws {
         try locked {
             try transaction {

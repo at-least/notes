@@ -9,10 +9,7 @@ struct FoldedNote: Equatable {
     let revision: Int
 }
 
-/// A conflict row's readable side, prepared by the engine before deciding: a
-/// locked-format row carries its bytes — no decryption is attempted; an
-/// ordinary row carries its decrypted text, or the sync ends with the
-/// decrypt message.
+/// A conflict row's readable side, prepared before deciding.
 enum ServerContent: Equatable {
     case locked(Data)
     case text(String)
@@ -136,9 +133,6 @@ enum SyncDecisions {
     }
 
     /// One table for every fetched row.
-    ///
-    /// A dirty local note is never touched by a pull; an older row — delete
-    /// included — keeps the local content, dirty on the older base.
     static func pullPlan(local: FoldedNote?, rowDeleted: Bool, rowVersion: Int) -> PullPlan {
         if rowDeleted {
             guard let local else { return .nothing }

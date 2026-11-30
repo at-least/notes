@@ -1,6 +1,6 @@
 import Foundation
 
-/// One server note row: `blob` is null exactly when `deleted` is true.
+/// One server note row from the wire.
 public struct NoteRow: Decodable, Sendable, Equatable {
     public let id: String
     public let version: Int
@@ -83,8 +83,8 @@ public enum NoteContent: Sendable, Equatable {
 /// current row beat it and the caller decides what to keep.
 public enum PutNoteOutcome: Sendable, Equatable {
     case applied(version: Int)
-    /// The current row is nil when the server has none — a positive base
-    /// against a restored database.
+    /// Nothing was written; the row is nil when the server has none — a
+    /// positive base against a restored database.
     case conflict(current: NoteRow?)
 }
 
@@ -119,16 +119,9 @@ public protocol NotesAPI: Sendable {
     /// The server pages at a fixed 500 rows; there is no limit parameter.
     func changes(since: Int) async throws -> ChangesResponse
     /// Puts one note and answers what the server did with it.
-    ///
-    /// A `.deleted` content is the wire's delete: the body's `deleted` flag
-    /// rides true and the `blob` null. A conflict is a branch-on answer, not
-    /// a thrown failure.
     func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome
     /// Asks whether the account keyring exists.
     func getKeyring() async throws -> KeyringState
     /// Replaces the keyring at a base version.
-    ///
-    /// A conflict means another device changed the password first; nothing
-    /// was written.
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome
 }

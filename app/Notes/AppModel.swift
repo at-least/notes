@@ -65,11 +65,6 @@ enum PasswordFlowOutcome {
 /// Setup's recovery when its keyring PUT comes back .conflict: another
 /// device created the keyring first, and setup's typed password was never
 /// verified against anything.
-///
-/// The recovery tries that password as the
-/// unlock password against the keyring the server now holds; when the
-/// keyring cannot be read back (absent, or the read failed), setup falls
-/// back to its server check and lets it route the phase.
 enum SetupConflictRecovery: Equatable {
     /// Unlock against this keyring with the password setup typed.
     case unlockWithTypedPassword(KeyringResponse)
@@ -104,7 +99,7 @@ final class AppModel {
     /// The toolbar toggle and
     /// the New Note paths share it.
     var showsPreview = false
-    /// The note the password sheet seals.
+    /// The note the lock sheet seals.
     ///
     /// Set only when the session holds no
     /// verified password; otherwise lockPressed locks straight away.
@@ -139,7 +134,6 @@ final class AppModel {
     /// The directory the store opens in, or nil for the app's Application
     /// Support folder — a UI test hands in its per-test temp directory.
     private let storeDirectory: URL?
-    /// The master key's Keychain storage, built in NotesApp.
     private let keychain: MasterKeychain
 
     /// The dependencies are given, not taken: NotesApp, the composition
@@ -236,11 +230,9 @@ final class AppModel {
                 sessionPassword = password
                 await enterReady()
             case .conflict:
-                // Another device created the keyring first. The typed password
-                // was never verified against anything, so try it as the unlock
-                // password (a successful unlock caches it for the session); only
-                // a failed unlock falls back to the unlock screen (its error
-                // shows there).
+                // A successful unlock caches the typed password for the
+                // session; only a failed unlock falls back to the unlock
+                // screen (its error shows there).
                 switch Self.setupConflictRecovery(existingKeyring: try? await api.getKeyring()) {
                 case .unlockWithTypedPassword(let existing):
                     phase = .unlock(existing)
@@ -259,10 +251,6 @@ final class AppModel {
     /// The recovery for a keyring PUT that conflicted, as a function of the
     /// values alone: what the re-read of the server keyring produced, nil
     /// when the read itself failed.
-    ///
-    /// A present keyring has setup's typed
-    /// password tried as the unlock password; anything else sends setup
-    /// back through its server check.
     static func setupConflictRecovery(existingKeyring: KeyringState?) -> SetupConflictRecovery {
         if case .present(let existing) = existingKeyring {
             return .unlockWithTypedPassword(existing)
@@ -327,7 +315,7 @@ final class AppModel {
                         currentPassword: currentPassword, newPassword: newPassword
                     )
                 }
-                // A rewrap makes a fresh note key, so an open session entry
+                // A rewrap makes a fresh note key, so an open session copy
                 // must follow it: its next reseal would otherwise seal under
                 // a key the blob's wrap no longer holds, and no password
                 // could open the note again.
@@ -430,7 +418,7 @@ final class AppModel {
     /// An open session copy locks
     /// again with its held key; a verified session password locks straight
     /// away — no sheet, no confirm (locking is reversible, and the keyring
-    /// still verifies the password); otherwise the password sheet opens.
+    /// still verifies the password); otherwise the lock sheet opens.
     func lockPressed(for note: Note) {
         if isOpen(note.id) {
             Task { await relockOpenNote(id: note.id) }
@@ -442,12 +430,12 @@ final class AppModel {
                 case .failed(let error):
                     // A failure says nothing was sealed: the note stays
                     // unlocked on the attention line, and a dropped cache
-                    // brings the password sheet back on the next press.
+                    // brings the lock sheet back on the next press.
                     status = .failed(error)
                 case .noNote:
                     break
                 case .noSessionPassword:
-                    // The cache dropped since the check above: the password
+                    // The cache dropped since the check above: the lock
                     // sheet is the press's answer, as in the branch beside it.
                     noteToLock = note
                 }
@@ -744,8 +732,6 @@ final class AppModel {
     /// would only feed the teardown.
     private func resetForStaleKey() async {
         unlockAfterStaleKey = true
-        // The stale key means the password changed on another device: the
-        // cached password is stale with it.
         sessionPassword = nil
         keychain.delete()
         store = nil
@@ -800,8 +786,6 @@ final class AppModel {
     }
 
     private func makeStore() -> LocalStore {
-        // A UI test's temp directory was handed in at init; the app's own
-        // store lives in Application Support.
         let directory =
             storeDirectory
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

@@ -16,15 +16,12 @@ private let serverURL: URL = {
 @main
 struct NotesApp: App {
     #if DEBUG
-        /// The launch's UI-test hooks, parsed once per process.
         private static let uiTestHooks = UITestHooks.fromEnvironment()
     #endif
     @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        // The model's dependencies are built here, the composition root:
-        // below it nothing branches on the launch arguments.
         #if DEBUG
             let hooks = Self.uiTestHooks
             let api: NotesAPI
@@ -118,7 +115,6 @@ struct NotesApp: App {
 // reads through the plain reference the same way, so nothing else changes.
 private struct AppRootView: View {
     let model: AppModel
-    /// A UI-test launch; onAppear pulls the app to the front when it is.
     let isUITestLaunch: Bool
 
     var body: some View {
