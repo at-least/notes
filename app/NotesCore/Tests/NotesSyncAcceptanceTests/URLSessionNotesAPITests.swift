@@ -15,7 +15,7 @@ struct URLSessionNotesAPITests {
 
     @Test func changesRequestsSinceAtTheChangesPath() async throws {
         StubURLProtocol.handler = { request in
-            #expect(request.url!.path == "/v1/changes")
+            #expect(request.url?.path == "/v1/changes")
             #expect(request.url?.query == "since=7")
             return (200, Data(#"{"epoch":"e1","notes":[],"next":7,"more":false}"#.utf8))
         }
@@ -116,6 +116,20 @@ struct URLSessionNotesAPITests {
         }
     }
 
+    @Test func a2xxOtherThan200IsABadResponse() async throws {
+        // The wire says 200; a stray 201 with a fine body is still not an
+        // answer this client reads.
+        StubURLProtocol.handler = { _ in
+            (201, Data(#"{"epoch":"e1","notes":[],"next":7,"more":false}"#.utf8))
+        }
+        do {
+            _ = try await Self.makeStubbedAPI().changes(since: 7)
+            Issue.record("expected a bad response")
+        } catch let error as NotesAPIError {
+            #expect(error == .badResponse)
+        }
+    }
+
     @Test func errorStatusesMapToTheirErrors() async throws {
         let cases: [(status: Int, expected: NotesAPIError)] = [
             (400, .badRequest), (413, .tooLarge), (404, .badResponse),
@@ -161,7 +175,7 @@ struct URLSessionNotesAPITests {
 
     @Test func putNotePutsTheNoteIDInThePath() async throws {
         StubURLProtocol.handler = { request in
-            #expect(request.url!.path == "/v1/notes/abc")
+            #expect(request.url?.path == "/v1/notes/abc")
             return (200, Data(#"{"version":1}"#.utf8))
         }
         _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, content: .live(Data()))
@@ -169,7 +183,7 @@ struct URLSessionNotesAPITests {
 
     @Test func theNoteIDGoesOutLowercased() async throws {
         StubURLProtocol.handler = { request in
-            #expect(request.url!.path == "/v1/notes/0b79ec50-1111-4fbd-8654-4566a6b1a111")
+            #expect(request.url?.path == "/v1/notes/0b79ec50-1111-4fbd-8654-4566a6b1a111")
             return (200, Data(#"{"version":1}"#.utf8))
         }
         _ = try await Self.makeStubbedAPI().putNote(
@@ -187,10 +201,10 @@ struct URLSessionNotesAPITests {
 
     @Test func putNoteEncodesADeletedNoteWithANullBlob() async throws {
         StubURLProtocol.handler = { request in
-            let body = try! JSONSerialization.jsonObject(with: Self.bodyData(request)) as! [String: Any]
-            #expect(body["base_version"] as! Int == 3)
-            #expect(body["deleted"] as! Bool == true)
-            #expect(body["blob"] is NSNull)
+            let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(request))) as? [String: Any]
+            #expect(body?["base_version"] as? Int == 3)
+            #expect(body?["deleted"] as? Bool == true)
+            #expect(body?["blob"] is NSNull)
             return (200, Data(#"{"version":4}"#.utf8))
         }
         _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 3, content: .deleted)
@@ -199,9 +213,9 @@ struct URLSessionNotesAPITests {
     @Test func putNoteEncodesTheBlobAsBase64ForALivingNote() async throws {
         let blob = Data([1, 2, 3])
         StubURLProtocol.handler = { request in
-            let body = try! JSONSerialization.jsonObject(with: Self.bodyData(request)) as! [String: Any]
-            #expect(body["deleted"] as! Bool == false)
-            #expect(body["blob"] as! String == blob.base64EncodedString())
+            let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(request))) as? [String: Any]
+            #expect(body?["deleted"] as? Bool == false)
+            #expect(body?["blob"] as? String == blob.base64EncodedString())
             return (200, Data(#"{"version":1}"#.utf8))
         }
         _ = try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, content: .live(blob))
@@ -243,7 +257,7 @@ struct URLSessionNotesAPITests {
 
     @Test func getKeyringReturnsTheKeyring() async throws {
         StubURLProtocol.handler = { request in
-            #expect(request.url!.path == "/v1/keyring")
+            #expect(request.url?.path == "/v1/keyring")
             return (200, Data(#"{"version":3,"blob":"AAEC"}"#.utf8))
         }
         #expect(
@@ -253,10 +267,10 @@ struct URLSessionNotesAPITests {
 
     @Test func putKeyringReturnsTheAppliedVersion() async throws {
         StubURLProtocol.handler = { request in
-            #expect(request.url!.path == "/v1/keyring")
-            let body = try! JSONSerialization.jsonObject(with: Self.bodyData(request)) as! [String: Any]
-            #expect(body["base_version"] as! Int == 1)
-            #expect(body["blob"] as! String == Data([9]).base64EncodedString())
+            #expect(request.url?.path == "/v1/keyring")
+            let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(request))) as? [String: Any]
+            #expect(body?["base_version"] as? Int == 1)
+            #expect(body?["blob"] as? String == Data([9]).base64EncodedString())
             return (200, Data(#"{"version":7}"#.utf8))
         }
         let outcome = try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
@@ -300,7 +314,7 @@ struct URLSessionNotesAPITests {
 
     @Test func aNonHTTPResponseIsABadResponse() async throws {
         StubURLProtocol.rawResponse = URLResponse(
-            url: URL(string: "https://notes.example.com/v1/keyring")!,
+            url: try #require(URL(string: "https://notes.example.com/v1/keyring")),
             mimeType: nil, expectedContentLength: 0, textEncodingName: nil
         )
         do {
@@ -313,7 +327,7 @@ struct URLSessionNotesAPITests {
 
     @Test func aTransportFailureIsANetworkError() async throws {
         // Port 1 on localhost: nothing listens, the request fails at the transport.
-        let api = URLSessionNotesAPI(baseURL: URL(string: "http://127.0.0.1:1")!)
+        let api = URLSessionNotesAPI(baseURL: try #require(URL(string: "http://127.0.0.1:1")))
         do {
             _ = try await api.getKeyring()
             Issue.record("expected a network error")
@@ -332,11 +346,11 @@ struct URLSessionNotesAPITests {
         }
     }
 
-    private static func makeStubbedAPI() -> URLSessionNotesAPI {
+    private static func makeStubbedAPI() throws -> URLSessionNotesAPI {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
         let session = URLSession(configuration: configuration)
-        return URLSessionNotesAPI(baseURL: URL(string: "https://notes.example.com")!, session: session)
+        return URLSessionNotesAPI(baseURL: try #require(URL(string: "https://notes.example.com")), session: session)
     }
 
     // URLProtocol hands the request body back as a stream, not as Data.
