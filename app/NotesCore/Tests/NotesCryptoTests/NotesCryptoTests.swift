@@ -324,6 +324,18 @@ import Testing
     }
 }
 
+@Test func openLockedNoteRejectsABlobWithUnknownFormatByte() throws {
+    let id = "0b79ec50-ffff-4fbd-8654-4566a6b1ffff"
+    let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
+    var foreign = blob
+    foreign[0] = 0x03
+    // The session opens a held key's blob directly, so the format byte is
+    // checked on that path too, not only behind the password.
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.openLockedNote(foreign, id: id, key: key)
+    }
+}
+
 @Test func makeLockedNoteDefaultsToTheCurrentWorkFactor() throws {
     let id = "0b79ec50-cccc-4fbd-8654-4566a6b1cccc"
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678")
