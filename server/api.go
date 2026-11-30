@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"time"
 )
 
 const maxBodyBytes = 4 << 20
@@ -17,6 +16,9 @@ var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 type server struct {
 	store *store
 	epoch string
+	// now stamps each write in Unix milliseconds; main wires the wall
+	// clock, tests stamp fixed values.
+	now func() int64
 }
 
 func (s *server) routes() http.Handler {
@@ -43,19 +45,24 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
-// decodeBody writes the error response itself; false means it already has.
-func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+// badRequest is a client-visible failure the handler writes with writeError.
+type badRequest struct {
+	status  int
+	message string
+}
+
+// decodeBody decodes the request body into dst under the size limit and
+// returns the failure to write, or nil.
+func decodeBody(w http.ResponseWriter, r *http.Request, dst any) *badRequest {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "body over 4 MiB")
-		} else {
-			writeError(w, http.StatusBadRequest, "bad JSON body")
+			return &badRequest{status: http.StatusRequestEntityTooLarge, message: "body over 4 MiB"}
 		}
-		return false
+		return &badRequest{status: http.StatusBadRequest, message: "bad JSON body"}
 	}
-	return true
+	return nil
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -95,13 +102,13 @@ type putBody struct {
 	Blob        []byte `json:"blob"`
 }
 
-// checkBase writes the 400 itself; false means it already has.
-func (b putBody) checkBase(w http.ResponseWriter) bool {
+// checkBase validates the decoded body and returns the failure to write,
+// or nil.
+func (b putBody) checkBase() *badRequest {
 	if b.BaseVersion < 0 {
-		writeError(w, http.StatusBadRequest, "base_version must be >= 0")
-		return false
+		return &badRequest{status: http.StatusBadRequest, message: "base_version must be >= 0"}
 	}
-	return true
+	return nil
 }
 
 type putNoteReq struct {
@@ -124,7 +131,12 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req putNoteReq
-	if !decodeBody(w, r, &req) || !req.checkBase(w) {
+	if bad := decodeBody(w, r, &req); bad != nil {
+		writeError(w, bad.status, bad.message)
+		return
+	}
+	if bad := req.checkBase(); bad != nil {
+		writeError(w, bad.status, bad.message)
 		return
 	}
 	if (req.Blob == nil) != req.Deleted {
@@ -138,7 +150,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "blob must not be empty")
 		return
 	}
-	res, err := s.store.putNote(id, req.BaseVersion, req.Deleted, req.Blob, time.Now().UnixMilli())
+	res, err := s.store.putNote(id, req.BaseVersion, req.Deleted, req.Blob, s.now())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "write note")
 		return
@@ -165,7 +177,12 @@ func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 	var req putBody
-	if !decodeBody(w, r, &req) || !req.checkBase(w) {
+	if bad := decodeBody(w, r, &req); bad != nil {
+		writeError(w, bad.status, bad.message)
+		return
+	}
+	if bad := req.checkBase(); bad != nil {
+		writeError(w, bad.status, bad.message)
 		return
 	}
 	if len(req.Blob) == 0 {

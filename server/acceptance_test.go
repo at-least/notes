@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -473,18 +474,31 @@ func TestNegativeBaseVersionIs400(t *testing.T) {
 }
 
 func TestUpdatedAtStampsEachWrite(t *testing.T) {
+	var stamp atomic.Int64
+	stamp.Store(1_700_000_000_000)
+	ts, _ := newStampedTestServer(t, "", func() int64 { return stamp.Add(1) })
+	c := client{t, ts}
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
+	if got := readUpdatedAt(t, c); got != 1_700_000_000_001 {
+		t.Fatalf("first write: updated_at %d, want the clock's stamp 1,700,000,000,001", got)
+	}
+	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
+	if got := readUpdatedAt(t, c); got != 1_700_000_000_002 {
+		t.Fatalf("second write: updated_at %d, want the clock's stamp 1,700,000,000,002", got)
+	}
+}
+
+// The default clock is the wall clock, so a write's updated_at is a
+// current epoch-millisecond; the stamped server above pins each write to
+// its own clock value.
+func TestUpdatedAtIsTheWallClock(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
-	first := readUpdatedAt(t, c)
-	if first < 1_600_000_000_000 {
-		t.Errorf("updated_at %d is not a current epoch-millisecond", first)
-	}
-	time.Sleep(30 * time.Millisecond)
-	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 1, "deleted": false, "blob": blobOf("v2")})
-	second := readUpdatedAt(t, c)
-	if second <= first {
-		t.Fatalf("updated_at did not move on the second write: %d -> %d", first, second)
+	got := readUpdatedAt(t, c)
+	now := time.Now().UnixMilli()
+	if got < now-30_000 || got > now+30_000 {
+		t.Errorf("updated_at %d is not a current epoch-millisecond (now %d)", got, now)
 	}
 }
 
