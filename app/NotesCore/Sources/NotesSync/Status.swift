@@ -19,15 +19,25 @@ enum SyncMessages {
     static let couldNotSync = "Notes couldn't sync. It will try again."
     /// A server problem or an unreadable response.
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
-    static let decryptFailed = "A note couldn't be decrypted."
+    /// A note the key cannot open stopped the sync on.
+    ///
+    /// The title is inside
+    /// the blob, so the row is named by when it arrived. The retry meets
+    /// the same row, so the message promises none.
+    static func decryptFailed(receivedAt: Int) -> String {
+        let date = Date(timeIntervalSince1970: Double(receivedAt) / 1000)
+        return "Notes stopped syncing on a note received "
+            + date.formatted(.relative(presentation: .named)) + ". That note couldn't be decrypted."
+    }
 
     /// A note too large for the server.
     static func tooLarge(_ title: String) -> String {
         "“\(title)” is too large to sync. Shorten it or split it."
     }
 
-    /// A note the server rejected as malformed.
+    /// A note the server rejected as malformed: the retry meets the same
+    /// refusal every sync, so the remedy names the copy instead.
     static func rejected(_ title: String) -> String {
-        "“\(title)” couldn't sync. It will try again."
+        "“\(title)” couldn't sync. Copy its text into a new note."
     }
 }

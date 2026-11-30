@@ -84,7 +84,7 @@ import Testing
 
     // The push is rejected, the note stays dirty, and the pull must not
     // overwrite the unsynced edit with the server row.
-    #expect(await sync.syncNow() == .failed("“mine v2” couldn't sync. It will try again."))
+    #expect(await sync.syncNow() == .failed("“mine v2” couldn't sync. Copy its text into a new note."))
     let note = try #require(try store.note(id: id))
     #expect(note.text == "mine v2")
     #expect(note.isDirty)
@@ -162,13 +162,25 @@ import Testing
     let id = testID()
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: Data([0x07, 0x01, 0x02, 0x03]))
 
-    #expect(await sync.syncNow() == .failed("A note couldn't be decrypted."))
+    // The message names the row by its arrival; the date is the locale's,
+    // so the stable words pin at the message's ends.
+    guard case .failed(let firstMessage) = await sync.syncNow() else {
+        Issue.record("the sync did not fail on the undecryptable row")
+        return
+    }
+    #expect(firstMessage.hasPrefix("Notes stopped syncing on a note received "))
+    #expect(firstMessage.hasSuffix("That note couldn't be decrypted."))
     #expect(try store.notes().isEmpty)
     #expect(await fake.changeCalls() == [0])
 
     // The cursor never passed the unreadable row, so the retry asks for the
     // same page again.
-    #expect(await sync.syncNow() == .failed("A note couldn't be decrypted."))
+    guard case .failed(let retriedMessage) = await sync.syncNow() else {
+        Issue.record("the retried sync did not fail on the undecryptable row")
+        return
+    }
+    #expect(retriedMessage.hasPrefix("Notes stopped syncing on a note received "))
+    #expect(retriedMessage.hasSuffix("That note couldn't be decrypted."))
     #expect(await fake.changeCalls() == [0, 0])
 }
 

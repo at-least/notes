@@ -321,7 +321,7 @@ private struct UnreadableKeyError: Error {}
     await fake.setPutError(id: tooLargeID, error: nil)
     try store.setText(id: badRequestID, text: "bad request v2", now: 3)
     await fake.setPutError(id: badRequestID, error: .badRequest)
-    #expect(await sync.syncNow() == .failed("“bad request v2” couldn't sync. It will try again."))
+    #expect(await sync.syncNow() == .failed("“bad request v2” couldn't sync. Copy its text into a new note."))
     #expect(try #require(try store.note(id: badRequestID)).isDirty)
     let largeRow = try #require(await fake.row(id: tooLargeID))
     #expect(try NotesCrypto.decryptNote(try #require(largeRow.blob), id: tooLargeID, key: key) == "too large")
