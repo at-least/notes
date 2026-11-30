@@ -92,6 +92,22 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
         CODE_SIGN_IDENTITY: "-"
+  # Hosted unit tests of the app's pure decisions, called with values alone
+  # (no api, store, keychain or app launch).
+  NotesTests_iOS:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - NotesTests
+    dependencies:
+      - target: Notes_iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes.unittests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Automatic
 schemes:
   # One scheme per platform, so the iOS destination never evaluates the
   # macOS target and the other way around.
@@ -109,3 +125,4 @@ schemes:
     test:
       targets:
         - NotesUITests_iOS
+        - NotesTests_iOS
