@@ -33,7 +33,7 @@ func newStampedTestServer(t *testing.T, dbPath string, now func() int64) (*httpt
 	}
 	t.Cleanup(func() {
 		if closeErr := store.close(); closeErr != nil {
-			t.Error(closeErr)
+			t.Errorf("close store: %v", closeErr)
 		}
 	})
 	epoch, err := newEpoch()

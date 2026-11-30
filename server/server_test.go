@@ -65,7 +65,7 @@ func TestConcurrentPutsKeepSeqsUnique(t *testing.T) {
 			id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
 			_, body := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
 			if body["version"] != float64(1) {
-				errs <- fmt.Errorf("create %d: body %v", i, body)
+				errs <- fmt.Errorf("create %d: body %v, want version 1", i, body)
 				return
 			}
 			errs <- nil
@@ -82,5 +82,32 @@ func TestConcurrentPutsKeepSeqsUnique(t *testing.T) {
 	}
 	if dupes != 0 {
 		t.Errorf("%d duplicated seqs, want none", dupes)
+	}
+}
+
+// A store read or write that fails (here: the database closed under the
+// running handlers) answers 500 with that operation's message; clients
+// surface the bodies verbatim.
+func TestStoreFailuresAnswer500(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	c := client{t, ts}
+	if err := store.close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	for _, tt := range []struct {
+		name         string
+		method, path string
+		body         map[string]any
+		want         string
+	}{
+		{"changes", "GET", "/v1/changes?since=0", nil, "read changes"},
+		{"put note", "PUT", "/v1/notes/" + noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")}, "write note"},
+		{"get keyring", "GET", "/v1/keyring", nil, "read keyring"},
+		{"put keyring", "PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("x")}, "write keyring"},
+	} {
+		status, body := c.do(tt.method, tt.path, tt.body)
+		if status != 500 || len(body) != 1 || body["error"] != tt.want {
+			t.Errorf("%s on a closed store: status %d body %v, want 500 {\"error\": %q}", tt.name, status, body, tt.want)
+		}
 	}
 }
