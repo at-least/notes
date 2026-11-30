@@ -5,14 +5,6 @@ import NotesCrypto
 import NotesSync
 import SwiftUI
 
-/// No setting (PLAN.md, App).
-private let serverURL: URL = {
-    guard let url = URL(string: "https://notes.least.at") else {
-        preconditionFailure("the server URL literal is a valid URL")
-    }
-    return url
-}()
-
 enum Message {
     static let noConnection = "Notes can't reach the server. Connect to your tailnet and try again."
     /// The full-screen variant: the app retries itself every five seconds,
@@ -51,6 +43,38 @@ enum Phase {
     case setup
     case unlock(KeyringResponse)
     case ready
+}
+
+/// What a password flow — lockNote, unlockNote, changePassword — did.
+///
+/// The two `no…` cases say why nothing ran; neither is an error message,
+/// and the caller's own UI already covers both.
+enum PasswordFlowOutcome {
+    /// The flow's work went through: sealed, opened, or changed.
+    case done
+    /// The flow failed; the string is a `Message` for the form's error line.
+    case failed(String)
+    /// The store held no note — or none with the text or blob the flow
+    /// needs — so nothing was sealed or opened.
+    case noNote
+    /// The session cache held no verified password, so the cached-password
+    /// entry point ran nothing; the caller shows its password prompt.
+    case noSessionPassword
+}
+
+/// Setup's recovery when its keyring PUT comes back .conflict: another
+/// device created the keyring first, and setup's typed password was never
+/// verified against anything.
+///
+/// The recovery tries that password as the
+/// unlock password against the keyring the server now holds; when the
+/// keyring cannot be read back (absent, or the read failed), setup falls
+/// back to its server check and lets it route the phase.
+enum SetupConflictRecovery: Equatable {
+    /// Unlock against this keyring with the password setup typed.
+    case unlockWithTypedPassword(KeyringResponse)
+    /// Re-run the server keyring check and let it route the phase.
+    case recheckServer
 }
 
 /// A locked note the session has opened.
@@ -111,7 +135,21 @@ final class AppModel {
     private var debouncedSync: Task<Void, Never>?
     /// One API for the model's life: the fake keeps its file-backed state in
     /// the actor, the URLSession one is stateless.
-    private let api = AppModel.makeAPI()
+    private let api: NotesAPI
+    /// The directory the store opens in, or nil for the app's Application
+    /// Support folder — a UI test hands in its per-test temp directory.
+    private let storeDirectory: URL?
+    /// The master key's Keychain storage, built in NotesApp.
+    private let keychain: MasterKeychain
+
+    /// The dependencies are given, not taken: NotesApp, the composition
+    /// root, builds the API, store location and keychain from the launch's
+    /// UI-test hooks, and nothing below it branches on them.
+    init(api: NotesAPI, storeDirectory: URL?, keychain: MasterKeychain) {
+        self.api = api
+        self.storeDirectory = storeDirectory
+        self.keychain = keychain
+    }
 
     /// The note `selectedNoteID` names, or nil when no loaded note has it
     /// (a selection left stale by a delete or a sync).
@@ -151,19 +189,22 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(1))
         #endif
         guard case .checking = phase else { return }
-        if MasterKeychain.load() != nil {
+        if keychain.load() != nil {
             await enterReady()
         } else {
-            await checkServerKeyring()
+            await routePhaseFromServerKeyring()
         }
     }
 
     func retryConnection() async {
         phase = .checking
-        await checkServerKeyring()
+        await routePhaseFromServerKeyring()
     }
 
-    private func checkServerKeyring() async {
+    /// Reads the server keyring and routes the phase by it: a keyring asks
+    /// for the unlock screen, none asks for setup, an unreachable server
+    /// for the connection screen.
+    private func routePhaseFromServerKeyring() async {
         do {
             if case .present(let keyring) = try await api.getKeyring() {
                 phase = .unlock(keyring)
@@ -188,7 +229,7 @@ final class AppModel {
             let outcome = try await api.putKeyring(baseVersion: 0, blob: keyring)
             switch outcome {
             case .applied:
-                MasterKeychain.save(key)
+                keychain.save(key)
                 // The keyring was created with this password: verified by
                 // construction, so it joins the session cache like any other
                 // verified entry.
@@ -200,11 +241,12 @@ final class AppModel {
                 // password (a successful unlock caches it for the session); only
                 // a failed unlock falls back to the unlock screen (its error
                 // shows there).
-                if case .present(let existing) = try? await api.getKeyring() {
+                switch Self.setupConflictRecovery(existingKeyring: try? await api.getKeyring()) {
+                case .unlockWithTypedPassword(let existing):
                     phase = .unlock(existing)
                     await unlock(with: password)
-                } else {
-                    await checkServerKeyring()
+                case .recheckServer:
+                    await routePhaseFromServerKeyring()
                 }
             }
         } catch NotesAPIError.network {
@@ -212,6 +254,20 @@ final class AppModel {
         } catch {
             actionError = Message.couldNotSetUp
         }
+    }
+
+    /// The recovery for a keyring PUT that conflicted, as a function of the
+    /// values alone: what the re-read of the server keyring produced, nil
+    /// when the read itself failed.
+    ///
+    /// A present keyring has setup's typed
+    /// password tried as the unlock password; anything else sends setup
+    /// back through its server check.
+    static func setupConflictRecovery(existingKeyring: KeyringState?) -> SetupConflictRecovery {
+        if case .present(let existing) = existingKeyring {
+            return .unlockWithTypedPassword(existing)
+        }
+        return .recheckServer
     }
 
     func unlock(with password: String) async {
@@ -226,14 +282,14 @@ final class AppModel {
             actionError = Message.wrongPassword
             return
         }
-        MasterKeychain.save(masterKey)
+        keychain.save(masterKey)
         // The password is verified: it joins the session cache, so the
         // locked-note flows stop prompting until the process ends.
         sessionPassword = password
         await enterReady()
     }
 
-    func changePassword(currentPassword: String, newPassword: String) async -> String? {
+    func changePassword(currentPassword: String, newPassword: String) async -> PasswordFlowOutcome {
         isWorking = true
         defer { isWorking = false }
         // Phase 1, nothing sent or stored yet: read the keyring, verify the
@@ -244,7 +300,7 @@ final class AppModel {
         var rewrapped: [(id: String, blob: Data, opened: (text: String, key: LockedNoteKey)?)] = []
         do {
             guard case .present(let fetched) = try await api.getKeyring() else {
-                return Message.noKeyringToChangePassword
+                return .failed(Message.noKeyringToChangePassword)
             }
             keyring = fetched
             // The keyring verifies the current password: a typo fails here,
@@ -256,7 +312,7 @@ final class AppModel {
                     )
                 }
             } catch NotesCrypto.Error.authenticationFailed {
-                return Message.wrongPassword
+                return .failed(Message.wrongPassword)
             }
             // Locked notes are sealed under the password itself, not the
             // master key: each one is rewrapped in memory, or the new
@@ -286,11 +342,11 @@ final class AppModel {
                 rewrapped.append((note.id, newBlob, opened))
             }
         } catch NotesAPIError.network {
-            return Message.noConnection
+            return .failed(Message.noConnection)
         } catch {
             // The password may have changed on another device while a locked
             // note did not: report the failure, the caller keeps the sheet open.
-            return Message.couldNotChangePassword
+            return .failed(Message.couldNotChangePassword)
         }
         // Phase 2: the keyring PUT, then the local commits.
         do {
@@ -309,17 +365,19 @@ final class AppModel {
                 // with it, or the next locked-note flow would meet a prompt (or
                 // a wrong-password failure) for a password the user just retired.
                 sessionPassword = newPassword
-                return nil
+                return .done
             case .conflict:
                 // Another device changed the password first: the cache may hold
                 // that older password, so it is dropped rather than trusted.
                 sessionPassword = nil
-                return "Your password was changed on another device. Enter that password to continue."
+                return .failed(
+                    "Your password was changed on another device. Enter that password to continue."
+                )
             }
         } catch NotesAPIError.network {
-            return Message.noConnection
+            return .failed(Message.noConnection)
         } catch {
-            return Message.changePasswordIncomplete
+            return .failed(Message.changePasswordIncomplete)
         }
     }
 
@@ -328,15 +386,16 @@ final class AppModel {
     ///
     /// The keyring still verifies it; a stale cache fails with
     /// wrongPassword and is dropped, so the form's current field returns.
-    /// The caller checks hasSessionPassword first, so the no-cache guard
-    /// here is a silent no-op it can never reach.
-    func changePassword(newPassword: String) async -> String? {
-        guard let currentPassword = sessionPassword else { return nil }
-        let error = await changePassword(currentPassword: currentPassword, newPassword: newPassword)
-        if error == Message.wrongPassword {
+    /// The caller checks hasSessionPassword first; if the cache drops
+    /// anyway, the answer is .noSessionPassword and nothing was sent —
+    /// never a silent success.
+    func changePassword(newPassword: String) async -> PasswordFlowOutcome {
+        guard let currentPassword = sessionPassword else { return .noSessionPassword }
+        let outcome = await changePassword(currentPassword: currentPassword, newPassword: newPassword)
+        if case .failed(let message) = outcome, message == Message.wrongPassword {
             sessionPassword = nil
         }
-        return error
+        return outcome
     }
 
     func createNote() {
@@ -377,11 +436,20 @@ final class AppModel {
             Task { await relockOpenNote(id: note.id) }
         } else if hasSessionPassword {
             Task {
-                if let error = await lockNote(id: note.id) {
+                switch await lockNote(id: note.id) {
+                case .done:
+                    break
+                case .failed(let error):
                     // A failure says nothing was sealed: the note stays
                     // unlocked on the attention line, and a dropped cache
                     // brings the password sheet back on the next press.
                     status = .failed(error)
+                case .noNote:
+                    break
+                case .noSessionPassword:
+                    // The cache dropped since the check above: the password
+                    // sheet is the press's answer, as in the branch beside it.
+                    noteToLock = note
                 }
             }
         } else {
@@ -389,17 +457,31 @@ final class AppModel {
         }
     }
 
+    /// Stores a plain note's text.
+    ///
+    /// An open locked note goes
+    /// through saveOpenLockedNote instead — its text is never stored as
+    /// text.
     func saveText(id: String, to text: String) {
         do {
-            if let unlocked = unlockedNotes[id] {
-                // The plaintext goes into the session copy, never into store
-                // text; resealing keeps the wrap header (no KDF per keystroke,
-                // PLAN.md).
-                let sealed = try resealOpenNote(id: id, text: text, key: unlocked.key)
-                unlockedNotes[id] = UnlockedNote(text: text, key: unlocked.key, blob: sealed)
-            } else {
-                try store?.setText(id: id, text: text, now: nowMs())
-            }
+            try store?.setText(id: id, text: text, now: nowMs())
+        } catch {
+            fatalError("Could not save note: \(error)")
+        }
+        reloadNotes()
+        scheduleSync()
+    }
+
+    /// Saves an open locked note's text: never as text — the blob reseals
+    /// under the session's held key (the wrap header's key again, no KDF
+    /// per keystroke, PLAN.md) and the session copy takes the sealed blob.
+    func saveOpenLockedNote(id: String, to text: String) {
+        guard let unlocked = unlockedNotes[id] else {
+            fatalError("open locked note \(id) has no session copy: caller bug")
+        }
+        do {
+            let sealed = try resealOpenNote(id: id, text: text, key: unlocked.key)
+            unlockedNotes[id] = UnlockedNote(text: text, key: unlocked.key, blob: sealed)
         } catch {
             fatalError("Could not save note: \(error)")
         }
@@ -435,7 +517,13 @@ final class AppModel {
     /// Locks an open locked note again without the password: the session
     /// still holds its key.
     func relockOpenNote(id: String) async {
-        guard let unlocked = unlockedNotes[id] else { return }
+        guard let unlocked = unlockedNotes[id] else {
+            // The session copy can drop between lockPressed's isOpen check
+            // and this Task's run: the press reports like the failed seal
+            // beside it instead of doing nothing.
+            status = .failed(Message.couldNotLock)
+            return
+        }
         do {
             _ = try resealOpenNote(id: id, text: unlocked.text, key: unlocked.key)
         } catch {
@@ -454,28 +542,28 @@ final class AppModel {
     ///
     /// An open locked
     /// note goes through relockOpenNote instead.
-    func lockNote(id: String, password: String) async -> String? {
+    func lockNote(id: String, password: String) async -> PasswordFlowOutcome {
         isWorking = true
         defer { isWorking = false }
         let blob: Data
         do {
             guard case .present(let keyring) = try await api.getKeyring() else {
-                return Message.noKeyringToLock
+                return .failed(Message.noKeyringToLock)
             }
             blob = keyring.blob
         } catch {
-            return Message.noConnectionToLock
+            return .failed(Message.noConnectionToLock)
         }
         do {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(blob, password: password) }
         } catch NotesCrypto.Error.authenticationFailed {
-            return Message.wrongPassword
+            return .failed(Message.wrongPassword)
         } catch {
-            return Message.couldNotLock
+            return .failed(Message.couldNotLock)
         }
         do {
             guard let stored = try store?.note(id: id), let text = stored.text else {
-                return nil
+                return .noNote
             }
             // Only the blob is kept: a locked note's key lives in the wrap,
             // not in the session.
@@ -484,39 +572,39 @@ final class AppModel {
             }.blob
             try store?.lockNote(id: id, blob: sealedBlob, now: nowMs())
         } catch {
-            return Message.couldNotLock
+            return .failed(Message.couldNotLock)
         }
         // The keyring verified the password: it joins the session cache.
         sessionPassword = password
         reloadNotes()
         scheduleSync()
-        return nil
+        return .done
     }
 
     /// Locks with the session's cached password — no prompt.
     ///
-    /// The caller
-    /// checks hasSessionPassword first, so the no-cache guard here is a
-    /// silent no-op it can never reach.
-    func lockNote(id: String) async -> String? {
-        guard let password = sessionPassword else { return nil }
-        let error = await lockNote(id: id, password: password)
+    /// The caller checks hasSessionPassword first; if the cache drops
+    /// anyway, the answer is .noSessionPassword and nothing ran — never a
+    /// silent success.
+    func lockNote(id: String) async -> PasswordFlowOutcome {
+        guard let password = sessionPassword else { return .noSessionPassword }
+        let outcome = await lockNote(id: id, password: password)
         // A network or server failure says nothing about the password; only
         // a failed verification makes the cache stale, and dropping it
         // brings the prompt back.
-        if error == Message.wrongPassword {
+        if case .failed(let message) = outcome, message == Message.wrongPassword {
             sessionPassword = nil
         }
-        return error
+        return outcome
     }
 
-    func unlockNote(id: String, password: String) async -> String? {
+    func unlockNote(id: String, password: String) async -> PasswordFlowOutcome {
         isWorking = true
         defer { isWorking = false }
         let blob: Data
         do {
             guard let stored = try store?.note(id: id), let storedBlob = stored.blob else {
-                return nil
+                return .noNote
             }
             blob = storedBlob
         } catch {
@@ -530,31 +618,31 @@ final class AppModel {
         } catch is NotesCrypto.Error {
             // Wrong password, a blob moved between notes, tampering: the
             // caller treats them all the same way (LockedNote.swift).
-            return Message.wrongPassword
+            return .failed(Message.wrongPassword)
         } catch {
             fatalError("Could not read note: \(error)")
         }
         // The password opened the note: it joins the session cache.
         sessionPassword = password
-        return nil
+        return .done
     }
 
     /// Unlocks with the session's cached password — no prompt, and the ~1 s
     /// KDF shows as the caller's working state.
     ///
-    /// The caller checks
-    /// hasSessionPassword first, so the no-cache guard here is a silent
-    /// no-op it can never reach.
-    func unlockNote(id: String) async -> String? {
-        guard let password = sessionPassword else { return nil }
-        let error = await unlockNote(id: id, password: password)
-        // Any failure is a failed decryption: the cache no longer opens the
-        // blob (the password changed on another device), so it is dropped
-        // and the detail's prompt comes back.
-        if error != nil {
+    /// The caller checks hasSessionPassword first; if the cache drops
+    /// anyway, the answer is .noSessionPassword and nothing ran — never a
+    /// silent success.
+    func unlockNote(id: String) async -> PasswordFlowOutcome {
+        guard let password = sessionPassword else { return .noSessionPassword }
+        let outcome = await unlockNote(id: id, password: password)
+        // Any failed decryption means the cache no longer opens the blob
+        // (the password changed on another device), so it is dropped and
+        // the detail's prompt comes back.
+        if case .failed = outcome {
             sessionPassword = nil
         }
-        return error
+        return outcome
     }
 
     /// The notes of the last delete, captured whole before the delete went
@@ -622,7 +710,7 @@ final class AppModel {
 
     func syncNow() async {
         guard let sync else { return }
-        await apply(sync.syncNow())
+        await handleSyncStatus(sync.syncNow())
     }
 
     private func scheduleSync() {
@@ -634,21 +722,37 @@ final class AppModel {
         }
     }
 
-    private func apply(_ newStatus: SyncStatus) async {
+    /// A sync's outcome lands here: session copies the store no longer
+    /// backs are dropped, the notes reload over whatever the store now
+    /// holds — and a stale key tears the device's access down instead.
+    private func handleSyncStatus(_ newStatus: SyncStatus) async {
         status = newStatus
-        dropStaleSessions()
-        reloadNotes()
-        guard case .needsUnlock = newStatus else { return }
+        guard case .needsUnlock = newStatus else {
+            dropStaleSessions()
+            reloadNotes()
+            return
+        }
+        await resetForStaleKey()
+    }
+
+    /// The device's key no longer opens the server's keyring (the password
+    /// changed on another device): the cached password is stale with it,
+    /// the Keychain key is deleted, and store, sync and notes go with it —
+    /// the unlock screen re-routes from the server's keyring check.
+    ///
+    /// The reads the ordinary status path takes are skipped: their results
+    /// would only feed the teardown.
+    private func resetForStaleKey() async {
         unlockAfterStaleKey = true
         // The stale key means the password changed on another device: the
         // cached password is stale with it.
         sessionPassword = nil
-        MasterKeychain.delete()
+        keychain.delete()
         store = nil
         sync = nil
         notes = []
         selectedNoteID = nil
-        await checkServerKeyring()
+        await routePhaseFromServerKeyring()
     }
 
     /// Closes a session copy the store no longer backs.
@@ -679,7 +783,8 @@ final class AppModel {
     private func enterReady() async {
         let store = makeStore()
         self.store = store
-        sync = Sync(store: store, api: api, masterKey: { MasterKeychain.load() })
+        let keychain = self.keychain
+        sync = Sync(store: store, api: api, masterKey: { keychain.load() })
         reloadNotes()
         #if os(macOS)
             // The launch's most common intent is the newest note; without a
@@ -694,26 +799,12 @@ final class AppModel {
         await syncNow()
     }
 
-    private static func makeAPI() -> NotesAPI {
-        #if DEBUG
-            if UITestHooks.isFakeAPIRequested {
-                // The temp store directory keys the fake's persisted state too.
-                guard let directory = UITestHooks.tempStoreDirectory() else {
-                    fatalError("\(UITestHooks.fakeAPIFlag) needs \(UITestHooks.tempStoreFlag) <path>")
-                }
-                return FakeServerAPI(directory: directory)
-            }
-        #endif
-        return URLSessionNotesAPI(baseURL: serverURL)
-    }
-
     private func makeStore() -> LocalStore {
-        #if DEBUG
-            if let uiTestDirectory = UITestHooks.tempStoreDirectory() {
-                return makeStore(at: uiTestDirectory)
-            }
-        #endif
-        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // A UI test's temp directory was handed in at init; the app's own
+        // store lives in Application Support.
+        let directory =
+            storeDirectory
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Notes", isDirectory: true)
         return makeStore(at: directory)
     }

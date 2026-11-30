@@ -1,13 +1,59 @@
+import NotesAPI
 import SwiftUI
 
 #if canImport(AppKit)
     import AppKit
 #endif
 
+/// No setting (PLAN.md, App).
+private let serverURL: URL = {
+    guard let url = URL(string: "https://notes.least.at") else {
+        preconditionFailure("the server URL literal is a valid URL")
+    }
+    return url
+}()
+
 @main
 struct NotesApp: App {
-    @State private var model = AppModel()
+    #if DEBUG
+        /// The launch's UI-test hooks, parsed once per process.
+        private static let uiTestHooks = UITestHooks.fromEnvironment()
+    #endif
+    @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        // The model's dependencies are built here, the composition root:
+        // below it nothing branches on the launch arguments.
+        #if DEBUG
+            let hooks = Self.uiTestHooks
+            let api: NotesAPI
+            if hooks.usesFakeAPI {
+                // The temp store directory keys the fake's persisted state too.
+                guard let directory = hooks.tempStoreDirectory else {
+                    fatalError("\(UITestHooks.fakeAPIFlag) needs \(UITestHooks.tempStoreFlag) <path>")
+                }
+                api = FakeServerAPI(directory: directory)
+            } else {
+                api = URLSessionNotesAPI(baseURL: serverURL)
+            }
+            _model = State(
+                initialValue: AppModel(
+                    api: api,
+                    storeDirectory: hooks.tempStoreDirectory,
+                    keychain: .app(tempStoreSuffix: hooks.keychainServiceSuffix)
+                )
+            )
+        #else
+            _model = State(
+                initialValue: AppModel(
+                    api: URLSessionNotesAPI(baseURL: serverURL),
+                    storeDirectory: nil,
+                    keychain: .app(tempStoreSuffix: nil)
+                )
+            )
+        #endif
+    }
 
     var body: some Scene {
         #if os(macOS)
@@ -51,7 +97,13 @@ struct NotesApp: App {
     }
 
     private var root: some View {
-        AppRootView(model: model)
+        #if DEBUG
+            let content = AppRootView(model: model, isUITestLaunch: Self.uiTestHooks.usesFakeAPI)
+        #else
+            let content = AppRootView(model: model, isUITestLaunch: false)
+        #endif
+        return
+            content
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     model.appBecameActive()
@@ -66,6 +118,8 @@ struct NotesApp: App {
 // reads through the plain reference the same way, so nothing else changes.
 private struct AppRootView: View {
     let model: AppModel
+    /// A UI-test launch; onAppear pulls the app to the front when it is.
+    let isUITestLaunch: Bool
 
     var body: some View {
         Group {
@@ -109,7 +163,7 @@ private struct AppRootView: View {
                     // keystrokes then find no keyboard focus; the app pulls itself
                     // to the front (an app may always activate itself). One attempt
                     // races the test's first click, so retry until active.
-                    if UITestHooks.isFakeAPIRequested {
+                    if isUITestLaunch {
                         func activate() {
                             if NSApp.isActive { return }
                             NSApp.activate(ignoringOtherApps: true)

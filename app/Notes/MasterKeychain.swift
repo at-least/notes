@@ -2,18 +2,20 @@ import CryptoKit
 import Foundation
 import Security
 
-enum MasterKeychain {
-    private static let service: String = {
-        #if DEBUG
-            if let suffix = UITestHooks.keychainServiceSuffix {
-                return "com.newlix.notes" + suffix
-            }
-        #endif
-        return "com.newlix.notes"
-    }()
-    private static let account = "master-key"
+/// The master key's Keychain storage: one instance for the app's process,
+/// built in NotesApp with its service name.
+struct MasterKeychain {
+    private let service: String
+    private let account = "master-key"
 
-    static func load() -> SymmetricKey? {
+    /// The app's keychain: the service gains the UI-test temp store
+    /// directory's suffix, so one test's keys never meet another test's or
+    /// the user's; with no suffix the plain app service stands.
+    static func app(tempStoreSuffix: String?) -> MasterKeychain {
+        MasterKeychain(service: "com.newlix.notes" + (tempStoreSuffix ?? ""))
+    }
+
+    func load() -> SymmetricKey? {
         var query = baseQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -33,7 +35,7 @@ enum MasterKeychain {
         }
     }
 
-    static func save(_ key: SymmetricKey) {
+    func save(_ key: SymmetricKey) {
         delete()
         var attributes = baseQuery
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -44,12 +46,12 @@ enum MasterKeychain {
         }
     }
 
-    static func delete() {
+    func delete() {
         let status = SecItemDelete(baseQuery as CFDictionary)
         assert(status == errSecSuccess || status == errSecItemNotFound, "Keychain delete failed: \(status)")
     }
 
-    private static var baseQuery: [String: Any] {
+    private var baseQuery: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

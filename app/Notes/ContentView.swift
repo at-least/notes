@@ -98,7 +98,13 @@ struct ContentView: View {
                         LockedNoteDetailView(note: note, model: model)
                     } else {
                         NoteEditorView(note: note, text: model.editorText(for: note), showsPreview: model.showsPreview) { text in
-                            model.saveText(id: note.id, to: text)
+                            // An open locked note's text reseals into its
+                            // blob; a plain note's is stored as text.
+                            if model.isOpen(note.id) {
+                                model.saveOpenLockedNote(id: note.id, to: text)
+                            } else {
+                                model.saveText(id: note.id, to: text)
+                            }
                         }
                     }
                 }
@@ -300,7 +306,16 @@ private struct LockedNoteDetailView: View {
                 // prompt. The ~1 s KDF is the progress below.
                 ProgressView()
                     .task {
-                        errorMessage = await model.unlockNote(id: note.id)
+                        switch await model.unlockNote(id: note.id) {
+                        case .done:
+                            break  // the detail flips to the editor on its own
+                        case .failed(let error):
+                            errorMessage = error
+                        case .noNote:
+                            break  // nothing to open; the list drops the row on its next reload
+                        case .noSessionPassword:
+                            break  // the cache dropped: the render above flips to the prompt
+                        }
                     }
             } else {
                 PasswordPrompt(
@@ -321,10 +336,18 @@ private struct LockedNoteDetailView: View {
 
     private func unlock() {
         Task {
-            if let error = await model.unlockNote(id: note.id, password: password) {
+            switch await model.unlockNote(id: note.id, password: password) {
+            case .done:
+                // The detail flips to the editor on its own; nothing to dismiss.
+                break
+            case .failed(let error):
                 errorMessage = error
+            case .noNote:
+                // Nothing to open; the detail stands until the list's next reload drops the row.
+                break
+            case .noSessionPassword:
+                break  // unreachable: the prompt collected the password
             }
-            // On success the detail flips to the editor on its own; nothing to dismiss.
         }
     }
 }
@@ -370,10 +393,14 @@ private struct LockNoteSheet: View {
 
     private func lock() {
         Task {
-            if let error = await model.lockNote(id: note.id, password: password) {
-                errorMessage = error
-            } else {
+            switch await model.lockNote(id: note.id, password: password) {
+            case .done, .noNote:
+                // A gone note has nothing to seal; the sheet leaves either way.
                 dismiss()
+            case .failed(let error):
+                errorMessage = error
+            case .noSessionPassword:
+                break  // unreachable: the sheet collected the password
             }
         }
     }
