@@ -54,7 +54,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     await fake.setLoseResponseAfterApply(false)
     #expect(await fake.row(id: id)?.version == 1)
-    #expect(try store.note(id: id)!.isDirty)
+    #expect(try #require(try store.note(id: id)).isDirty)
 
     // The retry conflicts with the very text it sent: the server already
     // holds it, so the note is accepted at that version — no duplicate, no
@@ -143,14 +143,14 @@ import Testing
     // The new epoch resyncs from cursor 0, nothing returns, and the clean
     // uploaded note is marked for re-upload.
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.note(id: id)!.isDirty)
+    #expect(try #require(try store.note(id: id)).isDirty)
 
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(row.version == 1)
     let blob = try #require(row.blob)
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "precious")
-    #expect(try store.note(id: id)!.isDirty == false)
+    #expect(try #require(try store.note(id: id)).isDirty == false)
 }
 
 @Test func anUndecryptableNoteFailsTheSyncAndHoldsTheCursor() async throws {
@@ -255,7 +255,11 @@ import Testing
     // The undo lands while the tombstone is in flight: the restore must
     // raise the revision past the push, or the accepted delete erases it.
     await fake.setEditDuringPut { _ in
-        try? store.restoreNote(captured)
+        do {
+            try store.restoreNote(captured)
+        } catch {
+            Issue.record("the in-flight restore failed: \(error)")
+        }
     }
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id)?.text == "keep")
@@ -342,16 +346,16 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     // network drops before the other row's page: the sync fails silently and
     // nothing has swept.
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.note(id: lostID)!.isDirty == false)
-    #expect(try store.note(id: keptID)!.isDirty == false)
+    #expect(try #require(try store.note(id: lostID)).isDirty == false)
+    #expect(try #require(try store.note(id: keptID)).isDirty == false)
 
     // The resumed walk continues from the committed page's cursor, fetches
     // the other row's page, finishes, and sweeps: the lost note is marked
     // for re-creation, the kept and other notes untouched.
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.note(id: lostID)!.isDirty)
-    #expect(try store.note(id: otherID)!.isDirty == false)
-    #expect(try store.note(id: keptID)!.isDirty == false)
+    #expect(try #require(try store.note(id: lostID)).isDirty)
+    #expect(try #require(try store.note(id: otherID)).isDirty == false)
+    #expect(try #require(try store.note(id: keptID)).isDirty == false)
     // Sinces 0,1,2,3: the first walk — page size one, so its last page
     // claims more and the walk ends on an empty page. 3: the restore probe
     // (the restored rows sit below the cursor). 0: the refetch that commits
