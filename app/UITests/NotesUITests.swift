@@ -172,7 +172,9 @@ final class NotesUITests: XCTestCase {
     /// Returns to the list where a list assertion can run, and reports
     /// whether it reappeared; the caller asserts.
     private func showList(_ app: XCUIApplication) -> Bool {
-        let back = app.buttons["BackButton"]
+        // The push's back button is the navigation bar's "Notes"; a caller
+        // already on the list, and every macOS caller, finds none at once.
+        let back = app.navigationBars.buttons["Notes"]
         if back.exists {
             back.tap()
         }
@@ -684,11 +686,13 @@ final class NotesUITests: XCTestCase {
         }
     #endif
 
-    /// The lock sheet's own Lock button: it shares the toolbar item's "Lock"
-    /// label, and only the toolbar item carries an identifier.
+    /// The lock sheet's own Lock button.
+    ///
+    /// The toolbar's is "Lock Note" with an identifier, so the sheet's label
+    /// is the sheet's alone.
     private func lockSheetButton(_ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(
-            NSPredicate(format: "label == %@ AND identifier == %@", "Lock", "")
+            NSPredicate(format: "label == %@", "Lock")
         ).firstMatch
     }
 
@@ -977,7 +981,8 @@ final class NotesUITests: XCTestCase {
             typo.waitForExistence(timeout: 10),
             "the wrong password was never reported\n\(relaunched.debugDescription)"
         )
-        wrongAttempt.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
+        // The app cleared and refocused the field after the typo, so the
+        // retry types straight into it.
         let (reopenedEditor, reopenedDetailShown) = unlockThroughDetail(relaunched)
         XCTAssertTrue(reopenedDetailShown, "locked detail did not appear\n\(relaunched.debugDescription)")
         XCTAssertTrue(reopenedEditor.exists, "editor did not open after unlock")
