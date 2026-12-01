@@ -28,8 +28,8 @@ import NotesAPI
 
         init(directory: URL) {
             fileURL = directory.appendingPathComponent("fake-server.json")
-            let data = try? Data(contentsOf: fileURL)
-            if let data, let decoded = try? JSONDecoder().decode(State.self, from: data) {
+            let saved = try? Data(contentsOf: fileURL)
+            if let saved, let decoded = try? JSONDecoder().decode(State.self, from: saved) {
                 state = decoded
             }
         }

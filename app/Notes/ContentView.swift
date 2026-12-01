@@ -213,9 +213,8 @@ struct ContentView: View {
             }
         }
 
-        // The gear is iOS-only: macOS opens Settings from the app menu
-        // ("Settings… ⌘,", NotesApp's Settings scene). The label names the
-        // sheet's one task — the form it opens — not a destination.
+        // The label names the sheet's one task — the form it opens — not a
+        // destination.
         private var settingsButton: some View {
             Button {
                 showsSettings = true
