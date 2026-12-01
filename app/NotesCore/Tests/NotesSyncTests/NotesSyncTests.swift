@@ -820,8 +820,8 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     // The decrypt failure names the row by its arrival; the date is the
     // locale's, so the stable words pin at the message's ends.
     let decryptFailed = SyncMessages.decryptFailed(receivedAt: 0)
-    #expect(decryptFailed.hasPrefix("Notes stopped syncing on a note received "))
-    #expect(decryptFailed.hasSuffix("That note couldn't be decrypted."))
+    #expect(decryptFailed.hasPrefix("A note received "))
+    #expect(decryptFailed.hasSuffix("Notes stopped syncing."))
     #expect(SyncMessages.tooLarge("Trip") == "“Trip” is too large to sync. Shorten it or split it.")
     #expect(SyncMessages.rejected("Trip") == "“Trip” couldn't sync. Copy its text into a new note.")
 }

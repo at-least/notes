@@ -31,8 +31,8 @@ enum SyncMessages {
     /// the same row, so the message promises none.
     static func decryptFailed(receivedAt: Int) -> String {
         let date = Date(timeIntervalSince1970: Double(receivedAt) / 1000)
-        return "Notes stopped syncing on a note received "
-            + date.formatted(.relative(presentation: .named)) + ". That note couldn't be decrypted."
+        return "A note received "
+            + date.formatted(.relative(presentation: .named)) + " couldn't be decrypted. Notes stopped syncing."
     }
 
     /// A note too large for the server.
