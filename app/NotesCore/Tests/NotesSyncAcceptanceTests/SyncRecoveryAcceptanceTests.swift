@@ -123,6 +123,8 @@ import Testing
     let note = try #require(try store.note(id: id))
     #expect(note.text == "v2")
     #expect(!note.isDirty)
+    // The older text is not a rival edit: no conflict copy is made.
+    #expect(try store.notes().map(\.id) == [id])
     let row = try #require(await fake.row(id: id))
     #expect(row.version == 2)
     let blob = try #require(row.blob)
@@ -526,4 +528,129 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let blob = try #require(row.blob)
     #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "lost")
     #expect(try store.notes().allSatisfy { !$0.isDirty })
+}
+
+/// A local delete outranks an older server row: the tombstone rebases onto
+/// the restored row's version and the delete lands, instead of the older
+/// text coming back as the note.
+@Test func aTombstoneSurvivesAnOlderRestoredServerRow() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    try store.setText(id: id, text: "v2", now: 2)
+    #expect(await sync.syncNow() == .idle)
+    try store.deleteNote(id: id, now: 3)
+
+    let old = try NotesCrypto.encryptNote("v1", id: id, key: key)
+    await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: false, blob: old)])
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.notes().isEmpty)
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id) == nil)
+    #expect(await fake.row(id: id)?.deleted == true)
+}
+
+/// An edit that lands while the note's own upload is in flight is not
+/// acked away: the note stays dirty and the pull must not replace the typed
+/// text with the row just uploaded.
+@Test func anEditDuringTheUploadKeepsTheTypedText() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    try store.setText(id: id, text: "v2", now: 2)
+    await fake.setEditDuringPut { _ in
+        do {
+            try store.setText(id: id, text: "v3", now: 3)
+        } catch {
+            Issue.record("the in-flight edit failed: \(error)")
+        }
+    }
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "v3")
+    #expect(note.isDirty)
+    let uploaded = try #require(await fake.row(id: id))
+    #expect(try NotesCrypto.decryptNote(try #require(uploaded.blob), id: id, key: key) == "v2")
+
+    // The typed text goes up on the next sync and nothing is lost: v2 —
+    // the device's own earlier text — survives as the conflict copy.
+    await fake.setEditDuringPut(nil)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.notes().filter { $0.text?.contains("v2") == true }.count == 1)
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+    let row = try #require(await fake.row(id: id))
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v3")
+}
+
+/// An edit that lands while the pull is in flight is kept: the edit makes
+/// the note dirty before the page is applied, the pull leaves a dirty note
+/// alone, and the next push resolves the server's row as an edit conflict.
+@Test func anEditDuringThePullKeepsTheTypedText() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+
+    await fake.setChangesWait {
+        do {
+            try store.setText(id: id, text: "mine", now: 2)
+        } catch {
+            Issue.record("the in-flight edit failed: \(error)")
+        }
+    }
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "mine")
+    #expect(note.isDirty)
+
+    // The push then meets the server's edit: both texts survive, the
+    // typed one under the note's own id.
+    await fake.setChangesWait(nil)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await sync.syncNow() == .idle)
+    #expect(try #require(try store.note(id: id)).text == "mine")
+    #expect(try store.notes().filter { $0.text?.contains("theirs") == true }.count == 1)
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+    let row = try #require(await fake.row(id: id))
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "mine")
+}
+
+/// A pulled row carries the server's edit time: the list orders a note
+/// received from another device by when it was edited there.
+@Test func aPulledNoteCarriesTheServersEditTime() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    await fake.overwriteRow(
+        id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("from elsewhere", id: id, key: key))
+    #expect(await sync.syncNow() == .idle)
+    let serverRow = try #require(await fake.row(id: id))
+    #expect(try store.note(id: id)?.updatedAt == serverRow.updatedAt)
+
+    await fake.overwriteRow(
+        id: id, version: 2, deleted: false, blob: try NotesCrypto.encryptNote("edited elsewhere", id: id, key: key))
+    #expect(await sync.syncNow() == .idle)
+    let editedRow = try #require(await fake.row(id: id))
+    #expect(try store.note(id: id)?.updatedAt == editedRow.updatedAt)
 }
