@@ -4,11 +4,11 @@ import NotesCrypto
 /// One note as the store holds it, as the app and the sync see it.
 public struct Note: Identifiable, Sendable, Equatable {
     public let id: String
-    /// The plaintext; nil exactly while the note is locked, so no plaintext
-    /// of a locked note ever persists.
+    /// The plaintext; nil exactly while the note is locked and on a
+    /// tombstone, so no plaintext of a locked note ever persists.
     public let text: String?
-    /// The time of the last local edit (unix ms), given by the caller at
-    /// each write.
+    /// The time of the last edit (unix ms): the caller's at each editor
+    /// write, the server row's on a pull.
     public let updatedAt: Int
     /// While locked, the stored blob (NotesCrypto locked-note format, byte 0x02); nil when unlocked.
     ///

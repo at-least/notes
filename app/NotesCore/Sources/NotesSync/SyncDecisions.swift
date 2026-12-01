@@ -122,8 +122,8 @@ enum SyncDecisions {
         }
     }
 
-    /// The copy's text: exactly the pinned format, the date the server row's
-    /// edit time in the device's local time, numeric form.
+    /// The copy's text, exactly the pinned format: its date is the server
+    /// row's edit time in the device's local time, numeric form.
     static func conflictCopyText(localTitle: String, serverEditedAt: Int, serverText: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
