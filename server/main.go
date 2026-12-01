@@ -5,20 +5,23 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"flag"
 	"log"
 	"net/http"
 	"time"
 )
 
-func main() {
-	addr := flag.String("addr", "127.0.0.1:8790", "listen address")
-	dbPath := flag.String("db", "/srv/db/notes/notes.db", "SQLite database path")
-	flag.Parse()
+// No flags: the one deployment has one address (caddy is the only client)
+// and one database path (the systemd unit mounts it). A flag would be a
+// way to run a second instance nobody runs.
+const (
+	listenAddr = "127.0.0.1:8790"
+	dbPath     = "/srv/db/notes/notes.db"
+)
 
-	store, err := openStore(*dbPath)
+func main() {
+	store, err := openStore(dbPath)
 	if err != nil {
-		log.Fatalf("open %s: %v", *dbPath, err)
+		log.Fatalf("open %s: %v", dbPath, err)
 	}
 	epoch, err := newEpoch()
 	if err != nil {
@@ -31,8 +34,8 @@ func main() {
 		epoch: epoch,
 		now:   func() int64 { return time.Now().UnixMilli() },
 	}
-	log.Printf("listening on %s", *addr)
-	log.Fatal(http.ListenAndServe(*addr, server.routes()))
+	log.Printf("listening on %s", listenAddr)
+	log.Fatal(http.ListenAndServe(listenAddr, server.routes()))
 }
 
 func newEpoch() (string, error) {
