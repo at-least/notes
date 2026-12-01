@@ -17,6 +17,15 @@ if grep -rnE '@testable|import SQLite3' app/NotesCore/Tests/NotesSyncAcceptanceT
     exit 1
 fi
 
+# The KDF's work factor is not a caller's choice: the public API takes no
+# iteration count and the defaults seal at 600,000, so production passes
+# none anywhere; a low count lives in the crypto tests and the sync test
+# fixtures only.
+if grep -rnE 'iterations: [0-9]' app/Notes app/NotesCore/Sources --include='*.swift'; then
+    echo "a production caller pins a KDF work factor" >&2
+    exit 1
+fi
+
 echo "== xcodegen generate"
 ( cd app && xcodegen generate )
 

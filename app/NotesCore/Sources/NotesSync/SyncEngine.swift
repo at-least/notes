@@ -49,7 +49,7 @@ public actor Sync {
             guard let unlocked = try await masterKey() else { return .needsUnlock }
             key = unlocked
         } catch {
-            return .failed(SyncMessages.couldNotSync)
+            return .retrying(SyncMessages.couldNotSync)
         }
         do {
             // Stale key: the keyring's key_id tells whether the Keychain key
@@ -76,7 +76,7 @@ public actor Sync {
         } catch let error as NotesAPIError {
             return Self.status(for: error)
         } catch {
-            return .failed(SyncMessages.couldNotSync)
+            return .retrying(SyncMessages.couldNotSync)
         }
     }
 
@@ -86,11 +86,11 @@ public actor Sync {
             // Offline is deliberately silent, like a healthy sync.
             return .idle
         case .serverError, .badResponse:
-            return .failed(SyncMessages.serverProblem)
+            return .retrying(SyncMessages.serverProblem)
         case .badRequest, .tooLarge:
             // These are handled where they are thrown; reaching the boundary
             // means a rule was applied in the wrong place.
-            return .failed(SyncMessages.couldNotSync)
+            return .retrying(SyncMessages.couldNotSync)
         }
     }
 
