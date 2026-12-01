@@ -258,8 +258,8 @@ with `base_version`.
   next note. A 413 anywhere in the sync makes its message win.
 - Network error: end the sync silent; nothing is lost, the next trigger retries. 5xx or a bad response: end it
   with "Notes couldn't sync. The server had a problem. It will try again.".
-- A blob that fails to decrypt ends the sync with "Notes stopped syncing on a note received <relative date>. That
-  note couldn't be decrypted." — the title is unreadable, so the row is named by when it arrived, and the retry
+- A blob that fails to decrypt ends the sync with "A note received <relative date> couldn't be decrypted. Notes
+  stopped syncing." — the title is unreadable, so the row is named by when it arrived, and the retry
   meets the same row, so no retry is promised; nothing past that row is
   written, and the resume point never passes it.
 

@@ -168,8 +168,8 @@ import Testing
         Issue.record("the sync did not fail on the undecryptable row")
         return
     }
-    #expect(firstMessage.hasPrefix("Notes stopped syncing on a note received "))
-    #expect(firstMessage.hasSuffix("That note couldn't be decrypted."))
+    #expect(firstMessage.hasPrefix("A note received "))
+    #expect(firstMessage.hasSuffix("Notes stopped syncing."))
     #expect(try store.notes().isEmpty)
     #expect(await fake.changeCalls() == [0])
 
@@ -179,8 +179,8 @@ import Testing
         Issue.record("the retried sync did not fail on the undecryptable row")
         return
     }
-    #expect(retriedMessage.hasPrefix("Notes stopped syncing on a note received "))
-    #expect(retriedMessage.hasSuffix("That note couldn't be decrypted."))
+    #expect(retriedMessage.hasPrefix("A note received "))
+    #expect(retriedMessage.hasSuffix("Notes stopped syncing."))
     #expect(await fake.changeCalls() == [0, 0])
 }
 
@@ -203,8 +203,8 @@ import Testing
         Issue.record("the sync did not fail on the blob moved between notes")
         return
     }
-    #expect(message.hasPrefix("Notes stopped syncing on a note received "))
-    #expect(message.hasSuffix("That note couldn't be decrypted."))
+    #expect(message.hasPrefix("A note received "))
+    #expect(message.hasSuffix("Notes stopped syncing."))
     #expect(try store.notes().isEmpty)
     #expect(await fake.putCalls().isEmpty)
     // The cursor never passed the unreadable row, so the retry asks for the
