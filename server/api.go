@@ -16,8 +16,9 @@ var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 type server struct {
 	store *store
 	epoch string
-	// now stamps each write in Unix milliseconds; main wires the wall
-	// clock, tests stamp fixed values.
+	// now stamps each note write and its revision in Unix milliseconds (the
+	// keyring row carries no time); main wires the wall clock, tests stamp
+	// fixed values.
 	now func() int64
 }
 
@@ -51,8 +52,6 @@ type badRequest struct {
 	message string
 }
 
-// decodeBody decodes the request body into dst under the size limit and
-// returns the failure to write, or nil.
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) *badRequest {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
