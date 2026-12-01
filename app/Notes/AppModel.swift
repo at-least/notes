@@ -295,9 +295,6 @@ final class AppModel {
         await routePhaseFromServerKeyring()
     }
 
-    /// Reads the server keyring and routes the phase by it: a keyring asks
-    /// for the unlock screen, none asks for setup, an unreachable server
-    /// for the connection screen.
     private func routePhaseFromServerKeyring() async {
         do {
             if case .present(let keyring) = try await api.getKeyring() {
@@ -584,8 +581,10 @@ final class AppModel {
         justSealedNoteIDs.contains(id)
     }
 
-    /// Resealing is symmetric-only (no KDF), so it stays on the calling
-    /// actor like textChanged's other writes.
+    /// Seals `text` into a new blob under the held key, stores it and returns it.
+    ///
+    /// Symmetric-only (no KDF), so it stays on the calling actor like
+    /// saveText's writes.
     private func resealOpenNote(id: String, text: String, key: LockedNoteKey) throws -> Data {
         guard let blob = try store?.note(id: id)?.blob else {
             fatalError("open locked note \(id) has no blob: store bug")

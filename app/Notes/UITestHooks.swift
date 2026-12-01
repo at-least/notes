@@ -12,7 +12,6 @@ import NotesAPI
     enum UITestHooks {
         static let tempStoreFlag = "-uitest-temp-store"
 
-        /// The launch's parsed hooks.
         struct Hooks: Sendable {
             /// The temp store directory, or nil when the flag was not
             /// passed (or arrived with no path).

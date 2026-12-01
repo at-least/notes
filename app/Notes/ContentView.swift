@@ -95,8 +95,6 @@ struct ContentView: View {
                             showsPreview: model.showsPreview,
                             wantsAutofocus: model.pendingAutofocusID == note.id
                         ) { text in
-                            // An open locked note's text reseals into its
-                            // blob; a plain note's is stored as text.
                             if model.isOpen(note.id) {
                                 model.saveOpenLockedNote(id: note.id, to: text)
                             } else {
@@ -251,11 +249,11 @@ private struct NoteRowView: View {
 
     var body: some View {
         if note.isLocked {
-            // The row stays selectable, so it keeps the primary voice — the
-            // dimmed look is Apple's for unavailable things, so it lands on
-            // the glyph alone and the text stays primary. The title is
-            // inside the blob, so the generic label carries the row and the
-            // relative date tells two locked rows apart.
+            // The row stays selectable, so it keeps the primary voice — a
+            // dimmed look says unavailable, so it lands on the glyph alone
+            // and the text stays primary. The title is inside the blob, so
+            // the generic label carries the row and the relative date tells
+            // two locked rows apart.
             VStack(alignment: .leading, spacing: 4) {
                 Label {
                     Text("Locked Note")

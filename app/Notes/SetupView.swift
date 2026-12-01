@@ -142,8 +142,8 @@ struct NewPasswordFields: View {
 /// The password field's reveal toggle: the eye that swaps the field view.
 ///
 /// The swap drops focus, so the caller hands it back — typing continues
-/// and the button never keeps it. The 44 pt accessory lands on first tap,
-/// the size Apple's own password fields give this toggle.
+/// and the button never keeps it. The 44 pt frame makes the toggle land on
+/// first tap.
 struct PasswordRevealToggle: View {
     @Binding var showsPassword: Bool
     let refocus: () -> Void

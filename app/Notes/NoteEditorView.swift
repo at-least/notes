@@ -270,7 +270,7 @@ private struct MarkdownPreview: View {
                 configure(button)
                 button.accessibilityIdentifier = identifier
                 // The identifier is the UI tests' query; VoiceOver reads the
-                // shorter label, the one Apple's own markup bar uses.
+                // shorter label.
                 button.accessibilityLabel = label
                 button.addAction(UIAction { _ in action() }, for: .touchUpInside)
                 return button
