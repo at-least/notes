@@ -9,8 +9,6 @@ struct ContentView: View {
     #endif
     @State private var showsUndo = false
     @State private var undoTimer: Task<Void, Never>?
-    @State private var showsLockedNotice = false
-    @State private var lockedNoticeTimer: Task<Void, Never>?
 
     var body: some View {
         @Bindable var model = model
@@ -29,14 +27,15 @@ struct ContentView: View {
                     .onDelete { offsets in
                         // A locked note's plaintext is nowhere on the device,
                         // so one missed undo would lose it for good: its
-                        // swipe opens the unlock flow instead of deleting.
+                        // swipe opens the unlock flow instead of deleting —
+                        // the selection shows the unlock prompt, which is
+                        // the swipe's whole answer.
                         var deletable = IndexSet()
                         for offset in offsets where !model.visibleNotes[offset].isLocked {
                             deletable.insert(offset)
                         }
                         if let locked = offsets.first(where: { model.visibleNotes[$0].isLocked }) {
                             model.selectedNoteID = model.visibleNotes[locked].id
-                            offerLockedNotice()
                         }
                         guard !deletable.isEmpty else { return }
                         model.deleteNote(at: deletable)
@@ -45,19 +44,21 @@ struct ContentView: View {
                 }
             }
             .searchable(text: $model.searchQuery)
-            .refreshable { await model.syncNow() }
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
                 Group {
                     // One line, newest need first: a sync failure outranks
-                    // the undo offer (it can expire unseen), and the undo
-                    // offer outranks the locked-swipe notice — the swipe
-                    // already answered in the detail pane (the unlock
-                    // prompt), so the notice may wait.
+                    // the undo offer (it can expire unseen). The voice
+                    // follows the kind: red where the user must act or the
+                    // sync stopped; a self-healing failure (the server had
+                    // a problem, the next trigger retries) and the undo
+                    // offer stay secondary.
                     if let attention = model.attentionText {
-                        // The failure gets the forms' error voice; the undo
-                        // offer stays secondary.
-                        attentionLine(Text(attention).foregroundStyle(.red))
+                        attentionLine(
+                            Text(attention).foregroundStyle(
+                                model.attentionNeedsAction ? Color.red : Color.secondary
+                            )
+                        )
                     } else if showsUndo {
                         attentionLine(
                             HStack {
@@ -70,14 +71,6 @@ struct ContentView: View {
                                     model.undoDelete()
                                 }
                             }
-                        )
-                    } else if showsLockedNotice {
-                        // The notice explains; nothing on the line is
-                        // actionable, so it sits below the undo offer's
-                        // voice — the precedence the branches above state.
-                        attentionLine(
-                            Text("This note is locked. Unlock it to delete it.")
-                                .foregroundStyle(.secondary)
                         )
                     }
                 }
@@ -113,12 +106,26 @@ struct ContentView: View {
                     }
                 }
                 .id(note.id)
+                .safeAreaInset(edge: .bottom) {
+                    // A Lock press's failure says so where the press was —
+                    // the detail pane. (The lock sheet and the locked
+                    // detail's own flows report inside their forms; the
+                    // attention line belongs to sync.)
+                    if let failure = model.lockFailure, failure.id == note.id {
+                        ActionStatus(error: failure.message, isWorking: false)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                    }
+                }
                 .toolbar {
                     #if os(iOS)
                         // Compact widths hide the sidebar's toolbar with the
-                        // sidebar, so New Note stays reachable here too.
+                        // sidebar, so New Note and Change Password stay
+                        // reachable here too.
                         if horizontalSizeClass == .compact {
                             ToolbarItem(placement: .primaryAction) { newNoteButton }
+                            ToolbarItem(placement: .primaryAction) { settingsButton }
                         }
                     #endif
                     if !note.isLocked || model.isOpen(note.id) {
@@ -202,11 +209,18 @@ struct ContentView: View {
         @ToolbarContentBuilder
         private var settingsToolbarItem: some ToolbarContent {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showsSettings = true
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
+                settingsButton
+            }
+        }
+
+        // The gear is iOS-only: macOS opens Settings from the app menu
+        // ("Settings… ⌘,", NotesApp's Settings scene). The label names the
+        // sheet's one task — the form it opens — not a destination.
+        private var settingsButton: some View {
+            Button {
+                showsSettings = true
+            } label: {
+                Label("Change Password", systemImage: "gearshape")
             }
         }
     #endif
@@ -218,16 +232,6 @@ struct ContentView: View {
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
             withAnimation { showsUndo = false }
-        }
-    }
-
-    private func offerLockedNotice() {
-        withAnimation { showsLockedNotice = true }
-        lockedNoticeTimer?.cancel()
-        lockedNoticeTimer = Task {
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            withAnimation { showsLockedNotice = false }
         }
     }
 
@@ -307,12 +311,12 @@ private struct LockedNoteDetailView: View {
                 if model.wasJustSealed(note.id) {
                     // This session sealed the note a press ago: the seal's
                     // result should show, and ending the press back in the
-                    // editor would read as nothing happening. Open re-runs
+                    // editor would read as nothing happening. Unlock re-runs
                     // the session's own unlock — the cached password, the
                     // KDF being the progress.
                     VStack(alignment: .leading, spacing: 16) {
                         Label("Locked Note", systemImage: "lock.fill")
-                        Button("Open") { open() }
+                        Button("Unlock") { open() }
                         ActionStatus(error: errorMessage, isWorking: model.isWorking)
                     }
                 } else {
@@ -400,7 +404,7 @@ private struct LockNoteSheet: View {
     var body: some View {
         NavigationStack {
             PasswordPrompt(
-                prompt: "Enter your password to lock this note. You'll need the same password to open it again.",
+                prompt: "Enter your password to lock this note. You'll need the same password to unlock it again.",
                 password: $password,
                 error: errorMessage,
                 isWorking: model.isWorking,

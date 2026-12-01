@@ -92,30 +92,46 @@ struct NewPasswordFields: View {
             .focused($focusedField, equals: .password)
             .onSubmit(onSubmit)
             .overlay(alignment: .trailing) {
-                Button {
-                    showsPassword.toggle()
-                    // The toggle swaps the field view, which drops focus;
-                    // hand it back so typing continues (and the button never
-                    // keeps it).
+                PasswordRevealToggle(showsPassword: $showsPassword) {
                     focusedField = .password
-                } label: {
-                    Image(systemName: showsPassword ? "eye.slash" : "eye")
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                // A 44 pt accessory lands on first tap, the size Apple's own
-                // password fields give this toggle.
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .padding(.trailing, 4)
-                .accessibilityLabel(showsPassword ? "Hide Password" : "Show Password")
             }
             Text("If you forget this password, your notes can't be recovered.")
                 .foregroundStyle(.secondary)
         }
+        #if os(iOS)
+            // Plain-VStack fields render borderless on iOS; the rounded
+            // border is the field's own look on macOS.
+            .textFieldStyle(.roundedBorder)
+        #endif
         .onAppear {
             focusedField = currentPassword == nil ? .password : .currentPassword
         }
+    }
+}
+
+/// The password field's reveal toggle: the eye that swaps the field view.
+///
+/// The swap drops focus, so the caller hands it back — typing continues
+/// and the button never keeps it. The 44 pt accessory lands on first tap,
+/// the size Apple's own password fields give this toggle.
+struct PasswordRevealToggle: View {
+    @Binding var showsPassword: Bool
+    let refocus: () -> Void
+
+    var body: some View {
+        Button {
+            showsPassword.toggle()
+            refocus()
+        } label: {
+            Image(systemName: showsPassword ? "eye.slash" : "eye")
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+        .padding(.trailing, 4)
+        .accessibilityLabel(showsPassword ? "Hide Password" : "Show Password")
     }
 }
 

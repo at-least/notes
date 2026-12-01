@@ -9,6 +9,7 @@ struct PasswordPrompt: View {
     let isWorking: Bool
     let buttonTitle: String
     let action: () -> Void
+    @State private var showsPassword = false
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -16,9 +17,23 @@ struct PasswordPrompt: View {
             if let prompt {
                 Text(prompt)
             }
-            SecureField("Password", text: $password)
-                .focused($fieldFocused)
-                .onSubmit(submit)
+            Group {
+                if showsPassword {
+                    TextField("Password", text: $password)
+                } else {
+                    SecureField("Password", text: $password)
+                }
+            }
+            .focused($fieldFocused)
+            .onSubmit(submit)
+            #if os(iOS)
+                .textFieldStyle(.roundedBorder)
+            #endif
+            .overlay(alignment: .trailing) {
+                PasswordRevealToggle(showsPassword: $showsPassword) {
+                    fieldFocused = true
+                }
+            }
             ActionStatus(error: error, isWorking: isWorking)
             Button(buttonTitle) {
                 submit()
@@ -55,7 +70,7 @@ struct UnlockView: View {
             #endif
             PasswordPrompt(
                 prompt: model.unlockAfterStaleKey
-                    ? "Your password was changed on another device. Enter it to keep syncing."
+                    ? "Your password was changed on another device. Enter that password to continue."
                     : nil,
                 password: $password,
                 error: model.actionError,

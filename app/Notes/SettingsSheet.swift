@@ -15,12 +15,10 @@ struct ChangePasswordForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // One destination, one name: Settings is the destination (the
-            // gear, the sheet's title), Change Password is the task this
-            // form names — the submit button says it, so iOS needs no
-            // heading beside the sheet's large "Settings" title. macOS's
-            // Settings window has no title of its own, so the heading is
-            // the pane's name there.
+            // One task, one name: the sheet has no Settings layer around
+            // the form — the gear and the title both say Change Password,
+            // as the submit button does. macOS's Settings window has no
+            // title of its own, so the heading is the pane's name there.
             #if os(macOS)
                 Text("Change Password")
                     .font(.title2.weight(.semibold))
@@ -39,6 +37,10 @@ struct ChangePasswordForm: View {
             Button("Change Password") {
                 changePassword()
             }
+            // The form's submit: its label matches the gear's behind the
+            // sheet, so tests and assistive tech query the task, not the
+            // name.
+            .accessibilityIdentifier("ChangePasswordSubmit")
             .disabled(!inputIsValid || model.isWorking)
         }
         .padding(24)
@@ -95,7 +97,7 @@ struct SettingsSheet: View {
             ScrollView {
                 ChangePasswordForm(model: model, onSuccess: { dismiss() })
             }
-            .navigationTitle("Settings")
+            .navigationTitle("Change Password")
             .toolbar {
                 // The confirmation slot: Done is this sheet's one affirmative
                 // action, not a cancel.

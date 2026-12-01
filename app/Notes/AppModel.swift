@@ -20,7 +20,7 @@ enum Message {
     static let noKeyringToLock =
         "Notes can't lock the note. The server has no password set up. "
         + "Notes will return to setup on its next sync."
-    static let wrongPassword = "That password is incorrect."
+    static let wrongPassword = "That password is incorrect. Try again."
     static let couldNotSetUp = "Notes couldn't set up. Try again."
     static let couldNotChangePassword = "Notes couldn't change the password. Try again."
     /// Change Password's second phase failed: the keyring PUT may already be
@@ -30,7 +30,7 @@ enum Message {
     /// The wording holds whether the PUT
     /// landed or not.
     static let changePasswordIncomplete =
-        "Notes couldn't finish changing the password. Your old password still opens your locked notes."
+        "Notes couldn't finish changing the password. Your locked notes still open with your old password. Try changing it again."
     static let couldNotLock = "Notes couldn't lock the note. Try again."
     /// Locking a note needs the server (it verifies the password against the
     /// keyring); the general noConnection message would not say the note
@@ -101,6 +101,7 @@ final class AppModel {
             if selectedNoteID != oldValue {
                 justSealedNoteIDs = []
                 pendingAutofocusID = nil
+                lockFailure = nil
             }
         }
     }
@@ -118,6 +119,14 @@ final class AppModel {
     var noteToLock: Note?
     private(set) var isWorking = false
     private(set) var actionError: String?
+    /// The failure of the last Lock press, shown where the press happened —
+    /// the detail pane of the note it named.
+    ///
+    /// The list's attention line is off-screen on iPhone
+    /// while the detail is up, and it belongs to sync (PLAN.md, Status);
+    /// a lock press is not a sync. Keyed by the note: the press's Task can
+    /// land after the selection moved.
+    private(set) var lockFailure: (id: String, message: String)?
     /// True when the unlock screen is up because a sync reported the device's
     /// key as stale (the password changed on another device), not an ordinary
     /// launch with no key yet.
@@ -193,25 +202,86 @@ final class AppModel {
 
     /// Silence means healthy.
     var attentionText: String? {
-        if case .failed(let message) = status {
+        switch status {
+        case .failed(let message), .retrying(let message):
             return message
+        default:
+            return nil
         }
-        return nil
+    }
+
+    /// Whether the attention line speaks in the error voice: red where the
+    /// user must act or the sync stopped; a self-healing failure (the
+    /// server had a problem, the next trigger retries) renders in the
+    /// secondary voice, beside the undo offer.
+    var attentionNeedsAction: Bool {
+        if case .failed = status { return true }
+        return false
     }
 
     func start() async {
         #if os(macOS)
-            // macOS-only workaround (macOS 27.2 measured): swapping the scene
-            // content before the window's first paint drops the window
-            // entirely. Hold the checking spinner until the window is up, then
-            // flip. iOS has no such measured issue and does not pay the second.
+            // macOS 27.2 measured: a scene content swap before the window's
+            // first paint drops the window entirely. The launch's routing
+            // (Keychain, store, and — with no key yet — the keyring
+            // round-trip) overlaps the one-second hold; only the phase flip
+            // waits for it. iOS has no such measured issue and pays no hold.
+            async let destination = routeLaunch()
             try? await Task.sleep(for: .seconds(1))
+            if let destination = await destination {
+                await enter(destination)
+            }
+        #else
+            if let destination = await routeLaunch() {
+                await enter(destination)
+            }
         #endif
-        guard case .checking = phase else { return }
+    }
+
+    /// Where the launch routes.
+    private enum LaunchDestination {
+        case ready
+        case unlock(KeyringResponse)
+        case setup
+        case noConnection
+    }
+
+    /// The launch's routing: prepares the ready state and returns where the
+    /// phase goes.
+    ///
+    /// The preparation (store, sync engine, notes,
+    /// selection) may run before the window's first paint; the phase flip
+    /// is start's, and on macOS it waits for the paint hold. Nil when the
+    /// phase already left .checking.
+    private func routeLaunch() async -> LaunchDestination? {
+        guard case .checking = phase else { return nil }
         if keychain.load() != nil {
-            await enterReady()
-        } else {
-            await routePhaseFromServerKeyring()
+            prepareReady()
+            return .ready
+        }
+        do {
+            if case .present(let keyring) = try await api.getKeyring() {
+                return .unlock(keyring)
+            }
+            return .setup
+        } catch {
+            return .noConnection
+        }
+    }
+
+    /// Applies a launch destination: the one scene-content swap, held past
+    /// the first paint on macOS (see start).
+    private func enter(_ destination: LaunchDestination) async {
+        switch destination {
+        case .ready:
+            phase = .ready
+            await syncNow()
+        case .unlock(let keyring):
+            phase = .unlock(keyring)
+        case .setup:
+            phase = .setup
+        case .noConnection:
+            phase = .noConnection
         }
     }
 
@@ -429,6 +499,7 @@ final class AppModel {
     /// away — no sheet, no confirm (locking is reversible, and the keyring
     /// still verifies the password); otherwise the lock sheet opens.
     func lockPressed(for note: Note) {
+        lockFailure = nil
         if isOpen(note.id) {
             Task { await relockOpenNote(id: note.id) }
         } else if hasSessionPassword {
@@ -438,9 +509,10 @@ final class AppModel {
                     break
                 case .failed(let error):
                     // A failure says nothing was sealed: the note stays
-                    // unlocked on the attention line, and a dropped cache
-                    // brings the lock sheet back on the next press.
-                    status = .failed(error)
+                    // unlocked, and the detail pane — where the press
+                    // happened — says so. A dropped cache brings the lock
+                    // sheet back on the next press.
+                    lockFailure = (note.id, error)
                 case .noNote:
                     break
                 case .noSessionPassword:
@@ -501,7 +573,7 @@ final class AppModel {
     }
 
     /// True while the selection sits on a note this session sealed and has
-    /// not opened again: its detail shows the locked state with an Open
+    /// not opened again: its detail shows the locked state with an Unlock
     /// press instead of opening itself.
     func wasJustSealed(_ id: String) -> Bool {
         justSealedNoteIDs.contains(id)
@@ -525,7 +597,7 @@ final class AppModel {
             // The session copy can drop between lockPressed's isOpen check
             // and this Task's run: the press reports like the failed seal
             // beside it instead of doing nothing.
-            status = .failed(Message.couldNotLock)
+            lockFailure = (id, Message.couldNotLock)
             return
         }
         do {
@@ -533,7 +605,7 @@ final class AppModel {
         } catch {
             // Resealing under the held key involves no password, so no
             // authentication failure is possible here.
-            status = .failed(Message.couldNotLock)
+            lockFailure = (id, Message.couldNotLock)
             return
         }
         unlockedNotes[id] = nil
@@ -678,11 +750,21 @@ final class AppModel {
         }
         lastDeleted = captured
         lastDeletedSelection = nil
+        var deletedSelectionIndex: Int?
         if let selected = selectedNoteID, ids.contains(selected) {
             lastDeletedSelection = selected
+            deletedSelectionIndex = visibleNotes.firstIndex { $0.id == selected }
             self.selectedNoteID = nil
         }
         reloadNotes()
+        #if os(macOS)
+            // The next note takes the selection: a delete is mid-flow, and
+            // an empty detail would cost a click to continue reading.
+            // (iPhone keeps the list foremost — PLAN.md, App.)
+            if let index = deletedSelectionIndex, !visibleNotes.isEmpty {
+                selectedNoteID = visibleNotes[min(index, visibleNotes.count - 1)].id
+            }
+        #endif
         scheduleSync()
     }
 
@@ -789,6 +871,15 @@ final class AppModel {
     }
 
     private func enterReady() async {
+        prepareReady()
+        phase = .ready
+        await syncNow()
+    }
+
+    /// Everything enterReady does but the phase flip and the sync: store,
+    /// sync engine, notes, and the launch selection — safe to run while the
+    /// phase still reads .checking (see start's paint hold).
+    private func prepareReady() {
         let store = makeStore()
         self.store = store
         let keychain = self.keychain
@@ -803,8 +894,6 @@ final class AppModel {
                 selectedNoteID = notes.first?.id
             }
         #endif
-        phase = .ready
-        await syncNow()
     }
 
     private func makeStore() -> LocalStore {

@@ -25,11 +25,8 @@ struct NotesApp: App {
         #if DEBUG
             let hooks = Self.uiTestHooks
             let api: NotesAPI
-            if hooks.usesFakeAPI {
+            if let directory = hooks.tempStoreDirectory {
                 // The temp store directory keys the fake's persisted state too.
-                guard let directory = hooks.tempStoreDirectory else {
-                    fatalError("\(UITestHooks.fakeAPIFlag) needs \(UITestHooks.tempStoreFlag) <path>")
-                }
                 api = FakeServerAPI(directory: directory)
             } else {
                 api = URLSessionNotesAPI(baseURL: serverURL)
