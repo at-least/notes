@@ -70,8 +70,6 @@ final class NotesUITests: XCTestCase {
     }
 
     #if os(macOS)
-        /// Spawns the app binary; the throw carries the spawn failure to the
-        /// test.
         private func spawnProcess() throws {
             terminateRunningApp()
             for _ in 0..<50
@@ -91,13 +89,13 @@ final class NotesUITests: XCTestCase {
                 products
                 .appendingPathComponent("Notes.app")
                 .appendingPathComponent("Contents/MacOS/Notes")
-            let process = Process()
-            process.executableURL = binary
-            process.arguments = [
+            let appProcess = Process()
+            appProcess.executableURL = binary
+            appProcess.arguments = [
                 "-uitest-temp-store", try XCTUnwrap(tempDirectory, "the test has no temp directory").path,
             ]
             do {
-                try process.run()
+                try appProcess.run()
             } catch {
                 throw NSError(
                     domain: "NotesUITests", code: 1,
@@ -223,7 +221,7 @@ final class NotesUITests: XCTestCase {
         let timeout: TimeInterval = 10
         guard let fileURL = try? serverStateFileURL else { return nil }
         var notes: [String: [String: Any]]?
-        let predicate = NSPredicate { _, _ in
+        let fileMet = NSPredicate { _, _ in
             guard
                 let data = try? Data(contentsOf: fileURL),
                 let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -232,7 +230,7 @@ final class NotesUITests: XCTestCase {
             notes = read
             return met(read)
         }
-        let matched = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        let matched = XCTNSPredicateExpectation(predicate: fileMet, object: nil)
         _ = XCTWaiter.wait(for: [matched], timeout: timeout)
         return notes
     }
@@ -653,7 +651,7 @@ final class NotesUITests: XCTestCase {
                 "**hi\n*yo***",
                 "the editor does not show the expected text")
             app.buttons["Markdown Heading"].tap()
-            // GitHub's heading default: ###, not #.
+            // The heading action has one level, ###.
             XCTAssertEqual(
                 settledEditorText(editor, expected: "**hi\n### *yo***"),
                 "**hi\n### *yo***",
@@ -1103,8 +1101,8 @@ final class NotesUITests: XCTestCase {
             if promptAgain.exists { promptShown = true }
             return passwordField.exists
         }
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unlockShown, object: nil)], timeout: 10)
-        XCTAssertEqual(result, .completed, "the relaunch never reached the unlock screen\n\(relaunched.debugDescription)")
+        let unlockWait = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unlockShown, object: nil)], timeout: 10)
+        XCTAssertEqual(unlockWait, .completed, "the relaunch never reached the unlock screen\n\(relaunched.debugDescription)")
         XCTAssertFalse(
             listShown,
             "the relaunch showed the list before unlock: the stale-key flow left the old key in the Keychain"
