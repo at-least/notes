@@ -184,6 +184,34 @@ import Testing
     #expect(await fake.changeCalls() == [0, 0])
 }
 
+/// A blob sealed for one note cannot be read under another note's id: the
+/// note box is bound to the note (its id is the AAD), so a row that moves
+/// or swaps blobs between notes stops the sync like any unreadable row —
+/// nothing of the page is written and the cursor holds.
+@Test func aBlobMovedBetweenNotesStopsTheSyncAndHoldsTheCursor() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let sealedFor = testID()
+    let arrivesAs = testID()
+    let blob = try NotesCrypto.encryptNote("another note's text", id: sealedFor, key: key)
+    await fake.overwriteRow(id: arrivesAs, version: 1, deleted: false, blob: blob)
+
+    guard case .failed(let message) = await sync.syncNow() else {
+        Issue.record("the sync did not fail on the blob moved between notes")
+        return
+    }
+    #expect(message.hasPrefix("Notes stopped syncing on a note received "))
+    #expect(message.hasSuffix("That note couldn't be decrypted."))
+    #expect(try store.notes().isEmpty)
+    #expect(await fake.putCalls().isEmpty)
+    // The cursor never passed the unreadable row, so the retry asks for the
+    // same page again.
+    #expect(await fake.changeCalls() == [0])
+}
+
 @Test func aPulledLockedNoteStoresTheServersBlobVerbatim() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()

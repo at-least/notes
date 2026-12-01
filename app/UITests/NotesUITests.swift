@@ -391,6 +391,39 @@ final class NotesUITests: XCTestCase {
         )
     }
 
+    /// The reused empty note is clean, so the editor's own dirty-and-empty
+    /// rule would leave it unfocused: the New Note press itself must carry
+    /// the focus request, or the keyboard never comes up.
+    func testNewNoteFocusesTheReusedEmptyNote() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
+        let editor = waitForEditor(app)
+        XCTAssertTrue(editor.exists, "editor did not appear")
+        // Type and delete: a save is what schedules the sync that pushes the
+        // empty note and leaves it clean.
+        click(editor)
+        editor.typeText("x")
+        editor.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(showList(app), "list did not reappear")
+        // The empty note pushes and goes clean; the press's second tap must
+        // reuse it and focus it despite the clean state.
+        let pushedNotes = try XCTUnwrap(waitForServerPush(), "the pushed note never reached the fake server")
+        XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
+        XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
+        // The keyboard is the focus proof: a reused clean empty note has no
+        // focus of its own to come up with.
+        XCTAssertTrue(
+            app.keyboards.firstMatch.waitForExistence(timeout: 10),
+            "the reused empty note did not get focus\n\(app.debugDescription)")
+        XCTAssertTrue(showList(app), "list did not reappear")
+        XCTAssertEqual(
+            app.staticTexts.matching(NSPredicate(format: "label == %@", "New Note")).count, 1,
+            "New Note created another note instead of reopening the empty one"
+        )
+    }
+
     func testSearchFiltersNotes() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -980,6 +1013,40 @@ final class NotesUITests: XCTestCase {
             relaunched.buttons["Set Password"].exists,
             "the screen is not setup (no Set Password button)\n\(relaunched.debugDescription)"
         )
+    }
+
+    /// The unlock screen verifies the typed password before the session
+    /// starts: a wrong password is refused with the error line, and the app
+    /// never enters the notes.
+    ///
+    /// The screen is reached the way the app reaches it: the device's key
+    /// stops matching the server keyring (the password changed on another
+    /// device), the sync tears the session down, and the keyring check
+    /// routes to unlock. The blob here is garbage, so no password opens it —
+    /// but a wrong password must still be refused, not waved through.
+    func testUnlockScreenRefusesAWrongPassword() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
+        state["keyringBlob"] = "AAAA"
+        try writeServerState(state)
+
+        let relaunched = try launchApp()
+        XCTAssertTrue(relaunched.exists, "spawned app did not appear")
+        let passwordField = relaunched.secureTextFields["Password"]
+        XCTAssertTrue(
+            passwordField.waitForExistence(timeout: 30),
+            "the app did not reach the unlock screen\n\(relaunched.debugDescription)")
+        click(passwordField)
+        passwordField.typeText("wrong password")
+        click(relaunched.buttons["Unlock"])
+        let refused = relaunched.staticTexts["That password is incorrect. Try again."]
+        XCTAssertTrue(
+            refused.waitForExistence(timeout: 30),
+            "the wrong password was never refused on the unlock screen\n\(relaunched.debugDescription)")
     }
 
     /// The lock sheet verifies the typed password against the keyring before
