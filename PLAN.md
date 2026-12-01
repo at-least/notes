@@ -64,7 +64,7 @@ One repo, cloned on the mini and on lab. Go work happens on lab, Swift work on t
 README.md               human-facing; first line per global CLAUDE.md
 PLAN.md                 this file
 server/                 Go module `notes/server`
-  main.go               flags: -db, -addr
+  main.go               no flags; constants for the listen address and database path
   store.go              SQLite schema and queries
   api.go                HTTP handlers
   *_test.go
@@ -89,7 +89,8 @@ JSON over HTTPS at `https://notes.example.com`. Blobs are standard base64 (Go `[
 matching `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400. Every request body is at most 4 MiB
 (`http.MaxBytesReader`); larger is 413.
 
-Flags: `-addr` default `127.0.0.1:8790` (caddy is the only client), `-db` default `/srv/db/notes/notes.db`.
+No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`
+(user 2026-12-01: the one deployment's constants; nothing ever passed either flag).
 At process start the server makes `epoch`, 16 random bytes as hex. A database restored from the NAS is only served
 after a restart, so a new epoch tells every client that seqs may have gone backwards.
 

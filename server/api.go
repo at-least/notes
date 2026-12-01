@@ -102,8 +102,6 @@ type putBody struct {
 	Blob        []byte `json:"blob"`
 }
 
-// checkBase validates the decoded body and returns the failure to write,
-// or nil.
 func (b putBody) checkBase() *badRequest {
 	if b.BaseVersion < 0 {
 		return &badRequest{status: http.StatusBadRequest, message: "base_version must be >= 0"}
