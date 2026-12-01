@@ -25,6 +25,9 @@ import NotesAPI
 
         private var state = State()
         private let fileURL: URL
+        /// The file as this actor last read or wrote it; the disk holding
+        /// anything else is a test's rewrite.
+        private var fileData: Data?
 
         init(directory: URL) {
             fileURL = directory.appendingPathComponent("fake-server.json")
@@ -32,14 +35,34 @@ import NotesAPI
             if let saved, let decoded = try? JSONDecoder().decode(State.self, from: saved) {
                 state = decoded
             }
+            fileData = saved
+        }
+
+        /// A UI test rewrites the file while the app runs, to change the
+        /// server under a live app (NotesUITests' home-press test).
+        ///
+        /// The real server has no file, so this is the fake's alone: before
+        /// a request is served, a file that no longer matches the last read
+        /// or write replaces the state. Bytes are compared, not the
+        /// modification date: the bytes are the truth and the date a proxy
+        /// for them. A rewrite lands only once the app has no write in
+        /// flight — one that did would be replaced by the app's own save.
+        private func reloadIfRewritten() {
+            guard let data = try? Data(contentsOf: fileURL), data != fileData,
+                let decoded = try? JSONDecoder().decode(State.self, from: data)
+            else { return }
+            state = decoded
+            fileData = data
         }
 
         private func save() throws {
             let data = try JSONEncoder().encode(state)
             try data.write(to: fileURL, options: .atomic)
+            fileData = data
         }
 
         func changes(since: Int) throws -> ChangesResponse {
+            reloadIfRewritten()
             let matching = state.notes
                 .filter { $0.value.seq > since }
                 .sorted { $0.value.seq < $1.value.seq }
@@ -53,6 +76,7 @@ import NotesAPI
         }
 
         func putNote(id: String, baseVersion: Int, content: NoteContent) throws -> PutNoteOutcome {
+            reloadIfRewritten()
             let existing = state.notes[id]
             if let existing, existing.version != baseVersion {
                 return .conflict(current: noteRow(id: id, row: existing))
@@ -80,11 +104,13 @@ import NotesAPI
         }
 
         func getKeyring() throws -> KeyringState {
+            reloadIfRewritten()
             guard let blob = state.keyringBlob else { return .absent }
             return .present(KeyringResponse(version: state.keyringVersion, blob: blob))
         }
 
         func putKeyring(baseVersion: Int, blob: Data) throws -> PutKeyringOutcome {
+            reloadIfRewritten()
             if state.keyringBlob != nil, state.keyringVersion != baseVersion {
                 return .conflict(currentVersion: state.keyringVersion)
             }
