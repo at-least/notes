@@ -27,6 +27,7 @@ struct ChangePasswordForm: View {
                 password: $newPassword,
                 passwordLabel: "New password",
                 onSubmit: changePassword,
+                error: errorMessage,
                 // The session's verified password is the current one: the
                 // keyring check that changePassword runs verifies it all the
                 // same, so retyping it adds nothing. A cache dropped under
@@ -51,6 +52,9 @@ struct ChangePasswordForm: View {
     private func changePassword() {
         guard inputIsValid, !model.isWorking else { return }
         Task {
+            // A second wrong password sets the same error: cleared first,
+            // the change is seen and the form empties the field again.
+            errorMessage = nil
             if model.hasSessionPassword {
                 switch await model.changePassword(newPassword: newPassword) {
                 case .done:

@@ -21,6 +21,7 @@ struct SetupView: View {
                 Text("Set Up Notes")
                     .font(.title2.weight(.semibold))
             #endif
+            Text("Create a password to encrypt your notes and unlock them on your other devices.")
             NewPasswordFields(
                 password: $password,
                 passwordLabel: "Password",
@@ -58,29 +59,48 @@ struct NewPasswordFields: View {
     private var currentPassword: Binding<String>? = nil
     private let passwordLabel: String
     private let onSubmit: () -> Void
+    /// The flow's standing error line, shown by the caller's ActionStatus:
+    /// a wrong-current-password failure clears the field here, everything
+    /// else keeps the typing (a keyring changed on another device, no
+    /// connection — what was typed is still what the user meant).
+    let error: String?
     @State private var showsPassword = false
+    @State private var showsCurrentPassword = false
     @FocusState private var focusedField: Field?
 
     init(
         password: Binding<String>,
         passwordLabel: String,
         onSubmit: @escaping () -> Void,
+        error: String? = nil,
         currentPassword: Binding<String>? = nil
     ) {
         _password = password
         self.currentPassword = currentPassword
         self.passwordLabel = passwordLabel
         self.onSubmit = onSubmit
+        self.error = error
     }
 
     var body: some View {
         Group {
             if let currentPassword {
-                SecureField("Current password", text: currentPassword)
-                    .focused($focusedField, equals: .currentPassword)
-                    .onSubmit {
-                        focusedField = .password
+                Group {
+                    if showsCurrentPassword {
+                        TextField("Current password", text: currentPassword)
+                    } else {
+                        SecureField("Current password", text: currentPassword)
                     }
+                }
+                .focused($focusedField, equals: .currentPassword)
+                .onSubmit {
+                    focusedField = .password
+                }
+                .overlay(alignment: .trailing) {
+                    PasswordRevealToggle(showsPassword: $showsCurrentPassword) {
+                        focusedField = .currentPassword
+                    }
+                }
             }
             Group {
                 if showsPassword {
@@ -104,6 +124,15 @@ struct NewPasswordFields: View {
             // border is the field's own look on macOS.
             .textFieldStyle(.roundedBorder)
         #endif
+        // Only the current field clears: the failure is about it, and the
+        // new password is still what the user wants to change to. The
+        // cached-password branch (no current field) never carries a typed
+        // password, so there is nothing to clear there.
+        .onChange(of: error) { _, error in
+            guard error == Message.wrongPassword, let currentPassword else { return }
+            currentPassword.wrappedValue = ""
+            focusedField = .currentPassword
+        }
         .onAppear {
             focusedField = currentPassword == nil ? .password : .currentPassword
         }
