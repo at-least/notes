@@ -1054,6 +1054,120 @@ final class NotesUITests: XCTestCase {
             "the wrong password was never refused on the unlock screen\n\(relaunched.debugDescription)")
     }
 
+    /// The stale-key flow deletes the Keychain item, and the relaunch is
+    /// what shows it.
+    ///
+    /// Reached the way the app reaches it (the garbage keyring above), the
+    /// flow tears the session down once the unlock screen is up — then the
+    /// app is terminated and relaunched. With the item deleted the launch
+    /// routes to the unlock screen; with the old key still in the Keychain
+    /// the launch would show the list first, and only the sync's keyring
+    /// check would tear it back down, with the stale-key prompt the
+    /// relaunch must never show.
+    func testStaleKeyDeletesTheKeychainItem() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
+        state["keyringBlob"] = "AAAA"
+        try writeServerState(state)
+
+        let stale = try launchApp()
+        XCTAssertTrue(stale.exists, "spawned app did not appear")
+        let stalePrompt = stale.staticTexts["Your password was changed on another device. Enter that password to continue."]
+        XCTAssertTrue(
+            stalePrompt.waitForExistence(timeout: 30),
+            "the stale key never reached the unlock screen\n\(stale.debugDescription)")
+        stale.terminate()
+
+        // The relaunch polls, and the list and the stale-key prompt are
+        // watched for the whole wait. The prompt is what tells the two
+        // launches apart: without the deletion the list lives only the
+        // milliseconds before the sync tears it down, less than the ~3 s the
+        // automation session takes to its first snapshot (measured
+        // 2026-12-02), and it comes back with the stale-key prompt; the
+        // list is watched anyway, for a slower teardown.
+        let relaunched = try launchApp()
+        XCTAssertTrue(relaunched.exists, "spawned app did not appear")
+        let passwordField = relaunched.secureTextFields["Password"]
+        let newNote = relaunched.buttons["New Note"]
+        let promptAgain = relaunched.staticTexts[
+            "Your password was changed on another device. Enter that password to continue."
+        ]
+        var listShown = false
+        var promptShown = false
+        let unlockShown = NSPredicate { _, _ in
+            if newNote.exists { listShown = true }
+            if promptAgain.exists { promptShown = true }
+            return passwordField.exists
+        }
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unlockShown, object: nil)], timeout: 10)
+        XCTAssertEqual(result, .completed, "the relaunch never reached the unlock screen\n\(relaunched.debugDescription)")
+        XCTAssertFalse(
+            listShown,
+            "the relaunch showed the list before unlock: the stale-key flow left the old key in the Keychain"
+        )
+        XCTAssertFalse(
+            promptShown,
+            "the relaunch tore its own session down again with the stale-key prompt: the old key was still in the Keychain"
+        )
+    }
+
+    /// Becoming active syncs: a note another device deleted while the app
+    /// sat in the background leaves the list on return, with no edit of its
+    /// own to trigger the debounced push. The server changes under a live
+    /// app here — the fake rereads its file — and the only sync trigger left
+    /// is the scene coming back active.
+    #if os(iOS)
+        func testBecomingActiveSyncs() throws {
+            let (app, setupScreenShown) = try setUpThroughSetupFlow()
+            XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+            XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+            createNote(app, text: "Deleted elsewhere")
+            XCTAssertTrue(showList(app), "list did not reappear")
+            let pushedNotes = try XCTUnwrap(waitForServerPush(), "the pushed note never reached the fake server")
+            XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
+            let row = app.staticTexts["Deleted elsewhere"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "the pushed note is not in the list")
+
+            XCUIDevice.shared.press(.home)
+            let backgrounded = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in app.state == .runningBackground },
+                object: nil
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
+
+            // Another device's delete: the row becomes a tombstone at a
+            // version and seq past the local cursor.
+            var state = try XCTUnwrap(readServerState(), "server state unreadable at the rewrite")
+            var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
+            let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
+            var serverRow = try XCTUnwrap(notes[id], "the server state lost the note row")
+            let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+            serverRow["deleted"] = true
+            serverRow["blob"] = NSNull()
+            serverRow["seq"] = nextSeq
+            serverRow["version"] = (serverRow["version"] as? Int ?? 0) + 1
+            notes[id] = serverRow
+            state["notes"] = notes
+            state["nextSeq"] = nextSeq
+            try writeServerState(state)
+
+            app.activate()
+            // The list is waited back first: a negative wait evaluated on a
+            // snapshot taken before the list reappeared would pass with no
+            // sync at all.
+            XCTAssertTrue(isListShown(app, timeout: 10), "the list did not come back on return")
+            let rowGone = expectation(
+                for: NSPredicate(format: "exists == 0"), evaluatedWith: row)
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [rowGone], timeout: 10), .completed,
+                "the note another device deleted stayed in the list: becoming active did not sync")
+        }
+    #endif
+
     /// The lock sheet verifies the typed password against the keyring before
     /// anything seals: a typo must be refused with nothing sealed, because a
     /// note sealed under a typo can never be opened again.
