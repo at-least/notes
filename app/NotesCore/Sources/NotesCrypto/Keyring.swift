@@ -20,6 +20,9 @@ extension NotesCrypto {
     /// The keyring format this build writes and the only one it reads.
     static let keyringFormatVersion = 1
 
+    /// Seals the master key under the password and returns the keyring
+    /// blob.
+    ///
     /// The password is the only way in: forgotten means the notes stay
     /// encrypted (user 2026-11-25, no recovery code).
     ///
@@ -49,7 +52,9 @@ extension NotesCrypto {
         return try unwrap(keyring.wraps.password, password: password, iterations: keyring.iterations)
     }
 
-    /// Other devices keep working: they hold the same master key.
+    /// Re-wraps the master key under the new password and returns the new
+    /// keyring blob; other devices keep working, they hold the same master
+    /// key.
     ///
     /// The rewrap applies the current work factor (600,000 PBKDF2
     /// iterations), so a keyring made with fewer comes back upgraded.
@@ -111,11 +116,11 @@ extension KeyringBlob {
     /// format may lay the wraps out differently, and a key read out of it
     /// by luck of the layout would be the wrong one. `iterations` is not
     /// versioned: the reader takes it from the blob (PLAN.md, Crypto).
-    fileprivate init(decoded data: Data) throws {
-        let blob = try JSONDecoder().decode(KeyringBlob.self, from: data)
-        guard blob.format == NotesCrypto.keyringFormatVersion else {
+    fileprivate init(decoded blob: Data) throws {
+        let keyring = try JSONDecoder().decode(KeyringBlob.self, from: blob)
+        guard keyring.format == NotesCrypto.keyringFormatVersion else {
             throw NotesCrypto.Error.unsupportedBlobFormat
         }
-        self = blob
+        self = keyring
     }
 }
