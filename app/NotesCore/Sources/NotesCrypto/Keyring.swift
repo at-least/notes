@@ -19,9 +19,16 @@ struct KeyringBlob: Codable {
 extension NotesCrypto {
     /// The password is the only way in: forgotten means the notes stay
     /// encrypted (user 2026-11-25, no recovery code).
-    public static func makeKeyring(
-        masterKey: SymmetricKey, password: String,
-        iterations: Int = 600_000
+    ///
+    /// The KDF's work factor is not a choice the caller makes: the
+    /// production path always seals at the OWASP figure, and only tests
+    /// reach the `iterations:` overload through `@testable`.
+    public static func makeKeyring(masterKey: SymmetricKey, password: String) throws -> Data {
+        try makeKeyring(masterKey: masterKey, password: password, iterations: pbkdf2Iterations)
+    }
+
+    static func makeKeyring(
+        masterKey: SymmetricKey, password: String, iterations: Int
     ) throws -> Data {
         try KeyringBlob(
             format: 1,

@@ -3,13 +3,18 @@ import Foundation
 /// What a finished sync wants the app to know.
 ///
 /// Only the displayed cases
-/// survive: `.failed` carries the attention message, `.needsUnlock` asks for
-/// the Keychain. A healthy or offline sync reports `.idle` — the app shows
-/// nothing for either.
+/// survive: `.failed` carries a message the user must act on or a sync that
+/// stopped, `.retrying` one the next sync heals on its own, and
+/// `.needsUnlock` asks for the Keychain. A healthy or offline sync reports
+/// `.idle` — the app shows nothing for either.
 public enum SyncStatus: Equatable, Sendable {
     case idle
     case needsUnlock
     case failed(String)
+    /// The sync ended early on the server or on itself, and the next
+    /// trigger retries: nothing is lost and no action exists. The app
+    /// shows the message without the error voice.
+    case retrying(String)
 }
 
 /// The five failure messages, in one place.

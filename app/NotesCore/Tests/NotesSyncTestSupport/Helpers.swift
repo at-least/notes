@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 import NotesAPI
-import NotesCrypto
 import NotesSync
+@testable import NotesCrypto
 
 public func testID() -> String {
     UUID().uuidString.lowercased()
@@ -17,6 +17,21 @@ public func makeKeyringData(key: SymmetricKey) throws -> Data {
     try NotesCrypto.makeKeyring(
         masterKey: key, password: "test password 12", iterations: 100
     )
+}
+
+/// The password-parameterized form: the same 100-iteration work factor,
+/// low enough to keep the ~1 s PBKDF2 out of the suite — production takes
+/// none.
+public func makeKeyringData(key: SymmetricKey, password: String) throws -> Data {
+    try NotesCrypto.makeKeyring(masterKey: key, password: password, iterations: 100)
+}
+
+/// A locked note sealed at the tests' 100-iteration work factor — low
+/// enough to keep the ~1 s PBKDF2 out of the suite; production takes none.
+public func makeLockedNoteData(
+    _ text: String, id: String, password: String
+) throws -> (blob: Data, key: LockedNoteKey) {
+    try NotesCrypto.makeLockedNote(text, id: id, password: password, iterations: 100)
 }
 
 public func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalStore, sync: Sync) {

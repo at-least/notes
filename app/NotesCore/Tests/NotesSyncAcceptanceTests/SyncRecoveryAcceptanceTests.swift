@@ -191,8 +191,7 @@ import Testing
     let (store, sync) = try makeClient(fake: fake, key: key)
 
     let id = testID()
-    let (blob, _) = try NotesCrypto.makeLockedNote(
-        "secret", id: id, password: "lock password 12", iterations: 100)
+    let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: blob)
 
     // Another device's locked note lands with the master key untouched: the
@@ -217,14 +216,12 @@ import Testing
     let other = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     try store.createNote(id: other, text: "plain", now: 2)
-    let (blob, _) = try NotesCrypto.makeLockedNote(
-        "secret", id: id, password: "lock password 12", iterations: 100)
+    let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try store.lockNote(id: id, blob: blob, now: 3)
 
     var secondLockThrew = false
     do {
-        let (relock, _) = try NotesCrypto.makeLockedNote(
-            "secret", id: id, password: "lock password 12", iterations: 100)
+        let (relock, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
         try store.lockNote(id: id, blob: relock, now: 4)
     } catch {
         secondLockThrew = true
@@ -233,8 +230,7 @@ import Testing
 
     var blobOnPlainThrew = false
     do {
-        let (plain, _) = try NotesCrypto.makeLockedNote(
-            "x", id: other, password: "lock password 12", iterations: 100)
+        let (plain, _) = try makeLockedNoteData("x", id: other, password: "lock password 12")
         try store.setLockedBlob(id: other, blob: plain, now: 5)
     } catch {
         blobOnPlainThrew = true
@@ -246,8 +242,7 @@ import Testing
     let note = try #require(try store.note(id: id))
     #expect(note.isLocked)
     #expect(note.blob == blob)
-    let (rewrapped, _) = try NotesCrypto.makeLockedNote(
-        "rewrapped", id: id, password: "lock password 12", iterations: 100)
+    let (rewrapped, _) = try makeLockedNoteData("rewrapped", id: id, password: "lock password 12")
     try store.setLockedBlob(id: id, blob: rewrapped, now: 6)
     #expect(try store.note(id: id)?.blob == rewrapped)
 }
@@ -329,8 +324,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
-    let (seal, _) = try NotesCrypto.makeLockedNote(
-        "secret", id: id, password: "lock password 12", iterations: 100)
+    let (seal, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try store.lockNote(id: id, blob: seal, now: 2)
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.row(id: id)?.version == 1)
@@ -338,11 +332,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     // Another device seals a different text over the row while this device
     // reseals its open copy (the app's edit of an open locked note): the
     // row is dirty at base 1 while the server sits at version 2.
-    let (moved, _) = try NotesCrypto.makeLockedNote(
-        "moved", id: id, password: "lock password 12", iterations: 100)
+    let (moved, _) = try makeLockedNoteData("moved", id: id, password: "lock password 12")
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: moved)
-    let (resealed, _) = try NotesCrypto.makeLockedNote(
-        "secret v2", id: id, password: "lock password 12", iterations: 100)
+    let (resealed, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
     try store.setLockedBlob(id: id, blob: resealed, now: 3)
 
     // The sealed blobs cannot be compared or merged, so the push rebases

@@ -3,6 +3,7 @@ import Foundation
 import NotesAPI
 import NotesCrypto
 import NotesSync
+import NotesSyncTestSupport
 import Testing
 
 /// End-to-end: a real Go server on lab, two Sync instances with separate
@@ -67,9 +68,7 @@ func twoDevicesSyncThroughLabServer() async throws {
 
     let api = URLSessionNotesAPI(baseURL: baseURL)
     let key = NotesCrypto.generateMasterKey()
-    let keyringData = try NotesCrypto.makeKeyring(
-        masterKey: key, password: "e2e password 12", iterations: 100
-    )
+    let keyringData = try makeKeyringData(key: key, password: "e2e password 12")
     #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied(version: 1))
 
     func client() throws -> (store: LocalStore, sync: Sync) {

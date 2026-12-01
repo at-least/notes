@@ -6,10 +6,10 @@
 import CryptoKit
 import Foundation
 import NotesAPI
-import NotesCrypto
 import NotesSyncTestSupport
 import SQLite3
 import Testing
+@testable import NotesCrypto
 @testable import NotesSync
 
 /// The device zone pinned to UTC for the whole test process, on first touch.
@@ -643,11 +643,11 @@ private let utcDeviceTime: Void = {
     try store.createNote(id: id, text: "kept", now: 1)
     await fake.setPutError(id: id, error: .serverError(500))
 
-    // A give-up fails the sync loudly and loses nothing: the note stays
+    // A give-up ends the sync loudly and loses nothing: the note stays
     // dirty on no base for the next trigger to retry.
     #expect(
         await sync.syncNow()
-            == .failed("Notes couldn't sync. The server had a problem. It will try again."))
+            == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
     let note = try #require(try store.note(id: id))
     #expect(note.isDirty)
     #expect(note.baseVersion == 0)

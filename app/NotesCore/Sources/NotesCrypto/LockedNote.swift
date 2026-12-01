@@ -28,8 +28,17 @@ extension NotesCrypto {
     ///
     /// Returns the blob and the key, so the caller can keep the
     /// note open in memory without running the KDF again per edit.
+    /// The KDF's work factor is not a choice the caller makes: the
+    /// production path always seals at the OWASP figure, and only tests
+    /// reach the `iterations:` overload through `@testable`.
     public static func makeLockedNote(
-        _ text: String, id: String, password: String, iterations: Int = 600_000
+        _ text: String, id: String, password: String
+    ) throws -> (blob: Data, key: LockedNoteKey) {
+        try makeLockedNote(text, id: id, password: password, iterations: pbkdf2Iterations)
+    }
+
+    static func makeLockedNote(
+        _ text: String, id: String, password: String, iterations: Int
     ) throws -> (blob: Data, key: LockedNoteKey) {
         let salt = try randomBytes(saltLength)
         let noteKey = SymmetricKey(size: .bits256)
@@ -95,9 +104,20 @@ extension NotesCrypto {
     /// Throws
     /// authenticationFailed without producing anything when the current
     /// password is wrong.
+    /// Like makeLockedNote's, the work factor is not the caller's choice;
+    /// tests reach the `iterations:` overload through `@testable`.
     public static func rewrapLockedNote(
+        _ blob: Data, id: String, currentPassword: String, newPassword: String
+    ) throws -> Data {
+        try rewrapLockedNote(
+            blob, id: id, currentPassword: currentPassword, newPassword: newPassword,
+            iterations: pbkdf2Iterations
+        )
+    }
+
+    static func rewrapLockedNote(
         _ blob: Data, id: String, currentPassword: String, newPassword: String,
-        iterations: Int = 600_000
+        iterations: Int
     ) throws -> Data {
         let (text, _) = try unlockLockedNote(blob, id: id, password: currentPassword)
         return try makeLockedNote(text, id: id, password: newPassword, iterations: iterations).blob

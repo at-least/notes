@@ -160,7 +160,7 @@ private struct UnreadableKeyError: Error {}
     let store = try LocalStore(path: tempStoreURL("unlock"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 100)
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try store.lockNote(id: id, blob: blob, now: 200)
 
     try store.setText(id: id, text: "typed after unlock", now: 300)
@@ -180,7 +180,7 @@ private struct UnreadableKeyError: Error {}
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try store.lockNote(id: id, blob: blob, now: 2)
     try store.deleteNote(id: id, now: 3)
 
@@ -201,7 +201,7 @@ private struct UnreadableKeyError: Error {}
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try store.lockNote(id: id, blob: blob, now: 2)
     await fake.setLoseResponseAfterApply(true)
     #expect(await sync.syncNow() == .idle)
@@ -226,7 +226,7 @@ private struct UnreadableKeyError: Error {}
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try store.lockNote(id: id, blob: blob, now: 2)
     let captured = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 3)
@@ -274,7 +274,7 @@ private struct UnreadableKeyError: Error {}
     let store = try LocalStore(path: tempStoreURL("key-error"))
     let sync = Sync(store: store, api: fake, masterKey: { throw UnreadableKeyError() })
 
-    #expect(await sync.syncNow() == .failed("Notes couldn't sync. It will try again."))
+    #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
     #expect(await fake.changeCalls().isEmpty)
 }
 
@@ -370,7 +370,7 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "queued", now: 1)
     await fake.setPutError(id: id, error: .serverError(500))
 
-    #expect(await sync.syncNow() == .failed("Notes couldn't sync. The server had a problem. It will try again."))
+    #expect(await sync.syncNow() == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
     #expect(try #require(try store.note(id: id)).isDirty)
 
     await fake.setPutError(id: id, error: nil)
@@ -427,7 +427,7 @@ private struct UnreadableKeyError: Error {}
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try store.lockNote(id: id, blob: blob, now: 2)
 
     #expect(await sync.syncNow() == .idle)
