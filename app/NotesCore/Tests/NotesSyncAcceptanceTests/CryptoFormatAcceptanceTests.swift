@@ -102,3 +102,37 @@ private func fixtureBytes(_ base64: String) throws -> Data {
         try NotesCrypto.changePassword(sealed, currentPassword: "wrong password 12", newPassword: "new password 12")
     }
 }
+
+/// A blob another build wrote in another keyring format is refused.
+///
+/// It is refused the way a wrong leading byte refuses a note blob, before
+/// the KDF runs, so a key read out of it by luck of the layout is never
+/// returned. One with no `format` at all the decoder refuses first.
+@Test func aKeyringOfAnotherFormatIsRefused() throws {
+    let keyring = try fixtureBytes(
+        "eyJmb3JtYXQiOjEsIml0ZXJhdGlvbnMiOjYwMDAwMCwia2RmIjoicGJrZGYyLXNoYTI1NiIsImtleUlEIjoiOThiMzc2NTdkMzI0OGUzZCIsIndyYXBzIjp7InBhc3N3b3JkIjp7InNhbHQiOiJCZzJHd3g1UTZBamhrWmNUZGVLeW9BPT0iLCJzZWFsZWQiOiIxemJRMjJlaFhEakJOdnkyOU1KV2JMdlB5Z1crUEdqN3VYcjRuRFlSQmtublgrenpTYnJrTU5lWmdtYmNYMmpDOFZCRUtoZmpEcm94XC9XTFoifX19"
+    )
+    var object = try #require(
+        JSONSerialization.jsonObject(with: keyring) as? [String: Any],
+        "the keyring golden is a JSON object")
+    #expect(object["format"] as? Int == 1)
+
+    object["format"] = 2
+    let formatTwo = try JSONSerialization.data(withJSONObject: object)
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.unwrapKeyring(formatTwo, password: fixturePassword)
+    }
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.keyringKeyID(formatTwo)
+    }
+
+    // The decoder refuses a missing field (keyNotFound) before the guard.
+    object["format"] = nil
+    let formatMissing = try JSONSerialization.data(withJSONObject: object)
+    #expect(throws: DecodingError.self) {
+        try NotesCrypto.unwrapKeyring(formatMissing, password: fixturePassword)
+    }
+    #expect(throws: DecodingError.self) {
+        try NotesCrypto.keyringKeyID(formatMissing)
+    }
+}

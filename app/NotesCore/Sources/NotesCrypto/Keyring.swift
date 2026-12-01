@@ -17,6 +17,9 @@ struct KeyringBlob: Codable {
 }
 
 extension NotesCrypto {
+    /// The keyring format this build writes and the only one it reads.
+    static let keyringFormatVersion = 1
+
     /// The password is the only way in: forgotten means the notes stay
     /// encrypted (user 2026-11-25, no recovery code).
     ///
@@ -31,7 +34,7 @@ extension NotesCrypto {
         masterKey: SymmetricKey, password: String, iterations: Int
     ) throws -> Data {
         try KeyringBlob(
-            format: 1,
+            format: keyringFormatVersion,
             keyID: keyID(for: masterKey),
             kdf: "pbkdf2-sha256",
             iterations: iterations,
@@ -102,7 +105,17 @@ extension KeyringBlob {
         return try encoder.encode(self)
     }
 
+    /// The one decoder behind `unwrapKeyring`, `keyringKeyID` and
+    /// `changePassword`. `format` is checked before any field is used, as
+    /// the note blobs check their leading byte: a blob written by a later
+    /// format may lay the wraps out differently, and a key read out of it
+    /// by luck of the layout would be the wrong one. `iterations` is not
+    /// versioned: the reader takes it from the blob (PLAN.md, Crypto).
     fileprivate init(decoded data: Data) throws {
-        self = try JSONDecoder().decode(KeyringBlob.self, from: data)
+        let blob = try JSONDecoder().decode(KeyringBlob.self, from: data)
+        guard blob.format == NotesCrypto.keyringFormatVersion else {
+            throw NotesCrypto.Error.unsupportedBlobFormat
+        }
+        self = blob
     }
 }
