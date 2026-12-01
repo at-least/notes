@@ -19,7 +19,7 @@ import Testing
 /// set-and-restore pair — one test's restore can land inside another's
 /// formatter. The pin is process-wide, so no test restores it: a test
 /// process owes the device no zone.
-private let utcDeviceTime: Void = {
+private let pinDeviceZoneToUTC: Void = {
     NSTimeZone.default = NSTimeZone(forSecondsFromGMT: 0) as TimeZone
 }()
 
@@ -671,7 +671,7 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
 @Test func thePushPlanTableMapsEveryAnswerToItsMove() {
     // The conflict-copy row formats a date; the process-wide pin keeps both
     // sides of the comparison rendering it the same.
-    _ = utcDeviceTime
+    _ = pinDeviceZoneToUTC
     let tombstone = makeNote(text: nil, blob: nil, deleted: true)
     let living = makeNote()
     let lockedBlob = Data([2, 9, 9])
@@ -806,7 +806,7 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
 }
 
 @Test func theConflictCopyDateIsTheServerEditTimeToTheMinute() {
-    _ = utcDeviceTime
+    _ = pinDeviceZoneToUTC
     // 1_700_000_000_000 ms is 2023-11-14 22:13 UTC; the copy pins it to the
     // minute so the same edit reads the same on every device.
     #expect(
