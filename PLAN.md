@@ -177,7 +177,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   device tell that its Keychain key is not the current one without trying to decrypt a note.
   Each `sealed` is the combined AES-GCM box of the master key's 32 bytes; salt is 16 random bytes; authenticated
   data `"notes/v1/keyring/password"`. Unwrapping reads `iterations` from the blob,
-  so a later raise needs no format change.
+  so a later raise needs no format change. Any other `format` is refused as `unsupportedBlobFormat` before the KDF
+  runs.
 - **KDF**: PBKDF2-HMAC-SHA256 via `CCKeyDerivationPBKDF`, 600,000 iterations, 32-byte output. Rejected: Argon2id
   (OWASP's first choice) needs a vendored C library; PBKDF2 at the OWASP figure needs none. No minimum password
   length: the user chose any password they like (2026-11-25); the only rule is non-empty, because an empty password
@@ -205,8 +206,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   On 409: "Your password was changed on another device. Enter that password to continue." and nothing else. Other
   devices are unaffected: they hold the master key. A forgotten password has no path back; the keyring can only be
   replaced by wiping the notes (out of v1).
-- **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, delete the
-  Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty notes upload after unlock.
+- **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the keyring
+  cannot be read, delete the Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty
+  notes upload after unlock.
 - Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
   password and an old keyring from a NAS snapshot; rotation is the answer to that and will use the format byte.
 
