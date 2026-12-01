@@ -407,8 +407,9 @@ private struct UnreadableKeyError: Error {}
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
     #expect(await sync.syncNow() == .idle)
 
-    // synced_rev must be the pushed edit's local_rev, or the next edit would
-    // not be dirty again even though the server version is now ahead of it.
+    // A pull that took the server's row must leave the note clean on that
+    // version: each later edit then goes up as the next version, not as a
+    // conflict.
     try store.setText(id: id, text: "v3", now: 2)
     #expect(await sync.syncNow() == .idle)
     try store.setText(id: id, text: "v4", now: 3)

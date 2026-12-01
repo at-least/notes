@@ -325,11 +325,11 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     }
 
     func changes(since: Int) async throws -> ChangesResponse {
-        let n = lock.withLock {
+        let callNumber = lock.withLock {
             calls += 1
             return calls
         }
-        if n == drop { throw NotesAPIError.network }
+        if callNumber == drop { throw NotesAPIError.network }
         return try await inner.changes(since: since)
     }
 
