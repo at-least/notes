@@ -56,9 +56,9 @@ extension NotesCrypto {
 
     /// Decrypts a locked note with the account password.
     ///
-    /// Throws
-    /// authenticationFailed for a wrong password, a blob moved between notes,
-    /// or any tampering — the caller treats them all the same way.
+    /// Throws authenticationFailed for a wrong password, a blob moved
+    /// between notes, or any tampering — the caller treats them all the
+    /// same way.
     public static func unlockLockedNote(
         _ blob: Data, id: String, password: String
     ) throws -> (text: String, key: LockedNoteKey) {
@@ -99,11 +99,11 @@ extension NotesCrypto {
         return String(decoding: try openBox(body, key: key.symmetricKey, aad: lockedNoteAAD(id)), as: UTF8.self)
     }
 
-    /// Change Password re-wraps every locked note.
+    /// Re-wraps the locked note's key under the new password, for Change
+    /// Password, which re-wraps every locked note.
     ///
-    /// Throws
-    /// authenticationFailed without producing anything when the current
-    /// password is wrong.
+    /// Throws authenticationFailed without producing anything when the
+    /// current password is wrong.
     /// Like makeLockedNote's, the work factor is not the caller's choice;
     /// tests reach the `iterations:` overload through `@testable`.
     public static func rewrapLockedNote(
