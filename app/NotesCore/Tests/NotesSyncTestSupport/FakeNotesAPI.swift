@@ -128,7 +128,11 @@ public actor FakeNotesAPI: NotesAPI {
         notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
     }
 
-    /// A restored server: new epoch, the rows rolled back, everything else gone.
+    /// A restored server: a new epoch, the rows rolled back to `rows` with
+    /// seqs numbered afresh from 1.
+    ///
+    /// The keyring and the recorded calls stay, so a test's call counts run
+    /// on across the restore.
     public func replaceEpoch(_ newEpoch: String, rows: [(id: String, version: Int, deleted: Bool, blob: Data?)]) {
         epoch = newEpoch
         notes = [:]

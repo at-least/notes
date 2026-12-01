@@ -22,7 +22,9 @@ func twoDevicesSyncThroughLabServer() async throws {
     var port = 0
     for candidate in stride(from: 24_000, to: 25_000, by: 7) {
         // A port is taken when the probe to it succeeds.
-        if (try? runCommand("/usr/bin/ssh", ["lab", "exec 3<>/dev/tcp/127.0.0.1/\(candidate)"], label: "port probe")) == nil {
+        if (try? runCommand("/usr/bin/ssh", arguments: ["lab", "exec 3<>/dev/tcp/127.0.0.1/\(candidate)"], label: "port probe"))
+            == nil
+        {
             port = candidate
             break
         }
@@ -31,13 +33,13 @@ func twoDevicesSyncThroughLabServer() async throws {
 
     defer {
         let kill = serverPID.map { "kill \($0) 2>/dev/null;" } ?? ""
-        _ = try? runCommand("/usr/bin/ssh", ["lab", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
+        _ = try? runCommand("/usr/bin/ssh", arguments: ["lab", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
     }
 
     try runCommand(
-        "/usr/bin/rsync", ["-a", "--delete", "/Volumes/projects/notes/server/", "lab:\(remote)/"], label: "rsync"
+        "/usr/bin/rsync", arguments: ["-a", "--delete", "/Volumes/projects/notes/server/", "lab:\(remote)/"], label: "rsync"
     )
-    try runCommand("/usr/bin/ssh", ["lab", "cd \(remote) && go build -o notes-server ."], label: "go build")
+    try runCommand("/usr/bin/ssh", arguments: ["lab", "cd \(remote) && go build -o notes-server ."], label: "go build")
     // The exec form matters: `cd … && nohup … &` backgrounds the whole list,
     // so a bash subshell holds the ssh channel's stdout while it waits for
     // the server and the ssh client never returns. With exec the subshell
@@ -45,7 +47,7 @@ func twoDevicesSyncThroughLabServer() async throws {
     // once.
     let started = try runCommand(
         "/usr/bin/ssh",
-        [
+        arguments: [
             "lab",
             "( exec \(remote)/notes-server -db \(remote)/notes.db -addr 192.0.2.1:\(port) >\(log) 2>&1 </dev/null ) & echo $!",
         ],
@@ -57,7 +59,8 @@ func twoDevicesSyncThroughLabServer() async throws {
     var up = false
     for _ in 0..<30 {
         if (try? runCommand(
-            "/usr/bin/curl", ["-fsS", "-m", "2", baseURL.appendingPathComponent("healthz").absoluteString], label: "healthz"
+            "/usr/bin/curl", arguments: ["-fsS", "-m", "2", baseURL.appendingPathComponent("healthz").absoluteString],
+            label: "healthz"
         )) != nil {
             up = true
             break
@@ -71,12 +74,12 @@ func twoDevicesSyncThroughLabServer() async throws {
     let keyringData = try makeKeyringData(key: key, password: "e2e password 12")
     #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied(version: 1))
 
-    func client() throws -> (store: LocalStore, sync: Sync) {
+    func makeDevice() throws -> (store: LocalStore, sync: Sync) {
         let store = try LocalStore(path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))
         return (store, Sync(store: store, api: api, masterKey: { key }))
     }
-    let deviceA = try client()
-    let deviceB = try client()
+    let deviceA = try makeDevice()
+    let deviceB = try makeDevice()
 
     let id = UUID().uuidString.lowercased()
     try deviceA.store.createNote(id: id, text: "hello from A", now: 1)
@@ -107,7 +110,7 @@ private struct CommandError: Error {
 }
 
 @discardableResult
-private func runCommand(_ launchPath: String, _ arguments: [String], label: String) throws -> String {
+private func runCommand(_ launchPath: String, arguments: [String], label: String) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: launchPath)
     process.arguments = arguments
