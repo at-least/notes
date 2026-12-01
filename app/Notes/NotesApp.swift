@@ -58,7 +58,7 @@ struct NotesApp: App {
             Window("Notes", id: "main") { root }
                 .windowResizability(.contentMinSize)
                 .commands {
-                    // New Note and Lock sit in the menu bar where macOS
+                    // New Note and Lock Note sit in the menu bar where macOS
                     // users reach for them; at narrow window widths the
                     // toolbar alone parks them in the ">>" overflow.
                     CommandGroup(replacing: .newItem) {
@@ -83,8 +83,9 @@ struct NotesApp: App {
         #endif
     }
 
-    /// The Lock command is enabled exactly where the toolbar's Lock button
-    /// is: a selected note that is either unlocked or open in the session.
+    /// The Lock Note command is enabled exactly where the toolbar's Lock
+    /// Note button is: a selected note that is either unlocked or open in
+    /// the session.
     private var lockCommandUnavailable: Bool {
         guard let note = model.selectedNote else { return true }
         return note.isLocked && !model.isOpen(note.id)
@@ -120,26 +121,7 @@ private struct AppRootView: View {
             case .checking:
                 ProgressView()
             case .noConnection:
-                // The short label carries the screen; the whole sentence
-                // would render large and bold, out-shouting the errors that
-                // need action. The state heals itself (the retry below), so
-                // the description names that instead of ordering a retry.
-                ContentUnavailableView {
-                    Label("Can't Reach the Server", systemImage: "network.slash")
-                } description: {
-                    Text(Message.noConnectionScreen)
-                }
-                // The tailnet can come back without the app ever
-                // deactivating, so appBecameActive alone may never fire:
-                // recheck on a timer.
-                .task {
-                    while case .noConnection = model.phase {
-                        try? await Task.sleep(for: .seconds(5))
-                        if case .noConnection = model.phase {
-                            await model.retryConnection()
-                        }
-                    }
-                }
+                noConnectionView
             case .setup:
                 SetupView(model: model)
             case .unlock:
@@ -167,6 +149,32 @@ private struct AppRootView: View {
                 #endif
             }
         #endif
+    }
+
+    @ViewBuilder
+    private var noConnectionView: some View {
+        // The short label carries the screen; the whole sentence
+        // would render large and bold, out-shouting the errors that
+        // need action. The state heals itself (the retry below), so
+        // the description names that instead of ordering a retry.
+        ContentUnavailableView {
+            Label("Can't Reach the Server", systemImage: "network.slash")
+        } description: {
+            Text(Message.noConnectionScreen)
+        }
+        // The tailnet can come back without the app ever
+        // deactivating, so appBecameActive alone may never fire:
+        // recheck on a timer. A recheck leaves the phase on .noConnection
+        // while it runs, so the screen stays mounted and the loop ends on
+        // the retry that heals.
+        .task {
+            while case .noConnection = model.phase {
+                try? await Task.sleep(for: .seconds(5))
+                if case .noConnection = model.phase {
+                    await model.retryConnection()
+                }
+            }
+        }
     }
 }
 

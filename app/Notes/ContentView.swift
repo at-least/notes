@@ -29,17 +29,17 @@ struct ContentView: View {
                         // so one missed undo would lose it for good: its
                         // swipe opens the unlock flow instead of deleting —
                         // the selection shows the unlock prompt, which is
-                        // the swipe's whole answer.
-                        var deletable = IndexSet()
-                        for offset in offsets where !model.visibleNotes[offset].isLocked {
-                            deletable.insert(offset)
+                        // the swipe's whole answer. A swipe is one row (no
+                        // edit button: nothing here selects several).
+                        guard let offset = offsets.first,
+                            let note = model.visibleNotes.indices.contains(offset) ? model.visibleNotes[offset] : nil
+                        else { return }
+                        if note.isLocked {
+                            model.selectedNoteID = note.id
+                        } else {
+                            model.deleteNote(at: IndexSet(integer: offset))
+                            offerUndo()
                         }
-                        if let locked = offsets.first(where: { model.visibleNotes[$0].isLocked }) {
-                            model.selectedNoteID = model.visibleNotes[locked].id
-                        }
-                        guard !deletable.isEmpty else { return }
-                        model.deleteNote(at: deletable)
-                        offerUndo()
                     }
                 }
             }
@@ -144,8 +144,10 @@ struct ContentView: View {
                                 model.lockPressed(for: note)
                             } label: {
                                 // The outline lock is the action; the list
-                                // row's lock.fill is the state.
-                                Label("Lock", systemImage: "lock")
+                                // row's lock.fill is the state. The name is
+                                // the menu's: "Lock Note" (the sheet's own
+                                // button is "Lock").
+                                Label("Lock Note", systemImage: "lock")
                             }
                             #if os(iOS)
                                 .keyboardShortcut("l", modifiers: .command)
@@ -250,13 +252,19 @@ private struct NoteRowView: View {
     var body: some View {
         if note.isLocked {
             // The row stays selectable, so it keeps the primary voice — the
-            // dimmed look is Apple's for unavailable things. The title is
+            // dimmed look is Apple's for unavailable things, so it lands on
+            // the glyph alone and the text stays primary. The title is
             // inside the blob, so the generic label carries the row and the
             // relative date tells two locked rows apart.
             VStack(alignment: .leading, spacing: 4) {
-                Label("Locked Note", systemImage: "lock.fill")
-                    .lineLimit(1)
-                Text(relativeUpdatedAt)
+                Label {
+                    Text("Locked Note")
+                } icon: {
+                    Image(systemName: "lock.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                Text(updatedAt, format: .relative(presentation: .named))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -265,10 +273,7 @@ private struct NoteRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(note.title)
                     .lineLimit(1)
-                Text(preview)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                previewLine
             }
         }
     }
@@ -281,20 +286,39 @@ private struct NoteRowView: View {
         return text.split(whereSeparator: \.isNewline)
     }
 
-    /// The text's second line, trimmed; the row's relative date when there
-    /// is no second line or it is blank.
+    /// The text's second line, trimmed; nil when there is none or it is
+    /// blank.
     ///
     /// - Complexity: O(n) in the note text's length.
-    private var preview: String {
+    private var secondLine: String? {
         let body = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespaces) : ""
         if body.isEmpty {
-            return relativeUpdatedAt
+            return nil
         }
         return body
     }
 
-    private var relativeUpdatedAt: String {
-        Date(timeIntervalSince1970: Double(note.updatedAt) / 1000).formatted(.relative(presentation: .named))
+    // A relative Text keeps counting while the row is on screen; a
+    // pre-formatted String went stale the moment it rendered. The named
+    // presentation is the one sync's decrypt-failed message uses, so one
+    // arrival time reads the same in the row and in the message.
+    @ViewBuilder
+    private var previewLine: some View {
+        if let second = secondLine {
+            Text(second)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        } else {
+            Text(updatedAt, format: .relative(presentation: .named))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private var updatedAt: Date {
+        Date(timeIntervalSince1970: Double(note.updatedAt) / 1000)
     }
 }
 
@@ -313,11 +337,16 @@ private struct LockedNoteDetailView: View {
                     // editor would read as nothing happening. Unlock re-runs
                     // the session's own unlock — the cached password, the
                     // KDF being the progress.
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .center, spacing: 16) {
                         Label("Locked Note", systemImage: "lock.fill")
                         Button("Unlock") { open() }
                         ActionStatus(error: errorMessage, isWorking: model.isWorking)
                     }
+                    // Centered in the 400-pt column, not hung on its leading
+                    // edge: this pane is the seal's result screen, and a
+                    // left-hung label and button inside a centered column
+                    // read as a layout accident.
+                    .frame(maxWidth: .infinity, alignment: .center)
                 } else {
                     // The session already verified the password (the app
                     // unlock, a previous note unlock or seal): open straight
@@ -371,6 +400,9 @@ private struct LockedNoteDetailView: View {
 
     private func unlock() {
         Task {
+            // A second wrong password sets the same error: cleared first,
+            // the change is seen and the prompt empties the field again.
+            errorMessage = nil
             switch await model.unlockNote(id: note.id, password: password) {
             case .done:
                 // The detail flips to the editor on its own; nothing to dismiss.
@@ -428,6 +460,9 @@ private struct LockNoteSheet: View {
 
     private func lock() {
         Task {
+            // A second wrong password sets the same error: cleared first,
+            // the change is seen and the prompt empties the field again.
+            errorMessage = nil
             switch await model.lockNote(id: note.id, password: password) {
             case .done, .noNote:
                 // A gone note has nothing to seal; the sheet leaves either way.

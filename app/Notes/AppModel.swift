@@ -285,8 +285,13 @@ final class AppModel {
         }
     }
 
+    /// Rechecks under the no-connection screen.
+    ///
+    /// The phase stays .noConnection while the check runs: a flip to
+    /// .checking would render the spinner in its place and bring the screen
+    /// back on every retry — a flicker every 5 s for as long as the tailnet
+    /// is down.
     func retryConnection() async {
-        phase = .checking
         await routePhaseFromServerKeyring()
     }
 
