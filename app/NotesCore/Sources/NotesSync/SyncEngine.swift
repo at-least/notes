@@ -106,7 +106,7 @@ public actor Sync {
         var rejected: String?
         for note in try store.dirtyNotes() {
             let content: NoteContent
-            if note.deleted {
+            if note.isDeleted {
                 content = .deleted
             } else if let stored = note.blob {
                 // A locked note uploads its stored blob verbatim; the master

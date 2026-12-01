@@ -34,7 +34,7 @@ public struct Note: Identifiable, Sendable, Equatable {
         return "New Note"
     }
 
-    let deleted: Bool
+    let isDeleted: Bool
     let baseVersion: Int
     let dirty: Bool
     /// Compare-and-set token for every guarded write: an editor write bumps
