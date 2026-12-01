@@ -79,6 +79,35 @@ func TestRecreateWithBaseZeroConflicts(t *testing.T) {
 	}
 }
 
+// A base over 0 against a missing note conflicts with a null current — the
+// server database was restored and lost the row — and writes nothing: the
+// client rebases onto nothing and creates on its next push. The key is
+// present and null, not absent.
+func TestMissingNoteWithABaseConflictsWithNullCurrent(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	for _, tt := range []struct {
+		deleted bool
+		blob    []byte
+	}{{false, blobOf("x")}, {true, nil}} {
+		status, body := putNote(c, noteA, 5, tt.deleted, tt.blob)
+		if status != 409 {
+			t.Fatalf("base 5 on a missing note (deleted %v): status %d, want 409", tt.deleted, status)
+		}
+		current, ok := body["current"]
+		if !ok || current != nil {
+			t.Errorf("current: %v (key present %v), want null under the key", current, ok)
+		}
+	}
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d, want 200", status)
+	}
+	if notes, ok := body["notes"].([]any); !ok || len(notes) != 0 {
+		t.Errorf("notes: %v, want none after a conflicting write", body["notes"])
+	}
+}
+
 func TestDeleteMakesBlobNull(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
