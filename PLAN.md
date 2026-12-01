@@ -199,7 +199,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   is tried as the unlock password against it; absent or read-failed, the server check routes the phase again.
 - **Another device**: password → unwrap → Keychain.
 - **Change Password**: the current password — the session's verified one when the session holds it — then the new
-  password once → unwrap the master key with the current one (wrong → "That password is incorrect.", nothing sent) →
+  password once → unwrap the master key with the current one (wrong → "That password is incorrect. Try again.", nothing sent) →
   replace `wraps.password` with a new 16-byte salt and a new sealed box → `PUT /v1/keyring` with the version read.
   On 409: "Your password was changed on another device. Enter that password to continue." and nothing else. Other
   devices are unaffected: they hold the master key. A forgotten password has no path back; the keyring can only be
@@ -287,13 +287,14 @@ per page, saving `resume = next` and `epoch` in it. Per row:
 After a full resync, every clean local note with `base_version > 0` whose id the pull did not return was lost in the
 restore: set `base_version = 0` and mark it dirty, so the next push re-creates it.
 
-**When**: app launch, app becomes active, 2 s after the last edit, and pull-to-refresh.
+**When**: app launch, app becomes active, and 2 s after the last edit (user 2026-12-01: pull-to-refresh is
+gone — it duplicated the automatic triggers and has no gesture on macOS).
 
 **Status**: no constant status display. A line at the bottom of the note list appears when a sync fails (the
-failure message), for five seconds after a delete (the Undo offer), and for five seconds after a locked note's
-swipe (a notice to unlock it — that swipe deletes nothing); a failure takes the line back from an undo offer, an
-undo offer from the notice. A healthy sync, an offline device and a note waiting to sync show nothing; they
-resolve on their own.
+failure message — red where the user must act or the sync stopped, secondary where the next sync heals it) and
+for five seconds after a delete (the Undo offer); a failure takes the line back from an undo offer (user
+2026-12-01: the locked-swipe notice is gone — the swipe opens the unlock prompt, which is the whole answer). A
+healthy sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
@@ -309,7 +310,7 @@ resolve on their own.
   only, and locking asks for the current account password when the session has not verified it already (the same
   one the keyring verifies), because a typo there would seal the note with no way back. With the session's
   verified password, Lock seals straight away — the note reopens under the same password, so the confirm would
-  guard nothing (user 2026-11-29) — and the sealed note's detail stays on the locked state (an Open press
+  guard nothing (user 2026-11-29) — and the sealed note's detail stays on the locked state (an Unlock press
   reopens it): the press ending back in the editor would read as nothing happening.
 - v1 edits Markdown as plain text; a Preview toggle (user 2026-11-26) renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal.

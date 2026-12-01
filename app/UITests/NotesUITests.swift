@@ -62,7 +62,6 @@ final class NotesUITests: XCTestCase {
         #else
             let app = XCUIApplication()
             app.launchArguments = [
-                "-uitest-fake-api",
                 "-uitest-temp-store", try XCTUnwrap(tempDirectory, "the test has no temp directory").path,
             ]
             app.launch()
@@ -95,7 +94,6 @@ final class NotesUITests: XCTestCase {
             let process = Process()
             process.executableURL = binary
             process.arguments = [
-                "-uitest-fake-api",
                 "-uitest-temp-store", try XCTUnwrap(tempDirectory, "the test has no temp directory").path,
             ]
             do {
@@ -741,15 +739,9 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// The locked swipe's notice appears on the line, and a later delete
-    /// takes the line back.
-    ///
-    /// The other precedence — the undo offer holding
-    /// the line against a pending notice — is stated at the safeAreaInset
-    /// in ContentView, not pinned here: on iPhone the detail covers the
-    /// list while both are pending, and by the time showList brings the
-    /// line back the offer's five seconds have usually run out (measured).
-    func testLockedSwipeNoticeYieldsToTheUndoOffer() throws {
+    /// The locked swipe posts no notice — the unlock prompt it opened is
+    /// the whole answer — and a later delete still shows its undo offer.
+    func testLockedSwipeOpensNoNoticeAndDeleteStillOffersUndo() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
@@ -776,9 +768,9 @@ final class NotesUITests: XCTestCase {
             "the locked row's swipe did not open the unlock flow\n\(relaunched.debugDescription)"
         )
         XCTAssertTrue(showList(relaunched), "list did not reappear")
-        XCTAssertTrue(
-            relaunched.staticTexts["This note is locked. Unlock it to delete it."].waitForExistence(timeout: 3),
-            "the locked swipe posted no notice\n\(relaunched.debugDescription)"
+        XCTAssertFalse(
+            relaunched.staticTexts["This note is locked. Unlock it to delete it."].exists,
+            "the locked swipe posted a notice\n\(relaunched.debugDescription)"
         )
 
         createNote(relaunched, text: "Scratch")
@@ -788,7 +780,7 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(swipeToDelete(relaunched, row: scratchRow), "swipe Delete action did not appear")
         XCTAssertTrue(
             relaunched.staticTexts["Note deleted."].waitForExistence(timeout: 5),
-            "the delete did not take the line back\n\(relaunched.debugDescription)"
+            "the delete posted no undo offer\n\(relaunched.debugDescription)"
         )
     }
 
@@ -947,7 +939,7 @@ final class NotesUITests: XCTestCase {
         click(wrongAttempt)
         wrongAttempt.typeText("wrong password")
         click(relaunched.buttons["Unlock"])
-        let typo = relaunched.staticTexts["That password is incorrect."]
+        let typo = relaunched.staticTexts["That password is incorrect. Try again."]
         XCTAssertTrue(
             typo.waitForExistence(timeout: 10),
             "the wrong password was never reported\n\(relaunched.debugDescription)"
@@ -1014,7 +1006,7 @@ final class NotesUITests: XCTestCase {
         click(sheetPassword)
         sheetPassword.typeText("wrong password")
         click(lockSheetButton(fresh))
-        let refused = fresh.staticTexts["That password is incorrect."]
+        let refused = fresh.staticTexts["That password is incorrect. Try again."]
         XCTAssertTrue(refused.waitForExistence(timeout: 10), "the typo was never refused\n\(fresh.debugDescription)")
         // Nothing was sealed: canceling the sheet brings back the plain row.
         click(fresh.buttons["Cancel"])
@@ -1092,7 +1084,7 @@ final class NotesUITests: XCTestCase {
         let changed = try launchApp()
         XCTAssertTrue(changed.exists, "spawned app did not appear")
 
-        let settings = changed.buttons["Settings"]
+        let settings = changed.buttons["Change Password"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "the gear did not appear\n\(changed.debugDescription)")
         settings.tap()
         let currentField = changed.secureTextFields["Current password"]
@@ -1106,11 +1098,11 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(newField.waitForExistence(timeout: 5), "the change form has no new-password field")
         click(newField)
         newField.typeText("harbor window lamp")
-        click(changed.buttons["Change Password"])
+        click(changed.buttons["ChangePasswordSubmit"])
         // Success dismisses the sheet; the KDFs (verify, rewrap, seal) keep
         // it up a while first.
         let changeGone = expectation(
-            for: NSPredicate(format: "exists == 0"), evaluatedWith: changed.buttons["Change Password"]
+            for: NSPredicate(format: "exists == 0"), evaluatedWith: changed.buttons["ChangePasswordSubmit"]
         )
         wait(for: [changeGone], timeout: 60)
 
@@ -1142,7 +1134,7 @@ final class NotesUITests: XCTestCase {
         click(prompt)
         prompt.typeText(Self.password)
         click(second.buttons["Unlock"])
-        let refused = second.staticTexts["That password is incorrect."]
+        let refused = second.staticTexts["That password is incorrect. Try again."]
         XCTAssertTrue(
             refused.waitForExistence(timeout: 10),
             "the old password still opened the note\n\(second.debugDescription)"

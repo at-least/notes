@@ -2,23 +2,27 @@ import Foundation
 import NotesAPI
 
 #if DEBUG
-    /// UI tests drive the app hermetically: launch arguments swap in the fake
-    /// API and per-test temp paths, so no test touches notes.least.at or the
-    /// user's master key.
+    /// UI tests drive the app hermetically: a launch argument swaps in the
+    /// fake API (its implied companion — a per-test temp store and keychain
+    /// service), so no test touches notes.least.at or the user's master
+    /// key.
     ///
-    /// NotesApp parses the arguments once and hands the
+    /// NotesApp parses the argument once and hands the
     /// values down; nothing below the composition root reads ProcessInfo.
     enum UITestHooks {
-        static let fakeAPIFlag = "-uitest-fake-api"
         static let tempStoreFlag = "-uitest-temp-store"
 
         /// The launch's parsed hooks.
         struct Hooks: Sendable {
-            /// The fake API flag was passed.
-            let usesFakeAPI: Bool
             /// The temp store directory, or nil when the flag was not
             /// passed (or arrived with no path).
+            ///
+            /// Present means the fake API: a launch that writes its store
+            /// to a temp directory is a test launch, and the fake is the
+            /// only thing that can back it.
             let tempStoreDirectory: URL?
+
+            var usesFakeAPI: Bool { tempStoreDirectory != nil }
 
             /// Keychain service suffix derived from the temp store path: unique per
             /// test, stable across relaunches within one test.
@@ -40,10 +44,7 @@ import NotesAPI
             } else {
                 tempStoreDirectory = nil
             }
-            return Hooks(
-                usesFakeAPI: arguments.contains(fakeAPIFlag),
-                tempStoreDirectory: tempStoreDirectory
-            )
+            return Hooks(tempStoreDirectory: tempStoreDirectory)
         }
     }
 #endif
