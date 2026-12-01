@@ -70,14 +70,14 @@ enum SyncDecisions {
     static func pushPlan(note: Note, outcome: PutNoteOutcome, server: ServerContent?, copyID: String) -> PushPlan {
         switch outcome {
         case .applied(let version):
-            return note.deleted ? .remove : .ack(version: version)
+            return note.isDeleted ? .remove : .ack(version: version)
         case .conflict(let current):
             guard let current else { return .rebase(baseVersion: 0) }
             if current.version < note.baseVersion {
                 return .rebase(baseVersion: current.version)
             }
             if current.deleted {
-                if note.deleted { return .remove }
+                if note.isDeleted { return .remove }
                 // Local text wins; the next push undeletes.
                 return .rebase(baseVersion: current.version)
             }
@@ -102,10 +102,10 @@ enum SyncDecisions {
                 // so the earlier attempt was accepted and only its response
                 // went missing. A locked note holds no plaintext to compare,
                 // so the lost-race comparison and the copy cannot run for it.
-                if !note.deleted, !note.isLocked, serverText == note.text {
+                if !note.isDeleted, !note.isLocked, serverText == note.text {
                     return .ack(version: current.version)
                 }
-                if note.deleted {
+                if note.isDeleted {
                     return .takeServer(text: serverText, version: current.version, editedAt: current.updatedAt)
                 }
                 if note.isLocked {

@@ -597,7 +597,7 @@ public final class LocalStore: Sendable {
             text: columnTextOrNil(from: stmt, at: 1),
             updatedAt: columnInt(from: stmt, at: 3),
             blob: columnBlobOrNil(from: stmt, at: 2),
-            deleted: columnInt(from: stmt, at: 5) == 1,
+            isDeleted: columnInt(from: stmt, at: 5) == 1,
             baseVersion: columnInt(from: stmt, at: 4),
             dirty: columnInt(from: stmt, at: 6) == 1,
             revision: columnInt(from: stmt, at: 7)

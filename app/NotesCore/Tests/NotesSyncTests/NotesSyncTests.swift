@@ -167,7 +167,7 @@ private let utcDeviceTime: Void = {
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "server text v2")
-    #expect(!note.deleted)
+    #expect(!note.isDeleted)
     #expect(!note.isDirty)
     #expect(note.baseVersion == 2)
     #expect(note.updatedAt == currentUpdatedAt)
@@ -347,7 +347,7 @@ private let utcDeviceTime: Void = {
 
     try store.restoreNote(captured)
     let restored = try #require(try store.note(id: id))
-    #expect(!restored.deleted)
+    #expect(!restored.isDeleted)
     #expect(restored.text == "kept")
     #expect(restored.isDirty)
 
@@ -660,7 +660,7 @@ private func makeNote(
     baseVersion: Int = 2, dirty: Bool = true, revision: Int = 7
 ) -> Note {
     Note(
-        id: "local-id", text: text, updatedAt: 100, blob: blob, deleted: deleted,
+        id: "local-id", text: text, updatedAt: 100, blob: blob, isDeleted: deleted,
         baseVersion: baseVersion, dirty: dirty, revision: revision)
 }
 
@@ -828,7 +828,7 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
 
 @Test func aNoteTitlesItselfFromItsFirstNonEmptyLine() {
     func title(_ text: String?) -> String {
-        Note(id: "n", text: text, updatedAt: 0, blob: nil, deleted: false, baseVersion: 0, dirty: true, revision: 1)
+        Note(id: "n", text: text, updatedAt: 0, blob: nil, isDeleted: false, baseVersion: 0, dirty: true, revision: 1)
             .title
     }
     #expect(title("first\nsecond") == "first")
@@ -957,7 +957,7 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     _ = try store.applyPush(.ack(version: 1), note: try #require(try store.note(id: uploaded)))
     try store.deleteNote(id: uploaded, now: 8)
     let tombstone = try #require(try store.note(id: uploaded))
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
     #expect(try store.notes().map(\.id) == [id])
@@ -986,7 +986,7 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     try store.deleteNote(id: a, now: 2)
     try store.restoreNote(capturedA)
     let restored = try #require(try store.note(id: a))
-    #expect(!restored.deleted)
+    #expect(!restored.isDeleted)
     #expect(restored.text == "kept")
     #expect(restored.isDirty)
     #expect(restored.baseVersion == 1)
@@ -1111,7 +1111,7 @@ private func fileUserVersion(_ url: URL) throws -> Int {
     #expect(dirty.isDirty)
     // The tombstone's content is dropped; its delete state is kept.
     let tombstone = try #require(try store.note(id: "c"))
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
     // The list still holds the two living notes.
@@ -1192,7 +1192,7 @@ private func fileUserVersion(_ url: URL) throws -> Int {
     #expect(locked.blob == Data([2, 1, 2, 3, 4]))
     #expect(!locked.isDirty)
     let tombstone = try #require(try store.note(id: "t"))
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
     // The resume point survives the rename; no resync is pending.
