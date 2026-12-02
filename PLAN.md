@@ -243,10 +243,14 @@ removes the local row; otherwise it becomes a tombstone (`deleted = 1`, no conte
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
 next sync handles it. This is the only protection against sync overwriting typing, so it applies to every rule below.
 
-`Sync` is an actor; one sync runs at a time. A sync is: keyring check (see Stale key), push, then pull.
+`Sync` is an actor; one sync runs at a time. A sync is: keyring check (see Stale key), push, then pull. A call
+while a sync runs waits for it, and one more sync runs for every caller that arrived meanwhile, each getting its
+status: an edit made during a sync is pushed as soon as that sync ends, not at the next trigger (user 2026-12-02,
+T1). With no second caller, no second run.
 
-**Push**: for each dirty note, remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `PUT`
-with `base_version`.
+**Push**: the snapshot is the dirty notes' ids, oldest edit first; each row is read again right before its own
+request, so a note edited while earlier notes uploaded goes up with its latest text and guard (user 2026-12-02, T2).
+Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `PUT` with `base_version`.
 - 200: `base_version = version`, the note goes clean; if the note is deleted, remove the local row.
   An edit made during the upload stays dirty.
 - 409, `current` holds exactly what was sent (the same text for a living note, the same stored blob for a locked
@@ -258,8 +262,10 @@ with `base_version`.
   continue with the next note.
 - 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. Copy its text into a new note.", continue with the
   next note. A 413 anywhere in the sync makes its message win.
-- Network error: end the sync silent; nothing is lost, the next trigger retries. 5xx or a bad response: end it
-  with "Notes couldn't sync. The server had a problem. It will try again.".
+- Network error: end the sync silent; nothing is lost, the next trigger retries — unless the push already refused
+  a note: the too-large or rejected message is shown even when the pull then goes offline, since that note will not
+  sync until the user acts (user 2026-12-02, T3). 5xx or a bad response: end it with "Notes couldn't sync. The
+  server had a problem. It will try again.".
 - A blob that fails to decrypt ends the sync with "A note received <relative date> couldn't be decrypted. Notes
   stopped syncing." — the title is unreadable, so the row is named by when it arrived, and the retry
   meets the same row, so no retry is promised; nothing past that row is
@@ -277,10 +283,17 @@ note holds no plaintext, so the copy rule is impossible for it: when a locked di
 note rebases onto `current.version` and stays dirty, and both versions survive in the server's revisions table
 (equal stored blobs still mean a lost 200, treated as accepted).
 
-**Pull**: if `epoch` in the response differs from the stored one, this is a full resync: restart from `resume = 0`,
-and remember every id the pull returns. `GET /v1/changes?since=resume` until `more` is false; one local transaction
+**Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then
+carried as a value; the pull is their only writer. If `epoch` in the response differs from the stored one, this is
+a full resync: restart from `resume = 0`, and remember every id the pull returns (a walk of one page starts its id
+list afresh before it sweeps). `GET /v1/changes?since=resume` until `more` is false; a page that says `more` without
+advancing `next` ends the sync as a server problem instead of being asked for forever (user 2026-12-02, T8). The
+page's local rows are read in one query (`WHERE id IN (…)`), each with its `revision`; then one local transaction
 per page, saving `resume = next` and `epoch` in it. Per row:
 - local note dirty → skip; its push resolves it.
+- local note clean and `row.version == base_version` → skip; the row is this device's own upload come back, so the
+  device's `edited_at` stands and a just-edited note does not move in the list by the clock difference (user
+  2026-12-02, T5; safe because the server's versions are monotonic).
 - local note clean and `row.version < base_version` (server restored) → keep the local text, set
   `base_version = row.version`, mark dirty.
 - row deleted → remove the local row.

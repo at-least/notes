@@ -57,52 +57,8 @@ private func columnInt(from stmt: OpaquePointer, at index: Int32) -> Int {
     Int(sqlite3_column_int64(stmt, index))
 }
 
-/// What a pulled row carries: plaintext decrypted from an ordinary (0x01)
-/// blob, or a locked blob (0x02) stored verbatim — exactly one, never both.
-enum PulledContent: Sendable, Equatable {
-    case text(String)
-    case lockedBlob(Data)
-
-    var text: String? {
-        if case .text(let plain) = self { return plain }
-        return nil
-    }
-
-    var blob: Data? {
-        if case .lockedBlob(let stored) = self { return stored }
-        return nil
-    }
-}
-
-/// One write the pull makes on the page's rows, conditional on the revision
-/// the engine read: an editor write that landed in between wins, the write
-/// is dropped, and the note's own push resolves the divergence.
-enum PageAction {
-    case insert(id: String, content: PulledContent, version: Int, editedAt: Int)
-    case replace(id: String, expectedRevision: Int, content: PulledContent, version: Int, editedAt: Int)
-    case keepLocal(id: String, expectedRevision: Int, version: Int)
-    case remove(id: String, expectedRevision: Int)
-}
-
-/// The full-resync bookkeeping a page's transaction carries.
-enum ResyncStep {
-    /// An ordinary page.
-    case none
-    /// The first page of a full resync: set the flag, drop the seen ids,
-    /// record this page's.
-    case start(ids: [String])
-    /// A later resync page: record this page's ids.
-    case page(ids: [String])
-    /// The last resync page: record this page's ids, mark every clean
-    /// uploaded note the walk never returned dirty on no base, then clear
-    /// the flag and the ids — all in this page's one transaction, so a
-    /// crash simply restarts the walk.
-    case finish(ids: [String])
-}
-
 /// One SQLite connection. @unchecked because OpaquePointer is not Sendable;
-/// the handle is opened with SQLITE_OPEN_FULLMUTEX, which serializes access
-/// to it, so sharing it across threads is safe.
+/// the store's lock serializes every use of the handle.
 private struct Connection: @unchecked Sendable {
     let handle: OpaquePointer
 }
@@ -117,6 +73,10 @@ private struct Connection: @unchecked Sendable {
 /// after, the compare-and-set on `revision` closing each read-to-write gap.
 public final class LocalStore: Sendable {
     private static let noteColumns = "id, text, blob, edited_at, base_version, deleted, dirty, revision"
+
+    private static let resumeKey = "resume"
+    private static let epochKey = "epoch"
+    private static let resyncKey = "resync"
 
     private static let schema = """
         CREATE TABLE notes (
@@ -140,7 +100,7 @@ public final class LocalStore: Sendable {
 
     public init(path: URL) throws {
         var db: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
         guard sqlite3_open_v2(path.path, &db, flags, nil) == SQLITE_OK, let opened = db else {
             let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
             sqlite3_close_v2(db)
@@ -190,8 +150,9 @@ public final class LocalStore: Sendable {
     /// file, a file an interrupted open left ALTERed, and every
     /// current-build file with its locked notes' blobs.
     ///
-    /// Tombstone content is dropped (the tombstone carries no content);
-    /// nothing else is lost, and nothing clean becomes dirty.
+    /// Tombstone content is dropped (the tombstone carries no content) and
+    /// a tombstone comes out dirty whatever the old arithmetic said (spec
+    /// 7.1: a tombstone is always dirty); nothing else is lost.
     private func rebuild() throws {
         // The old builds' shapes all have these columns; the blob column
         // exists only where a build that knew locking had opened the file.
@@ -212,7 +173,7 @@ public final class LocalStore: Sendable {
                      updated_at,
                      base_version,
                      deleted,
-                     local_rev > synced_rev,
+                     deleted = 1 OR local_rev > synced_rev,
                      rowid
               FROM notes;
             DROP TABLE notes;
@@ -246,7 +207,7 @@ public final class LocalStore: Sendable {
     public func createNote(id: String, text: String, now: Int) throws {
         try locked {
             try update(
-                "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 1)",
+                "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 0)",
                 bind: {
                     bindText(in: $0, at: 1, value: id)
                     bindText(in: $0, at: 2, value: text)
@@ -327,7 +288,7 @@ public final class LocalStore: Sendable {
             guard let note = try readNote(id: id) else {
                 throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
             }
-            if note.baseVersion == 0 {
+            if note.base == 0 {
                 // Never uploaded: the next sync sends nothing for it.
                 try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: id) })
             } else {
@@ -356,189 +317,200 @@ public final class LocalStore: Sendable {
     /// uploads the restore (an undelete for a base above 0, a create for 0).
     public func restoreNote(_ note: Note) throws {
         try locked {
-            if try readNote(id: note.id) != nil {
-                try update(
-                    """
-                    UPDATE notes SET text = ?, blob = ?, deleted = 0, dirty = 1, base_version = ?,
-                      revision = revision + 1, edited_at = ? WHERE id = ?
-                    """,
-                    bind: {
-                        bindText(in: $0, at: 1, value: note.text)
-                        bindBlob(in: $0, at: 2, value: note.blob)
-                        bindInt(in: $0, at: 3, value: note.baseVersion)
-                        bindInt(in: $0, at: 4, value: note.updatedAt)
-                        bindText(in: $0, at: 5, value: note.id)
-                    }
-                )
-            } else {
-                try update(
-                    "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, ?, ?, 0, 1, 1)",
-                    bind: {
-                        bindText(in: $0, at: 1, value: note.id)
-                        bindText(in: $0, at: 2, value: note.text)
-                        bindBlob(in: $0, at: 3, value: note.blob)
-                        bindInt(in: $0, at: 4, value: note.updatedAt)
-                        bindInt(in: $0, at: 5, value: note.baseVersion)
-                    }
-                )
-            }
+            try update(
+                """
+                INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision)
+                  VALUES (?, ?, ?, ?, ?, 0, 1, 0)
+                ON CONFLICT(id) DO UPDATE SET
+                  text = excluded.text, blob = excluded.blob, deleted = 0, dirty = 1,
+                  base_version = excluded.base_version, edited_at = excluded.edited_at,
+                  revision = notes.revision + 1
+                """,
+                bind: {
+                    bindText(in: $0, at: 1, value: note.id)
+                    bindText(in: $0, at: 2, value: note.text)
+                    bindBlob(in: $0, at: 3, value: note.blob)
+                    bindInt(in: $0, at: 4, value: note.updatedAt)
+                    bindInt(in: $0, at: 5, value: note.base)
+                }
+            )
         }
     }
 
     // MARK: sync-facing API (Sync shares this target)
 
-    /// Everything dirty, oldest edit first: the push snapshot.
-    func dirtyNotes() throws -> [Note] {
+    /// The push's snapshot: every dirty note's id, oldest edit first.
+    ///
+    /// Each row is read again right before its own request.
+    func dirtyNoteIDs() throws -> [String] {
         try locked {
             try rows(
-                "SELECT \(Self.noteColumns) FROM notes WHERE dirty = 1 ORDER BY edited_at",
-                read: Self.readNote
+                "SELECT id FROM notes WHERE dirty = 1 ORDER BY edited_at",
+                read: { columnText(from: $0, at: 0) }
             )
         }
     }
 
-    /// The pull's resume point; nil before the first pull.
-    var pullCursor: Int? {
-        get throws { try locked { try stateInt(forKey: "resume") } }
+    /// The pull's standing, read once per pull.
+    func pullPoint() throws -> PullPoint {
+        try locked {
+            var state: [String: String] = [:]
+            for (key, value) in try rows(
+                "SELECT key, value FROM sync_state",
+                read: { (columnText(from: $0, at: 0), columnText(from: $0, at: 1)) }
+            ) {
+                state[key] = value
+            }
+            return PullPoint(
+                resume: state[Self.resumeKey].flatMap { Int($0) } ?? 0,
+                epoch: state[Self.epochKey],
+                pending: state[Self.resyncKey] == "1")
+        }
     }
 
-    /// The server epoch the resume point belongs to; nil before the first pull.
-    var pullEpoch: String? {
-        get throws { try locked { try stateValue(forKey: "epoch") } }
+    /// A page's local rows in one query: what its rows are decided against,
+    /// each with the revision its write compares against.
+    func notes(ids: [String]) throws -> [String: Note] {
+        guard !ids.isEmpty else { return [:] }
+        return try locked {
+            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+            let found = try rows(
+                "SELECT \(Self.noteColumns) FROM notes WHERE id IN (\(placeholders))",
+                read: Self.readNote,
+                bind: { stmt in
+                    for (index, id) in ids.enumerated() {
+                        bindText(in: stmt, at: Int32(index + 1), value: id)
+                    }
+                }
+            )
+            return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
     }
 
-    /// Whether a full-resync walk is unfinished — set with its first page,
-    /// cleared with its last.
-    var resyncPending: Bool {
-        get throws { try locked { try stateValue(forKey: "resync") == "1" } }
-    }
-
-    /// Applies one push plan under the row's compare-and-set.
+    /// One push answer under the row's guard.
     ///
-    /// `false` means an editor edit won between the read and the write: the
-    /// plan is
-    /// dropped and the sync skips the note — the next sync resolves it. The
-    /// whole plan is one transaction, so a crash cannot leave a conflict
-    /// copy without its rebase or duplicate it on the retry.
-    func applyPush(_ plan: PushPlan, note: Note) throws -> Bool {
+    /// Nothing is written when an editor write moved the revision between the
+    /// read and this write — the note's next push resolves it, as an edit. A
+    /// rebase and its copy are one transaction: both land or neither.
+    func writePushAnswer(_ write: PushWrite, for note: Note) throws {
         try locked {
             try transaction {
-                switch plan {
-                case .ack(let version):
-                    let changed = try self.update(
+                switch write {
+                case .clean(let base):
+                    try self.update(
                         "UPDATE notes SET base_version = ?, dirty = 0 WHERE id = ? AND revision = ?",
                         bind: {
-                            bindInt(in: $0, at: 1, value: version)
+                            bindInt(in: $0, at: 1, value: base)
                             bindText(in: $0, at: 2, value: note.id)
                             bindInt(in: $0, at: 3, value: note.revision)
                         }
                     )
-                    guard changed == 1 else { return false }
-                    return true
-                case .rebase(let baseVersion):
-                    return try self.update(
+                case .rebase(let base):
+                    try self.update(
                         "UPDATE notes SET base_version = ? WHERE id = ? AND revision = ?",
                         bind: {
-                            bindInt(in: $0, at: 1, value: baseVersion)
+                            bindInt(in: $0, at: 1, value: base)
                             bindText(in: $0, at: 2, value: note.id)
                             bindInt(in: $0, at: 3, value: note.revision)
                         }
-                    ) == 1
-                case .takeServer(let text, let version, let editedAt):
-                    return try self.update(
+                    )
+                case .resurrect(let text, let base, let updatedAt):
+                    try self.update(
                         """
                         UPDATE notes SET text = ?, blob = NULL, deleted = 0, dirty = 0,
                           base_version = ?, edited_at = ? WHERE id = ? AND revision = ?
                         """,
                         bind: {
                             bindText(in: $0, at: 1, value: text)
-                            bindInt(in: $0, at: 2, value: version)
-                            bindInt(in: $0, at: 3, value: editedAt)
+                            bindInt(in: $0, at: 2, value: base)
+                            bindInt(in: $0, at: 3, value: updatedAt)
                             bindText(in: $0, at: 4, value: note.id)
                             bindInt(in: $0, at: 5, value: note.revision)
                         }
-                    ) == 1
+                    )
                 case .remove:
-                    return try self.update(
+                    try self.update(
                         "DELETE FROM notes WHERE id = ? AND revision = ?",
                         bind: {
                             bindText(in: $0, at: 1, value: note.id)
                             bindInt(in: $0, at: 2, value: note.revision)
                         }
-                    ) == 1
-                case .rebaseWithCopy(let baseVersion, let copy):
-                    let changed = try self.update(
+                    )
+                case .rebaseWithCopy(let base, let copy):
+                    let rebased = try self.update(
                         "UPDATE notes SET base_version = ? WHERE id = ? AND revision = ?",
                         bind: {
-                            bindInt(in: $0, at: 1, value: baseVersion)
+                            bindInt(in: $0, at: 1, value: base)
                             bindText(in: $0, at: 2, value: note.id)
                             bindInt(in: $0, at: 3, value: note.revision)
                         }
                     )
-                    guard changed == 1 else { return false }
-                    try self.update(
-                        "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 1)",
-                        bind: {
-                            bindText(in: $0, at: 1, value: copy.id)
-                            bindText(in: $0, at: 2, value: copy.text)
-                            bindInt(in: $0, at: 3, value: copy.editedAt)
-                        }
-                    )
-                    return true
+                    if rebased == 1 {
+                        try self.update(
+                            "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 0)",
+                            bind: {
+                                bindText(in: $0, at: 1, value: copy.id)
+                                bindText(in: $0, at: 2, value: copy.text)
+                                bindInt(in: $0, at: 3, value: copy.updatedAt)
+                            }
+                        )
+                    }
                 }
             }
         }
     }
 
-    /// Applies one pulled page: the rows' guarded writes, then the resume
-    /// point and epoch, then the resync bookkeeping — one transaction, the
-    /// crash boundary.
-    func applyPage(resume: Int, epoch: String, actions: [PageAction], resync: ResyncStep) throws {
+    /// One pulled page: the rows' guarded writes, then the resume point and
+    /// epoch, then the resync bookkeeping — one transaction, the crash
+    /// boundary.
+    ///
+    /// A write whose revision moved is dropped silently.
+    func writePullPage(writes: [RowWrite], resume: Int, epoch: String, resync: ResyncWrite) throws {
         try locked {
             try transaction {
-                for action in actions {
-                    switch action {
-                    case .insert(let id, let content, let version, let editedAt):
+                for write in writes {
+                    switch write {
+                    case .insert(let id, let text, let blob, let base, let updatedAt):
                         try self.update(
-                            "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, ?, ?, 0, 0, 1)",
+                            "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, ?, ?, 0, 0, 0)",
                             bind: {
                                 bindText(in: $0, at: 1, value: id)
-                                bindText(in: $0, at: 2, value: content.text)
-                                bindBlob(in: $0, at: 3, value: content.blob)
-                                bindInt(in: $0, at: 4, value: editedAt)
-                                bindInt(in: $0, at: 5, value: version)
+                                bindText(in: $0, at: 2, value: text)
+                                bindBlob(in: $0, at: 3, value: blob)
+                                bindInt(in: $0, at: 4, value: updatedAt)
+                                bindInt(in: $0, at: 5, value: base)
                             }
                         )
-                    case .replace(let id, let expectedRevision, let content, let version, let editedAt):
+                    case .replace(let id, let revision, let text, let blob, let base, let updatedAt):
                         try self.update(
                             """
                             UPDATE notes SET text = ?, blob = ?, deleted = 0, dirty = 0,
                               base_version = ?, edited_at = ? WHERE id = ? AND revision = ?
                             """,
                             bind: {
-                                bindText(in: $0, at: 1, value: content.text)
-                                bindBlob(in: $0, at: 2, value: content.blob)
-                                bindInt(in: $0, at: 3, value: version)
-                                bindInt(in: $0, at: 4, value: editedAt)
+                                bindText(in: $0, at: 1, value: text)
+                                bindBlob(in: $0, at: 2, value: blob)
+                                bindInt(in: $0, at: 3, value: base)
+                                bindInt(in: $0, at: 4, value: updatedAt)
                                 bindText(in: $0, at: 5, value: id)
-                                bindInt(in: $0, at: 6, value: expectedRevision)
+                                bindInt(in: $0, at: 6, value: revision)
                             }
                         )
-                    case .keepLocal(let id, let expectedRevision, let version):
+                    case .rebase(let id, let revision, let base):
                         try self.update(
                             "UPDATE notes SET dirty = 1, base_version = ? WHERE id = ? AND revision = ?",
                             bind: {
-                                bindInt(in: $0, at: 1, value: version)
+                                bindInt(in: $0, at: 1, value: base)
                                 bindText(in: $0, at: 2, value: id)
-                                bindInt(in: $0, at: 3, value: expectedRevision)
+                                bindInt(in: $0, at: 3, value: revision)
                             }
                         )
-                    case .remove(let id, let expectedRevision):
+                    case .remove(let id, let revision):
                         try self.update(
                             "DELETE FROM notes WHERE id = ? AND revision = ?",
                             bind: {
                                 bindText(in: $0, at: 1, value: id)
-                                bindInt(in: $0, at: 2, value: expectedRevision)
+                                bindInt(in: $0, at: 2, value: revision)
                             }
                         )
                     }
@@ -546,27 +518,22 @@ public final class LocalStore: Sendable {
                 switch resync {
                 case .none:
                     break
-                case .start(let ids):
+                case .started(let ids):
                     try self.update("DELETE FROM resync_seen")
-                    try self.setSyncValue(forKey: "resync", value: "1")
+                    try self.setSyncValue(forKey: Self.resyncKey, value: "1")
                     try self.recordSeen(ids)
-                case .page(let ids):
+                case .continued(let ids):
                     try self.recordSeen(ids)
-                case .finish(let ids):
+                case .ended(let ids):
                     try self.recordSeen(ids)
-                    // Clean uploaded notes the walk never returned were
-                    // lost in the restore: re-create them on the next push.
-                    try self.update(
-                        """
-                        UPDATE notes SET dirty = 1, base_version = 0
-                        WHERE deleted = 0 AND base_version > 0 AND dirty = 0
-                          AND id NOT IN (SELECT id FROM resync_seen)
-                        """)
+                    try self.sweep()
+                case .startedAndEnded(let ids):
                     try self.update("DELETE FROM resync_seen")
-                    try self.update("DELETE FROM sync_state WHERE key = 'resync'")
+                    try self.recordSeen(ids)
+                    try self.sweep()
                 }
-                try self.setSyncValue(forKey: "resume", value: String(resume))
-                try self.setSyncValue(forKey: "epoch", value: epoch)
+                try self.setSyncValue(forKey: Self.resumeKey, value: String(resume))
+                try self.setSyncValue(forKey: Self.epochKey, value: epoch)
             }
         }
     }
@@ -597,8 +564,8 @@ public final class LocalStore: Sendable {
             text: columnTextOrNil(from: stmt, at: 1),
             updatedAt: columnInt(from: stmt, at: 3),
             blob: columnBlobOrNil(from: stmt, at: 2),
-            isDeleted: columnInt(from: stmt, at: 5) == 1,
-            baseVersion: columnInt(from: stmt, at: 4),
+            deleted: columnInt(from: stmt, at: 5) == 1,
+            base: columnInt(from: stmt, at: 4),
             dirty: columnInt(from: stmt, at: 6) == 1,
             revision: columnInt(from: stmt, at: 7)
         )
@@ -610,16 +577,20 @@ public final class LocalStore: Sendable {
         }
     }
 
-    private func stateValue(forKey key: String) throws -> String? {
-        try rows(
-            "SELECT value FROM sync_state WHERE key = ?",
-            read: { columnText(from: $0, at: 0) },
-            bind: { bindText(in: $0, at: 1, value: key) }
-        ).first
-    }
-
-    private func stateInt(forKey key: String) throws -> Int? {
-        try stateValue(forKey: key).flatMap(Int.init)
+    /// The end of a walk: clean uploaded notes it never returned were lost
+    /// in the restore — re-create them on the next push.
+    ///
+    /// The conditions are read at write time, so a note edited between the
+    /// page's read and its write is dirty already and left alone.
+    private func sweep() throws {
+        try update(
+            """
+            UPDATE notes SET dirty = 1, base_version = 0
+            WHERE deleted = 0 AND base_version > 0 AND dirty = 0
+              AND id NOT IN (SELECT id FROM resync_seen)
+            """)
+        try update("DELETE FROM resync_seen")
+        try update("DELETE FROM sync_state WHERE key = ?", bind: { bindText(in: $0, at: 1, value: Self.resyncKey) })
     }
 
     private func setSyncValue(forKey key: String, value: String) throws {

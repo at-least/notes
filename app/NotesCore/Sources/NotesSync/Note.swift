@@ -34,8 +34,8 @@ public struct Note: Identifiable, Sendable, Equatable {
         return "New Note"
     }
 
-    let isDeleted: Bool
-    let baseVersion: Int
+    let deleted: Bool
+    let base: Int
     let dirty: Bool
     /// Compare-and-set token for every guarded write: an editor write bumps
     /// it, sync writes never do, so a sync's read stays valid until an edit

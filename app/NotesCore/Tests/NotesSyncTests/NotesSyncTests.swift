@@ -9,19 +9,9 @@ import NotesAPI
 import NotesSyncTestSupport
 import SQLite3
 import Testing
+
 @testable import NotesCrypto
 @testable import NotesSync
-
-/// The device zone pinned to UTC for the whole test process, on first touch.
-///
-/// Conflict-copy dates render in the device's zone; Foundation's lazy first
-/// read races between parallel tests, and so does any per-test
-/// set-and-restore pair — one test's restore can land inside another's
-/// formatter. The pin is process-wide, so no test restores it: a test
-/// process owes the device no zone.
-private let pinDeviceZoneToUTC: Void = {
-    NSTimeZone.default = NSTimeZone(forSecondsFromGMT: 0) as TimeZone
-}()
 
 @Test func editDuringUploadStaysDirty() async throws {
     let key = NotesCrypto.generateMasterKey()
@@ -39,7 +29,7 @@ private let pinDeviceZoneToUTC: Void = {
     let note = try #require(try store.note(id: id))
     #expect(note.text == "typed during upload")
     #expect(note.isDirty)
-    #expect(note.baseVersion == 0)
+    #expect(note.base == 0)
 
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
@@ -73,7 +63,7 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "typed during the push")
-    #expect(note.baseVersion == 1)
+    #expect(note.base == 1)
     #expect(note.isDirty)
 
     await fake.setEditDuringPut(nil)
@@ -108,12 +98,12 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(await sync.syncNow() == .idle)
     let original = try #require(try store.note(id: id))
     #expect(original.text == "local text")
-    #expect(original.baseVersion == 2)
+    #expect(original.base == 2)
     #expect(original.isDirty)
     let copy = try #require(try store.notes().first { $0.id != id })
     #expect(copy.text?.hasPrefix("Conflicted copy of “local text”, ") == true)
     #expect(copy.text?.hasSuffix("\n\nserver text") == true)
-    #expect(copy.baseVersion == 0)
+    #expect(copy.base == 0)
     #expect(copy.isDirty)
     #expect(copy.updatedAt == currentUpdatedAt)
 
@@ -141,7 +131,7 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "local text")
-    #expect(note.baseVersion == 2)
+    #expect(note.base == 2)
     #expect(note.isDirty)
 
     #expect(await sync.syncNow() == .idle)
@@ -167,9 +157,9 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "server text v2")
-    #expect(!note.isDeleted)
+    #expect(!note.deleted)
     #expect(!note.isDirty)
-    #expect(note.baseVersion == 2)
+    #expect(note.base == 2)
     #expect(note.updatedAt == currentUpdatedAt)
     // A clean note pushes nothing: the server row stays untouched.
     #expect(Set(await fake.putCalls()) == [id])
@@ -194,7 +184,7 @@ private let pinDeviceZoneToUTC: Void = {
     let note = try #require(try store.note(id: id))
     #expect(note.text == "text v2")
     #expect(!note.isDirty)
-    #expect(note.baseVersion == 2)
+    #expect(note.base == 2)
     let row = try #require(await fake.row(id: id))
     #expect(row.version == 2)
     #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "text v2")
@@ -215,8 +205,7 @@ private let pinDeviceZoneToUTC: Void = {
             id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
     }
     #expect(await firstSync.syncNow() == .idle)
-    let cursor = try firstStore.pullCursor
-    let cursorAfterFirst = try #require(cursor)
+    let cursorAfterFirst = try firstStore.pullPoint().resume
     #expect(cursorAfterFirst > 0)
 
     let reopened = try LocalStore(path: path)
@@ -249,7 +238,7 @@ private let pinDeviceZoneToUTC: Void = {
     await fake.overwriteRow(id: newerID, version: 2, deleted: false, blob: v2Blob)
     try store.createNote(id: lostID, text: "lost note", now: 2)
     #expect(await sync.syncNow() == .idle)
-    #expect(try #require(try store.note(id: newerID)).baseVersion == 2)
+    #expect(try #require(try store.note(id: newerID)).base == 2)
 
     let oldBlob = try NotesCrypto.encryptNote("old text", id: newerID, key: key)
     await fake.replaceEpoch("epoch-2", rows: [(newerID, 1, false, oldBlob)])
@@ -258,13 +247,13 @@ private let pinDeviceZoneToUTC: Void = {
     let kept = try #require(try store.note(id: newerID))
     #expect(kept.text == "v2 text")
     #expect(kept.isDirty)
-    #expect(kept.baseVersion == 1)
+    #expect(kept.base == 1)
     let recreated = try #require(try store.note(id: lostID))
     #expect(recreated.isDirty)
-    #expect(recreated.baseVersion == 0)
+    #expect(recreated.base == 0)
     // The walk finished in one page, so nothing is pending: a stuck flag
     // would sweep clean notes again on every later sync.
-    #expect(try store.resyncPending == false)
+    #expect(try store.pullPoint().pending == false)
 
     #expect(await sync.syncNow() == .idle)
     let uploaded = try NotesCrypto.decryptNote(try #require(await fake.row(id: newerID)?.blob), id: newerID, key: key)
@@ -289,8 +278,8 @@ private let pinDeviceZoneToUTC: Void = {
     // format it in this process, so the equality holds at any run date.
     #expect(
         await sync.syncNow()
-            == .failed(SyncMessages.decryptFailed(receivedAt: 1_700_000_000_001)))
-    #expect(try store.pullCursor == nil)
+            == .failed(SyncMessages.undecryptable(receivedAt: 1_700_000_000_001, locale: .current, timeZone: .current)))
+    #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, pending: false))
     #expect(await fake.changeCalls() == [0])
 }
 
@@ -325,7 +314,7 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(note.isLocked)
     #expect(note.text == nil)
     #expect(note.blob == blob)
-    #expect(note.baseVersion == 2)
+    #expect(note.base == 2)
     #expect(!note.isDirty)
 }
 
@@ -347,7 +336,7 @@ private let pinDeviceZoneToUTC: Void = {
 
     try store.restoreNote(captured)
     let restored = try #require(try store.note(id: id))
-    #expect(!restored.isDeleted)
+    #expect(!restored.deleted)
     #expect(restored.text == "kept")
     #expect(restored.isDirty)
 
@@ -378,7 +367,7 @@ private let pinDeviceZoneToUTC: Void = {
     let note = try #require(try store.note(id: id))
     #expect(note.text == "v2 typed offline")
     #expect(note.isDirty)
-    #expect(note.baseVersion == 0)
+    #expect(note.base == 0)
 
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
@@ -409,7 +398,7 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "v3 typed offline")
-    #expect(note.baseVersion == 1)
+    #expect(note.base == 1)
     #expect(note.isDirty)
     #expect(try store.notes().count == 1)
 
@@ -437,7 +426,7 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(note.isLocked)
     #expect(note.text == nil)
     #expect(note.blob == blob)
-    #expect(note.baseVersion == 1)
+    #expect(note.base == 1)
     #expect(!note.isDirty)
 }
 
@@ -454,14 +443,17 @@ private let pinDeviceZoneToUTC: Void = {
     try store.lockNote(id: id, blob: blob, now: 2)
     #expect(await sync.syncNow() == .idle)
 
+    // Another device's edit is the next version: the server bumps the
+    // version on every accepted write, so a row at the device's own base is
+    // only ever its own upload (user 2026-12-02, T5).
     let plainBlob = try NotesCrypto.encryptNote("unlocked elsewhere", id: id, key: key)
-    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: plainBlob)
+    await fake.overwriteRow(id: id, version: 3, deleted: false, blob: plainBlob)
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(!note.isLocked)
     #expect(note.text == "unlocked elsewhere")
     #expect(note.blob == nil)
-    #expect(note.baseVersion == 2)
+    #expect(note.base == 3)
     #expect(!note.isDirty)
 }
 
@@ -488,7 +480,7 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.isDirty)
-    #expect(note.baseVersion == 3)
+    #expect(note.base == 3)
     #expect(note.blob == secondBlob)
     #expect(try store.notes().count == 1)
 
@@ -517,7 +509,7 @@ private let pinDeviceZoneToUTC: Void = {
     let note = try #require(try store.note(id: id))
     #expect(note.text == "typed offline")
     #expect(note.isDirty)
-    #expect(note.baseVersion == 2)
+    #expect(note.base == 2)
     #expect(try store.notes().count == 1)
 
     #expect(await sync.syncNow() == .idle)
@@ -550,7 +542,7 @@ private let pinDeviceZoneToUTC: Void = {
     #expect(note.isLocked)
     #expect(note.blob == secondBlob)
     #expect(note.isDirty)
-    #expect(note.baseVersion == 3)
+    #expect(note.base == 3)
     #expect(try store.notes().count == 1)
 
     #expect(await sync.syncNow() == .idle)
@@ -613,7 +605,7 @@ private let pinDeviceZoneToUTC: Void = {
     // last page carries the sweep and clears it — so a crash mid-walk
     // resumes the same walk, and a finished one leaves nothing pending.
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.resyncPending == false)
+    #expect(try store.pullPoint() == PullPoint(resume: 2, epoch: "epoch-1", pending: false))
 }
 
 @Test func aTooLargeRefusalWinsOverARejectedOneAndNamesItsNote() async throws {
@@ -650,186 +642,359 @@ private let pinDeviceZoneToUTC: Void = {
             == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
     let note = try #require(try store.note(id: id))
     #expect(note.isDirty)
-    #expect(note.baseVersion == 0)
+    #expect(note.base == 0)
 }
 
 // MARK: decision tables
 
 private func makeNote(
-    text: String? = "local", blob: Data? = nil, deleted: Bool = false,
-    baseVersion: Int = 2, dirty: Bool = true, revision: Int = 7
+    id: String = "server-id", text: String? = "local", blob: Data? = nil, deleted: Bool = false,
+    base: Int = 2, dirty: Bool = true, revision: Int = 7
 ) -> Note {
-    Note(
-        id: "local-id", text: text, updatedAt: 100, blob: blob, isDeleted: deleted,
-        baseVersion: baseVersion, dirty: dirty, revision: revision)
+    Note(id: id, text: text, updatedAt: 100, blob: blob, deleted: deleted, base: base, dirty: dirty, revision: revision)
 }
 
 private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) -> NoteRow {
     NoteRow(id: "server-id", version: version, deleted: deleted, blob: blob, updatedAt: updatedAt)
 }
 
-@Test func thePushPlanTableMapsEveryAnswerToItsMove() {
-    // The conflict-copy row formats a date; the process-wide pin keeps both
-    // sides of the comparison rendering it the same.
-    _ = pinDeviceZoneToUTC
+private func utc() throws -> TimeZone {
+    try #require(TimeZone(identifier: "UTC"))
+}
+
+/// Every row of the push answer table with values alone.
+///
+/// The local note and the answer are built here, the blobs sealed by
+/// NotesCrypto under a fresh key. A row whose text no rule reads is sealed so
+/// the key cannot open it, which proves the rule never tried.
+@Test func thePushWriteTableMapsEveryAnswerToItsWrite() throws {
+    let key = NotesCrypto.generateMasterKey()
+    let zone = try utc()
+    let serverText = try NotesCrypto.encryptNote("server", id: "server-id", key: key)
+    let sameText = try NotesCrypto.encryptNote("local", id: "server-id", key: key)
+    let unreadable = try NotesCrypto.encryptNote("server", id: "server-id", key: NotesCrypto.generateMasterKey())
+    let sealedForAnotherNote = try NotesCrypto.encryptNote("server", id: "another-id", key: key)
     let tombstone = makeNote(text: nil, blob: nil, deleted: true)
     let living = makeNote()
     let lockedBlob = Data([2, 9, 9])
     let locked = makeNote(text: nil, blob: lockedBlob)
+    func write(_ note: Note, _ outcome: PutNoteOutcome) throws -> PushWrite {
+        try SyncDecisions.pushWrite(local: note, outcome: outcome, key: key, newID: "c", timeZone: zone)
+    }
 
     // Applied: a living note goes clean on its version; a tombstone's row is
     // removed — the delete landed.
-    #expect(SyncDecisions.pushPlan(note: living, outcome: .applied(version: 3), server: nil, copyID: "c") == .ack(version: 3))
-    #expect(SyncDecisions.pushPlan(note: tombstone, outcome: .applied(version: 3), server: nil, copyID: "c") == .remove)
+    #expect(try write(living, .applied(version: 3)) == .clean(base: 3))
+    #expect(try write(tombstone, .applied(version: 3)) == .remove)
 
     // A no-row conflict — the server lost the note: rebase onto nothing; the
     // next push creates (a living note) or lands the delete at base 0.
-    #expect(
-        SyncDecisions.pushPlan(note: living, outcome: .conflict(current: nil), server: nil, copyID: "c")
-            == .rebase(baseVersion: 0))
-    #expect(
-        SyncDecisions.pushPlan(note: tombstone, outcome: .conflict(current: nil), server: nil, copyID: "c")
-            == .rebase(baseVersion: 0))
+    #expect(try write(living, .conflict(current: nil)) == .rebase(base: 0))
+    #expect(try write(tombstone, .conflict(current: nil)) == .rebase(base: 0))
 
     // An older server row — a delete included — is lost newer data: rebase
     // onto the older version, before any shape branch is read.
-    #expect(
-        SyncDecisions.pushPlan(
-            note: living, outcome: .conflict(current: row(version: 1, deleted: true, blob: nil)),
-            server: .text("server"), copyID: "c") == .rebase(baseVersion: 1))
-    #expect(
-        SyncDecisions.pushPlan(
-            note: locked, outcome: .conflict(current: row(version: 1, deleted: false, blob: Data([2, 1]))),
-            server: .locked(Data([2, 1])), copyID: "c") == .rebase(baseVersion: 1))
+    #expect(try write(living, .conflict(current: row(version: 1, deleted: true, blob: nil))) == .rebase(base: 1))
+    #expect(try write(locked, .conflict(current: row(version: 1, deleted: false, blob: Data([2, 1])))) == .rebase(base: 1))
 
     // Both deleted: the row is removed outright.
-    #expect(
-        SyncDecisions.pushPlan(
-            note: tombstone, outcome: .conflict(current: row(version: 2, deleted: true, blob: nil)),
-            server: nil, copyID: "c") == .remove)
+    #expect(try write(tombstone, .conflict(current: row(version: 2, deleted: true, blob: nil))) == .remove)
 
     // The local note against the server's delete: keep the text, rebase; the
     // next push undeletes.
-    #expect(
-        SyncDecisions.pushPlan(
-            note: living, outcome: .conflict(current: row(version: 2, deleted: true, blob: nil)),
-            server: nil, copyID: "c") == .rebase(baseVersion: 2))
+    #expect(try write(living, .conflict(current: row(version: 2, deleted: true, blob: nil))) == .rebase(base: 2))
 
     // Locked against locked: the blobs decide. Equal is the earlier upload's
     // accepted answer whose response went missing (lost 200).
-    #expect(
-        SyncDecisions.pushPlan(
-            note: locked, outcome: .conflict(current: row(version: 2, deleted: false, blob: lockedBlob)),
-            server: .locked(lockedBlob), copyID: "c") == .ack(version: 2))
-    #expect(
-        SyncDecisions.pushPlan(
-            note: locked, outcome: .conflict(current: row(version: 2, deleted: false, blob: lockedBlob)),
-            server: .locked(Data([2, 8])), copyID: "c") == .rebase(baseVersion: 2))
+    #expect(try write(locked, .conflict(current: row(version: 2, deleted: false, blob: lockedBlob))) == .clean(base: 2))
+    #expect(try write(locked, .conflict(current: row(version: 2, deleted: false, blob: Data([2, 8])))) == .rebase(base: 2))
 
     // Anything against a locked row: nothing the master key can read, so
-    // rebase without a copy.
-    #expect(
-        SyncDecisions.pushPlan(
-            note: living, outcome: .conflict(current: row(version: 2, deleted: false, blob: Data([2, 5]))),
-            server: .locked(Data([2, 5])), copyID: "c") == .rebase(baseVersion: 2))
+    // rebase without a copy — a tombstone included.
+    #expect(try write(living, .conflict(current: row(version: 2, deleted: false, blob: Data([2, 5])))) == .rebase(base: 2))
+    #expect(try write(tombstone, .conflict(current: row(version: 2, deleted: false, blob: Data([2, 5])))) == .rebase(base: 2))
 
-    // A locked note against an ordinary readable row: no plaintext to
-    // compare and no copy — the sealed blob wins, rebased.
-    #expect(
-        SyncDecisions.pushPlan(
-            note: locked, outcome: .conflict(current: row(version: 2, deleted: false, blob: Data([1]))),
-            server: .text("server"), copyID: "c") == .rebase(baseVersion: 2))
+    // A locked note against an ordinary row: no plaintext to compare and no
+    // copy — the sealed blob wins, rebased, and the row is never decrypted.
+    #expect(try write(locked, .conflict(current: row(version: 2, deleted: false, blob: unreadable))) == .rebase(base: 2))
 
     // Lost 200 on an ordinary row: the server already holds exactly what was
     // sent.
-    #expect(
-        SyncDecisions.pushPlan(
-            note: living, outcome: .conflict(current: row(version: 2, deleted: false, blob: Data([1]))),
-            server: .text("local"), copyID: "c") == .ack(version: 2))
+    #expect(try write(living, .conflict(current: row(version: 2, deleted: false, blob: sameText))) == .clean(base: 2))
 
     // The local delete lost against an edit: the server text wins, clean.
     #expect(
-        SyncDecisions.pushPlan(
-            note: tombstone, outcome: .conflict(current: row(version: 2, deleted: false, blob: Data([1]))),
-            server: .text("server"), copyID: "c") == .takeServer(text: "server", version: 2, editedAt: 55))
+        try write(tombstone, .conflict(current: row(version: 2, deleted: false, blob: serverText)))
+            == .resurrect(text: "server", base: 2, updatedAt: 55))
 
     // Both edited: the local text stays, rebased and dirty; the server text
     // survives in the conflict copy.
     #expect(
-        SyncDecisions.pushPlan(
-            note: living, outcome: .conflict(current: row(version: 2, deleted: false, blob: Data([1]))),
-            server: .text("server"), copyID: "c")
+        try write(living, .conflict(current: row(version: 2, deleted: false, blob: serverText)))
             == .rebaseWithCopy(
-                baseVersion: 2,
-                copy: ConflictCopy(
-                    id: "c",
-                    text: SyncDecisions.conflictCopyText(localTitle: "local", serverEditedAt: 55, serverText: "server"),
-                    editedAt: 55)))
+                base: 2,
+                copy: ConflictCopy(id: "c", text: "Conflicted copy of “local”, 1970-01-01 00:00\n\nserver", updatedAt: 55)))
+
+    // A conflict row the key cannot open — another key, a blob sealed for
+    // another note, no blob at all — ends the sync, named by the row's
+    // arrival.
+    #expect(throws: SyncEnd.undecryptable(55)) {
+        try write(living, .conflict(current: row(version: 2, deleted: false, blob: unreadable)))
+    }
+    #expect(throws: SyncEnd.undecryptable(55)) {
+        try write(living, .conflict(current: row(version: 2, deleted: false, blob: sealedForAnotherNote)))
+    }
+    #expect(throws: SyncEnd.undecryptable(55)) {
+        try write(living, .conflict(current: row(version: 2, deleted: false, blob: nil)))
+    }
 }
 
-@Test func thePullPlanTableMapsEveryRowToItsMove() {
-    func folded(dirty: Bool, base: Int) -> FoldedNote {
-        FoldedNote(isDirty: dirty, baseVersion: base, revision: 7)
+/// Every row of the pull table with values alone, the blobs sealed by
+/// NotesCrypto under a fresh key.
+@Test func thePullPageTableMapsEveryRowToItsWrite() throws {
+    let key = NotesCrypto.generateMasterKey()
+    let serverText = try NotesCrypto.encryptNote("server", id: "server-id", key: key)
+    let unreadable = try NotesCrypto.encryptNote("server", id: "server-id", key: NotesCrypto.generateMasterKey())
+    let sealedForAnotherNote = try NotesCrypto.encryptNote("server", id: "another-id", key: key)
+    func local(dirty: Bool, base: Int, revision: Int = 7) -> [String: Note] {
+        let note = makeNote(base: base, dirty: dirty, revision: revision)
+        return [note.id: note]
     }
+    func plan(_ local: [String: Note], _ rows: [NoteRow]) throws -> [RowWrite] {
+        try SyncDecisions.pullPage(local: local, rows: rows, key: key)
+    }
+    let deleted = row(version: 3, deleted: true, blob: nil)
+    let living = row(version: 3, deleted: false, blob: serverText)
 
-    // No local row: a tombstone is nothing; content inserts.
-    #expect(SyncDecisions.pullPlan(local: nil, rowDeleted: true, rowVersion: 3) == .nothing)
-    #expect(SyncDecisions.pullPlan(local: nil, rowDeleted: false, rowVersion: 3) == .insert(version: 3))
+    // No local row: a tombstone is nothing; content inserts, clean on the
+    // row's version at its edit time.
+    #expect(try plan([:], [deleted]) == [])
+    #expect(
+        try plan([:], [living])
+            == [.insert(id: "server-id", text: "server", blob: nil, base: 3, updatedAt: 55)])
 
     // A dirty note is never touched by a pull — its push resolves it.
-    #expect(SyncDecisions.pullPlan(local: folded(dirty: true, base: 1), rowDeleted: true, rowVersion: 3) == .nothing)
-    #expect(SyncDecisions.pullPlan(local: folded(dirty: true, base: 1), rowDeleted: false, rowVersion: 3) == .nothing)
+    #expect(try plan(local(dirty: true, base: 1), [deleted]) == [])
+    #expect(try plan(local(dirty: true, base: 1), [living]) == [])
 
     // An older row — a delete included — lost newer data: keep the local
-    // content, dirty on the older base.
+    // content, dirty on the older base, under the revision read.
     #expect(
-        SyncDecisions.pullPlan(local: folded(dirty: false, base: 2), rowDeleted: true, rowVersion: 1)
-            == .keepLocal(version: 1))
+        try plan(local(dirty: false, base: 2), [row(version: 1, deleted: true, blob: nil)])
+            == [.rebase(id: "server-id", revision: 7, base: 1)])
     #expect(
-        SyncDecisions.pullPlan(local: folded(dirty: false, base: 2), rowDeleted: false, rowVersion: 1)
-            == .keepLocal(version: 1))
+        try plan(local(dirty: false, base: 2), [row(version: 1, deleted: false, blob: serverText)])
+            == [.rebase(id: "server-id", revision: 7, base: 1)])
 
-    // At or past the base: the row wins — remove or replace.
-    #expect(SyncDecisions.pullPlan(local: folded(dirty: false, base: 2), rowDeleted: true, rowVersion: 2) == .remove)
+    // Past the base: the row wins — remove, or replace with the row's content.
+    #expect(try plan(local(dirty: false, base: 2), [deleted]) == [.remove(id: "server-id", revision: 7)])
     #expect(
-        SyncDecisions.pullPlan(local: folded(dirty: false, base: 2), rowDeleted: false, rowVersion: 2)
-            == .replace(version: 2))
+        try plan(local(dirty: false, base: 2), [living])
+            == [.replace(id: "server-id", revision: 7, text: "server", blob: nil, base: 3, updatedAt: 55)])
+
+    // The blob rule: a 0x02 row is the locked blob verbatim, whatever the
+    // rest of its bytes.
+    #expect(
+        try plan([:], [row(version: 3, deleted: false, blob: Data([2, 5]))])
+            == [.insert(id: "server-id", text: nil, blob: Data([2, 5]), base: 3, updatedAt: 55)])
+
+    // The device's own upload come back: a clean note already on the row's
+    // version is left alone, before the blob rule runs — the row's blob here
+    // is one the key cannot open (user 2026-12-02, T5). Only a living row at
+    // its own version is that upload: a delete at the same version removes.
+    #expect(try plan(local(dirty: false, base: 3), [living]) == [])
+    #expect(try plan(local(dirty: false, base: 3), [row(version: 3, deleted: false, blob: unreadable)]) == [])
+    #expect(try plan(local(dirty: false, base: 3), [deleted]) == [.remove(id: "server-id", revision: 7)])
+
+    // A blob the key cannot open ends the sync, named by the row's arrival:
+    // another key, a blob sealed for another note, no blob on a living row.
+    for bad in [unreadable, sealedForAnotherNote, nil] {
+        #expect(throws: SyncEnd.undecryptable(55)) {
+            try plan([:], [row(version: 3, deleted: false, blob: bad)])
+        }
+    }
+
+    // Two rows for one id in a page: the later is decided against what the
+    // earlier leaves — the insert's revision 0, or the remove's absence.
+    #expect(
+        try plan(
+            [:],
+            [
+                row(version: 3, deleted: false, blob: serverText),
+                row(version: 4, deleted: false, blob: serverText),
+            ])
+            == [
+                .insert(id: "server-id", text: "server", blob: nil, base: 3, updatedAt: 55),
+                .replace(id: "server-id", revision: 0, text: "server", blob: nil, base: 4, updatedAt: 55),
+            ])
+    #expect(
+        try plan(
+            local(dirty: false, base: 2),
+            [
+                row(version: 3, deleted: true, blob: nil),
+                row(version: 4, deleted: false, blob: serverText),
+            ])
+            == [
+                .remove(id: "server-id", revision: 7),
+                .insert(id: "server-id", text: "server", blob: nil, base: 4, updatedAt: 55),
+            ])
+
+    // A rebased note is dirty from then on in the page, with its own content:
+    // the later row, past its new base, is left to the push.
+    let lockedLocal = makeNote(text: nil, blob: Data([2, 7]), base: 2, dirty: false)
+    #expect(
+        try plan(
+            [lockedLocal.id: lockedLocal],
+            [
+                row(version: 1, deleted: false, blob: serverText),
+                row(version: 4, deleted: false, blob: serverText),
+            ])
+            == [.rebase(id: "server-id", revision: 7, base: 1)])
 }
 
-@Test func conflictCopyTextCarriesTheTitleTheDateAndTheServerText() {
-    let text = SyncDecisions.conflictCopyText(localTitle: "Trip", serverEditedAt: 55, serverText: "server text")
-    // The date is the server row's edit time in the device's local time,
-    // numeric to the minute, so the shape holds in any zone.
+/// Every row of the walk table with values alone.
+@Test func theWalkTableMapsEveryPageToItsBookkeeping() {
+    func page(epoch: String, ids: [String] = ["a"], more: Bool) -> ChangesResponse {
+        ChangesResponse(
+            epoch: epoch,
+            notes: ids.map { NoteRow(id: $0, version: 1, deleted: false, blob: nil, updatedAt: 1) },
+            next: 1, more: more)
+    }
+    let fresh = PullPoint(resume: 0, epoch: nil, pending: false)
+    let afterFirstPage = PullPoint(resume: 1, epoch: "e1", pending: true)
+    let settled = PullPoint(resume: 5, epoch: "e1", pending: false)
+
+    // The epoch differs and the walk had left 0: drop the page, ask from 0 —
+    // mid-walk or not.
+    #expect(SyncDecisions.walkWrite(point: settled, since: 5, page: page(epoch: "e2", more: false)) == .refetchFromZero)
+    #expect(SyncDecisions.walkWrite(point: afterFirstPage, since: 1, page: page(epoch: "e3", more: false)) == .refetchFromZero)
+
+    // The epoch differs at 0 — a first sync, or the page from 0 after a flip:
+    // the walk starts here, and ends too when the page is the last.
+    #expect(SyncDecisions.walkWrite(point: fresh, since: 0, page: page(epoch: "e1", more: true)) == .apply(.started(ids: ["a"])))
+    #expect(
+        SyncDecisions.walkWrite(point: settled, since: 0, page: page(epoch: "e2", more: false))
+            == .apply(.startedAndEnded(ids: ["a"])))
+
+    // The same epoch: a pending walk continues and ends on the page that says
+    // no more; with no walk pending, an ordinary page.
+    #expect(
+        SyncDecisions.walkWrite(point: afterFirstPage, since: 1, page: page(epoch: "e1", more: true))
+            == .apply(.continued(ids: ["a"])))
+    #expect(
+        SyncDecisions.walkWrite(point: afterFirstPage, since: 1, page: page(epoch: "e1", more: false))
+            == .apply(.ended(ids: ["a"])))
+    #expect(SyncDecisions.walkWrite(point: settled, since: 5, page: page(epoch: "e1", more: false)) == .apply(.none))
+}
+
+/// Every row of the status table with values alone (spec 6).
+@Test func theStatusTableMapsEveryEndToItsStatus() throws {
+    let zone = try utc()
+    let locale = Locale(identifier: "en_US")
+    func status(_ end: SyncEnd?, _ refusals: Refusals = Refusals()) -> SyncStatus {
+        SyncStatus(end: end, refusals: refusals, locale: locale, timeZone: zone)
+    }
+    let tooLarge = Refusals(tooLarge: "Big", rejected: nil)
+    let both = Refusals(tooLarge: "Big", rejected: "Bad")
+
+    #expect(status(nil) == .idle)
+    #expect(status(.offline) == .idle)
+    #expect(status(.needsUnlock) == .needsUnlock)
+    #expect(status(.serverProblem) == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+    #expect(status(.cantSync) == .retrying("Notes couldn't sync. It will try again."))
+
+    // The too-large message tells the user a way out, so it wins over the
+    // rejected one.
+    #expect(status(nil, both) == .failed("“Big” is too large to sync. Shorten it or split it."))
+    #expect(status(nil, Refusals(rejected: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
+
+    // A refusal outranks offline: the silence of idle is for being offline,
+    // not for a note that will not sync until the user acts (user
+    // 2026-12-02, T3). Any other early end still says what ended it.
+    #expect(status(.offline, tooLarge) == .failed("“Big” is too large to sync. Shorten it or split it."))
+    #expect(status(.offline, Refusals(rejected: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
+    #expect(status(.serverProblem, tooLarge) == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+    #expect(status(.cantSync, tooLarge) == .retrying("Notes couldn't sync. It will try again."))
+
+    // An undecryptable row outranks a refusal: it stops every later sync.
+    var style = Date.RelativeFormatStyle(presentation: .named)
+    style.locale = locale
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    style.calendar = calendar
+    let expected =
+        "A note received " + Date(timeIntervalSince1970: 0.055).formatted(style)
+        + " couldn't be decrypted. Notes stopped syncing."
+    #expect(status(.undecryptable(55), tooLarge) == .failed(expected))
+    #expect(status(.undecryptable(55)) == .failed(expected))
+
+    // The one mapping for every server failure the push does not handle per
+    // note: a 400 or a 413 here is a could-not-sync, the contract produces
+    // neither.
+    #expect(SyncEnd.of(.network) == .offline)
+    #expect(SyncEnd.of(.serverError(500)) == .serverProblem)
+    #expect(SyncEnd.of(.badResponse) == .serverProblem)
+    #expect(SyncEnd.of(.badRequest) == .cantSync)
+    #expect(SyncEnd.of(.tooLarge) == .cantSync)
+}
+
+@Test func theKeyringCheckEndsTheSyncForAnotherKeyOrAnUnreadableBlob() throws {
+    let key = NotesCrypto.generateMasterKey()
+    #expect(SyncDecisions.keyringCheck(blob: try makeKeyringData(key: key), key: key) == nil)
+    #expect(SyncDecisions.keyringCheck(blob: try makeKeyringData(key: NotesCrypto.generateMasterKey()), key: key) == .needsUnlock)
+    #expect(SyncDecisions.keyringCheck(blob: Data([1, 2, 3]), key: key) == .needsUnlock)
+}
+
+@Test func conflictCopyTextCarriesTheTitleTheDateAndTheServerText() throws {
+    let text = SyncDecisions.conflictCopy(
+        localTitle: "Trip", serverEditedAt: 55, serverText: "server text", timeZone: try utc())
+    // The date is the server row's edit time in the zone given, numeric to
+    // the minute.
     #expect(
         text.range(of: #"^Conflicted copy of “Trip”, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\n\nserver text$"#, options: .regularExpression)
             != nil)
 }
 
-@Test func theConflictCopyDateIsTheServerEditTimeToTheMinute() {
-    _ = pinDeviceZoneToUTC
+@Test func theConflictCopyDateIsTheServerEditTimeToTheMinuteInTheZoneGiven() throws {
     // 1_700_000_000_000 ms is 2023-11-14 22:13 UTC; the copy pins it to the
     // minute so the same edit reads the same on every device.
     #expect(
-        SyncDecisions.conflictCopyText(localTitle: "Trip", serverEditedAt: 1_700_000_000_000, serverText: "server text")
+        SyncDecisions.conflictCopy(
+            localTitle: "Trip", serverEditedAt: 1_700_000_000_000, serverText: "server text", timeZone: try utc())
             == "Conflicted copy of “Trip”, 2023-11-14 22:13\n\nserver text")
+    // The zone is an argument, not the process's: the same instant reads
+    // 2023-11-15 07:13 in Tokyo.
+    let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+    #expect(
+        SyncDecisions.conflictCopy(
+            localTitle: "Trip", serverEditedAt: 1_700_000_000_000, serverText: "server text", timeZone: tokyo)
+            == "Conflicted copy of “Trip”, 2023-11-15 07:13\n\nserver text")
 }
 
-@Test func theSyncMessagesAreByteExact() {
+@Test func theSyncMessagesAreByteExact() throws {
     #expect(SyncMessages.couldNotSync == "Notes couldn't sync. It will try again.")
     #expect(SyncMessages.serverProblem == "Notes couldn't sync. The server had a problem. It will try again.")
-    // The decrypt failure names the row by its arrival; the date is the
-    // locale's, so the stable words pin at the message's ends.
-    let decryptFailed = SyncMessages.decryptFailed(receivedAt: 0)
-    #expect(decryptFailed.hasPrefix("A note received "))
-    #expect(decryptFailed.hasSuffix("Notes stopped syncing."))
+    // The decrypt failure names the row by its arrival in the device's
+    // relative style, with the locale and zone given.
+    let locale = Locale(identifier: "en_US")
+    let zone = try utc()
+    var style = Date.RelativeFormatStyle(presentation: .named)
+    style.locale = locale
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    style.calendar = calendar
+    let expected =
+        "A note received " + Date(timeIntervalSince1970: 0).formatted(style)
+        + " couldn't be decrypted. Notes stopped syncing."
+    #expect(SyncMessages.undecryptable(receivedAt: 0, locale: locale, timeZone: zone) == expected)
+    #expect(SyncMessages.undecryptable(receivedAt: 0, locale: Locale(identifier: "fr_FR"), timeZone: zone) != expected)
     #expect(SyncMessages.tooLarge("Trip") == "“Trip” is too large to sync. Shorten it or split it.")
     #expect(SyncMessages.rejected("Trip") == "“Trip” couldn't sync. Copy its text into a new note.")
 }
 
 @Test func aNoteTitlesItselfFromItsFirstNonEmptyLine() {
     func title(_ text: String?) -> String {
-        Note(id: "n", text: text, updatedAt: 0, blob: nil, isDeleted: false, baseVersion: 0, dirty: true, revision: 1)
-            .title
+        Note(id: "n", text: text, updatedAt: 0, blob: nil, deleted: false, base: 0, dirty: true, revision: 0).title
     }
     #expect(title("first\nsecond") == "first")
     #expect(title("\n \nsecond") == "second")
@@ -849,27 +1014,26 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     let read = try #require(try store.note(id: id))
     try store.setText(id: id, text: "v2", now: 2)
 
-    // The edit landed between the read and the write: every plan is dropped
-    // and the note's own push resolves it.
-    #expect(try store.applyPush(.ack(version: 4), note: read) == false)
-    #expect(try store.applyPush(.rebase(baseVersion: 4), note: read) == false)
-    #expect(try store.applyPush(.remove, note: read) == false)
-    #expect(
-        try store.applyPush(
-            .rebaseWithCopy(baseVersion: 4, copy: ConflictCopy(id: "copy", text: "server", editedAt: 9)),
-            note: read) == false)
+    // The edit landed between the read and the write: every write is dropped,
+    // silently, and the note's own push resolves it.
+    try store.writePushAnswer(.clean(base: 4), for: read)
+    try store.writePushAnswer(.rebase(base: 4), for: read)
+    try store.writePushAnswer(.resurrect(text: "server", base: 4, updatedAt: 9), for: read)
+    try store.writePushAnswer(.remove, for: read)
+    try store.writePushAnswer(
+        .rebaseWithCopy(base: 4, copy: ConflictCopy(id: "copy", text: "server", updatedAt: 9)), for: read)
     let after = try #require(try store.note(id: id))
     #expect(after.text == "v2")
-    #expect(after.baseVersion == 0)
+    #expect(after.base == 0)
     #expect(after.isDirty)
     // The dropped copy plan wrote no orphan row: the plan was one
     // transaction.
     #expect(try store.note(id: "copy") == nil)
 
-    // With the fresh read the plan applies.
-    #expect(try store.applyPush(.ack(version: 4), note: after) == true)
+    // With the fresh read the write applies.
+    try store.writePushAnswer(.clean(base: 4), for: after)
     let caught = try #require(try store.note(id: id))
-    #expect(caught.baseVersion == 4)
+    #expect(caught.base == 4)
     #expect(!caught.isDirty)
 }
 
@@ -877,41 +1041,40 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     let store = try LocalStore(path: tempStoreURL("revisions"))
     let id = testID()
     try store.createNote(id: id, text: "v1", now: 1)
-    #expect(try store.note(id: id)?.revision == 1)
+    #expect(try store.note(id: id)?.revision == 0)
     try store.setText(id: id, text: "v2", now: 2)
     let edited = try #require(try store.note(id: id))
-    #expect(edited.revision == 2)
+    #expect(edited.revision == 1)
 
     // The pull's write keeps the revision, so the engine's read stays valid
     // across it.
-    try store.applyPage(
-        resume: 1, epoch: "epoch",
-        actions: [.replace(id: id, expectedRevision: 2, content: .text("server"), version: 5, editedAt: 3)],
-        resync: .none)
+    try store.writePullPage(
+        writes: [.replace(id: id, revision: 1, text: "server", blob: nil, base: 5, updatedAt: 3)],
+        resume: 1, epoch: "epoch", resync: .none)
     let pulled = try #require(try store.note(id: id))
     #expect(pulled.text == "server")
-    #expect(pulled.baseVersion == 5)
-    #expect(pulled.revision == 2)
-    _ = try store.applyPush(.ack(version: 5), note: pulled)
-    #expect(try store.note(id: id)?.revision == 2)
+    #expect(pulled.base == 5)
+    #expect(pulled.revision == 1)
+    try store.writePushAnswer(.clean(base: 5), for: pulled)
+    #expect(try store.note(id: id)?.revision == 1)
 
     // A write against a stale revision is skipped without an error.
-    try store.applyPage(
-        resume: 2, epoch: "epoch",
-        actions: [.replace(id: id, expectedRevision: 99, content: .text("loser"), version: 6, editedAt: 4)],
-        resync: .none)
+    try store.writePullPage(
+        writes: [.replace(id: id, revision: 99, text: "loser", blob: nil, base: 6, updatedAt: 4)],
+        resume: 2, epoch: "epoch", resync: .none)
     #expect(try store.note(id: id)?.text == "server")
 
-    // Every editor write bumps: lock, delete, restore.
+    // Every editor write on an existing row bumps by one: lock, delete,
+    // restore.
     let (blob, _) = try NotesCrypto.makeLockedNote("sealed", id: id, password: "lock password 12", iterations: 100)
     try store.lockNote(id: id, blob: blob, now: 4)
-    #expect(try store.note(id: id)?.revision == 3)
+    #expect(try store.note(id: id)?.revision == 2)
     let locked = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 5)
     let tombstone = try #require(try store.note(id: id))
-    #expect(tombstone.revision == 4)
+    #expect(tombstone.revision == 3)
     try store.restoreNote(locked)
-    #expect(try store.note(id: id)?.revision == 5)
+    #expect(try store.note(id: id)?.revision == 4)
 }
 
 @Test func theEditorRulesHoldForEveryWrite() throws {
@@ -921,7 +1084,7 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     // Create: dirty on no base.
     try store.createNote(id: id, text: "first", now: 1)
     let created = try #require(try store.note(id: id))
-    #expect(created.baseVersion == 0)
+    #expect(created.base == 0)
     #expect(created.isDirty)
     try store.setText(id: id, text: "second", now: 2)
     #expect(try store.note(id: id)?.text == "second")
@@ -936,7 +1099,7 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     #expect(lockedNote.text == nil)
     #expect(lockedNote.blob == blob)
     #expect(lockedNote.isDirty)
-    #expect(lockedNote.baseVersion == 0)
+    #expect(lockedNote.base == 0)
 
     // Rewrap: the blob swaps, still dirty.
     let (rewrapped, _) = try NotesCrypto.makeLockedNote("rewrapped", id: id, password: "lock password 12", iterations: 100)
@@ -954,10 +1117,10 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     // list.
     let uploaded = testID()
     try store.createNote(id: uploaded, text: "kept", now: 7)
-    _ = try store.applyPush(.ack(version: 1), note: try #require(try store.note(id: uploaded)))
+    try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: uploaded)))
     try store.deleteNote(id: uploaded, now: 8)
     let tombstone = try #require(try store.note(id: uploaded))
-    #expect(tombstone.isDeleted)
+    #expect(tombstone.deleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
     #expect(try store.notes().map(\.id) == [id])
@@ -979,33 +1142,155 @@ private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) 
     // writes the note captured before it back.
     let a = testID()
     try store.createNote(id: a, text: "kept", now: 1)
-    _ = try store.applyPush(.ack(version: 1), note: try #require(try store.note(id: a)))
+    try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: a)))
     // The undo captures the note as it stands when the delete lands: synced
     // at v1, like the list state the app's undo restores.
     let capturedA = try #require(try store.note(id: a))
     try store.deleteNote(id: a, now: 2)
     try store.restoreNote(capturedA)
     let restored = try #require(try store.note(id: a))
-    #expect(!restored.isDeleted)
+    #expect(!restored.deleted)
     #expect(restored.text == "kept")
     #expect(restored.isDirty)
-    #expect(restored.baseVersion == 1)
+    #expect(restored.base == 1)
 
     // Shape two: the delete push already removed the row; the undo recreates
     // it from the captured note, dirty on the captured base.
     let b = testID()
     try store.createNote(id: b, text: "gone", now: 3)
-    _ = try store.applyPush(.ack(version: 1), note: try #require(try store.note(id: b)))
+    try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: b)))
     let capturedB = try #require(try store.note(id: b))
     try store.deleteNote(id: b, now: 4)
     let bTombstone = try #require(try store.note(id: b))
-    _ = try store.applyPush(.remove, note: bTombstone)
+    try store.writePushAnswer(.remove, for: bTombstone)
     #expect(try store.note(id: b) == nil)
     try store.restoreNote(capturedB)
     let recreated = try #require(try store.note(id: b))
     #expect(recreated.text == "gone")
     #expect(recreated.isDirty)
-    #expect(recreated.baseVersion == 1)
+    #expect(recreated.base == 1)
+}
+
+@Test func restoringATombstoneCaptureIsRefusedByTheFile() throws {
+    let store = try LocalStore(path: tempStoreURL("restore-tombstone"))
+    let id = testID()
+    try store.createNote(id: id, text: "kept", now: 1)
+    try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: id)))
+    try store.deleteNote(id: id, now: 2)
+    let tombstone = try #require(try store.note(id: id))
+
+    // The restore is one upsert; the inserted row is checked before its
+    // conflict path runs, so a capture with neither text nor blob (a
+    // tombstone captured by mistake) cannot come back as a living note.
+    do {
+        try store.restoreNote(tombstone)
+        Issue.record("the restore of a tombstone capture did not throw")
+    } catch {
+        #expect("\(error)".contains("CHECK constraint failed"))
+    }
+    let after = try #require(try store.note(id: id))
+    #expect(after.deleted)
+    #expect(after.revision == tombstone.revision)
+}
+
+@Test func aPageIsOneTransactionARowWriteFailsAndNothingOfItLands() throws {
+    let store = try LocalStore(path: tempStoreURL("page-transaction"))
+    let other = testID()
+    let colliding = testID()
+    try store.createNote(id: colliding, text: "typed", now: 1)
+
+    // The page inserts a row, then one under an id the editor created
+    // meanwhile (a collision on the wire): the second insert fails the
+    // UNIQUE constraint, and the rollback takes the first row, the point,
+    // the epoch and the walk's flag with it. The editor's note is untouched.
+    #expect(throws: LocalStoreError.self) {
+        try store.writePullPage(
+            writes: [
+                .insert(id: other, text: "server", blob: nil, base: 1, updatedAt: 2),
+                .insert(id: colliding, text: "server", blob: nil, base: 1, updatedAt: 2),
+            ],
+            resume: 9, epoch: "epoch-1", resync: .started(ids: [other]))
+    }
+    #expect(try store.note(id: other) == nil)
+    #expect(try store.note(id: colliding)?.text == "typed")
+    #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, pending: false))
+}
+
+@Test func aPageReadsItsRowsInOneQueryWithTheirRevisions() throws {
+    let store = try LocalStore(path: tempStoreURL("page-rows"))
+    let plain = testID()
+    let edited = testID()
+    try store.createNote(id: plain, text: "plain", now: 1)
+    try store.createNote(id: edited, text: "edited", now: 2)
+    try store.setText(id: edited, text: "v2", now: 3)
+
+    let found = try store.notes(ids: [plain, edited, "missing", plain])
+    #expect(Set(found.keys) == [plain, edited])
+    #expect(found[plain]?.revision == 0)
+    #expect(found[edited]?.revision == 1)
+    #expect(try store.notes(ids: []).isEmpty)
+}
+
+@Test func theSweepMarksExactlyTheCleanUploadedNotesTheWalkNeverReturned() throws {
+    let store = try LocalStore(path: tempStoreURL("sweep"))
+    func uploaded(_ text: String) throws -> String {
+        let id = testID()
+        try store.createNote(id: id, text: text, now: 1)
+        try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: id)))
+        return id
+    }
+    let lost = try uploaded("lost")
+    let returned = try uploaded("returned")
+    let stillDirty = try uploaded("edited offline")
+    try store.setText(id: stillDirty, text: "typed", now: 2)
+    let tombstone = try uploaded("deleted offline")
+    try store.deleteNote(id: tombstone, now: 2)
+    let neverUploaded = testID()
+    try store.createNote(id: neverUploaded, text: "new", now: 3)
+
+    try store.writePullPage(writes: [], resume: 4, epoch: "epoch-2", resync: .ended(ids: [returned]))
+
+    // Lost in the restore: back to no base and dirty, for the next push to
+    // re-create. Returned, dirty, deleted and never-uploaded notes are left
+    // alone — each for a condition of the one statement.
+    let lostNote = try #require(try store.note(id: lost))
+    #expect(lostNote.base == 0)
+    #expect(lostNote.isDirty)
+    #expect(lostNote.text == "lost")
+    #expect(try store.note(id: returned)?.base == 1)
+    #expect(try store.note(id: returned)?.isDirty == false)
+    let dirtyNote = try #require(try store.note(id: stillDirty))
+    #expect(dirtyNote.base == 1)
+    #expect(dirtyNote.text == "typed")
+    let deletedNote = try #require(try store.note(id: tombstone))
+    #expect(deletedNote.deleted)
+    #expect(deletedNote.base == 1)
+    let fresh = try #require(try store.note(id: neverUploaded))
+    #expect(fresh.base == 0)
+    #expect(fresh.text == "new")
+    #expect(try store.pullPoint() == PullPoint(resume: 4, epoch: "epoch-2", pending: false))
+}
+
+/// A walk interrupted mid-way keeps its flag and its list in the file; a
+/// second flip whose walk is one page starts the list afresh before it
+/// sweeps, so an id the old walk returned does not spare a note the new one
+/// lost.
+@Test func aOnePageWalkAfterAnInterruptedOneSweepsAgainstItsOwnIds() throws {
+    let store = try LocalStore(path: tempStoreURL("walk-restart"))
+    let lost = testID()
+    try store.createNote(id: lost, text: "lost", now: 1)
+    try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: lost)))
+
+    // The first walk returns the note on its first page, then the sync dies.
+    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-1", resync: .started(ids: [lost]))
+    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", pending: true))
+
+    // The server flips again and the new walk is one page without the note.
+    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .startedAndEnded(ids: []))
+    let note = try #require(try store.note(id: lost))
+    #expect(note.base == 0)
+    #expect(note.isDirty)
+    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-2", pending: false))
 }
 
 // MARK: the schema's invariant
@@ -1099,21 +1384,26 @@ private func fileUserVersion(_ url: URL) throws -> Int {
             INSERT INTO notes VALUES ('a', 'clean', 0, 3, 2, 2, 100);
             INSERT INTO notes VALUES ('b', 'edited offline', 0, 1, 5, 2, 200);
             INSERT INTO notes VALUES ('c', 'tombstone text', 1, 4, 6, 5, 300);
+            INSERT INTO notes VALUES ('d', 'tombstone text', 1, 4, 5, 5, 400);
             """)
     let store = try LocalStore(path: url)
 
     let clean = try #require(try store.note(id: "a"))
     #expect(clean.text == "clean")
-    #expect(clean.baseVersion == 3)
+    #expect(clean.base == 3)
     #expect(!clean.isDirty)
     let dirty = try #require(try store.note(id: "b"))
     #expect(dirty.text == "edited offline")
     #expect(dirty.isDirty)
     // The tombstone's content is dropped; its delete state is kept.
     let tombstone = try #require(try store.note(id: "c"))
-    #expect(tombstone.isDeleted)
+    #expect(tombstone.deleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
+    // The old arithmetic called this one clean; a tombstone is always dirty.
+    let cleanByTheOldRule = try #require(try store.note(id: "d"))
+    #expect(cleanByTheOldRule.deleted)
+    #expect(cleanByTheOldRule.isDirty)
     // The list still holds the two living notes.
     #expect(try store.notes().count == 2)
     // The file is stamped, so the next open takes no rebuild path.
@@ -1146,7 +1436,7 @@ private func fileUserVersion(_ url: URL) throws -> Int {
 
     let carried = try #require(try store.note(id: "m"))
     #expect(carried.text == "kept text")
-    #expect(carried.baseVersion == 2)
+    #expect(carried.base == 2)
     // The old arithmetic (local_rev 3 over synced_rev 2) marks it dirty.
     #expect(carried.isDirty)
 
@@ -1192,12 +1482,10 @@ private func fileUserVersion(_ url: URL) throws -> Int {
     #expect(locked.blob == Data([2, 1, 2, 3, 4]))
     #expect(!locked.isDirty)
     let tombstone = try #require(try store.note(id: "t"))
-    #expect(tombstone.isDeleted)
+    #expect(tombstone.deleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
     // The resume point survives the rename; no resync is pending.
-    #expect(try store.pullCursor == 42)
-    #expect(try store.pullEpoch == "epoch-9")
-    #expect(try store.resyncPending == false)
+    #expect(try store.pullPoint() == PullPoint(resume: 42, epoch: "epoch-9", pending: false))
     #expect(try fileUserVersion(url) == 1)
 }
