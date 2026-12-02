@@ -57,8 +57,14 @@ extension NotesCrypto {
     /// Decrypts a locked note with the account password.
     ///
     /// Throws authenticationFailed for a wrong password, a blob moved
-    /// between notes, or any tampering — the caller treats them all the
-    /// same way.
+    /// between notes, or any tampering — the app's prompt gives these one
+    /// sentence — and unsupportedBlobFormat for a blob this reader does
+    /// not know, which the prompt answers on its own (user 2026-12-02).
+    ///
+    /// A change of password is this open under the current password, then
+    /// makeLockedNote under the new one: a re-wrap is a seal, and the seal
+    /// hands back the key it drew, so an open copy adopts it without a
+    /// third KDF.
     public static func unlockLockedNote(
         _ blob: Data, id: String, password: String
     ) throws -> (text: String, key: LockedNoteKey) {
@@ -97,30 +103,6 @@ extension NotesCrypto {
         }
         let body = blob.dropFirst(lockedHeaderLength)
         return String(decoding: try openBox(body, key: key.symmetricKey, aad: lockedNoteAAD(id)), as: UTF8.self)
-    }
-
-    /// Re-wraps the locked note's key under the new password, for Change
-    /// Password, which re-wraps every locked note.
-    ///
-    /// Throws authenticationFailed without producing anything when the
-    /// current password is wrong.
-    /// Like makeLockedNote's, the work factor is not the caller's choice;
-    /// tests reach the `iterations:` overload through `@testable`.
-    public static func rewrapLockedNote(
-        _ blob: Data, id: String, currentPassword: String, newPassword: String
-    ) throws -> Data {
-        try rewrapLockedNote(
-            blob, id: id, currentPassword: currentPassword, newPassword: newPassword,
-            iterations: pbkdf2Iterations
-        )
-    }
-
-    static func rewrapLockedNote(
-        _ blob: Data, id: String, currentPassword: String, newPassword: String,
-        iterations: Int
-    ) throws -> Data {
-        let (text, _) = try unlockLockedNote(blob, id: id, password: currentPassword)
-        return try makeLockedNote(text, id: id, password: newPassword, iterations: iterations).blob
     }
 
     /// A blob starting with the locked format byte: the list shows a lock,

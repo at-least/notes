@@ -2,6 +2,19 @@ import CryptoKit
 import Foundation
 import Security
 
+/// What reading the Keychain item gave.
+///
+/// The three are kept apart because the app answers each differently: no
+/// item routes like a new device, and only a stale key may delete the item.
+/// A read that failed says nothing about the key — the device may be locked
+/// before first unlock — so it gets its own sentences and the item stays
+/// (user 2026-12-02).
+enum KeychainRead: Equatable {
+    case key(SymmetricKey)
+    case notFound
+    case failed(OSStatus)
+}
+
 /// The master key's Keychain storage: one instance for the app's process,
 /// built in NotesApp with its service name.
 struct MasterKeychain {
@@ -15,7 +28,7 @@ struct MasterKeychain {
         MasterKeychain(service: "com.newlix.notes" + (tempStoreSuffix ?? ""))
     }
 
-    func load() -> SymmetricKey? {
+    func read() -> KeychainRead {
         var query = baseQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -26,12 +39,11 @@ struct MasterKeychain {
             guard let data = result as? Data else {
                 fatalError("Keychain returned \(String(describing: result)) instead of data")
             }
-            return SymmetricKey(data: data)
+            return .key(SymmetricKey(data: data))
         case errSecItemNotFound:
-            return nil
+            return .notFound
         default:
-            assertionFailure("Keychain load failed: \(status)")
-            return nil
+            return .failed(status)
         }
     }
 

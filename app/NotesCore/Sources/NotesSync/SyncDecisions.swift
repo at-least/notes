@@ -95,13 +95,13 @@ enum SyncDecisions {
     /// The keyring check (PLAN "Stale key").
     ///
     /// The keyring's key id must be the master key's, read without
-    /// decrypting a note. An unreadable blob ends the same way — the app's
-    /// answer to both is the unlock screen.
+    /// decrypting a note. A blob that does not parse is its own end: the
+    /// key may be the current one, so the item is kept (user 2026-12-02).
     static func keyringCheck(blob: Data, key: SymmetricKey) -> SyncEnd? {
         do {
             return try NotesCrypto.keyringKeyID(blob) == NotesCrypto.keyID(for: key) ? nil : .needsUnlock
         } catch {
-            return .needsUnlock
+            return .keyringUnusable
         }
     }
 

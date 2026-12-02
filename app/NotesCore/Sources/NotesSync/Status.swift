@@ -18,6 +18,15 @@ public enum SyncStatus: Equatable, Sendable {
     case retrying(String)
 }
 
+/// What the master-key reader the app hands in throws when the Keychain
+/// item cannot be read.
+///
+/// Not "no key", which routes as a new device, and never the item's
+/// deletion (user 2026-12-02). The sync turns it into its own end.
+public enum KeychainReadFailure: Error {
+    case keychainUnreadable
+}
+
 /// Why a sync ended early.
 ///
 /// A step throws it; `Sync.run` turns it into the status.
@@ -29,7 +38,17 @@ enum SyncEnd: Error, Equatable {
     /// An encryption or a store write failed, or the server answered
     /// outside its contract.
     case cantSync
+    /// No key here or no keyring on the server, or another key's: the app
+    /// routes again from the server's keyring check.
     case needsUnlock
+    /// The Keychain item could not be read (a status that says neither
+    /// present nor absent). Not `.needsUnlock`: that one deletes the item,
+    /// and a failed read says nothing about the key (user 2026-12-02).
+    case keychainUnreadable
+    /// The keyring is there and does not parse. Not `.needsUnlock` either:
+    /// the item is kept, since the key may well be the current one (user
+    /// 2026-12-02).
+    case keyringUnusable
     /// A blob the key cannot open; the row is named by its arrival, since
     /// its title is inside the blob. The retry meets the same row, so the
     /// message promises none.
@@ -71,6 +90,10 @@ extension SyncStatus {
             self = .failed(SyncMessages.undecryptable(receivedAt: receivedAt, locale: locale, timeZone: timeZone))
         case .needsUnlock:
             self = .needsUnlock
+        case .keychainUnreadable:
+            self = .failed(SyncMessages.keychainUnreadable)
+        case .keyringUnusable:
+            self = .failed(SyncMessages.keyringUnusable)
         case .serverProblem:
             self = .retrying(SyncMessages.serverProblem)
         case .cantSync:
@@ -89,8 +112,14 @@ extension SyncStatus {
     }
 }
 
-/// The five failure messages, in one place.
+/// The failure messages, in one place.
 enum SyncMessages {
+    /// The Keychain item could not be read; the next sync reads again.
+    static let keychainUnreadable = "Notes can't read the key from the Keychain. Sync waits for it."
+    /// The server's keyring does not parse: no password can be checked
+    /// against it until it is repaired.
+    static let keyringUnusable = "Notes can't read the password record on the server. Sync is paused until it can."
+
     /// The key could not be read; also the catch-all for an unexpected
     /// local failure.
     static let couldNotSync = "Notes couldn't sync. It will try again."

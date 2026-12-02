@@ -63,7 +63,7 @@ struct NewPasswordFields: View {
     /// a wrong-current-password failure clears the field here, everything
     /// else keeps the typing (a keyring changed on another device, no
     /// connection — what was typed is still what the user meant).
-    let error: String?
+    let error: Message?
     @State private var showsPassword = false
     @State private var showsCurrentPassword = false
     @FocusState private var focusedField: Field?
@@ -72,7 +72,7 @@ struct NewPasswordFields: View {
         password: Binding<String>,
         passwordLabel: String,
         onSubmit: @escaping () -> Void,
-        error: String? = nil,
+        error: Message? = nil,
         currentPassword: Binding<String>? = nil
     ) {
         _password = password
@@ -165,12 +165,12 @@ struct PasswordRevealToggle: View {
 }
 
 struct ActionStatus: View {
-    let error: String?
+    let error: Message?
     let isWorking: Bool
 
     var body: some View {
         if let error {
-            Text(error)
+            Text(error.text)
                 .foregroundStyle(.red)
         }
         if isWorking {

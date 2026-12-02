@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesSync
+
 @testable import NotesCrypto
 
 public func testID() -> String {
@@ -47,4 +48,17 @@ extension FakeNotesAPI {
     public func setChangesWait(_ wait: (@Sendable () async -> Void)?) { self.changesWait = wait }
     public func setPutError(id: String, error: NotesAPIError?) { self.putErrors[id] = error }
     public func setMaxPageSize(_ size: Int) { self.maxPageSize = size }
+}
+
+/// A fixture's seal of a plain row `id`: the store write a lock makes.
+public func lockNote(_ store: LocalStore, _ id: String, blob: Data, now: Int) throws {
+    let written = try store.replaceLockedBlobs([BlobChange(id: id, expected: nil, blob: blob)], now: now)
+    precondition(written == [id], "the fixture's seal of \(id) did not land")
+}
+
+/// A fixture's new blob for the locked row `id`, which must hold `old`: the
+/// store write a rewrap or an open copy's edit makes.
+public func setLockedBlob(_ store: LocalStore, _ id: String, from old: Data, blob: Data, now: Int) throws {
+    let written = try store.replaceLockedBlobs([BlobChange(id: id, expected: old, blob: blob)], now: now)
+    precondition(written == [id], "the fixture's new blob for \(id) did not land")
 }
