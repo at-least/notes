@@ -8,6 +8,8 @@ import os
 public actor Sync {
     private let store: LocalStore
     private let api: NotesAPI
+    /// The device's master key: nil when the Keychain holds none; throws
+    /// `KeychainReadFailure.keychainUnreadable` when the item cannot be read.
     private let masterKey: @Sendable () async throws -> SymmetricKey?
     private var running = false
     /// Set by every caller that arrives during a run: one more sync runs for
@@ -64,6 +66,8 @@ public actor Sync {
         do {
             guard let unlocked = try await masterKey() else { return .needsUnlock }
             key = unlocked
+        } catch KeychainReadFailure.keychainUnreadable {
+            return .failed(SyncMessages.keychainUnreadable)
         } catch {
             return .retrying(SyncMessages.couldNotSync)
         }
@@ -71,8 +75,10 @@ public actor Sync {
         do {
             // Stale key: the keyring's key_id tells whether the Keychain key
             // is the current one without decrypting a note. The app deletes
-            // the Keychain item on .needsUnlock; local plaintext stays and
-            // dirty notes upload after unlock.
+            // the Keychain item on .needsUnlock alone (a keyring that does
+            // not parse stops the sync with its own message and keeps it,
+            // user 2026-12-02); local plaintext stays and dirty notes upload
+            // after unlock.
             guard case .present(let keyring) = try await api.getKeyring() else { return .needsUnlock }
             if let end = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) {
                 return SyncStatus(end: end, refusals: refusals, locale: locale, timeZone: timeZone)

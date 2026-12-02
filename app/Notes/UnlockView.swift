@@ -3,7 +3,7 @@ import SwiftUI
 struct PasswordPrompt: View {
     let prompt: String
     @Binding var password: String
-    let error: String?
+    let error: Message?
     let isWorking: Bool
     let buttonTitle: String
     let action: () -> Void
@@ -38,9 +38,9 @@ struct PasswordPrompt: View {
         }
         // A wrong password leaves nothing worth keeping: the field clears
         // and takes focus back for the next attempt. Other failures (the
-        // keyring changed on another device, no connection) say nothing
-        // about the password, so the typing stays. The error line above
-        // stands either way.
+        // keyring changed on another device, no connection, a blob in a
+        // format this reader does not know) say nothing about the password,
+        // so the typing stays. The error line above stands either way.
         .onChange(of: error) { _, error in
             guard error == Message.wrongPassword else { return }
             password = ""
@@ -75,12 +75,11 @@ struct UnlockView: View {
                     .font(.title2.weight(.semibold))
             #endif
             PasswordPrompt(
-                prompt: model.unlockAfterStaleKey
-                    ? "Your password was changed on another device. Enter that password to continue."
-                    // First unlock on this device: the password was made
-                    // elsewhere, so the field says so rather than sitting
-                    // bare.
-                    : "Enter the password you created on your other device.",
+                // The prompt says which cause put the screen up: a stale
+                // key, a Keychain item that could not be read, or a first
+                // unlock on this device (the password was made elsewhere,
+                // so the field says so rather than sitting bare).
+                prompt: model.unlockPrompt.text,
                 password: $password,
                 error: model.actionError,
                 isWorking: model.isWorking,

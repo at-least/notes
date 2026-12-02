@@ -69,26 +69,16 @@ struct NotesApp: App {
                     }
                     CommandMenu("Note") {
                         Button("Lock Note") {
-                            if let note = model.selectedNote {
-                                model.lockPressed(for: note)
-                            }
+                            model.pressLock()
                         }
                         .keyboardShortcut("l")
-                        .disabled(lockCommandUnavailable)
+                        .disabled(!model.lockNoteEnabled)
                     }
                 }
             Settings { SettingsChangePassword(model: model) }
         #else
             WindowGroup { root }
         #endif
-    }
-
-    /// The Lock Note command is enabled exactly where the toolbar's Lock
-    /// Note button is: a selected note that is either unlocked or open in
-    /// the session.
-    private var lockCommandUnavailable: Bool {
-        guard let note = model.selectedNote else { return true }
-        return note.isLocked && !model.isOpen(note.id)
     }
 
     private var root: some View {
@@ -160,7 +150,7 @@ private struct AppRootView: View {
         ContentUnavailableView {
             Label("Can't Reach the Server", systemImage: "network.slash")
         } description: {
-            Text(Message.noConnectionScreen)
+            Text(Message.noConnectionScreen.text)
         }
         // The tailnet can come back without the app ever
         // deactivating, so appBecameActive alone may never fire:

@@ -63,6 +63,21 @@ private struct Connection: @unchecked Sendable {
     let handle: OpaquePointer
 }
 
+/// One locked-blob write: what the row must hold for `blob` to land on it.
+public struct BlobChange: Equatable, Sendable {
+    public let id: String
+    /// The blob the row holds as the caller read it; nil when the row must
+    /// be plain, which is the seal of a plain note.
+    public let expected: Data?
+    public let blob: Data
+
+    public init(id: String, expected: Data?, blob: Data) {
+        self.id = id
+        self.expected = expected
+        self.blob = blob
+    }
+}
+
 /// Every note lives here, in one SQLite file; the store owns the schema, the
 /// migration, and every transaction.
 ///
@@ -235,50 +250,41 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// Locks an unlocked note: the plaintext leaves the store and only the
-    /// caller's locked blob stays. `base_version` does not move — the server
-    /// has never seen the locked blob, so the note stays dirty and the push
-    /// uploads it verbatim.
-    public func lockNote(id: String, blob: Data, now: Int) throws {
-        precondition(
-            NotesCrypto.isLockedNote(blob),
-            "lockNote on \(id) with a blob without the 0x02 format byte"
-        )
-        try locked {
-            let changed = try update(
-                "UPDATE notes SET text = NULL, blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND blob IS NULL",
-                bind: {
-                    bindBlob(in: $0, at: 1, value: blob)
-                    bindInt(in: $0, at: 2, value: now)
-                    bindText(in: $0, at: 3, value: id)
-                }
-            )
-            guard changed == 1 else {
-                throw LocalStoreError.unexpectedState("lockNote on missing or already locked note \(id)")
-            }
-        }
-    }
-
-    /// Stores a new blob for an already locked note: an edit made while the
-    /// note is open in a session (the caller reseals), or a rewrap.
+    /// Replaces a locked note's blob, or seals a plain note with one, each
+    /// against the blob the caller read: the row takes `blob` only while it
+    /// still holds exactly `expected` (nil: a plain row, the seal's case).
     ///
-    /// Verbatim, no master-key encryption.
-    public func setLockedBlob(id: String, blob: Data, now: Int) throws {
-        precondition(
-            NotesCrypto.isLockedNote(blob),
-            "setLockedBlob on \(id) with a blob without the 0x02 format byte"
-        )
-        try locked {
-            let changed = try update(
-                "UPDATE notes SET blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND blob IS NOT NULL AND deleted = 0",
-                bind: {
-                    bindBlob(in: $0, at: 1, value: blob)
-                    bindInt(in: $0, at: 2, value: now)
-                    bindText(in: $0, at: 3, value: id)
-                }
+    /// One transaction for every change, so all land or none. A pull that
+    /// replaced a row meanwhile is never overwritten: a pull's write keeps
+    /// the `revision`, so the blob is what tells the row moved. The ids
+    /// written come back; every other row was moved, deleted or unlocked,
+    /// and the caller decides what that means. `edited_at` moves with each
+    /// write, and the row goes dirty: the push uploads the blob verbatim.
+    public func replaceLockedBlobs(_ changes: [BlobChange], now: Int) throws -> [String] {
+        for change in changes {
+            precondition(
+                NotesCrypto.isLockedNote(change.blob),
+                "replaceLockedBlobs on \(change.id) with a blob without the 0x02 format byte"
             )
-            guard changed == 1 else {
-                throw LocalStoreError.unexpectedState("setLockedBlob on missing or unlocked note \(id)")
+        }
+        return try locked {
+            try transaction {
+                var written: [String] = []
+                for change in changes {
+                    let changed = try update(
+                        "UPDATE notes SET text = NULL, blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND deleted = 0 AND blob IS ?",
+                        bind: {
+                            bindBlob(in: $0, at: 1, value: change.blob)
+                            bindInt(in: $0, at: 2, value: now)
+                            bindText(in: $0, at: 3, value: change.id)
+                            bindBlob(in: $0, at: 4, value: change.expected)
+                        }
+                    )
+                    if changed == 1 {
+                        written.append(change.id)
+                    }
+                }
+                return written
             }
         }
     }

@@ -283,16 +283,17 @@ import Testing
     #expect(await fake.changeCalls() == [0])
 }
 
-@Test func lockingAnAlreadyLockedNoteThrows() throws {
+@Test func lockingAnAlreadyLockedNoteWritesNothing() throws {
     let store = try LocalStore(path: tempStoreURL("double-lock"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 100)
     let blob = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100).blob
-    try store.lockNote(id: id, blob: blob, now: 200)
+    try lockNote(store, id, blob: blob, now: 200)
 
-    #expect(throws: LocalStoreError.self) {
-        try store.lockNote(id: id, blob: blob, now: 300)
-    }
+    // A moved row is an outcome, not an error: the write names the rows it took.
+    let (relock, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
+    #expect(try store.replaceLockedBlobs([BlobChange(id: id, expected: nil, blob: relock)], now: 300).isEmpty)
+    #expect(try store.note(id: id)?.blob == blob)
 }
 
 @Test func aCleanNoteBecomesLockedWhenAPulledRowCarriesALockedBlob() async throws {
@@ -440,7 +441,7 @@ import Testing
     try store.createNote(id: id, text: "v1", now: 1)
     #expect(await sync.syncNow() == .idle)
     let (blob, _) = try NotesCrypto.makeLockedNote("v1", id: id, password: "lock password 12", iterations: 100)
-    try store.lockNote(id: id, blob: blob, now: 2)
+    try lockNote(store, id, blob: blob, now: 2)
     #expect(await sync.syncNow() == .idle)
 
     // Another device's edit is the next version: the server bumps the
@@ -467,10 +468,10 @@ import Testing
     try store.createNote(id: id, text: "v1", now: 1)
     #expect(await sync.syncNow() == .idle)
     let (firstBlob, _) = try NotesCrypto.makeLockedNote("v1", id: id, password: "lock password 12", iterations: 100)
-    try store.lockNote(id: id, blob: firstBlob, now: 2)
+    try lockNote(store, id, blob: firstBlob, now: 2)
     #expect(await sync.syncNow() == .idle)
     let (secondBlob, _) = try NotesCrypto.makeLockedNote("v2", id: id, password: "lock password 12", iterations: 100)
-    try store.setLockedBlob(id: id, blob: secondBlob, now: 3)
+    try setLockedBlob(store, id, from: firstBlob, blob: secondBlob, now: 3)
 
     let serverBlob = try NotesCrypto.makeLockedNote(
         "edited elsewhere", id: id, password: "lock password 12", iterations: 100
@@ -527,10 +528,10 @@ import Testing
     try store.createNote(id: id, text: "v1", now: 1)
     #expect(await sync.syncNow() == .idle)
     let (firstBlob, _) = try NotesCrypto.makeLockedNote("v1", id: id, password: "lock password 12", iterations: 100)
-    try store.lockNote(id: id, blob: firstBlob, now: 2)
+    try lockNote(store, id, blob: firstBlob, now: 2)
     #expect(await sync.syncNow() == .idle)
     let (secondBlob, _) = try NotesCrypto.makeLockedNote("v2", id: id, password: "lock password 12", iterations: 100)
-    try store.setLockedBlob(id: id, blob: secondBlob, now: 3)
+    try setLockedBlob(store, id, from: firstBlob, blob: secondBlob, now: 3)
 
     // Another device unlocked and edited the note: the server row now holds
     // a format-0x01 blob.
@@ -554,7 +555,7 @@ import Testing
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
-    try store.lockNote(id: id, blob: blob, now: 2)
+    try lockNote(store, id, blob: blob, now: 2)
 
     // The plaintext replaces the blob, so the locked/text pairing never
     // breaks and no plaintext of the locked form survives.
@@ -900,6 +901,11 @@ private func utc() throws -> TimeZone {
     #expect(status(nil) == .idle)
     #expect(status(.offline) == .idle)
     #expect(status(.needsUnlock) == .needsUnlock)
+    // The two stops that keep the Keychain item say so and need the user
+    // (user 2026-12-02); they are failures, not self-healing retries.
+    #expect(status(.keychainUnreadable) == .failed("Notes can't read the key from the Keychain. Sync waits for it."))
+    #expect(
+        status(.keyringUnusable) == .failed("Notes can't read the password record on the server. Sync is paused until it can."))
     #expect(status(.serverProblem) == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
     #expect(status(.cantSync) == .retrying("Notes couldn't sync. It will try again."))
 
@@ -913,6 +919,7 @@ private func utc() throws -> TimeZone {
     // 2026-12-02, T3). Any other early end still says what ended it.
     #expect(status(.offline, tooLarge) == .failed("“Big” is too large to sync. Shorten it or split it."))
     #expect(status(.offline, Refusals(rejected: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
+    #expect(status(.keychainUnreadable, tooLarge) == .failed("Notes can't read the key from the Keychain. Sync waits for it."))
     #expect(status(.serverProblem, tooLarge) == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
     #expect(status(.cantSync, tooLarge) == .retrying("Notes couldn't sync. It will try again."))
 
@@ -938,11 +945,24 @@ private func utc() throws -> TimeZone {
     #expect(SyncEnd.of(.tooLarge) == .cantSync)
 }
 
-@Test func theKeyringCheckEndsTheSyncForAnotherKeyOrAnUnreadableBlob() throws {
+/// Three causes, three ends: only another key's id asks for the unlock
+/// (which deletes the Keychain item); a blob that does not parse stops with
+/// its own message and keeps the item (user 2026-12-02).
+@Test func theKeyringCheckEndsTheSyncForAnotherKey() throws {
     let key = NotesCrypto.generateMasterKey()
     #expect(SyncDecisions.keyringCheck(blob: try makeKeyringData(key: key), key: key) == nil)
     #expect(SyncDecisions.keyringCheck(blob: try makeKeyringData(key: NotesCrypto.generateMasterKey()), key: key) == .needsUnlock)
-    #expect(SyncDecisions.keyringCheck(blob: Data([1, 2, 3]), key: key) == .needsUnlock)
+}
+
+@Test func theKeyringCheckStopsOnABlobThatDoesNotParse() throws {
+    let key = NotesCrypto.generateMasterKey()
+    // Not JSON; and a keyring of another format, which the key-id read refuses too.
+    #expect(SyncDecisions.keyringCheck(blob: Data([1, 2, 3]), key: key) == .keyringUnusable)
+    var otherFormat = try #require(
+        JSONSerialization.jsonObject(with: makeKeyringData(key: key)) as? [String: Any], "the keyring fixture is a JSON object")
+    otherFormat["format"] = 2
+    #expect(
+        SyncDecisions.keyringCheck(blob: try JSONSerialization.data(withJSONObject: otherFormat), key: key) == .keyringUnusable)
 }
 
 @Test func conflictCopyTextCarriesTheTitleTheDateAndTheServerText() throws {
@@ -973,6 +993,8 @@ private func utc() throws -> TimeZone {
 
 @Test func theSyncMessagesAreByteExact() throws {
     #expect(SyncMessages.couldNotSync == "Notes couldn't sync. It will try again.")
+    #expect(SyncMessages.keychainUnreadable == "Notes can't read the key from the Keychain. Sync waits for it.")
+    #expect(SyncMessages.keyringUnusable == "Notes can't read the password record on the server. Sync is paused until it can.")
     #expect(SyncMessages.serverProblem == "Notes couldn't sync. The server had a problem. It will try again.")
     // The decrypt failure names the row by its arrival in the device's
     // relative style, with the locale and zone given.
@@ -1067,7 +1089,7 @@ private func utc() throws -> TimeZone {
     // Every editor write on an existing row bumps by one: lock, delete,
     // restore.
     let (blob, _) = try NotesCrypto.makeLockedNote("sealed", id: id, password: "lock password 12", iterations: 100)
-    try store.lockNote(id: id, blob: blob, now: 4)
+    try lockNote(store, id, blob: blob, now: 4)
     #expect(try store.note(id: id)?.revision == 2)
     let locked = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 5)
@@ -1093,7 +1115,7 @@ private func utc() throws -> TimeZone {
     // Lock: the plaintext leaves, the blob stays, the base does not move —
     // the server has never seen the locked blob.
     let (blob, _) = try NotesCrypto.makeLockedNote("second", id: id, password: "lock password 12", iterations: 100)
-    try store.lockNote(id: id, blob: blob, now: 3)
+    try lockNote(store, id, blob: blob, now: 3)
     let lockedNote = try #require(try store.note(id: id))
     #expect(lockedNote.isLocked)
     #expect(lockedNote.text == nil)
@@ -1103,7 +1125,7 @@ private func utc() throws -> TimeZone {
 
     // Rewrap: the blob swaps, still dirty.
     let (rewrapped, _) = try NotesCrypto.makeLockedNote("rewrapped", id: id, password: "lock password 12", iterations: 100)
-    try store.setLockedBlob(id: id, blob: rewrapped, now: 4)
+    try setLockedBlob(store, id, from: blob, blob: rewrapped, now: 4)
     #expect(try store.note(id: id)?.blob == rewrapped)
     #expect(try store.note(id: id)?.isDirty == true)
 
@@ -1444,7 +1466,7 @@ private func fileUserVersion(_ url: URL) throws -> Int {
     // a living note can be locked at last.
     try store.createNote(id: "n", text: "plain", now: 2)
     let (blob, _) = try NotesCrypto.makeLockedNote("plain", id: "n", password: "lock password 12", iterations: 100)
-    try store.lockNote(id: "n", blob: blob, now: 3)
+    try lockNote(store, "n", blob: blob, now: 3)
     #expect(try store.note(id: "n")?.isLocked == true)
 }
 

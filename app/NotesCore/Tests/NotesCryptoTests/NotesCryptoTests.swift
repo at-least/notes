@@ -221,52 +221,45 @@ import Testing
     }
 }
 
-@Test func rewrapLockedNoteUnlocksUnderTheNewPassword() throws {
+/// A change of password is an open under the current password, then a
+/// seal under the new one: the new blob opens under the new password, and
+/// the old key opens nothing in it.
+@Test func anOpenThenSealUnderANewPasswordRetiresTheOldKey() throws {
     let id = "0b79ec50-7777-4fbd-8654-4566a6b1a777"
     let (blob, oldKey) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
-    let rewrapped = try NotesCrypto.rewrapLockedNote(
-        blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 100
-    )
-    let (text, newKey) = try NotesCrypto.unlockLockedNote(rewrapped, id: id, password: "new password 34")
-    #expect(text == "secret")
-    let opened = try NotesCrypto.openLockedNote(rewrapped, id: id, key: newKey)
-    #expect(opened == "secret")
+    let (text, _) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "old password 12")
+    let (sealed, newKey) = try NotesCrypto.makeLockedNote(text, id: id, password: "new password 34", iterations: 100)
+    #expect(try NotesCrypto.unlockLockedNote(sealed, id: id, password: "new password 34").text == "secret")
+    #expect(try NotesCrypto.openLockedNote(sealed, id: id, key: newKey) == "secret")
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.openLockedNote(rewrapped, id: id, key: oldKey)
+        try NotesCrypto.openLockedNote(sealed, id: id, key: oldKey)
+    }
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(sealed, id: id, password: "old password 12")
     }
 }
 
-@Test func rewrapLockedNoteAppliesTheRequestedWorkFactor() throws {
+/// The seal a change writes carries the work factor it was asked for.
+@Test func aSealWritesTheRequestedWorkFactor() throws {
     let id = "0b79ec50-eeee-4fbd-8654-4566a6b1eeee"
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
-    let rewrapped = try NotesCrypto.rewrapLockedNote(
-        blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 1000
-    )
+    let (text, _) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "old password 12")
+    let sealed = try NotesCrypto.makeLockedNote(text, id: id, password: "new password 34", iterations: 1000).blob
     let iterationsStart = 1 + NotesCrypto.saltLength
     let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
-    #expect(NotesCrypto.bigEndianUInt32Value(rewrapped.subdata(in: iterationsRange)) == 1000)
-    let (text, _) = try NotesCrypto.unlockLockedNote(rewrapped, id: id, password: "new password 34")
-    #expect(text == "secret")
+    #expect(NotesCrypto.bigEndianUInt32Value(sealed.subdata(in: iterationsRange)) == 1000)
+    #expect(try NotesCrypto.unlockLockedNote(sealed, id: id, password: "new password 34").text == "secret")
 }
 
-@Test func rewrapLockedNoteRefusesAWrongCurrentPassword() throws {
-    let id = "0b79ec50-7777-4fbd-8654-4566a6b1a777"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
-    #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.rewrapLockedNote(blob, id: id, currentPassword: "nope", newPassword: "new password 34", iterations: 100)
-    }
-}
-
-@Test func rewrapLockedNoteDrawsAFreshSaltEachTime() throws {
+/// Every seal draws its own salt: two seals of the same text under the same
+/// password differ from the blob they re-wrap and from each other.
+@Test func eachSealDrawsAFreshSalt() throws {
     let id = "0b79ec50-bbbb-4fbd-8654-4566a6b1bbbb"
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
+    let (text, _) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "old password 12")
     let saltRange = 1..<1 + NotesCrypto.saltLength
-    let first = try NotesCrypto.rewrapLockedNote(
-        blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 100
-    )
-    let second = try NotesCrypto.rewrapLockedNote(
-        blob, id: id, currentPassword: "old password 12", newPassword: "new password 34", iterations: 100
-    )
+    let first = try NotesCrypto.makeLockedNote(text, id: id, password: "new password 34", iterations: 100).blob
+    let second = try NotesCrypto.makeLockedNote(text, id: id, password: "new password 34", iterations: 100).blob
     let originalSalt = blob.subdata(in: saltRange)
     let firstSalt = first.subdata(in: saltRange)
     let secondSalt = second.subdata(in: saltRange)
@@ -342,15 +335,4 @@ import Testing
     let iterationsStart = 1 + NotesCrypto.saltLength
     let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
     #expect(NotesCrypto.bigEndianUInt32Value(blob.subdata(in: iterationsRange)) == 600_000)
-}
-
-@Test func rewrapLockedNoteDefaultsToTheCurrentWorkFactor() throws {
-    let id = "0b79ec50-dddd-4fbd-8654-4566a6b1dddd"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
-    let rewrapped = try NotesCrypto.rewrapLockedNote(
-        blob, id: id, currentPassword: "old password 12", newPassword: "new password 34"
-    )
-    let iterationsStart = 1 + NotesCrypto.saltLength
-    let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
-    #expect(NotesCrypto.bigEndianUInt32Value(rewrapped.subdata(in: iterationsRange)) == 600_000)
 }

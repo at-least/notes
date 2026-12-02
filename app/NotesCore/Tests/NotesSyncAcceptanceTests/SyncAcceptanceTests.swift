@@ -156,12 +156,47 @@ private struct UnreadableKeyError: Error {}
     #expect(note.isDirty)
 }
 
+/// The two stops that keep the Keychain item, through the sync's entry
+/// point.
+///
+/// A keyring that does not parse, and a Keychain read that fails (user
+/// 2026-12-02). Neither is `.needsUnlock`, which the app answers by
+/// deleting the item.
+@Test func anUnreadableKeyringStopsTheSyncWithItsOwnMessage() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(Data("not a keyring".utf8))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "stays dirty", now: 1)
+
+    #expect(
+        await sync.syncNow() == .failed("Notes can't read the password record on the server. Sync is paused until it can."))
+    #expect(await fake.putCalls().isEmpty)
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "stays dirty")
+    #expect(note.isDirty)
+}
+
+@Test func aKeychainReadThatFailsStopsTheSyncWithItsOwnMessage() async throws {
+    let fake = FakeNotesAPI(epoch: "epoch-1")
+    let store = try LocalStore(path: tempStoreURL("keychain-unreadable"))
+    let sync = Sync(store: store, api: fake, masterKey: { throw KeychainReadFailure.keychainUnreadable })
+    let id = testID()
+    try store.createNote(id: id, text: "typed", now: 1)
+
+    #expect(
+        await sync.syncNow() == .failed("Notes can't read the key from the Keychain. Sync waits for it."))
+    #expect(await fake.changeCalls().isEmpty)
+}
+
 @Test func setTextOnALockedNoteReplacesTheBlobWithThePlaintext() throws {
     let store = try LocalStore(path: tempStoreURL("unlock"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 100)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-    try store.lockNote(id: id, blob: blob, now: 200)
+    try lockNote(store, id, blob: blob, now: 200)
 
     try store.setText(id: id, text: "typed after unlock", now: 300)
     let note = try #require(try store.note(id: id))
@@ -181,7 +216,7 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-    try store.lockNote(id: id, blob: blob, now: 2)
+    try lockNote(store, id, blob: blob, now: 2)
     try store.deleteNote(id: id, now: 3)
 
     // The server stores no blob on a deleted row.
@@ -202,7 +237,7 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-    try store.lockNote(id: id, blob: blob, now: 2)
+    try lockNote(store, id, blob: blob, now: 2)
     await fake.setLoseResponseAfterApply(true)
     #expect(await sync.syncNow() == .idle)
     await fake.setLoseResponseAfterApply(false)
@@ -227,7 +262,7 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-    try store.lockNote(id: id, blob: blob, now: 2)
+    try lockNote(store, id, blob: blob, now: 2)
     let captured = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 3)
     try store.restoreNote(captured)
@@ -441,7 +476,7 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-    try store.lockNote(id: id, blob: blob, now: 2)
+    try lockNote(store, id, blob: blob, now: 2)
 
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))

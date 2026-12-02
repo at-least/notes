@@ -21,16 +21,32 @@ import NotesAPI
             var keyringVersion = 0
             var keyringBlob: Data?
             var nextSeq = 0
+            /// UI-test hooks, scripted by a test's rewrite of the file
+            /// (DEBUG only; the real server has neither).
+            ///
+            /// Every keyring read waits this long first, so a test finds a
+            /// flow still in flight (a second Lock press while the first
+            /// seals).
+            var keyringReadDelayMs = 0
+            /// The keyring PUT waits, polling the file, until a test's
+            /// rewrite clears it (60 s at most).
+            ///
+            /// That is the window in which a test lands a sync's pull during
+            /// a change of password. While it waits, a marker file beside
+            /// the state file says so, so the test knows the window is open.
+            var holdKeyringPut = false
         }
 
         private var state = State()
         private let fileURL: URL
+        private let holdMarkerURL: URL
         /// The file as this actor last read or wrote it; the disk holding
         /// anything else is a test's rewrite.
         private var fileData: Data?
 
         init(directory: URL) {
             fileURL = directory.appendingPathComponent("fake-server.json")
+            holdMarkerURL = directory.appendingPathComponent("fake-server-keyring-put-held")
             let saved = try? Data(contentsOf: fileURL)
             if let saved, let decoded = try? JSONDecoder().decode(State.self, from: saved) {
                 state = decoded
@@ -103,14 +119,32 @@ import NotesAPI
             return .applied(version: version)
         }
 
-        func getKeyring() throws -> KeyringState {
+        func getKeyring() async throws -> KeyringState {
             reloadIfRewritten()
+            if state.keyringReadDelayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(state.keyringReadDelayMs))
+                reloadIfRewritten()
+            }
             guard let blob = state.keyringBlob else { return .absent }
             return .present(KeyringResponse(version: state.keyringVersion, blob: blob))
         }
 
-        func putKeyring(baseVersion: Int, blob: Data) throws -> PutKeyringOutcome {
+        func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
             reloadIfRewritten()
+            var waitedMs = 0
+            // The actor stays free while the PUT waits: a sync's pull lands
+            // through it, which is the point of the hold.
+            if state.holdKeyringPut {
+                // The marker is only ever polled for; a test's timeout says
+                // if it never came.
+                try? Data().write(to: holdMarkerURL, options: .atomic)
+            }
+            while state.holdKeyringPut, waitedMs < 60_000 {
+                try? await Task.sleep(for: .milliseconds(100))
+                waitedMs += 100
+                reloadIfRewritten()
+            }
+            try? FileManager.default.removeItem(at: holdMarkerURL)
             if state.keyringBlob != nil, state.keyringVersion != baseVersion {
                 return .conflict(currentVersion: state.keyringVersion)
             }

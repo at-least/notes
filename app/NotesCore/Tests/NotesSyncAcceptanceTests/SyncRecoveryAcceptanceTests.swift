@@ -240,41 +240,47 @@ import Testing
     #expect(row.version == 1)
 }
 
-@Test func lockingTwiceThrowsAndABlobOnAnUnlockedNoteThrows() throws {
+/// A moved row takes no blob, and two writes in one call land together.
+///
+/// The all-or-nothing of a mid-transaction throw is untested here: no
+/// store-level failure is reachable through the entry points alone.
+@Test func aMovedRowTakesNoLockedBlobAndTwoWritesLandTogether() throws {
     let store = try LocalStore(path: tempStoreURL("lock-guards"))
     let id = testID()
     let other = testID()
+    let third = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     try store.createNote(id: other, text: "plain", now: 2)
+    try store.createNote(id: third, text: "third", now: 2)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-    try store.lockNote(id: id, blob: blob, now: 3)
+    try lockNote(store, id, blob: blob, now: 3)
 
-    var secondLockThrew = false
-    do {
-        let (relock, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-        try store.lockNote(id: id, blob: relock, now: 4)
-    } catch {
-        secondLockThrew = true
-    }
-    #expect(secondLockThrew)
+    // A second seal of the locked row, and a blob for a row whose expected
+    // blob is not what it holds (a plain row): neither lands, and neither is
+    // an error.
+    let (relock, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+    #expect(
+        try store.replaceLockedBlobs([BlobChange(id: id, expected: nil, blob: relock)], now: 4).isEmpty)
+    #expect(
+        try store.replaceLockedBlobs([BlobChange(id: other, expected: blob, blob: relock)], now: 5).isEmpty)
+    #expect(try store.note(id: other)?.text == "plain")
 
-    var blobOnPlainThrew = false
-    do {
-        let (plain, _) = try makeLockedNoteData("x", id: other, password: "lock password 12")
-        try store.setLockedBlob(id: other, blob: plain, now: 5)
-    } catch {
-        blobOnPlainThrew = true
-    }
-    #expect(blobOnPlainThrew)
-
-    // The happy paths still work: the first blob survived, and a rewrap of
-    // the open note replaces it.
-    let note = try #require(try store.note(id: id))
-    #expect(note.isLocked)
-    #expect(note.blob == blob)
+    // The writes that land: a swap against the blob the row holds, and a
+    // seal of a plain row — both in one call.
     let (rewrapped, _) = try makeLockedNoteData("rewrapped", id: id, password: "lock password 12")
-    try store.setLockedBlob(id: id, blob: rewrapped, now: 6)
-    #expect(try store.note(id: id)?.blob == rewrapped)
+    let (seal, _) = try makeLockedNoteData("third", id: third, password: "lock password 12")
+    #expect(
+        try store.replaceLockedBlobs(
+            [BlobChange(id: id, expected: blob, blob: rewrapped), BlobChange(id: third, expected: nil, blob: seal)],
+            now: 6) == [id, third])
+    let note = try #require(try store.note(id: id))
+    #expect(note.blob == rewrapped)
+    #expect(note.isDirty)
+    #expect(note.updatedAt == 6)
+    let sealed = try #require(try store.note(id: third))
+    #expect(sealed.isLocked)
+    #expect(sealed.text == nil)
+    #expect(sealed.blob == seal)
 }
 
 @Test func aRestoreDuringAnInFlightDeleteSurvivesTheAcceptedPush() async throws {
@@ -355,7 +361,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     let (seal, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-    try store.lockNote(id: id, blob: seal, now: 2)
+    try lockNote(store, id, blob: seal, now: 2)
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.row(id: id)?.version == 1)
 
@@ -365,7 +371,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (moved, _) = try makeLockedNoteData("moved", id: id, password: "lock password 12")
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: moved)
     let (resealed, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
-    try store.setLockedBlob(id: id, blob: resealed, now: 3)
+    try setLockedBlob(store, id, from: seal, blob: resealed, now: 3)
 
     // The sealed blobs cannot be compared or merged, so the push rebases
     // onto the server's version and stays dirty: a locked note makes no

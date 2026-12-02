@@ -210,6 +210,78 @@ final class NotesUITests: XCTestCase {
         try JSONSerialization.data(withJSONObject: state).write(to: serverStateFileURL, options: .atomic)
     }
 
+    /// The fake server's keyring, rewritten by the test: garbage (an
+    /// unreadable record) or another key's.
+    private enum ServerKeyring {
+        static let unreadable = "AAAA"
+
+        /// A keyring of another device's key.
+        ///
+        /// Readable (format 1; the reader takes the work factor from the
+        /// blob, so 100 iterations), a key id that is not this device's, and
+        /// a wrap no password opens. The stale-key route is reached through
+        /// it alone: an unreadable keyring stops the sync and keeps the
+        /// Keychain item (user 2026-12-02).
+        static var anotherKey: String {
+            let json =
+                "{\"format\":1,\"keyID\":\"0123456789abcdef\",\"kdf\":\"pbkdf2-sha256\",\"iterations\":100,"
+                + "\"wraps\":{\"password\":{\"salt\":\"AAAAAAAAAAAAAAAAAAAAAA==\","
+                + "\"sealed\":\"\(Data(repeating: 0, count: 60).base64EncodedString())\"}}}"
+            return Data(json.utf8).base64EncodedString()
+        }
+    }
+
+    /// A locked note the format writer sealed under another password (the
+    /// acceptance suite's golden): the row a test makes the server gain,
+    /// as a device with another password would publish one.
+    private static let arrivingLockedNoteID = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
+    private static let arrivingLockedNoteBlob =
+        "AqMW6iHldj5pgGqMexvGGiMACSfA7K8iMv6T81BheYXjTVg8sn/McsZIY5E84jsmEp4RriaXZuptR5hKt4iWFSxjomOXcjrqhnZZ02PfIvt1t78P37Nrm2ZnQNSvyqvYiamZ+XncXjGQo9WhwhlovlyvH9PuT6TBiwqlU7LBs6A=="
+
+    private var keyringPutHeldMarkerURL: URL {
+        get throws {
+            try XCTUnwrap(tempDirectory, "the test has no temp directory")
+                .appendingPathComponent("fake-server-keyring-put-held")
+        }
+    }
+
+    /// Waits for the fake server to hold the keyring PUT (the marker file
+    /// it writes there) and returns whether it did.
+    private func waitForKeyringPutHeld(timeout: TimeInterval) -> Bool {
+        guard let marker = try? keyringPutHeldMarkerURL else { return false }
+        let held = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: marker.path) }, object: nil)
+        return XCTWaiter.wait(for: [held], timeout: timeout) == .completed
+    }
+
+    /// Rewrites the server state while the PUT is held: applies `change`
+    /// and releases the hold.
+    private func releaseKeyringPut(_ change: (inout [String: Any]) -> Void) throws {
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the release")
+        change(&state)
+        state["holdKeyringPut"] = false
+        try writeServerState(state)
+    }
+
+    /// Opens Change Password on a process that holds no verified password,
+    /// types the current and the new password, and submits.
+    private func submitChangePassword(_ app: XCUIApplication, current: String, new: String) throws {
+        let settings = app.buttons["Change Password"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "the gear did not appear\n\(app.debugDescription)")
+        settings.tap()
+        let currentField = app.secureTextFields["Current password"]
+        XCTAssertTrue(
+            currentField.waitForExistence(timeout: 10),
+            "the change form did not ask for the current password\n\(app.debugDescription)")
+        click(currentField)
+        currentField.typeText(current)
+        let newField = app.secureTextFields["New password"]
+        XCTAssertTrue(newField.waitForExistence(timeout: 5), "the change form has no new-password field")
+        click(newField)
+        newField.typeText(new)
+        click(app.buttons["ChangePasswordSubmit"])
+    }
+
     /// Polls the fake server's state file until `met` holds.
     ///
     /// `met` holding is the debounced push landing; the notes last read are
@@ -1025,8 +1097,8 @@ final class NotesUITests: XCTestCase {
     /// The screen is reached the way the app reaches it: the device's key
     /// stops matching the server keyring (the password changed on another
     /// device), the sync tears the session down, and the keyring check
-    /// routes to unlock. The blob here is garbage, so no password opens it —
-    /// but a wrong password must still be refused, not waved through.
+    /// routes to unlock. The keyring is another key's, so no password opens
+    /// it — but a wrong password must still be refused, not waved through.
     func testUnlockScreenRefusesAWrongPassword() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1034,7 +1106,7 @@ final class NotesUITests: XCTestCase {
         app.terminate()
 
         var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
-        state["keyringBlob"] = "AAAA"
+        state["keyringBlob"] = ServerKeyring.anotherKey
         try writeServerState(state)
 
         let relaunched = try launchApp()
@@ -1055,9 +1127,9 @@ final class NotesUITests: XCTestCase {
     /// The stale-key flow deletes the Keychain item, and the relaunch is
     /// what shows it.
     ///
-    /// Reached the way the app reaches it (the garbage keyring above), the
-    /// flow tears the session down once the unlock screen is up — then the
-    /// app is terminated and relaunched. With the item deleted the launch
+    /// Reached the way the app reaches it (the other key's keyring above),
+    /// the flow tears the session down once the unlock screen is up — then
+    /// the app is terminated and relaunched. With the item deleted the launch
     /// routes to the unlock screen; with the old key still in the Keychain
     /// the launch would show the list first, and only the sync's keyring
     /// check would tear it back down, with the stale-key prompt the
@@ -1069,7 +1141,7 @@ final class NotesUITests: XCTestCase {
         app.terminate()
 
         var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
-        state["keyringBlob"] = "AAAA"
+        state["keyringBlob"] = ServerKeyring.anotherKey
         try writeServerState(state)
 
         let stale = try launchApp()
@@ -1323,5 +1395,251 @@ final class NotesUITests: XCTestCase {
             refused.waitForExistence(timeout: 10),
             "the old password still opened the note\n\(second.debugDescription)"
         )
+    }
+
+    /// A keyring that does not parse stops the sync with its own sentence
+    /// and keeps the Keychain item: the notes stay, the stale-key prompt
+    /// never shows, and a relaunch finds the list again (user 2026-12-02).
+    func testAnUnreadableKeyringStopsSyncAndKeepsTheKeychainItem() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
+        state["keyringBlob"] = ServerKeyring.unreadable
+        try writeServerState(state)
+
+        let stopped = try launchApp()
+        XCTAssertTrue(stopped.exists, "spawned app did not appear")
+        let line = stopped.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "Notes can't read the password record on the server.")
+        ).firstMatch
+        XCTAssertTrue(
+            line.waitForExistence(timeout: 30),
+            "the sync's sentence for an unreadable keyring never showed\n\(stopped.debugDescription)")
+        XCTAssertFalse(
+            stopped.staticTexts["Your password was changed on another device. Enter that password to continue."].exists,
+            "an unreadable keyring was reported as a stale key\n\(stopped.debugDescription)")
+        stopped.terminate()
+
+        // With the item kept, the relaunch shows the notes; a deletion would
+        // have routed it to the unlock screen.
+        let relaunched = try launchApp()
+        XCTAssertTrue(relaunched.exists, "spawned app did not appear")
+        XCTAssertTrue(
+            isListShown(relaunched, timeout: 30),
+            "the relaunch did not show the list: the item was deleted for an unreadable keyring\n\(relaunched.debugDescription)")
+        XCTAssertFalse(
+            relaunched.secureTextFields["Password"].waitForExistence(timeout: 3),
+            "the relaunch asked for a password\n\(relaunched.debugDescription)")
+    }
+
+    /// The keyring PUT refused (another device changed the password first,
+    /// 409): the form says so, stays up, and the note is still locked.
+    func testAChangePasswordAnotherDeviceBeatSaysSo() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "spawned app did not appear")
+        let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
+            createAndLockNote(fresh, text: "Secret stash")
+        XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
+        XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
+        fresh.terminate()
+
+        // The PUT is held once the change reaches it; meanwhile another
+        // device's change moves the keyring's version, so the held PUT is
+        // refused with 409 when it goes through.
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the hold")
+        state["holdKeyringPut"] = true
+        try writeServerState(state)
+        let changed = try launchApp()
+        XCTAssertTrue(changed.exists, "spawned app did not appear")
+        try submitChangePassword(changed, current: Self.password, new: "harbor window lamp")
+        XCTAssertTrue(waitForKeyringPutHeld(timeout: 30), "the keyring PUT was never held")
+        try releaseKeyringPut { state in
+            state["keyringVersion"] = (state["keyringVersion"] as? Int ?? 0) + 1
+        }
+
+        let refused = changed.staticTexts[
+            "Your password was changed on another device. Enter that password to continue."
+        ]
+        XCTAssertTrue(
+            refused.waitForExistence(timeout: 30),
+            "the refused PUT never said another device changed the password\n\(changed.debugDescription)")
+        XCTAssertTrue(
+            changed.buttons["ChangePasswordSubmit"].exists,
+            "the form left after the refusal\n\(changed.debugDescription)")
+        changed.terminate()
+        let second = try launchApp()
+        XCTAssertTrue(second.exists, "spawned app did not appear")
+        XCTAssertTrue(
+            second.staticTexts["Locked Note"].waitForExistence(timeout: 30),
+            "the note did not stay locked after the refused change\n\(second.debugDescription)")
+    }
+
+    /// A locked note another device published while Change Password ran
+    /// arrives through a sync before the commit: it is not lost, it is left
+    /// on the password it was sealed with, and the form names it (user
+    /// 2026-12-02).
+    func testALockedNoteArrivingDuringAChangeIsLeftAndNamed() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "spawned app did not appear")
+        let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
+            createAndLockNote(fresh, text: "Secret stash")
+        XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
+        XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
+        let pushed = try XCTUnwrap(waitForServerPush(), "the locked note never reached the fake server")
+        XCTAssertFalse(pushed.isEmpty, "the fake server holds no notes after the push")
+        fresh.terminate()
+
+        let changed = try launchApp()
+        XCTAssertTrue(changed.exists, "spawned app did not appear")
+        // The launch's sync runs first; a row added to the server before it
+        // would arrive before the change, not during it.
+        XCTAssertTrue(isListShown(changed, timeout: 30), "note list did not appear after the relaunch")
+        sleep(2)
+
+        // The server gains a locked note under another password, at a seq
+        // past the cursor, and the PUT of the change will be held.
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the hold")
+        var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
+        let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+        notes[Self.arrivingLockedNoteID] = [
+            "version": 1, "seq": nextSeq, "deleted": false, "blob": Self.arrivingLockedNoteBlob,
+            "updatedAt": Int(Date.now.timeIntervalSince1970 * 1000),
+        ]
+        state["notes"] = notes
+        state["nextSeq"] = nextSeq
+        state["holdKeyringPut"] = true
+        try writeServerState(state)
+
+        try submitChangePassword(changed, current: Self.password, new: "harbor window lamp")
+        XCTAssertTrue(waitForKeyringPutHeld(timeout: 30), "the keyring PUT was never held")
+
+        // Becoming active syncs: the pull lands the arriving row while the
+        // PUT is held, after the change read its locked rows.
+        XCUIDevice.shared.press(.home)
+        let backgrounded = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in changed.state == .runningBackground }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
+        changed.activate()
+        sleep(3)
+        try releaseKeyringPut { _ in }
+
+        let named = changed.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "still opens with your old password")
+        ).firstMatch
+        XCTAssertTrue(
+            named.waitForExistence(timeout: 30),
+            "the arriving note was never named as left on the old password\n\(changed.debugDescription)")
+        XCTAssertTrue(
+            changed.buttons["ChangePasswordSubmit"].exists,
+            "the form left as if nothing had been left\n\(changed.debugDescription)")
+    }
+
+    /// A second Lock press while the first seal runs does nothing: the
+    /// button is disabled meanwhile, and no failure shows for a seal that
+    /// succeeded (user 2026-12-02).
+    func testASecondLockPressDuringTheFirstIsIgnored() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "spawned app did not appear")
+        let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
+            createAndLockNote(fresh, text: "First stash")
+        XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
+        XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
+
+        // Every keyring read now takes a while, so the next seal stays in
+        // flight long enough for a second press.
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the slow read")
+        state["keyringReadDelayMs"] = 6000
+        try writeServerState(state)
+        createNote(fresh, text: "Second stash")
+        let lock = fresh.buttons["LockToolbar"]
+        XCTAssertTrue(lock.waitForExistence(timeout: 10), "Lock did not appear for the second note")
+        lock.tap()
+
+        let disabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "enabled == false"), object: lock)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [disabled], timeout: 10), .completed,
+            "the Lock button stayed enabled while the press ran\n\(fresh.debugDescription)")
+        // A press on the disabled button: nothing starts.
+        if lock.isHittable {
+            lock.tap()
+        }
+        // The seal lands: the toolbar's Lock leaves with the locked row, and
+        // no failure line shows for it.
+        let sealed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == 0"), object: lock)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [sealed], timeout: 60), .completed,
+            "the second note did not seal under the session password\n\(fresh.debugDescription)")
+        XCTAssertFalse(
+            fresh.staticTexts["Notes couldn't lock the note. Try again."].exists,
+            "a second press reported a failure for a seal that succeeded\n\(fresh.debugDescription)")
+        XCTAssertTrue(showList(fresh), "list did not reappear")
+        XCTAssertEqual(
+            fresh.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 2,
+            "the second note did not seal under the session password\n\(fresh.debugDescription)")
+    }
+
+    /// A change of password made from the sealed note's own prompt puts
+    /// the verified password into the session while the detail stands: the
+    /// detail opens the note on its own, not a blank pane.
+    func testAChangeFromThePromptOpensTheSealedNoteAfterwards() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "spawned app did not appear")
+        let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
+            createAndLockNote(fresh, text: "Secret stash")
+        XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
+        XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
+        fresh.terminate()
+
+        // No verified password in this process: the sealed note's detail is
+        // the prompt, and the gear sits in the detail's toolbar.
+        let changed = try launchApp()
+        XCTAssertTrue(changed.exists, "spawned app did not appear")
+        let row = changed.staticTexts["Locked Note"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the locked row did not survive the relaunch")
+        row.tap()
+        XCTAssertTrue(
+            changed.secureTextFields["Password"].waitForExistence(timeout: 10),
+            "the sealed note's detail did not prompt\n\(changed.debugDescription)")
+        try submitChangePassword(changed, current: Self.password, new: "harbor window lamp")
+        let changeGone = expectation(
+            for: NSPredicate(format: "exists == 0"), evaluatedWith: changed.buttons["ChangePasswordSubmit"])
+        wait(for: [changeGone], timeout: 60)
+
+        // The sheet left; the detail under it now holds a verified password
+        // and opens the note on its own.
+        let editor = changed.textViews.firstMatch
+        XCTAssertTrue(
+            editor.waitForExistence(timeout: 30),
+            "the sealed note did not open after the change made from its prompt\n\(changed.debugDescription)")
+        let value = editor.value as? String ?? ""
+        XCTAssertTrue(value.contains("Secret stash"), "the opened note is not the sealed one; editor value: \(value)")
     }
 }

@@ -167,10 +167,16 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   UInt32, a combined AES-GCM box holding the note's own random 256-bit key (authenticated data
   `"notes/v1/lock/" + id`), then a combined box of the note text under that key (authenticated data
   `"notes/v1/lock-note/" + id`). The master key cannot open a locked note: a device holding the Keychain key is
-  still locked out, which is the point. Change Password re-wraps every locked note with the new password.
-  Resealing an edit reuses the stored wrap header — no KDF per keystroke. An open session copy records the stored
-  blob it is current with; a sync that replaces or removes that blob (another device locked, unlocked or deleted the
-  note) closes the copy, because its key would otherwise seal edits into a blob no password opens.
+  still locked out, which is the point. Change Password re-wraps every locked note with the new password: each is an
+  open under the current password and a seal under the new one (the seal hands back the key it drew, so an open copy
+  adopts it: 2 + 2N KDFs for N closed locked notes, one fewer per open copy; user 2026-12-02, the third KDF per note
+  went). Resealing an edit reuses the stored wrap header — no KDF per keystroke. An open session copy records the
+  stored blob it is current with; a sync that replaces or removes that blob (another device locked, unlocked or deleted
+  the note) closes the copy, because its key would otherwise seal edits into a blob no password opens.
+- **Locked-blob writes are compare-and-swap on the blob they replace** (`replaceLockedBlobs`, user 2026-12-02): an
+  edit writes against the copy's blob, a change's commit against the blob it read, a seal against a plain row — all in
+  one transaction when there are several. A pull's write keeps the `revision`, so the blob is what tells a row moved;
+  a moved row is never overwritten, and the write returns the ids it took.
 - **Keyring blob** (JSON; opaque to the server):
   `{"format":1, "keyID", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
   `keyID` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
@@ -201,14 +207,38 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   is tried as the unlock password against it; absent or read-failed, the server check routes the phase again.
 - **Another device**: password → unwrap → Keychain.
 - **Change Password**: the current password — the session's verified one when the session holds it — then the new
-  password once → unwrap the master key with the current one (wrong → "That password is incorrect. Try again.", nothing sent) →
-  replace `wraps.password` with a new 16-byte salt and a new sealed box → `PUT /v1/keyring` with the version read.
-  On 409: "Your password was changed on another device. Enter that password to continue." and nothing else. Other
-  devices are unaffected: they hold the master key. A forgotten password has no path back; the keyring can only be
-  replaced by wiping the notes (out of v1).
-- **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the keyring
-  cannot be read, delete the Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty
-  notes upload after unlock.
+  password once → unwrap the master key with the current one (wrong → "That password is incorrect. Try again.", nothing
+  sent; a keyring that does not parse → "Notes can't change the password. The server's password record is damaged and
+  can't be read.") → replace `wraps.password` with a new 16-byte salt and a new sealed box → re-wrap every locked row
+  the store holds, in memory (nothing sent until every one is re-wrapped) → `PUT /v1/keyring` with the version read →
+  commit the re-wrapped blobs in one transaction.
+  On 409: "Your password was changed on another device. Enter that password to continue.", the verified password
+  dropped, and nothing else. Other devices are unaffected: they hold the master key. A forgotten password has no path
+  back; the keyring can only be replaced by wiping the notes (out of v1).
+  - The keyring PUT comes before the local commit (user 2026-12-02): with the commit first, a sync in the window would
+    push re-wrapped blobs no keyring opens, lost on every other device; PUT first, the worst case is local.
+  - A PUT whose answer was lost is settled by one read: a keyring that opens under the new password took it (one
+    KDF, that path alone); otherwise nothing landed.
+  - A commit that throws leaves the keyring on the new password and this device's locked notes on the old one — the one
+    state a transaction's throw can leave. The commit is kept and the same button retries it with no KDF and no network;
+    the form says "Notes changed the password on the server, but couldn't update the locked notes on this device. They
+    still open with your old password. Try again." (user 2026-12-02; it replaced "Notes couldn't finish changing the
+    password. Your locked notes still open with your old password. Try changing it again.", whose retry could not work).
+  - A locked row that changed or arrived while the change ran is settled after the commit: opened under the current
+    password and sealed under the new one (two KDFs), committed with its own compare-and-swap. One that still does not
+    open is left as it is and named: "Notes changed the password. One locked note that changed while Notes was working
+    still opens with your old password: the one updated {time}. To move it to the new password, open it with the old
+    password and copy its text into a new note." (a count and a list for several; user 2026-12-02).
+- **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the server has
+  no keyring, delete the Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty notes
+  upload after unlock. Two causes beside these keep the item and stop the sync with their own sentence in the attention
+  line (user 2026-12-02: the stale-key teardown answered them before, falsely): a Keychain item that cannot be read —
+  "Notes can't read the key from the Keychain. Sync waits for it." — and a keyring that does not parse — "Notes can't
+  read the password record on the server. Sync is paused until it can." The launch meets a failed Keychain read the same
+  way: with a keyring on the server, the unlock screen with "Notes can't read its Keychain item. Unlock the device, then
+  enter your password to restore it.", nothing deleted (no keyring is still setup, a failed read still the no-connection
+  screen); and the unlock screen answers a keyring that does not parse with "The server's password record is damaged and
+  can't be read. Notes can't check a password until it is repaired.", not a refused password.
 - Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
   password and an old keyring from a NAS snapshot; rotation is the answer to that and will use the format byte.
 
@@ -328,6 +358,18 @@ healthy sync, an offline device and a note waiting to sync show nothing; they re
   verified password, Lock seals straight away — the note reopens under the same password, so the confirm would
   guard nothing (user 2026-11-29) — and the sealed note's detail stays on the locked state (an Unlock press
   reopens it): the press ending back in the editor would read as nothing happening.
+- One Lock press and one Unlock press at a time (user 2026-12-02): the toolbar's Lock Note, the menu's and the
+  just-sealed detail's Unlock are disabled while their flow runs, and the editor takes no typing while a press does.
+  Each form has its own working state and failure line, cleared before each attempt.
+- A lock's keyring read that fails for transport says "Notes can't reach the server to lock this note. Connect to
+  your tailnet and try again."; any other answer says "Notes couldn't lock the note. Try again." (user 2026-12-02:
+  the reach sentence was shown for a server error too). A keyring that does not parse says "Notes can't lock the
+  note. The server's password record is damaged and can't be read." Locking an open copy again writes nothing: the
+  store already holds its latest blob, so the row keeps its last edit's date (user 2026-12-02).
+- The typed unlock has two sentences (user 2026-12-02): a wrong password, a moved or tampered blob and a failed KDF
+  say "That password is incorrect. Try again." and clear the field; a blob in a format this reader does not know says
+  "Notes can't read this note's lock. Update Notes on this device and try again." and keeps the typing. The
+  verified-password open keeps the cache on the format error; it drops it on a refusal.
 - v1 edits Markdown as plain text; a Preview toggle (user 2026-11-26) renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal.
 
