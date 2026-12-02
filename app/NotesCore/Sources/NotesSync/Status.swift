@@ -1,4 +1,5 @@
 import Foundation
+import NotesAPI
 
 /// What a finished sync wants the app to know.
 ///
@@ -17,6 +18,77 @@ public enum SyncStatus: Equatable, Sendable {
     case retrying(String)
 }
 
+/// Why a sync ended early.
+///
+/// A step throws it; `Sync.run` turns it into the status.
+enum SyncEnd: Error, Equatable {
+    /// A transport failure: the device is offline, which is deliberately
+    /// silent.
+    case offline
+    case serverProblem
+    /// An encryption or a store write failed, or the server answered
+    /// outside its contract.
+    case cantSync
+    case needsUnlock
+    /// A blob the key cannot open; the row is named by its arrival, since
+    /// its title is inside the blob. The retry meets the same row, so the
+    /// message promises none.
+    case undecryptable(Int)
+
+    /// The one mapping for every `NotesAPIError` the push does not handle
+    /// per note (a 400 or a 413 on the keyring read or a changes page ends
+    /// as a could-not-sync: the contract does not produce them).
+    static func of(_ error: NotesAPIError) -> SyncEnd {
+        switch error {
+        case .network:
+            return .offline
+        case .serverError, .badResponse:
+            return .serverProblem
+        default:
+            return .cantSync
+        }
+    }
+}
+
+/// The titles of the notes the push refused, the first of each kind; said
+/// by the sync's status whether the pull ran, went offline or never came.
+struct Refusals: Equatable {
+    var tooLarge: String?
+    var rejected: String?
+}
+
+extension SyncStatus {
+    /// The status of a sync that ended by `end` (nil: it ran to its end)
+    /// after a push that met `refusals`.
+    ///
+    /// An undecryptable row outranks a refusal: it stops every later sync.
+    /// A refusal outranks offline: the silence of `idle` is for being
+    /// offline, not for a note that will not sync until the user acts (user
+    /// 2026-12-02, T3).
+    init(end: SyncEnd?, refusals: Refusals, locale: Locale, timeZone: TimeZone) {
+        switch end {
+        case .undecryptable(let receivedAt):
+            self = .failed(SyncMessages.undecryptable(receivedAt: receivedAt, locale: locale, timeZone: timeZone))
+        case .needsUnlock:
+            self = .needsUnlock
+        case .serverProblem:
+            self = .retrying(SyncMessages.serverProblem)
+        case .cantSync:
+            self = .retrying(SyncMessages.couldNotSync)
+        case .offline, nil:
+            // The too-large message wins over the rejected one: it tells the
+            // user a way out.
+            if let title = refusals.tooLarge {
+                self = .failed(SyncMessages.tooLarge(title))
+            } else if let title = refusals.rejected {
+                self = .failed(SyncMessages.rejected(title))
+            } else {
+                self = .idle
+            }
+        }
+    }
+}
+
 /// The five failure messages, in one place.
 enum SyncMessages {
     /// The key could not be read; also the catch-all for an unexpected
@@ -26,13 +98,18 @@ enum SyncMessages {
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
     /// A note the key cannot open stopped the sync on.
     ///
-    /// The title is inside
-    /// the blob, so the row is named by when it arrived. The retry meets
-    /// the same row, so the message promises none.
-    static func decryptFailed(receivedAt: Int) -> String {
-        let date = Date(timeIntervalSince1970: Double(receivedAt) / 1000)
-        return "A note received "
-            + date.formatted(.relative(presentation: .named)) + " couldn't be decrypted. Notes stopped syncing."
+    /// The date is the device's relative style and calendar in the locale and
+    /// zone given;
+    /// the clock is Foundation's own (its anchored style describes the anchor
+    /// relative to the date, measured 2026-12-02, so it cannot stand in).
+    static func undecryptable(receivedAt: Int, locale: Locale, timeZone: TimeZone) -> String {
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
+        var style = Date.RelativeFormatStyle(presentation: .named)
+        style.locale = locale
+        style.calendar = calendar
+        let date = Date(timeIntervalSince1970: Double(receivedAt) / 1000).formatted(style)
+        return "A note received " + date + " couldn't be decrypted. Notes stopped syncing."
     }
 
     /// A note too large for the server.

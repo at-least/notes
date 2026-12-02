@@ -2,14 +2,20 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import os
 
 /// Push, then pull, one sync at a time.
 public actor Sync {
     private let store: LocalStore
     private let api: NotesAPI
     private let masterKey: @Sendable () async throws -> SymmetricKey?
-    private var lastStatus: SyncStatus = .idle
-    private var isSyncing = false
+    private var running = false
+    /// Set by every caller that arrives during a run: one more sync runs for
+    /// all of them, so an edit made during a sync is pushed when it ends, not
+    /// at the next launch, activation or edit (user 2026-12-02, T1).
+    private var rerun = false
+    private var waiting: [CheckedContinuation<SyncStatus, Never>] = []
+    private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
 
     public init(
         store: LocalStore, api: NotesAPI,
@@ -20,30 +26,40 @@ public actor Sync {
         self.masterKey = masterKey
     }
 
-    /// Stops the run: nothing past the unreadable row or row answer is
-    /// written, and the resume point never passes it.
+    /// A call while a sync runs waits for it.
     ///
-    /// The message names the
-    /// row by its arrival, so the failure carries `receivedAt`.
-    private struct DecryptFailed: Error {
-        let receivedAt: Int
-    }
-
-    /// Safe to call from any trigger: a call while a sync runs returns at
-    /// once with that sync's previous status, and only one set of requests
-    /// ever goes out.
+    /// One more sync then runs for every caller that arrived meanwhile, and
+    /// each gets its status — every caller's status is of a sync that started
+    /// after it called. With no second caller, no second run.
     @discardableResult
     public func syncNow() async -> SyncStatus {
-        if isSyncing {
-            return lastStatus
+        if running {
+            rerun = true
+            return await withCheckedContinuation { waiting.append($0) }
         }
-        isSyncing = true
-        defer { isSyncing = false }
-        lastStatus = await run()
-        return lastStatus
+        running = true
+        defer { running = false }
+        let status = await runUntilNoWaiter()
+        let waiters = waiting
+        waiting = []
+        for waiter in waiters { waiter.resume(returning: status) }
+        return status
+    }
+
+    private func runUntilNoWaiter() async -> SyncStatus {
+        var status: SyncStatus
+        repeat {
+            rerun = false
+            status = await run()
+        } while rerun
+        return status
     }
 
     private func run() async -> SyncStatus {
+        // The device's zone and locale at the sync: the two dated messages
+        // are the device's (PLAN: device-local time to the minute).
+        let locale = Locale.current
+        let timeZone = TimeZone.current
         let key: SymmetricKey
         do {
             guard let unlocked = try await masterKey() else { return .needsUnlock }
@@ -51,46 +67,30 @@ public actor Sync {
         } catch {
             return .retrying(SyncMessages.couldNotSync)
         }
+        var refusals = Refusals()
         do {
             // Stale key: the keyring's key_id tells whether the Keychain key
             // is the current one without decrypting a note. The app deletes
             // the Keychain item on .needsUnlock; local plaintext stays and
             // dirty notes upload after unlock.
             guard case .present(let keyring) = try await api.getKeyring() else { return .needsUnlock }
-            let serverKeyID = try? NotesCrypto.keyringKeyID(keyring.blob)
-            guard serverKeyID == NotesCrypto.keyID(for: key) else { return .needsUnlock }
-
-            let refused = try await push(key: key)
+            if let end = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) {
+                return SyncStatus(end: end, refusals: refusals, locale: locale, timeZone: timeZone)
+            }
+            try await push(key: key, timeZone: timeZone, refusals: &refusals)
             try await pull(key: key)
-            // The too-large message wins over the rejected one: it tells the
-            // user a way out.
-            if let title = refused.tooLarge {
-                return .failed(SyncMessages.tooLarge(title))
-            }
-            if let title = refused.rejected {
-                return .failed(SyncMessages.rejected(title))
-            }
-            return .idle
-        } catch let failure as DecryptFailed {
-            return .failed(SyncMessages.decryptFailed(receivedAt: failure.receivedAt))
+            return SyncStatus(end: nil, refusals: refusals, locale: locale, timeZone: timeZone)
+        } catch let end as SyncEnd {
+            return SyncStatus(end: end, refusals: refusals, locale: locale, timeZone: timeZone)
         } catch let error as NotesAPIError {
-            return Self.status(for: error)
+            // The keyring read or a changes page failed; the push handles
+            // its own answers per note.
+            return SyncStatus(end: .of(error), refusals: refusals, locale: locale, timeZone: timeZone)
         } catch {
-            return .retrying(SyncMessages.couldNotSync)
-        }
-    }
-
-    private static func status(for error: NotesAPIError) -> SyncStatus {
-        switch error {
-        case .network:
-            // Offline is deliberately silent, like a healthy sync.
-            return .idle
-        case .serverError, .badResponse:
-            return .retrying(SyncMessages.serverProblem)
-        case .badRequest, .tooLarge:
-            // These are handled where they are thrown; reaching the boundary
-            // means a rule was applied in the wrong place.
-            return .retrying(SyncMessages.couldNotSync)
+            // A store write or an encryption failed: the status says the
+            // sync will try again, the log says why.
+            logger.error("sync ended on a local failure: \(String(describing: error), privacy: .public)")
+            return SyncStatus(end: .cantSync, refusals: refusals, locale: locale, timeZone: timeZone)
         }
     }
 
@@ -98,199 +98,75 @@ public actor Sync {
 
     /// Uploads everything dirty, oldest edit first.
     ///
-    /// Returns the title of the first note refused as too large and of the
-    /// first rejected as malformed (nil when none); the sync continues with
-    /// the next note. A give-up throws — every unfinished note stays dirty.
-    private func push(key: SymmetricKey) async throws -> (tooLarge: String?, rejected: String?) {
-        var tooLarge: String?
-        var rejected: String?
-        for note in try store.dirtyNotes() {
+    /// Each row is read again right before its own request: a note edited
+    /// while earlier notes uploaded goes up with its latest text and guard,
+    /// instead of as the snapshot's text that the guard then refuses and the
+    /// next sync turns into a conflict copy of the device's own earlier text
+    /// (user 2026-12-02, T2).
+    ///
+    /// The title of the first note refused as too large and of the first
+    /// rejected as malformed (nil when none) join `refusals` as they come, so
+    /// a give-up after them still reports them; the sync continues with the
+    /// next note. A give-up throws — every unfinished note stays dirty.
+    private func push(key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals) async throws {
+        for id in try store.dirtyNoteIDs() {
+            // A note deleted meanwhile at base 0 is gone: nothing to send.
+            guard let note = try store.note(id: id) else { continue }
             let content: NoteContent
-            if note.isDeleted {
+            if note.deleted {
                 content = .deleted
             } else if let stored = note.blob {
                 // A locked note uploads its stored blob verbatim; the master
                 // key never touches it.
                 content = .live(stored)
             } else {
-                guard let text = note.text else {
-                    fatalError("unlocked dirty note \(note.id) has no text: store bug")
-                }
+                guard let text = note.text else { throw SyncEnd.cantSync }
                 content = .live(try NotesCrypto.encryptNote(text, id: note.id, key: key))
             }
             do {
-                let outcome = try await api.putNote(id: note.id, baseVersion: note.baseVersion, content: content)
-                var plan: PushPlan
-                switch outcome {
-                case .applied:
-                    plan = SyncDecisions.pushPlan(note: note, outcome: outcome, server: nil, copyID: "")
-                case .conflict:
-                    plan = SyncDecisions.pushPlan(
-                        note: note, outcome: outcome,
-                        server: try serverContent(outcome, key: key),
-                        copyID: UUID().uuidString.lowercased())
-                }
-                guard try store.applyPush(plan, note: note) else {
-                    continue
-                }
+                let outcome = try await api.putNote(id: note.id, baseVersion: note.base, content: content)
+                let write = try SyncDecisions.pushWrite(
+                    local: note, outcome: outcome, key: key,
+                    newID: UUID().uuidString.lowercased(), timeZone: timeZone)
+                try store.writePushAnswer(write, for: note)
             } catch let error as NotesAPIError {
                 switch error {
                 case .tooLarge:
-                    tooLarge = tooLarge ?? note.title
+                    refusals.tooLarge = refusals.tooLarge ?? note.title
                 case .badRequest:
-                    rejected = rejected ?? note.title
+                    refusals.rejected = refusals.rejected ?? note.title
                 case .network, .serverError, .badResponse:
                     // Nothing is lost; the next trigger retries.
                     throw error
                 }
             }
         }
-        return (tooLarge: tooLarge, rejected: rejected)
-    }
-
-    /// The conflict row's readable side, prepared before deciding: a locked
-    /// row yields its bytes untouched; an ordinary row yields its text, and
-    /// text the key cannot read ends the sync with the decrypt message —
-    /// rebase would meet the same row forever.
-    ///
-    /// A deleted row carries no content, and its decision needs none.
-    private func serverContent(_ outcome: PutNoteOutcome, key: SymmetricKey) throws -> ServerContent? {
-        guard case .conflict(let current) = outcome else { return nil }
-        guard let current, !current.deleted else { return nil }
-        guard let blob = current.blob else { throw DecryptFailed(receivedAt: current.updatedAt) }
-        if NotesCrypto.isLockedNote(blob) {
-            return .locked(blob)
-        }
-        return .text(try decrypt(blob, id: current.id, receivedAt: current.updatedAt, key: key))
     }
 
     // MARK: pull
 
     private func pull(key: SymmetricKey) async throws {
-        var knownEpoch = try store.pullEpoch
-        var resume = (try store.pullCursor) ?? 0
-        var resyncing = try store.resyncPending
-        var more = true
-        while more {
-            var page = try await api.changes(since: resume)
-            var step: ResyncStep
-            if page.epoch != knownEpoch {
-                // A different epoch means seqs may have gone backwards (the
-                // server database was restored): restart the walk from the
-                // beginning and remember every id it returns. The flag and
-                // the seen ids persist with each page, so a crash mid-walk
-                // resumes the same walk instead of silently dropping its
-                // sweep. A flip page that is also the walk's last carries the
-                // sweep itself.
-                resyncing = true
-                if resume != 0 {
-                    page = try await api.changes(since: 0)
-                }
-                resume = 0
-                knownEpoch = page.epoch
-                step =
-                    page.more
-                    ? .start(ids: page.notes.map(\.id))
-                    : .finish(ids: page.notes.map(\.id))
-                if case .finish = step { resyncing = false }
-            } else if resyncing, !page.more {
-                step = .finish(ids: page.notes.map(\.id))
-                resyncing = false
-            } else if resyncing {
-                step = .page(ids: page.notes.map(\.id))
-            } else {
-                step = .none
+        var point = try store.pullPoint()
+        var since = point.resume
+        while true {
+            let page = try await api.changes(since: since)
+            let resync: ResyncWrite
+            switch SyncDecisions.walkWrite(point: point, since: since, page: page) {
+            case .refetchFromZero:
+                since = 0
+                continue
+            case .apply(let write):
+                resync = write
             }
-            // Decide every row before writing any: each decision sees what
-            // the earlier decisions of this page leave, so two rows for one
-            // id compose instead of colliding. A row the engine cannot read
-            // ends the sync here — nothing of the page is written; the
-            // retry meets it again.
-            var fold: [String: Folded] = [:]
-            var actions: [PageAction] = []
-            for row in page.notes {
-                let prior: Folded?
-                switch fold[row.id] {
-                case .absent:
-                    prior = .absent
-                case .row(let note):
-                    prior = .row(note)
-                case nil:
-                    prior = Self.folded(try store.note(id: row.id)).map(Folded.row) ?? .absent
-                }
-                let plan = SyncDecisions.pullPlan(
-                    local: prior?.note, rowDeleted: row.deleted, rowVersion: row.version)
-                switch plan {
-                case .nothing:
-                    fold[row.id] = prior
-                case .remove:
-                    let local = Self.existing(prior, row: row)
-                    actions.append(.remove(id: row.id, expectedRevision: local.revision))
-                    fold[row.id] = .absent
-                case .keepLocal(let version):
-                    let local = Self.existing(prior, row: row)
-                    actions.append(.keepLocal(id: row.id, expectedRevision: local.revision, version: version))
-                    fold[row.id] = .row(FoldedNote(isDirty: true, baseVersion: version, revision: local.revision))
-                case .insert(let version):
-                    let content = try pulledContent(row, key: key)
-                    actions.append(.insert(id: row.id, content: content, version: version, editedAt: row.updatedAt))
-                    fold[row.id] = .row(FoldedNote(isDirty: false, baseVersion: version, revision: 1))
-                case .replace(let version):
-                    let local = Self.existing(prior, row: row)
-                    let content = try pulledContent(row, key: key)
-                    actions.append(
-                        .replace(
-                            id: row.id, expectedRevision: local.revision, content: content,
-                            version: version, editedAt: row.updatedAt))
-                    fold[row.id] = .row(FoldedNote(isDirty: false, baseVersion: version, revision: local.revision))
-                }
-            }
-            try store.applyPage(resume: page.next, epoch: page.epoch, actions: actions, resync: step)
-            more = page.more
-            resume = page.next
-        }
-    }
-
-    /// The local row a pull decision sees, or what the earlier decisions of
-    /// this page leave in its place.
-    private enum Folded {
-        case absent
-        case row(FoldedNote)
-
-        var note: FoldedNote? {
-            if case .row(let existing) = self { return existing }
-            return nil
-        }
-    }
-
-    private static func folded(_ note: Note?) -> FoldedNote? {
-        note.map { FoldedNote(isDirty: $0.dirty, baseVersion: $0.baseVersion, revision: $0.revision) }
-    }
-
-    private static func existing(_ prior: Folded?, row: NoteRow) -> FoldedNote {
-        switch prior {
-        case .row(let note):
-            return note
-        default:
-            fatalError("pullPlan returned a row plan for note \(row.id) without a local row")
-        }
-    }
-
-    /// A locked-format row stores verbatim — the master key never touches
-    /// it; an ordinary row decrypts into text.
-    private func pulledContent(_ row: NoteRow, key: SymmetricKey) throws -> PulledContent {
-        if let blob = row.blob, NotesCrypto.isLockedNote(blob) {
-            return .lockedBlob(blob)
-        }
-        return .text(try decrypt(row.blob, id: row.id, receivedAt: row.updatedAt, key: key))
-    }
-
-    private func decrypt(_ blob: Data?, id: String, receivedAt: Int, key: SymmetricKey) throws -> String {
-        guard let blob else { throw DecryptFailed(receivedAt: receivedAt) }
-        do {
-            return try NotesCrypto.decryptNote(blob, id: id, key: key)
-        } catch {
-            throw DecryptFailed(receivedAt: receivedAt)
+            // The walk cannot advance on such a page, and without this line
+            // it would ask the server forever (user 2026-12-02, T8).
+            if page.more && page.next == since { throw SyncEnd.serverProblem }
+            let local = try store.notes(ids: page.notes.map(\.id))
+            let writes = try SyncDecisions.pullPage(local: local, rows: page.notes, key: key)
+            try store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
+            point = PullPoint(resume: page.next, epoch: page.epoch, pending: resync.walkContinues)
+            since = page.next
+            if !page.more { return }
         }
     }
 }

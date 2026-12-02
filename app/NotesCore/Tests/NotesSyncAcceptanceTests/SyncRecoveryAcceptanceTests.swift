@@ -530,6 +530,24 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try store.notes().allSatisfy { !$0.isDirty })
 }
 
+/// A 413 in the push is still named when the pull then loses the network:
+/// the silence of idle is for being offline, not for a note that will not
+/// sync until the user acts (user 2026-12-02, T3).
+@Test func aTooLargeNoteIsStillNamedWhenThePullGoesOffline() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, _) = try makeClient(fake: fake, key: key)
+    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 1), masterKey: { key })
+
+    let id = testID()
+    try store.createNote(id: id, text: "too large", now: 1)
+    await fake.setPutError(id: id, error: .tooLarge)
+
+    #expect(await sync.syncNow() == .failed("“too large” is too large to sync. Shorten it or split it."))
+    #expect(try #require(try store.note(id: id)).isDirty)
+}
+
 /// A local delete outranks an older server row: the tombstone rebases onto
 /// the restored row's version and the delete lands, instead of the older
 /// text coming back as the note.
@@ -653,4 +671,38 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     let editedRow = try #require(await fake.row(id: id))
     #expect(try store.note(id: id)?.updatedAt == editedRow.updatedAt)
+}
+
+/// A note edited while an earlier note uploads goes up with its latest text
+/// and guard, instead of as the snapshot's text that the guard then refuses
+/// and the next sync turns into a conflict copy of the device's own earlier
+/// text (user 2026-12-02, T2).
+@Test func anEditToALaterNoteDuringAnEarlierUploadGoesUpWithItsLatestText() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let first = testID()
+    let later = testID()
+    try store.createNote(id: first, text: "first", now: 1)
+    try store.createNote(id: later, text: "v1", now: 2)
+    await fake.setEditDuringPut { id in
+        guard id == first else { return }
+        do {
+            try store.setText(id: later, text: "v2 typed during the upload", now: 3)
+        } catch {
+            Issue.record("the edit during the earlier upload failed: \(error)")
+        }
+    }
+
+    #expect(await sync.syncNow() == .idle)
+    let row = try #require(await fake.row(id: later))
+    let uploaded = try #require(row.blob)
+    #expect(try NotesCrypto.decryptNote(uploaded, id: later, key: key) == "v2 typed during the upload")
+    let note = try #require(try store.note(id: later))
+    #expect(note.text == "v2 typed during the upload")
+    #expect(!note.isDirty)
+    // Nothing of the device's own text became a conflict copy.
+    #expect(try store.notes().map(\.id).sorted() == [first, later].sorted())
 }

@@ -29,7 +29,8 @@ public actor FakeNotesAPI: NotesAPI {
     /// typing during the upload would.
     var editDuringPut: (@Sendable (String) -> Void)?
     /// Awaited inside `changes` before the response; a test holds one sync
-    /// mid-run here to prove the next trigger collapses into it.
+    /// mid-run here to prove the next trigger waits for it and runs once
+    /// more.
     var changesWait: (@Sendable () async -> Void)?
     /// Thrown for the id before the compare-and-set: one note rejected
     /// (413, 400) while others are accepted.
@@ -164,7 +165,7 @@ public actor FakeNotesAPI: NotesAPI {
 }
 
 /// Holds every waiter until release: a test parks one sync inside
-/// `changes` with it and proves a second sync collapses into the first.
+/// `changes` with it and proves a second caller waits for the first.
 public actor ChangesGate {
     private var released = false
     private var waiters: [CheckedContinuation<Void, Never>] = []

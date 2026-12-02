@@ -278,7 +278,10 @@ private struct UnreadableKeyError: Error {}
     #expect(await fake.changeCalls().isEmpty)
 }
 
-@Test func aSecondSyncWhileOneRunsCollapsesIntoTheRunningSync() async throws {
+/// A second caller waits for the running sync, and one more sync runs for
+/// it: the edit made during the first sync is pushed as soon as that one
+/// ends, not at the next launch, activation or edit (user 2026-12-02, T1).
+@Test func aSecondSyncWhileOneRunsWaitsForItAndOneMoreRuns() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -301,12 +304,21 @@ private struct UnreadableKeyError: Error {}
         try await Task.sleep(for: .milliseconds(5))
     }
     try #require(entered, "the first sync never called changes within 2 s")
+    // The edit lands while the first sync is in flight, then a second
+    // trigger fires.
+    let late = testID()
+    try store.createNote(id: late, text: "typed during the sync", now: 2)
     let second = Task { await sync.syncNow() }
     await gate.release()
     #expect(await first.value == .idle)
     #expect(await second.value == .idle)
-    #expect(await fake.changeCalls() == [0])
-    #expect(await fake.putCalls() == [id])
+    // One pull for the first sync, one for the run the second caller waited
+    // for; the late edit went up in that run, not at the next trigger.
+    #expect(await fake.changeCalls() == [0, 1])
+    #expect(await fake.putCalls() == [id, late])
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+    let uploaded = try #require(await fake.row(id: late)?.blob)
+    #expect(try NotesCrypto.decryptNote(uploaded, id: late, key: key) == "typed during the sync")
 }
 
 @Test func rejectedNoteMarksFailedAndOthersStillUpload() async throws {
@@ -437,4 +449,42 @@ private struct UnreadableKeyError: Error {}
     #expect(try NotesCrypto.unlockLockedNote(try #require(row.blob), id: id, password: "lock password 12").text == "secret")
     let note = try #require(try store.note(id: id))
     #expect(!note.isDirty)
+}
+
+/// The device's own upload keeps the device's edit time: a clean note
+/// already on the row's version is that upload come back, and the pull
+/// writes nothing for it — a just-edited note no longer moves in the list by
+/// the clock difference (user 2026-12-02, T5).
+@Test func theDevicesOwnUploadKeepsItsEditTime() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "typed", now: 5)
+
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(!note.isDirty)
+    #expect(note.updatedAt == 5)
+    let row = try #require(await fake.row(id: id))
+    #expect(row.updatedAt != 5)
+}
+
+/// A page that says more and does not advance would be asked for forever;
+/// the sync ends as a server problem instead (user 2026-12-02, T8).
+@Test func aPageThatNeverAdvancesEndsTheSyncAsAServerProblem() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    // A page size of zero makes every page empty, `more` true and `next`
+    // equal to the `since` asked for.
+    await fake.setMaxPageSize(0)
+    let (_, sync) = try makeClient(fake: fake, key: key)
+
+    #expect(
+        await sync.syncNow()
+            == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+    #expect(await fake.changeCalls() == [0])
 }
