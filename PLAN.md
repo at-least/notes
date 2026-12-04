@@ -206,6 +206,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   key in the Keychain. On 409 another device created the keyring first: re-read it — present, the typed password
   is tried as the unlock password against it; absent or read-failed, the server check routes the phase again.
 - **Another device**: password → unwrap → Keychain.
+- A Keychain write that fails keeps the key in memory for the process instead of crashing (user 2026-12-02): the
+  key is the right one (setup made it, or the keyring verified the password), so this process syncs on, and the
+  next launch asks for the password again. The stale-key teardown drops the in-memory copy with the item.
 - **Change Password**: the current password — the session's verified one when the session holds it — then the new
   password once → unwrap the master key with the current one (wrong → "That password is incorrect. Try again.", nothing
   sent; a keyring that does not parse → "Notes can't change the password. The server's password record is damaged and
@@ -266,8 +269,15 @@ CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the
 ```
 
 **Editing**: the editor writes to the store on every change (`revision += 1`, `edited_at = now`, dirty), so the
-store always holds what is on screen. Only the sync trigger waits 2 s. Deleting a note with `base_version = 0`
-removes the local row; otherwise it becomes a tombstone (`deleted = 1`, no content).
+store always holds what is on screen. The editor's text is the store's (user 2026-12-02): a sync that replaces a
+clean open note's text (another device's edit) is followed by the editor, which shows the new text with the caret
+at its end, so the next keystroke never writes the old text over the pulled one; a sync that removes the open
+note closes its editor. A write the store refuses keeps the typed text on screen and says "Notes couldn't save.
+Try again." under the detail — red, where the user is, no retry button: the next change writes the whole text
+again, and leaving the note drops it (user 2026-12-02). A read the store refuses keeps the list as it was and says
+"Notes couldn't read its notes. It will try again." under the detail (user 2026-12-02). Only the sync trigger
+waits 2 s. Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a tombstone
+(`deleted = 1`, no content).
 
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
@@ -333,8 +343,11 @@ per page, saving `resume = next` and `epoch` in it. Per row:
 After a full resync, every clean local note with `base_version > 0` whose id the pull did not return was lost in the
 restore: set `base_version = 0` and mark it dirty, so the next push re-creates it.
 
-**When**: app launch, app becomes active, and 2 s after the last edit (user 2026-12-01: pull-to-refresh is
-gone — it duplicated the automatic triggers and has no gesture on macOS).
+**When**: app launch, app becomes active (on the notes screen alone: the no-connection screen rechecks instead,
+and nothing runs on the unlock and setup screens — user 2026-12-02), and 2 s after the last edit — a delete, an
+undo, a lock, a relock and an edit to an open locked note included; creating a note is not a trigger, its first
+edit is (user 2026-12-02). (user 2026-12-01: pull-to-refresh is gone — it duplicated the automatic triggers and
+has no gesture on macOS.)
 
 **Status**: no constant status display. A line at the bottom of the note list appears when a sync fails (the
 failure message — red where the user must act or the sync stopped, secondary where the next sync heals it) and
@@ -345,6 +358,9 @@ healthy sync, an offline device and a note waiting to sync show nothing; they re
 ## App (app/Notes)
 
 - Server URL is a constant, `https://notes.least.at`. No setting.
+- A local store that will not open shows one screen, "Can't Open Notes" over "Notes can't open its notes on this
+  device. Nothing was changed.", with a "Try Again" that opens the notes afresh; no loop — a store does not heal by
+  itself (user 2026-12-02). Before, the app crashed.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, in-memory local search, New Note, swipe to delete with a five-second Undo offer (user 2026-11-28); a
   locked note's swipe opens the unlock flow instead of deleting) and a plain-text Markdown editor with a Preview
@@ -372,6 +388,9 @@ healthy sync, an offline device and a note waiting to sync show nothing; they re
   verified-password open keeps the cache on the format error; it drops it on a refusal.
 - v1 edits Markdown as plain text; a Preview toggle (user 2026-11-26) renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal.
+- A Lock press on a note this session has open that is no longer open by the time the press runs says nothing
+  (user 2026-12-02): the detail already shows the locked state, and the old "Notes couldn't lock the note. Try
+  again." reported a failure that did not happen.
 
 ## Stages
 

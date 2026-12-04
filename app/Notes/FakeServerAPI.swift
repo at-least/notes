@@ -1,5 +1,7 @@
+import CryptoKit
 import Foundation
 import NotesAPI
+import NotesCrypto
 
 #if DEBUG
     /// State persists to a JSON file in the test's temp directory, so a
@@ -35,18 +37,25 @@ import NotesAPI
             /// a change of password. While it waits, a marker file beside
             /// the state file says so, so the test knows the window is open.
             var holdKeyringPut = false
+            /// Notes the next changes read re-serves with this text — another
+            /// device's edit — at a new version and seq, sealed under the
+            /// device's own key (the only way a test can land a pulled edit:
+            /// the blob must open here).
+            var edits: [String: String] = [:]
         }
 
         private var state = State()
         private let fileURL: URL
         private let holdMarkerURL: URL
+        private let masterKey: @Sendable () throws -> SymmetricKey?
         /// The file as this actor last read or wrote it; the disk holding
         /// anything else is a test's rewrite.
         private var fileData: Data?
 
-        init(directory: URL) {
+        init(directory: URL, masterKey: @escaping @Sendable () throws -> SymmetricKey?) {
             fileURL = directory.appendingPathComponent("fake-server.json")
             holdMarkerURL = directory.appendingPathComponent("fake-server-keyring-put-held")
+            self.masterKey = masterKey
             let saved = try? Data(contentsOf: fileURL)
             if let saved, let decoded = try? JSONDecoder().decode(State.self, from: saved) {
                 state = decoded
@@ -79,6 +88,7 @@ import NotesAPI
 
         func changes(since: Int) throws -> ChangesResponse {
             reloadIfRewritten()
+            try applyEdits()
             let matching = state.notes
                 .filter { $0.value.seq > since }
                 .sorted { $0.value.seq < $1.value.seq }
@@ -89,6 +99,25 @@ import NotesAPI
                 next: page.last?.value.seq ?? since,
                 more: page.count == changesLimit
             )
+        }
+
+        /// Lands the test's edits before the page is cut: each row takes its
+        /// new text, sealed like a push would, and moves past the device's
+        /// cursor.
+        private func applyEdits() throws {
+            guard !state.edits.isEmpty else { return }
+            guard let key = try masterKey() else { throw NotesAPIError.badResponse }
+            for (id, text) in state.edits {
+                guard var row = state.notes[id] else { continue }
+                row.blob = try NotesCrypto.encryptNote(text, id: id, key: key)
+                row.version += 1
+                state.nextSeq += 1
+                row.seq = state.nextSeq
+                row.updatedAt = nowMs()
+                state.notes[id] = row
+            }
+            state.edits = [:]
+            try save()
         }
 
         func putNote(id: String, baseVersion: Int, content: NoteContent) throws -> PutNoteOutcome {

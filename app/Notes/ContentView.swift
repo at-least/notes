@@ -7,8 +7,6 @@ struct ContentView: View {
     #if os(iOS)
         @State private var showsSettings = false
     #endif
-    @State private var showsUndo = false
-    @State private var undoTimer: Task<Void, Never>?
 
     var body: some View {
         @Bindable var model = model
@@ -37,8 +35,7 @@ struct ContentView: View {
                         if note.isLocked {
                             model.selectedNoteID = note.id
                         } else {
-                            model.deleteNote(at: IndexSet(integer: offset))
-                            offerUndo()
+                            model.delete(note)
                         }
                     }
                 }
@@ -59,22 +56,19 @@ struct ContentView: View {
                                 model.attentionNeedsAction ? Color.red : Color.secondary
                             )
                         )
-                    } else if showsUndo {
+                    } else if model.undoOffer != nil {
                         attentionLine(
                             HStack {
                                 Text("Note deleted.")
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Button("Undo") {
-                                    undoTimer?.cancel()
-                                    withAnimation { showsUndo = false }
-                                    model.undoDelete()
-                                }
+                                Button("Undo") { model.undoDelete() }
                             }
                         )
                     }
                 }
                 .animation(.default, value: model.attentionText)
+                .animation(.default, value: model.undoOffer)
             }
             #if os(iOS)
                 .toolbar { appToolbar }
@@ -91,15 +85,19 @@ struct ContentView: View {
                         LockedNoteDetailView(note: note, model: model)
                     } else {
                         NoteEditorView(
-                            note: note, text: model.editorText(for: note),
+                            note: note,
                             showsPreview: model.showsPreview,
-                            wantsAutofocus: model.pendingAutofocusID == note.id
-                        ) { text in
-                            // The model routes by its own copy, not by this
-                            // render's: a copy a sync closed between the two
-                            // must not take a keystroke as plaintext.
-                            model.saveEdit(id: note.id, to: text)
-                        }
+                            wantsAutofocus: model.pendingAutofocusID == note.id,
+                            text: Binding(
+                                get: { model.editorText(for: note) },
+                                set: { text in
+                                    // The model routes by its own copy, not
+                                    // by this render's: a copy a sync closed
+                                    // between the two must not take a
+                                    // keystroke as plaintext.
+                                    model.saveEdit(id: note.id, to: text)
+                                })
+                        )
                         // Nothing can be typed into the window between a
                         // press's read of the text and its write: the
                         // indicator below stands in the editor's place.
@@ -108,16 +106,22 @@ struct ContentView: View {
                 }
                 .id(note.id)
                 .safeAreaInset(edge: .bottom) {
-                    // A Lock press's failure says so where the press was —
-                    // the detail pane. (The lock sheet and the locked
-                    // detail's own flows report inside their forms; the
-                    // attention line belongs to sync.)
-                    if let press = model.lockPress, press.noteID == note.id {
-                        ActionStatus(error: press.failure, isWorking: press.working)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
+                    // A failure says so where it happened — the detail
+                    // pane: a Lock press's under the note it named, a
+                    // refused store write's under the open note, its typed
+                    // text still on screen (user 2026-12-02). (The lock
+                    // sheet and the locked detail's own flows report inside
+                    // their forms; the attention line belongs to sync.)
+                    Group {
+                        if let press = model.lockPress, press.noteID == note.id {
+                            ActionStatus(error: press.failure, isWorking: press.working)
+                        } else if let failure = model.storeFailure {
+                            ActionStatus(error: failure, isWorking: false)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
                 }
                 .toolbar {
                     #if os(iOS)
@@ -199,7 +203,7 @@ struct ContentView: View {
 
     private var newNoteButton: some View {
         Button {
-            model.startNewNote()
+            model.newNote()
         } label: {
             Label("New Note", systemImage: "square.and.pencil")
         }
@@ -230,16 +234,6 @@ struct ContentView: View {
             }
         }
     #endif
-
-    private func offerUndo() {
-        withAnimation { showsUndo = true }
-        undoTimer?.cancel()
-        undoTimer = Task {
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            withAnimation { showsUndo = false }
-        }
-    }
 
     private func attentionLine(_ content: some View) -> some View {
         content

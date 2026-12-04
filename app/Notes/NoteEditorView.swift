@@ -1,6 +1,11 @@
 import NotesSync
 import SwiftUI
 
+/// The editor's text is the model's, which is the store's: a sync that
+/// replaces a clean open note's text shows here at once, and a keystroke
+/// writes the whole text back, never the old text over the pulled one (user
+/// 2026-12-02).
+///
 /// A brand-new note is dirty and empty and takes focus; a clean empty note
 /// came from another device and must not — unless the New Note press reused
 /// it and asked for the focus itself (`wantsAutofocus`).
@@ -9,31 +14,17 @@ struct NoteEditorView: View {
     let showsPreview: Bool
     /// The New Note press's focus request for a reused empty note.
     let wantsAutofocus: Bool
-    let onTextChange: (String) -> Void
-    @State private var text: String
+    /// The store's text for the note; its set is the save.
+    let text: Binding<String>
     @FocusState private var isTextFocused: Bool
-
-    init(
-        note: Note, text: String, showsPreview: Bool, wantsAutofocus: Bool,
-        onTextChange: @escaping (String) -> Void
-    ) {
-        self.note = note
-        self.showsPreview = showsPreview
-        self.wantsAutofocus = wantsAutofocus
-        self.onTextChange = onTextChange
-        _text = State(initialValue: text)
-    }
 
     var body: some View {
         Group {
             if showsPreview {
-                MarkdownPreview(text: text)
+                MarkdownPreview(text: text.wrappedValue)
             } else {
                 editor
             }
-        }
-        .onChange(of: text) { _, newValue in
-            onTextChange(newValue)
         }
     }
 
@@ -41,18 +32,18 @@ struct NoteEditorView: View {
     private var editor: some View {
         #if os(iOS)
             MarkdownEditor(
-                text: $text, isFocused: $isTextFocused,
-                wantsFocus: wantsAutofocus || (note.isDirty && text.isEmpty)
+                text: text, isFocused: $isTextFocused,
+                wantsFocus: wantsAutofocus || (note.isDirty && text.wrappedValue.isEmpty)
             )
             .padding(16)
         #else
-            TextEditor(text: $text)
+            TextEditor(text: text)
                 .focused($isTextFocused)
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
                 .padding(16)
                 .onAppear {
-                    if wantsAutofocus || (note.isDirty && text.isEmpty) {
+                    if wantsAutofocus || (note.isDirty && text.wrappedValue.isEmpty) {
                         isTextFocused = true
                     }
                 }
@@ -60,14 +51,9 @@ struct NoteEditorView: View {
     }
 }
 
-/// The rendered form of a note's Markdown: inline syntax (`**bold**`,
-/// `*italic*`, `` `code` ``, `[text](url)`) goes through AttributedString's
-/// inline parser; a `#`–`###` heading prefix styles its whole line, loses its
-/// markers, and gets space above and below.
-///
-/// Anything the inline parser does
-/// not know (lists, fences) stays literal, so the preview never lies about
-/// what the editor holds.
+/// The rendered form of a note's Markdown, one `Text` per line
+/// (`Markdown.render`): inline syntax styled, `#`–`###` headings without
+/// their markers, everything else literal.
 private struct MarkdownPreview: View {
     let text: String
 
@@ -96,34 +82,8 @@ private struct MarkdownPreview: View {
     /// flag.
     ///
     /// - Complexity: O(n) in the text's length.
-    private var lines: [(styled: AttributedString, isHeading: Bool)] {
-        text.split(separator: "\n", omittingEmptySubsequences: false).map {
-            Self.line(String($0))
-        }
-    }
-
-    private static func line(_ line: String) -> (styled: AttributedString, isHeading: Bool) {
-        var styled =
-            (try? AttributedString(
-                markdown: line,
-                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-            )) ?? AttributedString(line)
-        let markers = line.prefix(while: { $0 == "#" })
-        var isHeading = false
-        if (1...3).contains(markers.count), line.dropFirst(markers.count).hasPrefix(" ") {
-            styled.removeSubrange(
-                styled.startIndex..<styled.index(styled.startIndex, offsetByCharacters: markers.count + 1))
-            // Size alone leaves a heading weaker than the text around it;
-            // the weight is what makes the line scan as a heading.
-            let fonts: [Font] = [.title.weight(.bold), .title2.weight(.bold), .title3.weight(.semibold)]
-            styled.font = fonts[markers.count - 1]
-            isHeading = true
-        }
-        // A blank line keeps its height: an empty Text would collapse to zero.
-        if styled.characters.isEmpty {
-            styled = AttributedString(" ")
-        }
-        return (styled, isHeading)
+    private var lines: [Markdown.Rendered] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { Markdown.render(line: String($0)) }
     }
 }
 
@@ -168,7 +128,11 @@ private struct MarkdownPreview: View {
         func updateUIView(_ textView: UITextView, context: Context) {
             context.coordinator.parent = self
             if textView.text != text {
+                // The store's text moved under a clean editor (a pull): the
+                // caret goes to its end. After the user's own keystroke the
+                // two agree, so nothing is written and the caret stays.
                 textView.text = text
+                textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
             }
             // Only ever requests focus; never resigns from here. A resign
             // here raced the FocusState write-back and dismissed the keyboard
@@ -212,21 +176,19 @@ private struct MarkdownPreview: View {
                 parent.isFocused.wrappedValue = false
             }
 
-            /// The heading button's contract is at toggleHeading.
+            /// The six buttons, one per `Markdown.Tool` case.
+            ///
+            /// Each is one transformation, an edit like a keystroke.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
-                    makeTextButton("#", identifier: "Markdown Heading", label: "Heading") { self.toggleHeading() },
-                    makeSymbolButton("bold", identifier: "Markdown Bold", label: "Bold") {
-                        self.wrap(before: "**", after: "**")
-                    },
-                    makeSymbolButton("italic", identifier: "Markdown Italic", label: "Italic") {
-                        self.wrap(before: "*", after: "*")
-                    },
-                    makeSymbolButton("chevron.left.forwardslash.chevron.right", identifier: "Markdown Code", label: "Code") {
-                        self.wrap(before: "`", after: "`")
-                    },
-                    makeSymbolButton("link", identifier: "Markdown Link", label: "Link") { self.makeLink() },
-                    makeSymbolButton("list.bullet", identifier: "Markdown List", label: "List") { self.prefixLine("- ") },
+                    makeTextButton("#", identifier: "Markdown Heading", label: "Heading") { self.transform(.heading) },
+                    makeSymbolButton("bold", identifier: "Markdown Bold", label: "Bold") { self.transform(.bold) },
+                    makeSymbolButton("italic", identifier: "Markdown Italic", label: "Italic") { self.transform(.italic) },
+                    makeSymbolButton(
+                        "chevron.left.forwardslash.chevron.right", identifier: "Markdown Code", label: "Code"
+                    ) { self.transform(.code) },
+                    makeSymbolButton("link", identifier: "Markdown Link", label: "Link") { self.transform(.link) },
+                    makeSymbolButton("list.bullet", identifier: "Markdown List", label: "List") { self.transform(.list) },
                 ])
                 stack.axis = .horizontal
                 stack.distribution = .fillEqually
@@ -277,89 +239,17 @@ private struct MarkdownPreview: View {
             }
 
             /// Setting textView.text resets the selection: `selection` always goes last.
-            private func apply(_ newText: String, selection: NSRange) {
+            private func apply(_ edited: Markdown.Edited) {
                 guard let textView else { return }
-                textView.text = newText
-                parent.text = newText
-                textView.selectedRange = selection
+                textView.text = edited.text
+                parent.text = edited.text
+                textView.selectedRange = edited.selection
             }
 
-            /// Wraps the selection in `before`…`after`; with an empty selection
-            /// the markers land at the caret and the caret moves between them.
-            private func wrap(before: String, after: String) {
+            /// Reads the text view, decides in `Markdown.apply`, writes back.
+            private func transform(_ tool: Markdown.Tool) {
                 guard let textView else { return }
-                let nsText = textView.text as NSString
-                let range = textView.selectedRange
-                let selected = nsText.substring(with: range)
-                let newText = nsText.replacingCharacters(in: range, with: before + selected + after)
-                let inner = (before as NSString).length
-                apply(newText, selection: NSRange(location: range.location + inner, length: (selected as NSString).length))
-            }
-
-            private func startOfLine(at location: Int, in text: NSString) -> Int {
-                var start = location
-                while start > 0, text.character(at: start - 1) != 0x0A {
-                    start -= 1
-                }
-                return start
-            }
-
-            /// Puts `prefix` at the start of the line the caret sits on and keeps
-            /// the selection covering the text it covered.
-            private func prefixLine(_ prefix: String) {
-                guard let textView else { return }
-                let nsText = textView.text as NSString
-                let range = textView.selectedRange
-                let lineStart = startOfLine(at: range.location, in: nsText)
-                let newText = nsText.replacingCharacters(
-                    in: NSRange(location: lineStart, length: 0),
-                    with: prefix
-                )
-                let shift = (prefix as NSString).length
-                apply(newText, selection: NSRange(location: range.location + shift, length: range.length))
-            }
-
-            /// A plain line gains `### `, a `### ` line loses it, and
-            /// `# `/`## ` normalize to `### ` — so repeated taps can never
-            /// stack markers into a broken heading.
-            private func toggleHeading() {
-                guard let textView else { return }
-                let nsText = textView.text as NSString
-                let range = textView.selectedRange
-                let lineStart = startOfLine(at: range.location, in: nsText)
-                let line = nsText.substring(from: lineStart)
-                    .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)[0]
-                let hashes = line.prefix(while: { $0 == "#" }).count
-                let isHeading = hashes > 0 && line.dropFirst(hashes).hasPrefix(" ")
-                let markerLength = isHeading ? hashes + 1 : 0
-                let replacement = isHeading && hashes == 3 ? "" : "### "
-                let newText = (nsText.substring(to: lineStart) as NSString)
-                    .appending(replacement)
-                    .appending(nsText.substring(from: lineStart + markerLength))
-                let shift = (replacement as NSString).length - markerLength
-                let location = max(lineStart, range.location + shift)
-                apply(newText, selection: NSRange(location: location, length: range.length))
-            }
-
-            /// Selected text becomes the label and the selection moves onto
-            /// `url` to type over; with nothing selected `[text](url)` lands
-            /// at the caret with `text` selected.
-            private func makeLink() {
-                guard let textView else { return }
-                let nsText = textView.text as NSString
-                let range = textView.selectedRange
-                let selected = nsText.substring(with: range)
-                if selected.isEmpty {
-                    apply(
-                        nsText.replacingCharacters(in: range, with: "[text](url)"),
-                        selection: NSRange(location: range.location + 1, length: 4)
-                    )
-                } else {
-                    apply(
-                        nsText.replacingCharacters(in: range, with: "[\(selected)](url)"),
-                        selection: NSRange(location: range.location + (selected as NSString).length + 2, length: 3)
-                    )
-                }
+                apply(Markdown.apply(tool, text: textView.text, selection: textView.selectedRange))
             }
         }
     }
