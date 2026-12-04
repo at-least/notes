@@ -72,7 +72,7 @@ struct LockedDecisionsTests {
     }
 
     /// A Keychain read that failed reaches the unlock screen with its own
-    /// sentence, never the stale-key one (user 2026-12-02).
+    /// sentence, never the stale-key one.
     @Test func aKeychainReadThatFailedIsTheUnlockScreenWithItsOwnSentence() {
         #expect(
             LockedDecisions.launchRoute(keychain: .failed(errSecInteractionNotAllowed), keyring: .present(keyring))
@@ -104,7 +104,7 @@ struct LockedDecisionsTests {
     }
 
     /// Only a transport failure says to connect: a server error is the
-    /// task's own failure (user 2026-12-02, 6b-7).
+    /// task's own failure.
     @Test func onlyATransportFailureSaysToConnect() {
         #expect(
             LockedDecisions.keyringReadFailure(NotesAPIError.network, unreachable: .noConnectionToLock, failed: .couldNotLock)

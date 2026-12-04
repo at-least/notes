@@ -14,7 +14,7 @@ public actor Sync {
     private var running = false
     /// Set by every caller that arrives during a run: one more sync runs for
     /// all of them, so an edit made during a sync is pushed when it ends, not
-    /// at the next launch, activation or edit (user 2026-12-02, T1).
+    /// at the next launch, activation or edit.
     private var rerun = false
     private var waiting: [CheckedContinuation<SyncStatus, Never>] = []
     private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
@@ -76,9 +76,8 @@ public actor Sync {
             // Stale key: the keyring's key_id tells whether the Keychain key
             // is the current one without decrypting a note. The app deletes
             // the Keychain item on .needsUnlock alone (a keyring that does
-            // not parse stops the sync with its own message and keeps it,
-            // user 2026-12-02); local plaintext stays and dirty notes upload
-            // after unlock.
+            // not parse stops the sync with its own message and keeps it);
+            // local plaintext stays and dirty notes upload after unlock.
             guard case .present(let keyring) = try await api.getKeyring() else { return .needsUnlock }
             if let end = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) {
                 return SyncStatus(end: end, refusals: refusals, locale: locale, timeZone: timeZone)
@@ -107,8 +106,7 @@ public actor Sync {
     /// Each row is read again right before its own request: a note edited
     /// while earlier notes uploaded goes up with its latest text and guard,
     /// instead of as the snapshot's text that the guard then refuses and the
-    /// next sync turns into a conflict copy of the device's own earlier text
-    /// (user 2026-12-02, T2).
+    /// next sync turns into a conflict copy of the device's own earlier text.
     ///
     /// The title of the first note refused as too large and of the first
     /// rejected as malformed (nil when none) join `refusals` as they come, so
@@ -165,7 +163,7 @@ public actor Sync {
                 resync = write
             }
             // The walk cannot advance on such a page, and without this line
-            // it would ask the server forever (user 2026-12-02, T8).
+            // it would ask the server forever.
             if page.more && page.next == since { throw SyncEnd.serverProblem }
             let local = try store.notes(ids: page.notes.map(\.id))
             let writes = try SyncDecisions.pullPage(local: local, rows: page.notes, key: key)

@@ -5,8 +5,8 @@ import Foundation
 /// a KDF of the account password.
 ///
 /// The master key cannot open a locked note,
-/// so a device holding the Keychain key still cannot read it (user
-/// 2026-11-25: the password is the only way in). The wrap's salt and
+/// so a device holding the Keychain key still cannot read it (the password
+/// is the only way in). The wrap's salt and
 /// iterations stay in the blob's header, the one copy of them.
 public struct LockedNoteKey: Sendable, Equatable {
     let symmetricKey: SymmetricKey
@@ -59,7 +59,7 @@ extension NotesCrypto {
     /// Throws authenticationFailed for a wrong password, a blob moved
     /// between notes, or any tampering — the app's prompt gives these one
     /// sentence — and unsupportedBlobFormat for a blob this reader does
-    /// not know, which the prompt answers on its own (user 2026-12-02).
+    /// not know, which the prompt answers on its own.
     ///
     /// A change of password is this open under the current password, then
     /// makeLockedNote under the new one: a re-wrap is a seal, and the seal

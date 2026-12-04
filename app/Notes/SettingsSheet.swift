@@ -13,7 +13,7 @@ struct ChangePasswordForm: View {
     @State private var newPassword = ""
 
     /// A kept commit is retried whatever the fields hold: the button is
-    /// the retry, and it reads nothing (user 2026-12-02, 6b-6).
+    /// the retry, and it reads nothing.
     private var inputIsValid: Bool {
         model.hasPendingCommit || (!newPassword.isEmpty && (model.hasVerifiedPassword || !currentPassword.isEmpty))
     }

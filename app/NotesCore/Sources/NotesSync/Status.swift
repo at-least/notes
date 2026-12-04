@@ -22,7 +22,7 @@ public enum SyncStatus: Equatable, Sendable {
 /// item cannot be read.
 ///
 /// Not "no key", which routes as a new device, and never the item's
-/// deletion (user 2026-12-02). The sync turns it into its own end.
+/// deletion. The sync turns it into its own end.
 public enum KeychainReadFailure: Error {
     case keychainUnreadable
 }
@@ -43,11 +43,10 @@ enum SyncEnd: Error, Equatable {
     case needsUnlock
     /// The Keychain item could not be read (a status that says neither
     /// present nor absent). Not `.needsUnlock`: that one deletes the item,
-    /// and a failed read says nothing about the key (user 2026-12-02).
+    /// and a failed read says nothing about the key.
     case keychainUnreadable
     /// The keyring is there and does not parse. Not `.needsUnlock` either:
-    /// the item is kept, since the key may well be the current one (user
-    /// 2026-12-02).
+    /// the item is kept, since the key may well be the current one.
     case keyringUnusable
     /// A blob the key cannot open; the row is named by its arrival, since
     /// its title is inside the blob. The retry meets the same row, so the
@@ -82,8 +81,7 @@ extension SyncStatus {
     ///
     /// An undecryptable row outranks a refusal: it stops every later sync.
     /// A refusal outranks offline: the silence of `idle` is for being
-    /// offline, not for a note that will not sync until the user acts (user
-    /// 2026-12-02, T3).
+    /// offline, not for a note that will not sync until the user acts.
     init(end: SyncEnd?, refusals: Refusals, locale: Locale, timeZone: TimeZone) {
         switch end {
         case .undecryptable(let receivedAt):

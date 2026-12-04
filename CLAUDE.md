@@ -6,8 +6,7 @@ session and cannot read out of the code.
 
 ## Read first
 
-- PLAN.md, "User decisions" and every line marked "(user <date>)": settled. Do not reopen them in code or in
-  questions; the later date wins where two disagree.
+- PLAN.md, "User decisions": settled. Do not reopen them in code or in questions.
 - A change in behavior changes PLAN.md in the same commit: it is the brief the next agent builds from. A
   measured number goes in its "Assumptions" table, with its date.
 
@@ -39,8 +38,9 @@ Global CLAUDE.md, "Commits and pushes": a stage commits once its gate passes.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never `notes.least.at` or the user's master key.
-- Unit: `NotesSyncTests`, `NotesCryptoTests`, `server/server_test.go`, `app/NotesTests` (the app's pure
-  decisions, called with values alone).
+- Unit: `NotesSyncTests`, `NotesCryptoTests`, `server/server_test.go`, `app/NotesTests`: the app's decisions
+  called with values alone, and `AppModelTests`, the model over a store of its own with the server faked in
+  process and the store's refusals made by a second connection's triggers.
 - A test of anything that stores data writes a real database of its own (a SQLite file per test); a decision
   given values is tested with no storage.
 - Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on lab over ssh (the rehearsal);
@@ -50,10 +50,11 @@ Global CLAUDE.md, "Commits and pushes": a stage commits once its gate passes.
 
 - Commit subject `<Area>: <sentence>`, Area one of App, NotesSync, NotesSyncTests, NotesCrypto, NotesAPI,
   NotesCore, UITests, Acceptance, Server.
-- A comment says why, and the measurement or the decision it rests on: "(user <date>)" for the user's, a date
-  for a measured number. A comment that restates the code or PLAN.md goes.
+- A comment says why, with a measured number's date. A comment that restates the code or PLAN.md or tells
+  the history of a replaced design goes. Who decided is held by a test named for the behavior; both gates
+  refuse a dated record of one.
 - The one deployment's values are constants in code, not flags or settings: the server's listen address and
-  database path, the app's server URL (user 2026-12-01).
+  database path, the app's server URL.
 - Text the user reads lives in one place per side: `Message` in `app/Notes/AppModel.swift` for the app's
   screens, `SyncMessages` in `app/NotesCore/Sources/NotesSync/Status.swift` for sync's. A string PLAN.md quotes
   changes there too.

@@ -24,7 +24,7 @@ extension NotesCrypto {
     /// blob.
     ///
     /// The password is the only way in: forgotten means the notes stay
-    /// encrypted (user 2026-11-25, no recovery code).
+    /// encrypted (no recovery code).
     ///
     /// The KDF's work factor is not a choice the caller makes: the
     /// production path always seals at the OWASP figure, and only tests

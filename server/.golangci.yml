@@ -28,7 +28,7 @@ linters:
       rules:
         no-database-mock:
           deny:
-            # a test writes a real database of its own (global CLAUDE.md, user 2026-11-29); go.md's
+            # a test writes a real database of its own (global CLAUDE.md); go.md's
             # minimum holds the refusal even where no such import exists yet
             - pkg: github.com/DATA-DOG
               desc: a test writes a real database of its own, not a mock library
@@ -90,7 +90,7 @@ linters:
       # `v, _ := f()` and `_ = err` are findings too
       check-blank: true
       exclude-functions:
-        # Cleanup calls (the user's choice for every repo, 2026-11-25): errcheck cannot tell a read's Close from a
+        # Cleanup calls: errcheck cannot tell a read's Close from a
         # write's; the unchecked ones here are deferred cleanup and a database closed on the error path of its open,
         # whose error is returned.
         - (*database/sql.DB).Close
@@ -118,18 +118,19 @@ linters:
         # context.Background starts in main; take the caller's context (a test's is t.Context())
         - pattern: ^context\.Background$
           msg: context.Background starts in main
-        # flags are defined in package main alone
+        # no flags: the one deployment's values are constants in main, and a flag would be a way to run a
+        # second instance nobody runs
         - pattern: ^flag\.
-          msg: flags are defined in package main alone
+          msg: the server takes no flags; its one deployment's values are constants in main
         # compare with == or slices.Equal, maps.Equal
         - pattern: ^reflect\.DeepEqual$
   exclusions:
     rules:
-      # package main here is the module root, library files beside the entry: the entry's own reads and flags are
-      # the edge go.md rows 12 and flag name, so main.go alone is let through
+      # package main here is the module root, library files beside the entry: the entry's own reads are the
+      # edge go.md row 12, so main.go alone is let through
       - path: ^main\.go$
         linters: [forbidigo]
-        text: (flags are defined|environment is read|context\.Background starts)
+        text: (environment is read|context\.Background starts)
       # a test's cleanup reads nothing of the program's (go.md's exclusion on the context.Background row)
       - path: _test\.go$
         linters: [forbidigo]
