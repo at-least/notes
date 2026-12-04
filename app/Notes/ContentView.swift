@@ -56,6 +56,20 @@ struct ContentView: View {
                                 model.attentionNeedsAction ? Color.red : Color.secondary
                             )
                         )
+                    } else if let failure = model.listStoreFailure {
+                        // A refused create, delete or undo happens at the
+                        // list, with no detail pane up to say so. A refused
+                        // restore takes the offer's row and leaves its
+                        // button, for the seconds the offer has.
+                        attentionLine(
+                            HStack {
+                                Text(failure.text).foregroundStyle(Color.red)
+                                if model.undoOffer != nil {
+                                    Spacer()
+                                    Button("Undo") { model.undoDelete() }
+                                }
+                            }
+                        )
                     } else if model.undoOffer != nil {
                         attentionLine(
                             HStack {
@@ -68,6 +82,7 @@ struct ContentView: View {
                     }
                 }
                 .animation(.default, value: model.attentionText)
+                .animation(.default, value: model.storeFailure)
                 .animation(.default, value: model.undoOffer)
             }
             #if os(iOS)
@@ -109,13 +124,14 @@ struct ContentView: View {
                     // A failure says so where it happened — the detail
                     // pane: a Lock press's under the note it named, a
                     // refused store write's under the open note, its typed
-                    // text still on screen (user 2026-12-02). (The lock
-                    // sheet and the locked detail's own flows report inside
-                    // their forms; the attention line belongs to sync.)
+                    // text still on screen. (The lock sheet and the locked
+                    // detail's own flows report inside their forms; the
+                    // attention line is sync's, and the store's for a refused
+                    // create, delete or undo.)
                     Group {
                         if let press = model.lockPress, press.noteID == note.id {
                             ActionStatus(error: press.failure, isWorking: press.working)
-                        } else if let failure = model.storeFailure {
+                        } else if let failure = model.noteStoreFailure {
                             ActionStatus(error: failure, isWorking: false)
                         }
                     }
@@ -160,7 +176,7 @@ struct ContentView: View {
                             .accessibilityIdentifier("LockToolbar")
                             // One press at a time: a second press during a
                             // seal would report a failure for a seal that
-                            // succeeded (user 2026-12-02).
+                            // succeeded.
                             .disabled(!model.lockNoteEnabled)
                         }
                     }
@@ -421,7 +437,7 @@ private struct LockNoteSheet: View {
         }
         // .medium, not a .height detent: SwiftUI has no content-fitting
         // detent, and a fixed height clips the form at accessibility text
-        // sizes (audit 2026-11-28, skipped on that cost).
+        // sizes (skipped on that cost).
         .presentationDetents([.medium])
     }
 }
