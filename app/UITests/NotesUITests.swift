@@ -47,8 +47,15 @@ final class NotesUITests: XCTestCase {
     /// to the front on launch (NotesApp's -uitest hook). The waits stay
     /// here; the caller asserts the app appeared.
     private func launchApp() throws -> XCUIApplication {
+        try launchApp(storeDirectory: XCTUnwrap(tempDirectory, "the test has no temp directory"))
+    }
+
+    /// Launches with `-uitest-temp-store <storeDirectory>`: the default is
+    /// the test's temp directory; a store that will not open (its folder
+    /// under a regular file) is reached through another path.
+    private func launchApp(storeDirectory: URL) throws -> XCUIApplication {
         #if os(macOS)
-            try spawnProcess()
+            try spawnProcess(storeDirectory: storeDirectory)
             let app = XCUIApplication(bundleIdentifier: Self.bundleID)
             // A wait that found nothing skips the activation below, as the
             // caller's failing assert ends the test instead.
@@ -61,16 +68,14 @@ final class NotesUITests: XCTestCase {
             return app
         #else
             let app = XCUIApplication()
-            app.launchArguments = [
-                "-uitest-temp-store", try XCTUnwrap(tempDirectory, "the test has no temp directory").path,
-            ]
+            app.launchArguments = ["-uitest-temp-store", storeDirectory.path]
             app.launch()
             return app
         #endif
     }
 
     #if os(macOS)
-        private func spawnProcess() throws {
+        private func spawnProcess(storeDirectory: URL) throws {
             terminateRunningApp()
             for _ in 0..<50
             where NSWorkspace.shared.runningApplications.contains(where: {
@@ -91,9 +96,7 @@ final class NotesUITests: XCTestCase {
                 .appendingPathComponent("Contents/MacOS/Notes")
             let appProcess = Process()
             appProcess.executableURL = binary
-            appProcess.arguments = [
-                "-uitest-temp-store", try XCTUnwrap(tempDirectory, "the test has no temp directory").path,
-            ]
+            appProcess.arguments = ["-uitest-temp-store", storeDirectory.path]
             do {
                 try appProcess.run()
             } catch {
@@ -1237,6 +1240,113 @@ final class NotesUITests: XCTestCase {
                 "the note another device deleted stayed in the list: becoming active did not sync")
         }
     #endif
+
+    /// Another device's edit of the open note arrives through a sync: the
+    /// editor shows the store's new text, and the next keystroke lands on it
+    /// — never the old text written over the pulled one (user 2026-12-02).
+    #if os(iOS)
+        func testAPulledEditReplacesTheOpenEditorsText() throws {
+            let (app, setupScreenShown) = try setUpThroughSetupFlow()
+            XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+            XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+            createNote(app, text: "Typed here")
+            let editor = app.textViews.firstMatch
+            XCTAssertEqual(
+                settledEditorText(editor, expected: "Typed here"), "Typed here", "the editor does not show the typed text")
+            let pushedNotes = try XCTUnwrap(waitForServerPush(), "the pushed note never reached the fake server")
+            XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
+
+            XCUIDevice.shared.press(.home)
+            let backgrounded = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in app.state == .runningBackground },
+                object: nil
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
+            // The server re-serves the pushed note with another text at its
+            // next read, past the local cursor; becoming active pulls it.
+            var state = try XCTUnwrap(readServerState(), "server state unreadable at the edit")
+            state["edits"] = [try XCTUnwrap(pushedNotes.keys.first, "no note id on the server"): "Edited elsewhere"]
+            try writeServerState(state)
+
+            app.activate()
+            XCTAssertEqual(
+                settledEditorText(editor, expected: "Edited elsewhere"), "Edited elsewhere",
+                "the editor kept its old text after the pull replaced the open note's\n\(app.debugDescription)")
+            click(editor)
+            editor.typeText("!")
+            XCTAssertEqual(
+                settledEditorText(editor, expected: "Edited elsewhere!"), "Edited elsewhere!",
+                "the keystroke did not land on the pulled text")
+        }
+    #endif
+
+    /// Another device's delete of the open note arrives through a sync: the
+    /// editor leaves with the note and the list no longer shows its row
+    /// (user 2026-12-02).
+    #if os(iOS)
+        func testAPulledDeleteClosesTheOpenNote() throws {
+            let (app, setupScreenShown) = try setUpThroughSetupFlow()
+            XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+            XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+            createNote(app, text: "Gone elsewhere")
+            let pushedNotes = try XCTUnwrap(waitForServerPush(), "the pushed note never reached the fake server")
+            XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
+
+            XCUIDevice.shared.press(.home)
+            let backgrounded = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in app.state == .runningBackground },
+                object: nil
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
+            var state = try XCTUnwrap(readServerState(), "server state unreadable at the delete")
+            var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
+            let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
+            var serverRow = try XCTUnwrap(notes[id], "the server state lost the note row")
+            let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+            serverRow["deleted"] = true
+            serverRow["blob"] = NSNull()
+            serverRow["seq"] = nextSeq
+            serverRow["version"] = (serverRow["version"] as? Int ?? 0) + 1
+            notes[id] = serverRow
+            state["notes"] = notes
+            state["nextSeq"] = nextSeq
+            try writeServerState(state)
+
+            app.activate()
+            let editorGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: app.textViews.firstMatch)
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [editorGone], timeout: 10), .completed,
+                "the editor stayed up for a note the pull removed\n\(app.debugDescription)")
+            XCTAssertTrue(showList(app), "the list did not come back")
+            let rowGone = expectation(
+                for: NSPredicate(format: "exists == 0"), evaluatedWith: app.staticTexts["Gone elsewhere"])
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [rowGone], timeout: 10), .completed,
+                "the row of the note another device deleted stayed in the list")
+        }
+    #endif
+
+    /// A local store that will not open is said in one screen, with a Try
+    /// Again that opens the model afresh once the store can (user
+    /// 2026-12-02): the store's folder under a regular file, the file gone,
+    /// then the button.
+    func testAStoreThatWillNotOpenSaysSo() throws {
+        let directory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
+        let blocker = directory.appendingPathComponent("blocker")
+        try Data("a file where the store's folder would be".utf8).write(to: blocker)
+        let blocked = try launchApp(storeDirectory: blocker.appendingPathComponent("store", isDirectory: true))
+        XCTAssertTrue(
+            blocked.staticTexts["Can't Open Notes"].waitForExistence(timeout: 30),
+            "a store that will not open showed no screen saying so\n\(blocked.debugDescription)")
+        let retry = blocked.buttons["Try Again"]
+        XCTAssertTrue(retry.exists, "the screen has no Try Again")
+
+        try FileManager.default.removeItem(at: blocker)
+        click(retry)
+        XCTAssertTrue(
+            blocked.secureTextFields["Password"].waitForExistence(timeout: 30),
+            "Try Again did not open the model once the store could: setup did not appear\n\(blocked.debugDescription)")
+    }
 
     /// The lock sheet verifies the typed password against the keyring before
     /// anything seals: a typo must be refused with nothing sealed, because a

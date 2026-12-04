@@ -49,6 +49,19 @@ enum Message: Equatable {
     case unlockNoteUnreadable
     /// The unlock screen on a device that holds no key yet.
     case unlockFirstDevicePrompt
+    /// The local store refused a write: the typing stays on screen and the
+    /// next change writes it again — so the sentence asks for that, not for
+    /// a retry button (user 2026-12-02).
+    case couldNotSave
+    /// The local store could not be read; the list stays as it was until the
+    /// next read (user 2026-12-02).
+    case couldNotRead
+    /// The local store will not open: the app's one screen until it does. A
+    /// store does not heal by itself, so the screen's button re-runs the open
+    /// and nothing loops (user 2026-12-02).
+    case cantOpenNotes
+    case cantOpenNotesDetail
+    case tryAgain
 
     var text: String {
         switch self {
@@ -92,6 +105,16 @@ enum Message: Equatable {
             return "Notes can't read this note's lock. Update Notes on this device and try again."
         case .unlockFirstDevicePrompt:
             return "Enter the password you created on your other device."
+        case .couldNotSave:
+            return "Notes couldn't save. Try again."
+        case .couldNotRead:
+            return "Notes couldn't read its notes. It will try again."
+        case .cantOpenNotes:
+            return "Can't Open Notes"
+        case .cantOpenNotesDetail:
+            return "Notes can't open its notes on this device. Nothing was changed."
+        case .tryAgain:
+            return "Try Again"
         }
     }
 
@@ -212,6 +235,21 @@ struct LockedDetail: Equatable {
     var failure: Message?
 }
 
+/// What the list's Undo offers: the last delete's note, and whether that
+/// delete cleared the selection (the restore gives it back only then — on
+/// macOS the selection has already moved on).
+struct UndoOffer: Equatable {
+    let note: Note
+    let clearedSelection: Bool
+}
+
+/// An editor write the store refused: the typed text, kept on screen until a
+/// write of that note lands or the note is left (user 2026-12-02).
+struct Unsaved: Equatable {
+    let noteID: String
+    let text: String
+}
+
 /// One locked row a change of password re-wrapped, with the blob the store
 /// must still hold for the new one to land.
 struct RewrappedNote: Sendable {
@@ -238,14 +276,16 @@ final class AppModel {
     private(set) var notes: [Note] = []
     var selectedNoteID: String? {
         didSet {
-            // Leaving a note ends its press-scoped states: the sealed
-            // note's stay-locked detail and the New Note focus request
-            // belong to the view of that note alone. A Lock press's record
-            // stays: its line is shown for its note alone, and its
-            // in-flight seal still holds the button.
+            // Leaving a note ends the states that belonged to its view
+            // alone: the sealed note's stay-locked detail, the New Note
+            // focus request, and a refused write's kept typing and
+            // sentence. A Lock press's record stays: its line is shown for
+            // its note alone, and its in-flight seal still holds the button.
             if selectedNoteID != oldValue {
                 lockedDetail = nil
                 pendingAutofocusID = nil
+                unsaved = nil
+                storeFailure = nil
                 showDetail()
             }
         }
@@ -302,12 +342,21 @@ final class AppModel {
     /// fields hold.
     var hasPendingCommit: Bool { pendingCommit != nil }
 
-    /// The notes of the last delete, captured whole before the delete went
-    /// through; undoDelete writes them back.
+    /// The Undo offer of the last delete, gone five seconds after it
+    /// (PLAN "Status"); a newer delete replaces it.
     ///
-    /// A newer delete replaces these.
-    private var lastDeleted: [Note] = []
-    private var lastDeletedSelection: String?
+    /// The offer and its clock are the model's, so the offer cannot outlive
+    /// what it would restore.
+    private(set) var undoOffer: UndoOffer?
+    private var undoTimer: Task<Void, Never>?
+    /// An editor write the store refused, kept on screen (user 2026-12-02).
+    private var unsaved: Unsaved?
+    /// The store's last refusal, said under the detail — where the user is,
+    /// the attention line being sync's (and off-screen on iPhone while the
+    /// detail is up).
+    ///
+    /// Cleared by a write that lands and by the selection.
+    private(set) var storeFailure: Message?
 
     /// Opened at init, ready or not: the locked-note flows write through it
     /// with no optional chain to answer for a nil store.
@@ -320,40 +369,24 @@ final class AppModel {
     private let keychain: MasterKeychain
 
     /// The dependencies are given, not taken: NotesApp, the composition
-    /// root, builds the API, store location and keychain from the launch's
-    /// UI-test hooks, and nothing below it branches on them.
-    init(api: NotesAPI, storeDirectory: URL?, keychain: MasterKeychain) {
+    /// root, builds the API, the store's folder and the keychain from the
+    /// launch's UI-test hooks, and nothing below it branches on them.
+    ///
+    /// Throws when the local store will not open: the root shows the one
+    /// screen for that (user 2026-12-02).
+    init(api: NotesAPI, storeDirectory: URL, keychain: MasterKeychain) throws {
         self.api = api
         self.keychain = keychain
-        let directory =
-            storeDirectory
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Notes", isDirectory: true)
-        store = Self.makeStore(at: directory)
+        store = try Self.makeStore(at: storeDirectory)
         // The sync reads the Keychain itself each run. A read that fails is
         // its own end: not "no key", which the app answers by routing as a
         // new device, and never the item's deletion (user 2026-12-02).
-        sync = Sync(
-            store: store, api: api,
-            masterKey: {
-                switch keychain.read() {
-                case .key(let key):
-                    return key
-                case .notFound:
-                    return nil
-                case .failed:
-                    throw KeychainReadFailure.keychainUnreadable
-                }
-            })
+        sync = Sync(store: store, api: api, masterKey: { try keychain.masterKey() })
     }
 
-    private static func makeStore(at directory: URL) -> LocalStore {
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            return try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))
-        } catch {
-            fatalError("Could not open the local store: \(error)")
-        }
+    private static func makeStore(at directory: URL) throws -> LocalStore {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))
     }
 
     /// The note `selectedNoteID` names, or nil when no loaded note has it
@@ -444,17 +477,12 @@ final class AppModel {
     private func routeLaunch() async -> LockedDecisions.LaunchRoute? {
         guard case .checking = phase else { return nil }
         let keychainRead = keychain.read()
-        var keyring: KeyringState?
-        switch keychainRead {
-        case .key:
+        let keyring: KeyringState?
+        if case .key = keychainRead {
             // The key decides nothing less than ready; the sync checks the keyring.
-            break
-        case .notFound, .failed:
-            do {
-                keyring = try await api.getKeyring()
-            } catch {
-                keyring = nil
-            }
+            keyring = nil
+        } else {
+            keyring = await readKeyring()
         }
         let route = LockedDecisions.launchRoute(keychain: keychainRead, keyring: keyring)
         if case .ready = route {
@@ -463,10 +491,36 @@ final class AppModel {
         return route
     }
 
-    /// Applies a launch destination: the one scene-content swap, held past
-    /// the first paint on macOS (see start).
-    private func enter(_ destination: LockedDecisions.LaunchRoute) async {
-        switch destination {
+    /// The server's keyring; nil when the read failed.
+    private func readKeyring() async -> KeyringState? {
+        do {
+            return try await api.getKeyring()
+        } catch {
+            return nil
+        }
+    }
+
+    /// The route of a device with no key: the server's keyring against the
+    /// unlock screen's standing prompt (the stale-key one after a teardown).
+    private func keyringRoute() async -> LockedDecisions.LaunchRoute {
+        await LockedDecisions.keyringRoute(keyring: readKeyring(), prompt: unlockPrompt)
+    }
+
+    /// Applies the launch's route: the one scene-content swap, held past the
+    /// first paint on macOS (see start).
+    ///
+    /// Only while the phase still reads .checking: the route was decided
+    /// before the hold, and a second is long enough for a teardown to have
+    /// moved the app on — the launch's decision never lands over it (user
+    /// 2026-12-02).
+    private func enter(_ route: LockedDecisions.LaunchRoute) async {
+        guard case .checking = phase else { return }
+        await show(route)
+    }
+
+    /// The one writer of the phase from a route.
+    private func show(_ route: LockedDecisions.LaunchRoute) async {
+        switch route {
         case .ready:
             phase = .ready
             await syncNow()
@@ -485,21 +539,9 @@ final class AppModel {
     /// The phase stays .noConnection while the check runs: a flip to
     /// .checking would render the spinner in its place and bring the screen
     /// back on every retry — a flicker every 5 s for as long as the tailnet
-    /// is down.
+    /// is down. A failed recheck routes there again, so the screen stays.
     func retryConnection() async {
-        await routePhaseFromServerKeyring()
-    }
-
-    private func routePhaseFromServerKeyring() async {
-        do {
-            if case .present(let keyring) = try await api.getKeyring() {
-                phase = .unlock(keyring)
-            } else {
-                phase = .setup
-            }
-        } catch {
-            phase = .noConnection
-        }
+        await show(keyringRoute())
     }
 
     func beginSetup(password: String) async {
@@ -527,10 +569,10 @@ final class AppModel {
                 // screen (its error shows there).
                 switch Self.setupConflictRecovery(existingKeyring: try? await api.getKeyring()) {
                 case .unlockWithTypedPassword(let existing):
-                    phase = .unlock(existing)
+                    await show(.unlock(prompt: unlockPrompt, keyring: existing))
                     await unlock(with: password)
                 case .recheckServer:
-                    await routePhaseFromServerKeyring()
+                    await show(keyringRoute())
                 }
             }
         } catch {
@@ -818,34 +860,35 @@ final class AppModel {
 
     // MARK: Lock
 
-    func createNote() -> String {
-        // The new note must be visible: an active search would filter it out
-        // and break the empty-note reuse guard below.
+    /// The New Note button and command's shared path (PLAN "App").
+    ///
+    /// Creating is writing: the editor opens even while the session is
+    /// reading in preview, and the search clears because the new note must
+    /// be visible — an active search would filter it out. The newest row is
+    /// reused when it is a plain note with no text, so a second press never
+    /// duplicates it (a locked row has no text to reuse). The focus request
+    /// follows the selection, which clears it: a reused note is clean, so
+    /// the editor's own rule would leave the keyboard down. Creation is not
+    /// a sync trigger; the first keystroke is.
+    func newNote() {
         searchQuery = ""
-        if let newest = notes.first, newest.text == "" {
-            selectedNoteID = newest.id
-            return newest.id
+        showsPreview = false
+        if let reused = notes.first, reused.text == "" {
+            selectedNoteID = reused.id
+            pendingAutofocusID = reused.id
+            return
         }
         let id = UUID().uuidString.lowercased()
         do {
             try store.createNote(id: id, text: "", now: nowMs())
         } catch {
-            fatalError("Could not create note: \(error)")
+            storeFailure = .couldNotSave
+            return
         }
+        storeFailure = nil
         reloadNotes()
         selectedNoteID = id
-        return id
-    }
-
-    /// The New Note button and command's shared path.
-    ///
-    /// Creating is writing:
-    /// the editor opens even while the session is reading in preview. The
-    /// press also leaves the focus request: a reused empty note is clean,
-    /// so the editor's own rule would leave the keyboard down.
-    func startNewNote() {
-        showsPreview = false
-        pendingAutofocusID = createNote()
+        pendingAutofocusID = id
     }
 
     /// The Lock button and command's shared path, on the selected note.
@@ -965,18 +1008,24 @@ final class AppModel {
     /// Stores an editor write.
     ///
     /// An open copy's text is sealed into its blob (never as text — PLAN.md,
-    /// Crypto), a plain note's as text. A locked row with no copy takes
-    /// nothing: its text is sealed under a password, and the editor shows
-    /// what the store holds once it re-renders.
+    /// Crypto), a plain note's as text. A locked row with no copy, and a row
+    /// gone from the store (a pull removed the open note), take nothing: the
+    /// first is sealed under a password, the second has no editor after the
+    /// next read. A refused write keeps the typing on screen and says so
+    /// under the detail (user 2026-12-02).
     func saveEdit(id: String, to text: String) {
         if openCopies[id] != nil {
             editOpenCopy(id: id, text: text)
         } else {
             do {
-                guard let note = try store.note(id: id), !note.isLocked else { return }
+                guard let note = try store.note(id: id), note.text != nil else { return }
                 try store.setText(id: id, text: text, now: nowMs())
+                unsaved = nil
+                storeFailure = nil
             } catch {
-                fatalError("Could not save note: \(error)")
+                unsaved = Unsaved(noteID: id, text: text)
+                storeFailure = .couldNotSave
+                return
             }
         }
         reloadNotes()
@@ -1015,14 +1064,24 @@ final class AppModel {
         showDetail()
     }
 
+    /// The editor's text for `note`: what the store holds for it — an open
+    /// copy's text, the typing a refused write kept, else the list's row,
+    /// which every sync reloads.
+    ///
+    /// So a pull that replaces a clean open note shows here at once, and a
+    /// keystroke never writes the old text over the pulled one (user
+    /// 2026-12-02).
     func editorText(for note: Note) -> String {
         if let copy = openCopies[note.id] {
             return copy.text
         }
-        guard let text = note.text else {
-            fatalError("note \(note.id) reached the editor with no session copy and no store text")
+        if let unsaved, unsaved.noteID == note.id {
+            return unsaved.text
         }
-        return text
+        // A locked row with no copy never reaches the editor (the detail
+        // shows the locked state); the empty text covers the one render
+        // between a copy closing and the detail turning.
+        return note.text ?? ""
     }
 
     func isOpen(_ id: String) -> Bool {
@@ -1125,69 +1184,109 @@ final class AppModel {
 
     // MARK: delete
 
-    func deleteNote(at offsets: IndexSet) {
-        let ids = offsets.map { visibleNotes[$0].id }
-        var captured: [Note] = []
-        for id in ids {
-            do {
-                guard let note = try store.note(id: id) else {
-                    fatalError("Deleting note \(id) that is not in the store")
-                }
-                captured.append(note)
-                try store.deleteNote(id: id, now: nowMs())
-            } catch {
-                fatalError("Could not delete note: \(error)")
-            }
-        }
-        lastDeleted = captured
-        lastDeletedSelection = nil
-        var deletedSelectionIndex: Int?
-        if let selected = selectedNoteID, ids.contains(selected) {
-            lastDeletedSelection = selected
-            deletedSelectionIndex = visibleNotes.firstIndex { $0.id == selected }
-            self.selectedNoteID = nil
-        }
-        reloadNotes()
-        #if os(macOS)
-            // The next note takes the selection: a delete is mid-flow, and
-            // an empty detail would cost a click to continue reading.
-            // (iPhone keeps the list foremost — PLAN.md, App.)
-            if let index = deletedSelectionIndex, !visibleNotes.isEmpty {
-                selectedNoteID = visibleNotes[min(index, visibleNotes.count - 1)].id
-            }
-        #endif
-        scheduleSync()
-    }
-
-    /// Restores the last delete's notes to their exact pre-delete state, the
-    /// list's five-second Undo offer.
+    /// Deletes one row, the list's swipe, and offers it for Undo for five
+    /// seconds.
     ///
-    /// Offline included: the next push
-    /// uploads the restore (an undelete, or a create for a never-uploaded
-    /// note). No-op once a newer delete replaced the capture.
-    func undoDelete() {
-        guard !lastDeleted.isEmpty else { return }
-        for note in lastDeleted {
-            do {
-                try store.restoreNote(note)
-            } catch {
-                fatalError("Could not restore note: \(error)")
+    /// The note is read from the store whole before the delete goes through
+    /// — text, a sealed blob, edit time and the server version it was based
+    /// on — so the Undo writes back exactly that. A deleted selected note
+    /// clears the selection; on macOS it moves at once to the note at the
+    /// same position in the remaining list (a delete is mid-flow, and an
+    /// empty detail would cost a click); iPhone keeps the list foremost
+    /// (PLAN "App"). A refused delete leaves the row and says so.
+    func delete(_ row: Note) {
+        let clearedSelection = selectedNoteID == row.id
+        var neighbor: String?
+        #if os(macOS)
+            neighbor = Self.selectionAfterDelete(
+                deletedID: row.id, in: visibleNotes.map(\.id), selectedID: selectedNoteID)
+        #endif
+        let stored: Note
+        do {
+            guard let note = try store.note(id: row.id) else {
+                // Gone already (removed elsewhere since the list read): the
+                // next read shows the list as it is.
+                reloadNotes()
+                return
             }
+            stored = note
+            try store.deleteNote(id: row.id, now: nowMs())
+        } catch {
+            storeFailure = .couldNotSave
+            return
         }
-        if selectedNoteID == nil, let cleared = lastDeletedSelection {
-            selectedNoteID = cleared
+        storeFailure = nil
+        offerUndo(with: UndoOffer(note: stored, clearedSelection: clearedSelection))
+        if clearedSelection {
+            selectedNoteID = neighbor
         }
-        lastDeleted = []
-        lastDeletedSelection = nil
         reloadNotes()
         scheduleSync()
     }
 
+    /// The selection after `deletedID` leaves `visible`: the note at the
+    /// same position in the remaining list — the last one when the deleted
+    /// was the last — nil when the deleted was not the selection or nothing
+    /// remains.
+    nonisolated static func selectionAfterDelete(
+        deletedID: String, in visible: [String], selectedID: String?
+    ) -> String? {
+        guard selectedID == deletedID else { return nil }
+        let remaining = visible.filter { $0 != deletedID }
+        guard !remaining.isEmpty else { return nil }
+        let index = visible.firstIndex { $0 == deletedID } ?? 0
+        return remaining[min(index, remaining.count - 1)]
+    }
+
+    /// The offer and its clock in one place: five seconds, restarted by each
+    /// delete, ended by the Undo.
+    private func offerUndo(with offer: UndoOffer) {
+        undoOffer = offer
+        undoTimer?.cancel()
+        undoTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.undoOffer = nil
+        }
+    }
+
+    /// Restores the last delete's note to its exact pre-delete state, the
+    /// list's Undo.
+    ///
+    /// Offline included: the next push uploads the restore (an undelete, or
+    /// a create for a never-uploaded note). The deleted note becomes the
+    /// selection again only when nothing is selected at the moment of the
+    /// Undo. A refused restore keeps the offer for its remaining seconds and
+    /// says so.
+    func undoDelete() {
+        guard let offer = undoOffer else { return }
+        do {
+            try store.restoreNote(offer.note)
+        } catch {
+            storeFailure = .couldNotSave
+            return
+        }
+        undoOffer = nil
+        undoTimer?.cancel()
+        storeFailure = nil
+        if selectedNoteID == nil, offer.clearedSelection {
+            selectedNoteID = offer.note.id
+        }
+        reloadNotes()
+        scheduleSync()
+    }
+
+    /// The app became active: the notes screen syncs, the no-connection
+    /// screen rechecks, and the other screens have nothing to sync (PLAN
+    /// "When").
     func appBecameActive() {
-        if case .noConnection = phase {
-            Task { await retryConnection() }
-        } else {
+        switch phase {
+        case .ready:
             Task { await syncNow() }
+        case .noConnection:
+            Task { await retryConnection() }
+        case .checking, .setup, .unlock:
+            break
         }
     }
 
@@ -1238,11 +1337,19 @@ final class AppModel {
         unlockPrompt = .changedElsewhere
         dropVerifiedPassword()
         keychain.delete()
+        // Everything that was the session's goes with it: the copies, the
+        // kept commit, the lock sheet (a sheet up at the teardown would
+        // re-present on the next notes screen), the undo offer and its
+        // clock, the list and the selection (which ends the selected note's
+        // own states).
         openCopies = [:]
         pendingCommit = nil
+        lockSheet = nil
+        undoOffer = nil
+        undoTimer?.cancel()
         notes = []
         selectedNoteID = nil
-        await routePhaseFromServerKeyring()
+        await show(keyringRoute())
     }
 
     /// Closes a session copy the store no longer backs.
@@ -1262,18 +1369,19 @@ final class AppModel {
         }
     }
 
+    /// Reads the store into the list; a failed read keeps the list as it was
+    /// and says so under the detail (user 2026-12-02).
     private func reloadNotes() {
         do {
             notes = try store.notes()
         } catch {
-            fatalError("Could not read notes: \(error)")
+            storeFailure = .couldNotRead
         }
     }
 
     private func enterReady() async {
         prepareReady()
-        phase = .ready
-        await syncNow()
+        await show(.ready)
     }
 
     /// Everything enterReady does but the phase flip and the sync: notes and

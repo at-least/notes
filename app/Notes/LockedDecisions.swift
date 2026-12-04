@@ -83,6 +83,16 @@ enum LockedDecisions {
         if case .failed = keychain {
             prompt = .unlockKeychainUnreadable
         }
+        return keyringRoute(keyring: keyring, prompt: prompt)
+    }
+
+    /// Where a device with no key goes, by the server's keyring (nil: that
+    /// read failed): the one table the launch, the no-connection recheck,
+    /// setup's recovery and the stale-key teardown all route through.
+    ///
+    /// The prompt is the unlock screen's standing one — the first device's,
+    /// or the stale key's after a teardown.
+    static func keyringRoute(keyring: KeyringState?, prompt: Message) -> LaunchRoute {
         switch keyring {
         case .present(let keyring):
             return .unlock(prompt: prompt, keyring: keyring)

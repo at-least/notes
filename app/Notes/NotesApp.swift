@@ -1,4 +1,5 @@
 import NotesAPI
+import NotesSync
 import SwiftUI
 
 #if canImport(AppKit)
@@ -13,40 +14,56 @@ private let serverURL: URL = {
     return url
 }()
 
+/// The app's container (the app container's Application Support folder is
+/// macOS's ~/Library/Containers/…/Data/Library/Application Support).
+private let storeDirectory: URL = {
+    guard
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    else {
+        preconditionFailure("the user domain always has an Application Support folder")
+    }
+    return support.appendingPathComponent("Notes", isDirectory: true)
+}()
+
 @main
 struct NotesApp: App {
     #if DEBUG
         private static let uiTestHooks = UITestHooks.fromEnvironment()
     #endif
-    @State private var model: AppModel
+    /// Nil while the local store will not open: the app shows its one screen
+    /// for that, and Try Again opens the model afresh (user 2026-12-02).
+    @State private var model: AppModel?
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        _model = State(initialValue: Self.openModel())
+    }
+
+    /// Builds the model over its dependencies: the store's folder, the API
+    /// and the keychain, each by the launch's UI-test hooks.
+    @MainActor
+    private static func openModel() -> AppModel? {
         #if DEBUG
-            let hooks = Self.uiTestHooks
+            let hooks = uiTestHooks
+            let directory = hooks.tempStoreDirectory ?? storeDirectory
+            let keychain = MasterKeychain.app(tempStoreSuffix: hooks.keychainServiceSuffix)
             let api: NotesAPI
-            if let directory = hooks.tempStoreDirectory {
+            if let tempStore = hooks.tempStoreDirectory {
                 // The temp store directory keys the fake's persisted state too.
-                api = FakeServerAPI(directory: directory)
+                api = FakeServerAPI(directory: tempStore, masterKey: { try keychain.masterKey() })
             } else {
                 api = URLSessionNotesAPI(baseURL: serverURL)
             }
-            _model = State(
-                initialValue: AppModel(
-                    api: api,
-                    storeDirectory: hooks.tempStoreDirectory,
-                    keychain: .app(tempStoreSuffix: hooks.keychainServiceSuffix)
-                )
-            )
         #else
-            _model = State(
-                initialValue: AppModel(
-                    api: URLSessionNotesAPI(baseURL: serverURL),
-                    storeDirectory: nil,
-                    keychain: .app(tempStoreSuffix: nil)
-                )
-            )
+            let directory = storeDirectory
+            let keychain = MasterKeychain.app(tempStoreSuffix: nil)
+            let api = URLSessionNotesAPI(baseURL: serverURL)
         #endif
+        do {
+            return try AppModel(api: api, storeDirectory: directory, keychain: keychain)
+        } catch {
+            return nil
+        }
     }
 
     var body: some Scene {
@@ -63,37 +80,64 @@ struct NotesApp: App {
                     // toolbar alone parks them in the ">>" overflow.
                     CommandGroup(replacing: .newItem) {
                         Button("New Note") {
-                            model.startNewNote()
+                            model?.newNote()
                         }
                         .keyboardShortcut("n")
                     }
                     CommandMenu("Note") {
                         Button("Lock Note") {
-                            model.pressLock()
+                            model?.pressLock()
                         }
                         .keyboardShortcut("l")
-                        .disabled(!model.lockNoteEnabled)
+                        .disabled(model?.lockNoteEnabled != true)
                     }
                 }
-            Settings { SettingsChangePassword(model: model) }
+            Settings {
+                if let model {
+                    SettingsChangePassword(model: model)
+                }
+            }
         #else
             WindowGroup { root }
         #endif
     }
 
     private var root: some View {
-        #if DEBUG
-            let content = AppRootView(model: model, isUITestLaunch: Self.uiTestHooks.usesFakeAPI)
-        #else
-            let content = AppRootView(model: model, isUITestLaunch: false)
-        #endif
-        return
-            content
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active {
-                    model.appBecameActive()
-                }
+        Group {
+            if let model {
+                #if DEBUG
+                    AppRootView(model: model, isUITestLaunch: Self.uiTestHooks.usesFakeAPI)
+                #else
+                    AppRootView(model: model, isUITestLaunch: false)
+                #endif
+            } else {
+                CantOpenNotesView { model = Self.openModel() }
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, let model {
+                model.appBecameActive()
+            }
+        }
+    }
+}
+
+/// The one screen while the local store will not open (user 2026-12-02).
+///
+/// A store does not heal by itself, so there is no loop: the button re-runs
+/// the open, and a store that opens brings the launch's routing with it.
+private struct CantOpenNotesView: View {
+    let retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(Message.cantOpenNotes.text, systemImage: "externaldrive.badge.exclamationmark")
+        } description: {
+            Text(Message.cantOpenNotesDetail.text)
+        } actions: {
+            Button(Message.tryAgain.text, action: retry)
+                .accessibilityIdentifier("TryAgain")
+        }
     }
 }
 
