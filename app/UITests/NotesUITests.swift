@@ -224,7 +224,7 @@ final class NotesUITests: XCTestCase {
         /// blob, so 100 iterations), a key id that is not this device's, and
         /// a wrap no password opens. The stale-key route is reached through
         /// it alone: an unreadable keyring stops the sync and keeps the
-        /// Keychain item (user 2026-12-02).
+        /// Keychain item.
         static var anotherKey: String {
             let json =
                 "{\"format\":1,\"keyID\":\"0123456789abcdef\",\"kdf\":\"pbkdf2-sha256\",\"iterations\":100,"
@@ -1243,7 +1243,7 @@ final class NotesUITests: XCTestCase {
 
     /// Another device's edit of the open note arrives through a sync: the
     /// editor shows the store's new text, and the next keystroke lands on it
-    /// — never the old text written over the pulled one (user 2026-12-02).
+    /// — never the old text written over the pulled one.
     #if os(iOS)
         func testAPulledEditReplacesTheOpenEditorsText() throws {
             let (app, setupScreenShown) = try setUpThroughSetupFlow()
@@ -1281,8 +1281,7 @@ final class NotesUITests: XCTestCase {
     #endif
 
     /// Another device's delete of the open note arrives through a sync: the
-    /// editor leaves with the note and the list no longer shows its row
-    /// (user 2026-12-02).
+    /// editor leaves with the note and the list no longer shows its row.
     #if os(iOS)
         func testAPulledDeleteClosesTheOpenNote() throws {
             let (app, setupScreenShown) = try setUpThroughSetupFlow()
@@ -1327,8 +1326,7 @@ final class NotesUITests: XCTestCase {
     #endif
 
     /// A local store that will not open is said in one screen, with a Try
-    /// Again that opens the model afresh once the store can (user
-    /// 2026-12-02): the store's folder under a regular file, the file gone,
+    /// Again that opens the model afresh once the store can: the store's folder under a regular file, the file gone,
     /// then the button.
     func testAStoreThatWillNotOpenSaysSo() throws {
         let directory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
@@ -1509,7 +1507,7 @@ final class NotesUITests: XCTestCase {
 
     /// A keyring that does not parse stops the sync with its own sentence
     /// and keeps the Keychain item: the notes stay, the stale-key prompt
-    /// never shows, and a relaunch finds the list again (user 2026-12-02).
+    /// never shows, and a relaunch finds the list again.
     func testAnUnreadableKeyringStopsSyncAndKeepsTheKeychainItem() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1595,8 +1593,7 @@ final class NotesUITests: XCTestCase {
 
     /// A locked note another device published while Change Password ran
     /// arrives through a sync before the commit: it is not lost, it is left
-    /// on the password it was sealed with, and the form names it (user
-    /// 2026-12-02).
+    /// on the password it was sealed with, and the form names it.
     func testALockedNoteArrivingDuringAChangeIsLeftAndNamed() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1661,7 +1658,7 @@ final class NotesUITests: XCTestCase {
 
     /// A second Lock press while the first seal runs does nothing: the
     /// button is disabled meanwhile, and no failure shows for a seal that
-    /// succeeded (user 2026-12-02).
+    /// succeeded.
     func testASecondLockPressDuringTheFirstIsIgnored() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")

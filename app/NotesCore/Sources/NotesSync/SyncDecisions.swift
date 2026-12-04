@@ -96,7 +96,7 @@ enum SyncDecisions {
     ///
     /// The keyring's key id must be the master key's, read without
     /// decrypting a note. A blob that does not parse is its own end: the
-    /// key may be the current one, so the item is kept (user 2026-12-02).
+    /// key may be the current one, so the item is kept.
     static func keyringCheck(blob: Data, key: SymmetricKey) -> SyncEnd? {
         do {
             return try NotesCrypto.keyringKeyID(blob) == NotesCrypto.keyID(for: key) ? nil : .needsUnlock
@@ -182,8 +182,7 @@ enum SyncDecisions {
     ///
     /// A clean note already on the row's version is the device's own upload
     /// come back: the pull leaves it alone, so the device's `updatedAt`
-    /// stands (user 2026-12-02, T5; safe because the server's versions are
-    /// monotonic).
+    /// stands (safe because the server's versions are monotonic).
     static func pullPage(local: [String: Note], rows: [NoteRow], key: SymmetricKey) throws -> [RowWrite] {
         var local = local
         var writes: [RowWrite] = []

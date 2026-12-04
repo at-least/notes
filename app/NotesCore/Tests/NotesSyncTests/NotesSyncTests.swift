@@ -446,7 +446,7 @@ import Testing
 
     // Another device's edit is the next version: the server bumps the
     // version on every accepted write, so a row at the device's own base is
-    // only ever its own upload (user 2026-12-02, T5).
+    // only ever its own upload.
     let plainBlob = try NotesCrypto.encryptNote("unlocked elsewhere", id: id, key: key)
     await fake.overwriteRow(id: id, version: 3, deleted: false, blob: plainBlob)
     #expect(await sync.syncNow() == .idle)
@@ -801,7 +801,7 @@ private func utc() throws -> TimeZone {
 
     // The device's own upload come back: a clean note already on the row's
     // version is left alone, before the blob rule runs — the row's blob here
-    // is one the key cannot open (user 2026-12-02, T5). Only a living row at
+    // is one the key cannot open. Only a living row at
     // its own version is that upload: a delete at the same version removes.
     #expect(try plan(local(dirty: false, base: 3), [living]) == [])
     #expect(try plan(local(dirty: false, base: 3), [row(version: 3, deleted: false, blob: unreadable)]) == [])
@@ -901,8 +901,8 @@ private func utc() throws -> TimeZone {
     #expect(status(nil) == .idle)
     #expect(status(.offline) == .idle)
     #expect(status(.needsUnlock) == .needsUnlock)
-    // The two stops that keep the Keychain item say so and need the user
-    // (user 2026-12-02); they are failures, not self-healing retries.
+    // The two stops that keep the Keychain item say so and need the user:
+    // they are failures, not self-healing retries.
     #expect(status(.keychainUnreadable) == .failed("Notes can't read the key from the Keychain. Sync waits for it."))
     #expect(
         status(.keyringUnusable) == .failed("Notes can't read the password record on the server. Sync is paused until it can."))
@@ -915,8 +915,7 @@ private func utc() throws -> TimeZone {
     #expect(status(nil, Refusals(rejected: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
 
     // A refusal outranks offline: the silence of idle is for being offline,
-    // not for a note that will not sync until the user acts (user
-    // 2026-12-02, T3). Any other early end still says what ended it.
+    // not for a note that will not sync until the user acts. Any other early end still says what ended it.
     #expect(status(.offline, tooLarge) == .failed("“Big” is too large to sync. Shorten it or split it."))
     #expect(status(.offline, Refusals(rejected: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
     #expect(status(.keychainUnreadable, tooLarge) == .failed("Notes can't read the key from the Keychain. Sync waits for it."))
@@ -947,7 +946,7 @@ private func utc() throws -> TimeZone {
 
 /// Three causes, three ends: only another key's id asks for the unlock
 /// (which deletes the Keychain item); a blob that does not parse stops with
-/// its own message and keeps the item (user 2026-12-02).
+/// its own message and keeps the item.
 @Test func theKeyringCheckEndsTheSyncForAnotherKey() throws {
     let key = NotesCrypto.generateMasterKey()
     #expect(SyncDecisions.keyringCheck(blob: try makeKeyringData(key: key), key: key) == nil)

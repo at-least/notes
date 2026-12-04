@@ -3,8 +3,7 @@ import SwiftUI
 
 /// The editor's text is the model's, which is the store's: a sync that
 /// replaces a clean open note's text shows here at once, and a keystroke
-/// writes the whole text back, never the old text over the pulled one (user
-/// 2026-12-02).
+/// writes the whole text back, never the old text over the pulled one.
 ///
 /// A brand-new note is dirty and empty and takes focus; a clean empty note
 /// came from another device and must not — unless the New Note press reused

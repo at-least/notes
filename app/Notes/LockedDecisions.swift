@@ -46,7 +46,7 @@ enum LockedDecisions {
     /// sealed under; without one the prompt is the only way in).
     enum LockedDetailLayout: Equatable {
         /// This session sealed the note and has not opened it: the label
-        /// and an Unlock press, not the editor (user 2026-11-30).
+        /// and an Unlock press, not the editor.
         case justSealed
         /// The verified password opens the note on its own; the KDF is the
         /// wait.
@@ -74,7 +74,7 @@ enum LockedDecisions {
     /// A Keychain read that failed routes to the unlock screen like a device
     /// with no key does — the password, once the device can read the item
     /// again, saves the key as it does today — with its own sentence, and
-    /// nothing deleted (user 2026-12-02).
+    /// nothing deleted.
     static func launchRoute(keychain: KeychainRead, keyring: KeyringState?) -> LaunchRoute {
         if case .key = keychain {
             return .ready
@@ -118,8 +118,8 @@ enum LockedDecisions {
     }
 
     /// What a failed keyring read says: the unreachable sentence is for a
-    /// transport failure alone, since only then is connecting the repair
-    /// (user 2026-12-02, 6b-7); any other answer is the task's own failure.
+    /// transport failure alone, since only then is connecting the repair; any
+    /// other answer is the task's own failure.
     static func keyringReadFailure(_ error: any Error, unreachable: Message, failed: Message) -> Message {
         if error as? NotesAPIError == .network {
             return unreachable
@@ -131,8 +131,7 @@ enum LockedDecisions {
     ///
     /// The format error is the one the user can act on, so it has its own
     /// sentence and keeps the typing; a wrong password, a moved blob,
-    /// tampering and a failed KDF share the sentence that clears the field
-    /// (user 2026-12-02, 6b-8).
+    /// tampering and a failed KDF share the sentence that clears the field.
     static func openFailure(_ error: any Error) -> Message {
         if error as? NotesCrypto.Error == .unsupportedBlobFormat {
             return .unlockNoteUnreadable

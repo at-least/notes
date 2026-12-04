@@ -159,8 +159,7 @@ private struct UnreadableKeyError: Error {}
 /// The two stops that keep the Keychain item, through the sync's entry
 /// point.
 ///
-/// A keyring that does not parse, and a Keychain read that fails (user
-/// 2026-12-02). Neither is `.needsUnlock`, which the app answers by
+/// A keyring that does not parse, and a Keychain read that fails. Neither is `.needsUnlock`, which the app answers by
 /// deleting the item.
 @Test func anUnreadableKeyringStopsTheSyncWithItsOwnMessage() async throws {
     let key = NotesCrypto.generateMasterKey()
@@ -315,7 +314,7 @@ private struct UnreadableKeyError: Error {}
 
 /// A second caller waits for the running sync, and one more sync runs for
 /// it: the edit made during the first sync is pushed as soon as that one
-/// ends, not at the next launch, activation or edit (user 2026-12-02, T1).
+/// ends, not at the next launch, activation or edit.
 @Test func aSecondSyncWhileOneRunsWaitsForItAndOneMoreRuns() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -489,7 +488,7 @@ private struct UnreadableKeyError: Error {}
 /// The device's own upload keeps the device's edit time: a clean note
 /// already on the row's version is that upload come back, and the pull
 /// writes nothing for it — a just-edited note no longer moves in the list by
-/// the clock difference (user 2026-12-02, T5).
+/// the clock difference.
 @Test func theDevicesOwnUploadKeepsItsEditTime() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -508,7 +507,7 @@ private struct UnreadableKeyError: Error {}
 }
 
 /// A page that says more and does not advance would be asked for forever;
-/// the sync ends as a server problem instead (user 2026-12-02, T8).
+/// the sync ends as a server problem instead.
 @Test func aPageThatNeverAdvancesEndsTheSyncAsAServerProblem() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()

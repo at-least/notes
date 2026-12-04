@@ -538,7 +538,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
 /// A 413 in the push is still named when the pull then loses the network:
 /// the silence of idle is for being offline, not for a note that will not
-/// sync until the user acts (user 2026-12-02, T3).
+/// sync until the user acts.
 @Test func aTooLargeNoteIsStillNamedWhenThePullGoesOffline() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -682,7 +682,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 /// A note edited while an earlier note uploads goes up with its latest text
 /// and guard, instead of as the snapshot's text that the guard then refuses
 /// and the next sync turns into a conflict copy of the device's own earlier
-/// text (user 2026-12-02, T2).
+/// text.
 @Test func anEditToALaterNoteDuringAnEarlierUploadGoesUpWithItsLatestText() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
