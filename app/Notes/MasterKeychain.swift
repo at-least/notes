@@ -8,8 +8,7 @@ import Security
 /// The three are kept apart because the app answers each differently: no
 /// item routes like a new device, and only a stale key may delete the item.
 /// A read that failed says nothing about the key — the device may be locked
-/// before first unlock — so it gets its own sentences and the item stays
-/// (user 2026-12-02).
+/// before first unlock — so it gets its own sentences and the item stays.
 enum KeychainRead: Equatable {
     case key(SymmetricKey)
     case notFound
@@ -21,8 +20,15 @@ enum KeychainRead: Equatable {
 struct MasterKeychain: Sendable {
     private let service: String
     private let account = "master-key"
-    /// The key a refused save left, for this process alone (user 2026-12-02).
+    /// The Keychain's write; a test's stands in for a refusal.
+    private let add: @Sendable ([String: Any]) -> OSStatus
+    /// The key a refused save left, for this process alone.
     private let memory = MemoryKey()
+
+    init(service: String, add: @escaping @Sendable ([String: Any]) -> OSStatus = { SecItemAdd($0 as CFDictionary, nil) }) {
+        self.service = service
+        self.add = add
+    }
 
     /// The app's keychain: the service gains the UI-test temp store
     /// directory's suffix, so one test's keys never meet another test's or
@@ -60,19 +66,15 @@ struct MasterKeychain: Sendable {
     /// A refused save keeps the key in memory instead: the key is the right
     /// one (setup made it, or the keyring verified the password that
     /// unwrapped it), so this process goes on syncing, and the next launch
-    /// asks again (user 2026-12-02). Whether the Keychain took it.
-    @discardableResult
-    func save(_ key: SymmetricKey) -> Bool {
+    /// asks again.
+    func save(_ key: SymmetricKey) {
         delete()
         var attributes = baseQuery
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         attributes[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        guard status == errSecSuccess else {
+        if add(attributes) != errSecSuccess {
             memory.key = key
-            return false
         }
-        return true
     }
 
     /// Deletes the item, and the in-memory copy with it: only the stale-key
@@ -87,7 +89,7 @@ struct MasterKeychain: Sendable {
     /// be read.
     ///
     /// Not "no key" for a failed read, which routes as a new device, and
-    /// never the item's deletion (user 2026-12-02).
+    /// never the item's deletion.
     func masterKey() throws -> SymmetricKey? {
         switch read() {
         case .key(let key):

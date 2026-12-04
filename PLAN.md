@@ -269,14 +269,16 @@ CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the
 ```
 
 **Editing**: the editor writes to the store on every change (`revision += 1`, `edited_at = now`, dirty), so the
-store always holds what is on screen. The editor's text is the store's (user 2026-12-02): a sync that replaces a
+store always holds what is on screen. The editor's text is the store's: a sync that replaces a
 clean open note's text (another device's edit) is followed by the editor, which shows the new text with the caret
 at its end, so the next keystroke never writes the old text over the pulled one; a sync that removes the open
 note closes its editor. A write the store refuses keeps the typed text on screen and says "Notes couldn't save.
-Try again." under the detail — red, where the user is, no retry button: the next change writes the whole text
-again, and leaving the note drops it (user 2026-12-02). A read the store refuses keeps the list as it was and says
-"Notes couldn't read its notes. It will try again." under the detail (user 2026-12-02). Only the sync trigger
-waits 2 s. Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a tombstone
+Try again." — red, where the user is, no retry button: the next change writes the whole text again, and leaving
+the note drops it. A read the store refuses keeps the list as it was and says
+"Notes couldn't read its notes. It will try again." The first stands under the open note; a refused create,
+delete or undo says it in the attention line instead, where it happened. The second stands under the open note, or in
+the attention line when none is open. Only the sync trigger waits 2 s.
+Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a tombstone
 (`deleted = 1`, no content).
 
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
@@ -350,9 +352,9 @@ edit is (user 2026-12-02). (user 2026-12-01: pull-to-refresh is gone — it dupl
 has no gesture on macOS.)
 
 **Status**: no constant status display. A line at the bottom of the note list appears when a sync fails (the
-failure message — red where the user must act or the sync stopped, secondary where the next sync heals it) and
-for five seconds after a delete (the Undo offer); a failure takes the line back from an undo offer (user
-2026-12-01: the locked-swipe notice is gone — the swipe opens the unlock prompt, which is the whole answer). A
+failure message — red where the user must act or the sync stopped, secondary where the next sync heals it), when
+the store refused a create, delete or undo (red; a refused restore in the Undo offer's row, the button kept), and
+for five seconds after a delete (the Undo offer); a failure takes the line back from an undo offer. A
 healthy sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)

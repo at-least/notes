@@ -26,8 +26,7 @@ enum Message: Equatable {
     /// stayed unlocked.
     case noConnectionToLock
     /// The server's keyring does not parse (format, JSON, a field): the
-    /// password was never checked, so the verified one stays (user
-    /// 2026-12-02).
+    /// password was never checked, so the verified one stays.
     case lockKeyringUnusable
     case changeKeyringUnusable
     case unlockKeyringUnreadable
@@ -37,13 +36,12 @@ enum Message: Equatable {
     case changedElsewhere
     /// The commit after an accepted PUT threw: the keyring is on the new
     /// password and this device's locked notes on the old one. The same
-    /// button retries the kept commit (user 2026-12-02, 6b-6).
+    /// button retries the kept commit.
     case changeNotFinished
     /// The locked rows a change left as they were, by their updated times:
-    /// they still open under the old password (user 2026-12-02, 6b-5).
+    /// they still open under the old password.
     case changedLeftNotes([Int])
-    /// The Keychain item could not be read; nothing was deleted (user
-    /// 2026-12-02, 6b-3).
+    /// The Keychain item could not be read; nothing was deleted.
     case unlockKeychainUnreadable
     /// A note's blob in a format this reader does not know.
     case unlockNoteUnreadable
@@ -51,14 +49,14 @@ enum Message: Equatable {
     case unlockFirstDevicePrompt
     /// The local store refused a write: the typing stays on screen and the
     /// next change writes it again — so the sentence asks for that, not for
-    /// a retry button (user 2026-12-02).
+    /// a retry button.
     case couldNotSave
     /// The local store could not be read; the list stays as it was until the
-    /// next read (user 2026-12-02).
+    /// next read.
     case couldNotRead
     /// The local store will not open: the app's one screen until it does. A
     /// store does not heal by itself, so the screen's button re-runs the open
-    /// and nothing loops (user 2026-12-02).
+    /// and nothing loops.
     case cantOpenNotes
     case cantOpenNotesDetail
     case tryAgain
@@ -229,7 +227,7 @@ struct LockSheet: Identifiable, Equatable {
 struct LockedDetail: Equatable {
     let noteID: String
     /// This session sealed the note and has neither opened it nor moved the
-    /// selection off it (user 2026-11-30).
+    /// selection off it.
     var justSealed: Bool
     var working = false
     var failure: Message?
@@ -244,10 +242,19 @@ struct UndoOffer: Equatable {
 }
 
 /// An editor write the store refused: the typed text, kept on screen until a
-/// write of that note lands or the note is left (user 2026-12-02).
+/// write of that note lands or the note is left.
 struct Unsaved: Equatable {
     let noteID: String
     let text: String
+}
+
+/// The store's last refusal and where it is said.
+enum StoreFailure: Equatable {
+    /// Under the open note, whose refused typing is still on screen.
+    case underNote(Message)
+    /// In the attention line: a refused create, delete or undo happens at
+    /// the list, and a read with no note open is seen there.
+    case inList(Message)
 }
 
 /// One locked row a change of password re-wrapped, with the blob the store
@@ -349,14 +356,24 @@ final class AppModel {
     /// what it would restore.
     private(set) var undoOffer: UndoOffer?
     private var undoTimer: Task<Void, Never>?
-    /// An editor write the store refused, kept on screen (user 2026-12-02).
+    /// An editor write the store refused, kept on screen.
     private var unsaved: Unsaved?
-    /// The store's last refusal, said under the detail — where the user is,
-    /// the attention line being sync's (and off-screen on iPhone while the
-    /// detail is up).
+    /// The store's last refusal, said where it happened.
     ///
     /// Cleared by a write that lands and by the selection.
-    private(set) var storeFailure: Message?
+    private(set) var storeFailure: StoreFailure?
+
+    /// The refusal the attention line shows, if it is the list's.
+    var listStoreFailure: Message? {
+        if case .inList(let message) = storeFailure { return message }
+        return nil
+    }
+
+    /// The refusal the open note's detail shows, if it is the note's.
+    var noteStoreFailure: Message? {
+        if case .underNote(let message) = storeFailure { return message }
+        return nil
+    }
 
     /// Opened at init, ready or not: the locked-note flows write through it
     /// with no optional chain to answer for a nil store.
@@ -373,14 +390,14 @@ final class AppModel {
     /// launch's UI-test hooks, and nothing below it branches on them.
     ///
     /// Throws when the local store will not open: the root shows the one
-    /// screen for that (user 2026-12-02).
+    /// screen for that.
     init(api: NotesAPI, storeDirectory: URL, keychain: MasterKeychain) throws {
         self.api = api
         self.keychain = keychain
         store = try Self.makeStore(at: storeDirectory)
         // The sync reads the Keychain itself each run. A read that fails is
         // its own end: not "no key", which the app answers by routing as a
-        // new device, and never the item's deletion (user 2026-12-02).
+        // new device, and never the item's deletion.
         sync = Sync(store: store, api: api, masterKey: { try keychain.masterKey() })
     }
 
@@ -441,9 +458,8 @@ final class AppModel {
     /// Offered, and no seal in flight or sheet up — a seal in flight holds
     /// the button whichever note is selected, so a press on a second note
     /// cannot run beside it. The buttons are disabled under it, and the
-    /// model's guard is its word for them (user 2026-12-02, 6b-2: a second
-    /// press during a seal must never report a failure for a seal that
-    /// succeeded).
+    /// model's guard is its word for them: a second press during a seal
+    /// must never report a failure for a seal that succeeded.
     var lockNoteEnabled: Bool {
         LockedDecisions.takesLockPress(
             canLock: canLockSelectedNote, pressInFlight: lockPress?.working == true, sheetUp: lockSheet != nil)
@@ -511,8 +527,7 @@ final class AppModel {
     ///
     /// Only while the phase still reads .checking: the route was decided
     /// before the hold, and a second is long enough for a teardown to have
-    /// moved the app on — the launch's decision never lands over it (user
-    /// 2026-12-02).
+    /// moved the app on — the launch's decision never lands over it.
     private func enter(_ route: LockedDecisions.LaunchRoute) async {
         guard case .checking = phase else { return }
         await show(route)
@@ -606,7 +621,7 @@ final class AppModel {
             await enterReady()
         } catch {
             // A keyring that does not parse says so: no password was checked
-            // against it (user 2026-12-02), where a refused wrap is the
+            // against it, where a refused wrap is the
             // password's own sentence.
             actionError = LockedDecisions.keyringFailure(
                 error, unusable: .unlockKeyringUnreadable, failed: .wrongPassword)
@@ -617,8 +632,8 @@ final class AppModel {
 
     /// Change Password's submit, the form's one call.
     ///
-    /// A kept commit is retried by the same button first (user 2026-12-02,
-    /// 6b-6); otherwise the change runs whole: read, decide in memory, send,
+    /// A kept commit is retried by the same button first; otherwise the
+    /// change runs whole: read, decide in memory, send,
     /// commit.
     ///
     /// `current` is the form's typed current password, used only while the
@@ -686,8 +701,7 @@ final class AppModel {
         let pending = PendingChange(current: current, new: new, notes: rewrapped)
         // Phase 2: the keyring first. With the local commit first, a sync in
         // the window would push re-wrapped blobs no keyring opens — lost on
-        // every other device; this order's worst case is local (user
-        // 2026-12-02, 6b-9).
+        // every other device; this order's worst case is local.
         do {
             let outcome = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
             switch outcome {
@@ -778,10 +792,9 @@ final class AppModel {
     /// exactly one state: the keyring on the new password, this device's
     /// locked notes on the old one. The commit is kept for the same button
     /// to retry with no KDF and no network, and the cache takes the new
-    /// password, the keyring being what it is verified against (user
-    /// 2026-12-02, 6b-6).
+    /// password, the keyring being what it is verified against.
     ///
-    /// Phase 4 follows (user 2026-12-02, 6b-5): the rows that did not take
+    /// Phase 4 follows: the rows that did not take
     /// a new blob are settled.
     private func commitAndSettle(_ pending: PendingChange) async -> Bool {
         let written: [String]
@@ -882,7 +895,7 @@ final class AppModel {
         do {
             try store.createNote(id: id, text: "", now: nowMs())
         } catch {
-            storeFailure = .couldNotSave
+            storeFailure = .inList(.couldNotSave)
             return
         }
         storeFailure = nil
@@ -894,8 +907,8 @@ final class AppModel {
     /// The Lock button and command's shared path, on the selected note.
     ///
     /// An open session copy locks again at once; a verified session password
-    /// seals straight away — no sheet, no confirm (user 2026-11-29: the note
-    /// reopens under the same password, and the keyring still verifies it);
+    /// seals straight away — no sheet, no confirm: the note reopens under
+    /// the same password, and the keyring still verifies it;
     /// otherwise the lock sheet opens. Everything the decision needs is read
     /// before any await, so no state can change under it.
     func pressLock() {
@@ -904,7 +917,7 @@ final class AppModel {
         case .relock:
             // The store already holds the copy's latest blob (every keystroke
             // was sealed into it), so nothing is written: no KDF, no network,
-            // and the row keeps its last edit's date (user 2026-12-02, 6b-10).
+            // and the row keeps its last edit's date.
             openCopies[note.id] = nil
             lockedDetail = LockedDetail(noteID: note.id, justSealed: true)
         case .sheet:
@@ -928,7 +941,7 @@ final class AppModel {
     ///
     /// For the press and the sheet alike: the password is verified against
     /// the keyring first — a typo must not seal the note under a password no
-    /// one can recover (user 2026-11-26) — then the note is sealed and
+    /// one can recover — then the note is sealed and
     /// stored. The session writes are this function's; where the message
     /// shows is the caller's.
     func sealLockedNote(id: String, password: String) async -> SealOutcome {
@@ -940,8 +953,7 @@ final class AppModel {
             keyring = fetched
         } catch {
             // A transport failure alone says the note stayed unlocked for
-            // want of the tailnet; a server error is the lock's own failure
-            // (user 2026-12-02, 6b-7).
+            // want of the tailnet; a server error is the lock's own failure.
             return .failed(
                 LockedDecisions.keyringReadFailure(error, unreachable: .noConnectionToLock, failed: .couldNotLock))
         }
@@ -970,8 +982,8 @@ final class AppModel {
         // The keyring verified the password: it joins the session cache.
         admitPassword(password)
         // The seal's result should show: the detail stays on the locked
-        // state instead of reopening the note this press just sealed (user
-        // 2026-11-30). A selection that moved meanwhile keeps its own
+        // state instead of reopening the note this press just sealed.
+        // A selection that moved meanwhile keeps its own
         // detail.
         if selectedNoteID == id {
             lockedDetail = LockedDetail(noteID: id, justSealed: true)
@@ -1011,8 +1023,7 @@ final class AppModel {
     /// Crypto), a plain note's as text. A locked row with no copy, and a row
     /// gone from the store (a pull removed the open note), take nothing: the
     /// first is sealed under a password, the second has no editor after the
-    /// next read. A refused write keeps the typing on screen and says so
-    /// under the detail (user 2026-12-02).
+    /// next read. A refused write keeps the typing on screen and says so.
     func saveEdit(id: String, to text: String) {
         if openCopies[id] != nil {
             editOpenCopy(id: id, text: text)
@@ -1024,7 +1035,7 @@ final class AppModel {
                 storeFailure = nil
             } catch {
                 unsaved = Unsaved(noteID: id, text: text)
-                storeFailure = .couldNotSave
+                storeFailure = .underNote(.couldNotSave)
                 return
             }
         }
@@ -1069,8 +1080,7 @@ final class AppModel {
     /// which every sync reloads.
     ///
     /// So a pull that replaces a clean open note shows here at once, and a
-    /// keystroke never writes the old text over the pulled one (user
-    /// 2026-12-02).
+    /// keystroke never writes the old text over the pulled one.
     func editorText(for note: Note) -> String {
         if let copy = openCopies[note.id] {
             return copy.text
@@ -1139,8 +1149,7 @@ final class AppModel {
     /// The open both callers share.
     ///
     /// The two differ only in where the password came from. One at a time:
-    /// the detail's `working` is the button's disabled state and the model's
-    /// guard (user 2026-12-02, 6b-2).
+    /// the detail's `working` is the button's disabled state and the model's guard.
     private func openSelected(id: String, password: String) async -> OpenOutcome {
         guard var detail = lockedDetail, detail.noteID == id, !detail.working else { return .gone }
         detail.working = true
@@ -1212,7 +1221,7 @@ final class AppModel {
             stored = note
             try store.deleteNote(id: row.id, now: nowMs())
         } catch {
-            storeFailure = .couldNotSave
+            storeFailure = .inList(.couldNotSave)
             return
         }
         storeFailure = nil
@@ -1257,13 +1266,13 @@ final class AppModel {
     /// a create for a never-uploaded note). The deleted note becomes the
     /// selection again only when nothing is selected at the moment of the
     /// Undo. A refused restore keeps the offer for its remaining seconds and
-    /// says so.
+    /// says so in its row.
     func undoDelete() {
         guard let offer = undoOffer else { return }
         do {
             try store.restoreNote(offer.note)
         } catch {
-            storeFailure = .couldNotSave
+            storeFailure = .inList(.couldNotSave)
             return
         }
         undoOffer = nil
@@ -1332,7 +1341,7 @@ final class AppModel {
     ///
     /// Only this route deletes the item. A Keychain read that failed and a
     /// keyring that does not parse stop the sync with their own sentences
-    /// and keep it (user 2026-12-02).
+    /// and keep it.
     private func resetForStaleKey() async {
         unlockPrompt = .changedElsewhere
         dropVerifiedPassword()
@@ -1370,12 +1379,12 @@ final class AppModel {
     }
 
     /// Reads the store into the list; a failed read keeps the list as it was
-    /// and says so under the detail (user 2026-12-02).
+    /// and says so.
     private func reloadNotes() {
         do {
             notes = try store.notes()
         } catch {
-            storeFailure = .couldNotRead
+            storeFailure = selectedNoteID == nil ? .inList(.couldNotRead) : .underNote(.couldNotRead)
         }
     }
 

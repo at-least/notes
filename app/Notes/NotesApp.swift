@@ -1,6 +1,7 @@
 import NotesAPI
 import NotesSync
 import SwiftUI
+import os
 
 #if canImport(AppKit)
     import AppKit
@@ -31,7 +32,7 @@ struct NotesApp: App {
         private static let uiTestHooks = UITestHooks.fromEnvironment()
     #endif
     /// Nil while the local store will not open: the app shows its one screen
-    /// for that, and Try Again opens the model afresh (user 2026-12-02).
+    /// for that, and Try Again opens the model afresh.
     @State private var model: AppModel?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -62,6 +63,10 @@ struct NotesApp: App {
         do {
             return try AppModel(api: api, storeDirectory: directory, keychain: keychain)
         } catch {
+            // The screen says that the store did not open, not why: why is
+            // for the log, read on this device.
+            Logger(subsystem: "com.newlix.notesapp", category: "store")
+                .error("the local store did not open: \(String(describing: error), privacy: .public)")
             return nil
         }
     }
@@ -70,8 +75,7 @@ struct NotesApp: App {
         #if os(macOS)
             // One window with an id of its own, not a WindowGroup: SwiftUI saves
             // a WindowGroup window under the root view's whole type, and after a
-            // change to that type restoration finds no window and opens none
-            // (the same trap muse hit; user 2026-11-23).
+            // change to that type restoration finds no window and opens none.
             Window("Notes", id: "main") { root }
                 .windowResizability(.contentMinSize)
                 .commands {
@@ -122,7 +126,7 @@ struct NotesApp: App {
     }
 }
 
-/// The one screen while the local store will not open (user 2026-12-02).
+/// The one screen while the local store will not open.
 ///
 /// A store does not heal by itself, so there is no loop: the button re-runs
 /// the open, and a store that opens brings the launch's routing with it.
