@@ -1,4 +1,4 @@
-// Cleanup calls (the user's choice for every repo, 2026-11-25): errcheck cannot tell a read's Close from a write's; the unchecked
+// Cleanup calls: errcheck cannot tell a read's Close from a write's; the unchecked
 // ones here are deferred cleanup and a database closed on the error path of its open, whose error is returned.
 (*database/sql.DB).Close
 (*database/sql.Tx).Rollback
