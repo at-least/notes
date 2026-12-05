@@ -14,12 +14,9 @@ const maxBodyBytes = 4 << 20
 var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type server struct {
-	store *store
-	epoch string
-	// now stamps each note write and its revision in Unix milliseconds (the
-	// keyring row carries no time); main wires the wall clock, a test may
-	// wire a clock of its own.
-	now func() int64
+	store        *store
+	epoch        string
+	nowUnixMilli func() int64
 }
 
 func (s *server) routes() http.Handler {
@@ -152,9 +149,9 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 	var res putResult[noteRow]
 	var err error
 	if req.Deleted {
-		res, err = s.store.deleteNote(id, req.BaseVersion, s.now())
+		res, err = s.store.deleteNote(id, req.BaseVersion, s.nowUnixMilli())
 	} else {
-		res, err = s.store.putNote(id, req.BaseVersion, req.Blob, s.now())
+		res, err = s.store.putNote(id, req.BaseVersion, req.Blob, s.nowUnixMilli())
 	}
 	if err != nil {
 		writeStoreError(w, "write note", err)

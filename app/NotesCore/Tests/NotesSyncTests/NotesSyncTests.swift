@@ -261,10 +261,10 @@ import Testing
     await fake.overwriteRow(
         id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("opaque", id: id, key: otherKey))
 
-    // The fake's clock starts at 1_700_000_000_000, and the overwrite is its first tick.
+    let firstTick = FakeNotesAPI.clockStart + 1
     #expect(
         await sync.syncNow()
-            == .failed(SyncMessages.undecryptable(receivedAt: 1_700_000_000_001, locale: .current, calendar: .current)))
+            == .failed(SyncMessages.undecryptable(receivedAt: firstTick, locale: .current, calendar: .current)))
     #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, pending: false))
     #expect(await fake.changeCalls() == [0])
 }

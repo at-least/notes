@@ -13,6 +13,11 @@ if grep -rnE '@testable|import SQLite3' app/NotesCore/Tests/NotesSyncAcceptanceT
     exit 1
 fi
 
+if grep -rn 'ProcessInfo' app/Notes --include='*.swift' | grep -v '^app/Notes/UITestHooks.swift:'; then
+    echo "the launch arguments are read in UITestHooks alone and handed down" >&2
+    exit 1
+fi
+
 if grep -rnE 'iterations: [0-9]' app/Notes app/NotesCore/Sources --include='*.swift'; then
     echo "a production caller pins a KDF work factor" >&2
     exit 1

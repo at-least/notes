@@ -23,9 +23,9 @@ func main() {
 		log.Fatalf("make epoch: %v", err)
 	}
 	server := &server{
-		store: store,
-		epoch: epoch,
-		now:   func() int64 { return time.Now().UnixMilli() },
+		store:        store,
+		epoch:        epoch,
+		nowUnixMilli: func() int64 { return time.Now().UnixMilli() },
 	}
 	log.Printf("listening on %s", listenAddr)
 	log.Fatal(http.ListenAndServe(listenAddr, server.routes()))

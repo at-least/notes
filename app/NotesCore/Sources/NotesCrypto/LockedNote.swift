@@ -10,8 +10,10 @@ extension NotesCrypto {
     static let lockedFormatVersion: UInt8 = 0x02
     static let saltLength = 16
     static let lockedIterationsLength = 4
-    /// The 32-byte note key in a combined AES-GCM box: 12 nonce + 32 + 16 tag.
-    static let lockedWrapLength = 60
+    private static let gcmNonceLength = 12
+    private static let noteKeyLength = 32
+    private static let gcmTagLength = 16
+    static let lockedWrapLength = gcmNonceLength + noteKeyLength + gcmTagLength
     private static let lockedHeaderLength = 1 + saltLength + lockedIterationsLength + lockedWrapLength
 
     public static func makeLockedNoteKey(id: String, password: String) throws -> LockedNoteKey {

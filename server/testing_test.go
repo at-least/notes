@@ -34,7 +34,7 @@ func newStampedTestServer(t *testing.T, dbPath string, now func() int64) (*httpt
 	if err != nil {
 		t.Fatalf("make epoch: %v", err)
 	}
-	ts := httptest.NewServer((&server{store: store, epoch: epoch, now: now}).routes())
+	ts := httptest.NewServer((&server{store: store, epoch: epoch, nowUnixMilli: now}).routes())
 	t.Cleanup(ts.Close)
 	return ts, store
 }
