@@ -6,12 +6,15 @@ import SwiftUI
 /// writes the whole text back, never the old text over the pulled one.
 ///
 /// A brand-new note is dirty and empty and takes focus; a clean empty note
-/// came from another device and must not — unless the New Note press reused
-/// it and asked for the focus itself (`wantsAutofocus`).
+/// came from another device and must not — unless the New Note press found
+/// that note still open and asked for the focus itself (`wantsAutofocus`).
+/// An empty note is discarded as it is left, so that press creates a note
+/// only when the open one is not already empty.
 struct NoteEditorView: View {
     let note: Note
     let showsPreview: Bool
-    /// The New Note press's focus request for a reused empty note.
+    /// The New Note press's focus request for the empty note it selected
+    /// again instead of creating one.
     let wantsAutofocus: Bool
     /// The store's text for the note; its set is the save.
     let text: Binding<String>
@@ -179,8 +182,10 @@ private struct MarkdownPreview: View {
             ///
             /// Each is one transformation, an edit like a keystroke.
             func makeToolbar() -> UIView {
+                // Every button is a symbol, the heading's included: a text
+                // "#" among five glyphs read as a stray character.
                 let stack = UIStackView(arrangedSubviews: [
-                    makeTextButton("#", identifier: "Markdown Heading", label: "Heading") { self.transform(.heading) },
+                    makeSymbolButton("number", identifier: "Markdown Heading", label: "Heading") { self.transform(.heading) },
                     makeSymbolButton("bold", identifier: "Markdown Bold", label: "Bold") { self.transform(.bold) },
                     makeSymbolButton("italic", identifier: "Markdown Italic", label: "Italic") { self.transform(.italic) },
                     makeSymbolButton(
@@ -206,14 +211,6 @@ private struct MarkdownPreview: View {
                     bar.heightAnchor.constraint(equalToConstant: 44),
                 ])
                 return bar
-            }
-
-            private func makeTextButton(
-                _ title: String, identifier: String, label: String, action: @escaping () -> Void
-            ) -> UIButton {
-                makeBarButton(identifier, label: label, action: action) {
-                    $0.setTitle(title, for: .normal)
-                }
             }
 
             private func makeSymbolButton(
