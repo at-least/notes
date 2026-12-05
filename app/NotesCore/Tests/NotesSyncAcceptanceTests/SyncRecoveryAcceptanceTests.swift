@@ -166,8 +166,9 @@ import Testing
 
     // The message names the row by its arrival; the date is the locale's,
     // so the stable words pin at the message's ends.
-    guard case .failed(let firstMessage) = await sync.syncNow() else {
-        Issue.record("the sync did not fail on the undecryptable row")
+    let first = await sync.syncNow()
+    guard case .failed(let firstMessage) = first else {
+        Issue.record("the sync did not fail on the undecryptable row: \(first)")
         return
     }
     #expect(firstMessage.hasPrefix("A note received "))
@@ -177,8 +178,9 @@ import Testing
 
     // The cursor never passed the unreadable row, so the retry asks for the
     // same page again.
-    guard case .failed(let retriedMessage) = await sync.syncNow() else {
-        Issue.record("the retried sync did not fail on the undecryptable row")
+    let retried = await sync.syncNow()
+    guard case .failed(let retriedMessage) = retried else {
+        Issue.record("the retried sync did not fail on the undecryptable row: \(retried)")
         return
     }
     #expect(retriedMessage.hasPrefix("A note received "))
@@ -201,8 +203,9 @@ import Testing
     let blob = try NotesCrypto.encryptNote("another note's text", id: sealedFor, key: key)
     await fake.overwriteRow(id: arrivesAs, version: 1, deleted: false, blob: blob)
 
-    guard case .failed(let message) = await sync.syncNow() else {
-        Issue.record("the sync did not fail on the blob moved between notes")
+    let status = await sync.syncNow()
+    guard case .failed(let message) = status else {
+        Issue.record("the sync did not fail on the blob moved between notes: \(status)")
         return
     }
     #expect(message.hasPrefix("A note received "))

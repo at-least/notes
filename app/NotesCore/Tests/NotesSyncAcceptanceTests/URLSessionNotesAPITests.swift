@@ -36,8 +36,10 @@ struct URLSessionNotesAPITests {
         let page = try await Self.makeStubbedAPI().changes(since: 0)
         let row = try #require(page.notes.first)
         #expect(page.epoch == "e1")
-        #expect(row.updatedAt == 99 && row.content == .live(Data([0, 1, 2])))
-        #expect(page.next == 8 && page.more)
+        #expect(row.updatedAt == 99)
+        #expect(row.content == .live(Data([0, 1, 2])))
+        #expect(page.next == 8)
+        #expect(page.more)
     }
 
     @Test func changesDecodesAPaddedBase64BlobBackToItsBytes() async throws {
@@ -67,8 +69,8 @@ struct URLSessionNotesAPITests {
                 (200, Data(#"{"epoch":"e1","notes":[\#(row)],"next":0,"more":false}"#.utf8))
             }
             do {
-                _ = try await Self.makeStubbedAPI().changes(since: 0)
-                Issue.record("expected a bad response for \(row)")
+                let page = try await Self.makeStubbedAPI().changes(since: 0)
+                Issue.record("expected a bad response for \(row), got \(page)")
             } catch let error as NotesAPIError {
                 #expect(error == .badResponse)
             }
@@ -87,8 +89,8 @@ struct URLSessionNotesAPITests {
             )
         }
         do {
-            _ = try await Self.makeStubbedAPI().changes(since: 0)
-            Issue.record("expected a bad response")
+            let page = try await Self.makeStubbedAPI().changes(since: 0)
+            Issue.record("expected a bad response, got \(page)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
         }
@@ -99,8 +101,8 @@ struct URLSessionNotesAPITests {
             (200, Data(#"{"epoch":"e1","notes":null,"next":0,"more":false}"#.utf8))
         }
         do {
-            _ = try await Self.makeStubbedAPI().changes(since: 0)
-            Issue.record("expected a bad response")
+            let page = try await Self.makeStubbedAPI().changes(since: 0)
+            Issue.record("expected a bad response, got \(page)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
         }
@@ -109,8 +111,8 @@ struct URLSessionNotesAPITests {
     @Test func aMalformedBodyIsABadResponse() async throws {
         StubURLProtocol.handler = { _ in (200, Data("not json".utf8)) }
         do {
-            _ = try await Self.makeStubbedAPI().changes(since: 0)
-            Issue.record("expected a bad response")
+            let page = try await Self.makeStubbedAPI().changes(since: 0)
+            Issue.record("expected a bad response, got \(page)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
         }
@@ -123,8 +125,8 @@ struct URLSessionNotesAPITests {
             (201, Data(#"{"epoch":"e1","notes":[],"next":7,"more":false}"#.utf8))
         }
         do {
-            _ = try await Self.makeStubbedAPI().changes(since: 7)
-            Issue.record("expected a bad response")
+            let page = try await Self.makeStubbedAPI().changes(since: 7)
+            Issue.record("expected a bad response, got \(page)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
         }
@@ -138,8 +140,8 @@ struct URLSessionNotesAPITests {
         for testCase in cases {
             StubURLProtocol.handler = { _ in (testCase.status, nil) }
             do {
-                _ = try await Self.makeStubbedAPI().changes(since: 0)
-                Issue.record("expected an error for \(testCase.status)")
+                let page = try await Self.makeStubbedAPI().changes(since: 0)
+                Issue.record("expected an error for \(testCase.status), got \(page)")
             } catch let error as NotesAPIError {
                 #expect(error == testCase.expected)
             }
@@ -163,8 +165,8 @@ struct URLSessionNotesAPITests {
             return (500, Data())
         }
         do {
-            _ = try await Self.makeStubbedAPI().changes(since: 0)
-            Issue.record("expected a server error")
+            let page = try await Self.makeStubbedAPI().changes(since: 0)
+            Issue.record("expected a server error, got \(page)")
         } catch let error as NotesAPIError {
             #expect(error == .serverError(500))
         }
@@ -248,7 +250,44 @@ struct URLSessionNotesAPITests {
         #expect(outcome == .conflict(current: nil))
     }
 
+    /// Each call reads its own answers alone: any other status is its error, never a body decoded by luck.
+    @Test func aPutNoteStatusOutsideItsAnswersIsItsError() async throws {
+        let cases: [(status: Int, expected: NotesAPIError)] = [
+            (201, .badResponse), (400, .badRequest), (413, .tooLarge), (500, .serverError(500)),
+        ]
+        for testCase in cases {
+            StubURLProtocol.handler = { _ in (testCase.status, Data(#"{"version":1}"#.utf8)) }
+            await #expect(throws: testCase.expected, "status \(testCase.status)") {
+                try await Self.makeStubbedAPI().putNote(id: "abc", baseVersion: 0, content: .live(Data()))
+            }
+        }
+    }
+
     // MARK: keyring
+
+    @Test func aKeyringStatusOutsideItsAnswersIsItsError() async throws {
+        let cases: [(status: Int, expected: NotesAPIError)] = [
+            (201, .badResponse), (400, .badRequest), (413, .tooLarge), (500, .serverError(500)),
+        ]
+        for testCase in cases {
+            StubURLProtocol.handler = { _ in (testCase.status, Data(#"{"version":3,"blob":"AAEC"}"#.utf8)) }
+            await #expect(throws: testCase.expected, "GET, status \(testCase.status)") {
+                try await Self.makeStubbedAPI().getKeyring()
+            }
+            await #expect(throws: testCase.expected, "PUT, status \(testCase.status)") {
+                try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
+            }
+        }
+    }
+
+    @Test func putKeyringSendsAJSONPutRequest() async throws {
+        StubURLProtocol.handler = { request in
+            #expect(request.httpMethod == "PUT")
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            return (200, Data(#"{"version":2}"#.utf8))
+        }
+        _ = try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
+    }
 
     @Test func keyring404MeansNotSetUp() async throws {
         StubURLProtocol.handler = { _ in (404, Data()) }
@@ -294,8 +333,8 @@ struct URLSessionNotesAPITests {
         for code in codes {
             StubURLProtocol.failure = URLError(code)
             do {
-                _ = try await Self.makeStubbedAPI().getKeyring()
-                Issue.record("expected a network error for \(code)")
+                let keyring = try await Self.makeStubbedAPI().getKeyring()
+                Issue.record("expected a network error for \(code), got \(keyring)")
             } catch let error as NotesAPIError {
                 #expect(error == .network)
             }
@@ -305,8 +344,8 @@ struct URLSessionNotesAPITests {
     @Test func aTransportCodeOutsideTheConnectionLostSetIsABadResponse() async throws {
         StubURLProtocol.failure = URLError(.cancelled)
         do {
-            _ = try await Self.makeStubbedAPI().getKeyring()
-            Issue.record("expected a bad response")
+            let keyring = try await Self.makeStubbedAPI().getKeyring()
+            Issue.record("expected a bad response, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
         }
@@ -318,8 +357,8 @@ struct URLSessionNotesAPITests {
             mimeType: nil, expectedContentLength: 0, textEncodingName: nil
         )
         do {
-            _ = try await Self.makeStubbedAPI().getKeyring()
-            Issue.record("expected a bad response")
+            let keyring = try await Self.makeStubbedAPI().getKeyring()
+            Issue.record("expected a bad response, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
         }
@@ -329,8 +368,8 @@ struct URLSessionNotesAPITests {
         // Port 1 on localhost: nothing listens, the request fails at the transport.
         let api = URLSessionNotesAPI(baseURL: try #require(URL(string: "http://127.0.0.1:1")))
         do {
-            _ = try await api.getKeyring()
-            Issue.record("expected a network error")
+            let keyring = try await api.getKeyring()
+            Issue.record("expected a network error, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .network)
         }
@@ -339,8 +378,8 @@ struct URLSessionNotesAPITests {
     @Test func aFailureThatIsNotATransportErrorIsABadResponse() async throws {
         StubURLProtocol.failure = NSError(domain: "test", code: 1)
         do {
-            _ = try await Self.makeStubbedAPI().getKeyring()
-            Issue.record("expected a bad response")
+            let keyring = try await Self.makeStubbedAPI().getKeyring()
+            Issue.record("expected a bad response, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
         }
