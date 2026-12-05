@@ -17,12 +17,10 @@ Global CLAUDE.md, "Commits and pushes": a stage commits once its gate passes.
 | Part | Machine | Command | Runs |
 |---|---|---|---|
 | `app/` (Swift) | the mini | `scripts/app-gate.sh` | swift-format lint, `swift test` in NotesCore, xcodegen, the macOS build, this checkout's simulator build and its UI tests; about 12 min |
-| `server/` (Go) | lab | `scripts/server-gate.sh` in a checkout there | golangci-lint, then the unit suite and the acceptance suite (`-tags acc`), each alone |
+| `server/` (Go) | the mini or lab | `scripts/server-gate.sh` | golangci-lint, then the unit suite and the acceptance suite (`-tags acc`), each alone; about 6 s |
 
 - The app gate outlives a 10-minute background shell: `nohup scripts/app-gate.sh > gate.log 2>&1 &`, then read
   the log for `app gate: OK`.
-- No lab checkout at hand: `rsync -a --delete server/ lab:/tmp/notes-<id>/` and run the gate in that directory
-  (`EndToEndTests.swift` does the same).
 - Format alone: `scripts/swift-format.sh lint app` (`format` rewrites).
 - `scripts/deploy.sh` on lab rebuilds `~/go/bin/notes` and restarts `notes.service`: a deploy, run only when the
   task is one.

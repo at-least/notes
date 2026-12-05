@@ -1,5 +1,5 @@
 #!/bin/sh
-# Server gate, run on lab.
+# Server gate.
 set -e
 cd "$(dirname "$0")/../server"
 go tool golangci-lint run ./...
