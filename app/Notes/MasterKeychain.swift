@@ -15,18 +15,28 @@ enum KeychainRead: Equatable {
 }
 
 struct MasterKeychain: Sendable {
-    private let service: String
+    let service: String
     private let account = "master-key"
     private let add: @Sendable ([String: Any]) -> OSStatus
+    private let copy: @Sendable ([String: Any], inout AnyObject?) -> OSStatus
     private let memory = MemoryKey()
 
-    init(service: String, add: @escaping @Sendable ([String: Any]) -> OSStatus = { SecItemAdd($0 as CFDictionary, nil) }) {
+    static let systemAdd: @Sendable ([String: Any]) -> OSStatus = { SecItemAdd($0 as CFDictionary, nil) }
+    static let systemCopy: @Sendable ([String: Any], inout AnyObject?) -> OSStatus = {
+        SecItemCopyMatching($0 as CFDictionary, &$1)
+    }
+
+    init(
+        service: String, add: @escaping @Sendable ([String: Any]) -> OSStatus,
+        copy: @escaping @Sendable ([String: Any], inout AnyObject?) -> OSStatus
+    ) {
         self.service = service
         self.add = add
+        self.copy = copy
     }
 
     static func app(tempStoreSuffix: String?) -> MasterKeychain {
-        MasterKeychain(service: "com.newlix.notes" + (tempStoreSuffix ?? ""))
+        MasterKeychain(service: "com.newlix.notes" + (tempStoreSuffix ?? ""), add: systemAdd, copy: systemCopy)
     }
 
     func read() -> KeychainRead {
@@ -34,7 +44,7 @@ struct MasterKeychain: Sendable {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = copy(query, &result)
         switch status {
         case errSecSuccess:
             guard let data = result as? Data else {

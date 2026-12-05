@@ -33,38 +33,40 @@ struct LockedDecisionsTests {
         #expect(!LockedDecisions.takesLockPress(canLock: false, pressInFlight: false, sheetUp: false))
     }
 
-    @Test func aSwipeOnASealedNoteWithNoOpenCopySelectsItForItsUnlockAndNeverDeletes() {
-        #expect(LockedDecisions.swipeAction(isLocked: true, isOpen: false) == .selectForUnlock)
+    @Test func theJustSealedStateShowsOnlyWhileTheSessionHoldsThePasswordAndNoOtherIsAskedFor() {
+        #expect(
+            LockedDecisions.lockedDetailLayout(justSealed: true, hasVerifiedPassword: true, asksForPassword: false) == .justSealed
+        )
+        #expect(
+            LockedDecisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: true, asksForPassword: false) == .opening)
+        #expect(
+            LockedDecisions.lockedDetailLayout(justSealed: true, hasVerifiedPassword: false, asksForPassword: false) == .prompt)
+        #expect(
+            LockedDecisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: false, asksForPassword: false) == .prompt)
     }
 
-    @Test func aSwipeOnAPlainNoteOrAnOpenCopyDeletes() {
-        #expect(LockedDecisions.swipeAction(isLocked: false, isOpen: false) == .delete)
-        #expect(LockedDecisions.swipeAction(isLocked: true, isOpen: true) == .delete)
-    }
-
-    @Test func theJustSealedStateShowsOnlyWhileTheSessionHoldsThePassword() {
-        #expect(LockedDecisions.lockedDetailLayout(justSealed: true, hasVerifiedPassword: true) == .justSealed)
-        #expect(LockedDecisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: true) == .opening)
-        #expect(LockedDecisions.lockedDetailLayout(justSealed: true, hasVerifiedPassword: false) == .prompt)
-        #expect(LockedDecisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: false) == .prompt)
+    @Test func aNoteLockedWithAnotherPasswordAsksForItThoughTheSessionHoldsItsOwn() {
+        #expect(
+            LockedDecisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: true, asksForPassword: true) == .prompt)
     }
 
     @Test func aKeyRoutesStraightToTheNotesWithNoKeyringRead() {
         #expect(LockedDecisions.keychainRoute(.key(key)) == .ready)
     }
 
-    @Test func noKeyAsksTheServerWithTheFirstDevicesPrompt() {
-        #expect(LockedDecisions.keychainRoute(.notFound) == .askServer(prompt: .unlockFirstDevicePrompt))
+    @Test func noKeyAsksTheServerWithTheFirstDevicesPromptAndNoFailure() {
+        #expect(LockedDecisions.keychainRoute(.notFound) == .askServer(prompt: .unlockFirstDevicePrompt, failure: nil))
     }
 
-    @Test func aKeychainReadThatFailedAsksTheServerWithItsOwnSentence() {
+    @Test func aKeychainReadThatFailedAsksForThePasswordAndKeepsItsSentenceForTheRedLine() {
         #expect(
             LockedDecisions.keychainRoute(.failed(errSecInteractionNotAllowed))
-                == .askServer(prompt: .unlockKeychainUnreadable))
+                == .askServer(prompt: .unlockPasswordPrompt, failure: .unlockKeychainUnreadable))
+        #expect(Message.unlockPasswordPrompt.text == "Enter your password.")
     }
 
     @Test func theServersKeyringRoutesADeviceWithNoKeyUnderTheFirstStepsPrompt() {
-        for prompt: Message in [.unlockFirstDevicePrompt, .unlockKeychainUnreadable] {
+        for prompt: Message in [.unlockFirstDevicePrompt, .unlockKeychainUnreadable, .unlockPasswordPrompt] {
             #expect(
                 LockedDecisions.keyringRoute(keyring: .present(keyring), prompt: prompt)
                     == .unlock(prompt: prompt, keyring: keyring))
@@ -83,7 +85,7 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.keyringFailure(NotesCrypto.Error.kdfFailed(-1), failed: .couldNotLock) == .couldNotLock)
     }
 
-    @Test func aVerifiedPasswordRefusedSaysThePasswordChangedElsewhereAndATypedOneIsAMistake() {
+    @Test func aKeyringRefusalOfTheSessionPasswordOnASealSaysItChangedOnAnotherDevice() {
         #expect(LockedDecisions.passwordRefusal(of: .typed) == .wrongPassword)
         #expect(LockedDecisions.passwordRefusal(of: .verified) == .changedElsewhere)
         #expect(
@@ -91,15 +93,41 @@ struct LockedDecisionsTests {
                 NotesCrypto.Error.authenticationFailed, failed: .couldNotLock, password: .verified
             ) == .changedElsewhere)
         #expect(
-            LockedDecisions.openFailure(NotesCrypto.Error.authenticationFailed, password: .verified) == .changedElsewhere)
-        #expect(LockedDecisions.openFailure(NotesCrypto.Error.kdfFailed(-1), password: .verified) == .changedElsewhere)
-        #expect(
             LockedDecisions.keyringFailure(
                 NotesCrypto.Error.unsupportedBlobFormat, failed: .couldNotLock, password: .verified
             ) == .keyringUnusable)
+    }
+
+    @Test func aBlobRefusingTheSessionPasswordSaysTheNoteIsTheOddOneWhileTheKeyringStillOpens() {
+        #expect(LockedDecisions.verifiedOpenFailure(keyring: .opens) == .lockedWithAnotherPassword)
+    }
+
+    @Test func aBlobRefusingTheSessionPasswordSaysThePasswordChangedWhenTheKeyringRefusesItAlone() {
+        #expect(LockedDecisions.verifiedOpenFailure(keyring: .refuses) == .changedElsewhere)
+    }
+
+    @Test func aBlobRefusingTheSessionPasswordSaysTheNoteWasNotUnlockedWhenTheKeyringSaysNothing() {
+        #expect(LockedDecisions.verifiedOpenFailure(keyring: .unknown) == .couldNotUnlock)
+    }
+
+    @Test func aBlobRefusingTheSessionPasswordSaysWhatIsWrongWithTheKeyringWhenSomethingIs() {
+        #expect(LockedDecisions.verifiedOpenFailure(keyring: .unusable) == .keyringUnusable)
+        #expect(LockedDecisions.verifiedOpenFailure(keyring: .unreachable) == .noConnection)
+    }
+
+    @Test func aKeyringReadThatFailedForTransportAloneSaysTheServerIsOutOfReach() {
+        #expect(LockedDecisions.keyringCheck(readFailed: NotesAPIError.network) == .unreachable)
+        #expect(LockedDecisions.keyringCheck(readFailed: NotesAPIError.serverError(500)) == .unknown)
+        #expect(LockedDecisions.keyringCheck(readFailed: NotesAPIError.badResponse) == .unknown)
+    }
+
+    @Test func onlyARefusedKeyringSaysThePasswordIsStaleAndOnlyADamagedOneSaysItIsUnusable() {
+        #expect(LockedDecisions.keyringCheck(unwrapFailed: NotesCrypto.Error.authenticationFailed) == .refuses)
         #expect(
-            LockedDecisions.openFailure(NotesCrypto.Error.unsupportedBlobFormat, password: .verified)
-                == .unlockNoteUnreadable)
+            LockedDecisions.keyringCheck(unwrapFailed: NotesCrypto.Error.unsupportedBlobFormat) == .unusable)
+        let missingField = DecodingError.keyNotFound(KeyringKey.format, .init(codingPath: [], debugDescription: ""))
+        #expect(LockedDecisions.keyringCheck(unwrapFailed: missingField) == .unusable)
+        #expect(LockedDecisions.keyringCheck(unwrapFailed: NotesCrypto.Error.kdfFailed(-1)) == .unknown)
     }
 
     @Test func onlyATransportFailureSaysToConnect() {
@@ -117,18 +145,17 @@ struct LockedDecisionsTests {
     }
 
     @Test func anUnknownFormatKeepsTheTypingAndEverythingElseIsThePasswordsSentence() {
-        #expect(
-            LockedDecisions.openFailure(NotesCrypto.Error.unsupportedBlobFormat, password: .typed) == .unlockNoteUnreadable)
-        #expect(LockedDecisions.openFailure(NotesCrypto.Error.authenticationFailed, password: .typed) == .wrongPassword)
-        #expect(LockedDecisions.openFailure(NotesCrypto.Error.kdfFailed(-1), password: .typed) == .wrongPassword)
+        #expect(LockedDecisions.blobFailure(NotesCrypto.Error.unsupportedBlobFormat) == .unlockNoteUnreadable)
+        #expect(LockedDecisions.blobFailure(NotesCrypto.Error.authenticationFailed) == .wrongPassword)
+        #expect(LockedDecisions.blobFailure(NotesCrypto.Error.kdfFailed(-1)) == .wrongPassword)
     }
 
     @Test func onlyAWrongTypedPasswordEmptiesTheFieldItWasTypedIn() {
         #expect(Message.wrongPassword.clearsTypedPassword)
         for kept: Message in [
-            .changedElsewhere, .noConnection, .noConnectionToLock, .noKeyringToLock, .noKeyringToChangePassword,
-            .couldNotLock, .couldNotChangePassword, .couldNotSetUp, .keyringUnusable, .unlockNoteUnreadable,
-            .changeNotFinished, .changedLeftNotes([1]),
+            .changedElsewhere, .noConnection, .noConnectionToLock, .couldNotLock, .couldNotChangePassword,
+            .couldNotSetUp, .keyringUnusable, .unlockNoteUnreadable, .changeNotFinished, .lockedWithAnotherPassword,
+            .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock, .changedLeftNotes([1]),
         ] {
             #expect(!kept.clearsTypedPassword)
         }
@@ -138,8 +165,8 @@ struct LockedDecisionsTests {
         #expect(Message.wrongPassword.refusesPassword)
         #expect(Message.changedElsewhere.refusesPassword)
         for kept: Message in [
-            .noConnection, .noConnectionToLock, .noKeyringToLock, .couldNotLock, .keyringUnusable,
-            .unlockNoteUnreadable, .changeNotFinished, .changedLeftNotes([1]),
+            .noConnection, .noConnectionToLock, .couldNotLock, .keyringUnusable, .unlockNoteUnreadable,
+            .changeNotFinished, .lockedWithAnotherPassword, .couldNotUnlock,
         ] {
             #expect(!kept.refusesPassword)
         }

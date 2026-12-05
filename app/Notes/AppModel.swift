@@ -10,22 +10,24 @@ private let storeLog = Logger(subsystem: "com.newlix.notesapp", category: "store
 enum Message: Equatable {
     case noConnection
     case noConnectionScreen
-    case noKeyringToChangePassword
-    case noKeyringToLock
     case wrongPassword
     case couldNotSetUp
     case couldNotChangePassword
     case couldNotLock
+    case couldNotUnlock
     case noConnectionToLock
     /// Sync says the same sentence (SyncMessages.keyringUnusable).
     case keyringUnusable
     case changedElsewhere
+    case lockedWithAnotherPassword
     case changeNotFinished
     case changedLeftNotes([Int])
     /// Sync says the same sentence (SyncMessages.keychainUnreadable).
     case unlockKeychainUnreadable
     case unlockNoteUnreadable
     case unlockFirstDevicePrompt
+    /// A Keychain that cannot be read says why the device has no key; the password is still the way on.
+    case unlockPasswordPrompt
     case couldNotEdit
     case couldNotCreate
     case couldNotDelete
@@ -41,12 +43,6 @@ enum Message: Equatable {
             return "Notes can't reach the server. Connect to your tailnet and try again."
         case .noConnectionScreen:
             return "Connect to your tailnet. Notes will keep trying."
-        case .noKeyringToChangePassword:
-            return "Notes can't change the password. The server has no password set up. "
-                + "Notes will ask you to set one on its next sync."
-        case .noKeyringToLock:
-            return "Notes can't lock the note. The server has no password set up. "
-                + "Notes will ask you to set one on its next sync."
         case .wrongPassword:
             return "That password is incorrect. Try again."
         case .couldNotSetUp:
@@ -55,6 +51,8 @@ enum Message: Equatable {
             return "Notes couldn't change the password. Try again."
         case .couldNotLock:
             return "Notes couldn't lock the note. Try again."
+        case .couldNotUnlock:
+            return "Notes couldn't unlock the note. Try again."
         case .noConnectionToLock:
             return "Notes can't reach the server to lock this note. Connect to your tailnet and try again."
         case .keyringUnusable:
@@ -62,6 +60,8 @@ enum Message: Equatable {
                 + "Notes can't sync, lock, unlock or change a password until it is repaired."
         case .changedElsewhere:
             return "Your password was changed on another device. Enter that password to continue."
+        case .lockedWithAnotherPassword:
+            return "This note wasn't locked with your current password. Enter the password it was locked with."
         case .changeNotFinished:
             return "Notes changed the password on the server, but couldn't update the locked notes on this device. "
                 + "They still open with your old password. Try again."
@@ -73,14 +73,16 @@ enum Message: Equatable {
             return "Notes can't read this note's lock. Update Notes on this device and try again."
         case .unlockFirstDevicePrompt:
             return "Enter the password you created on your other device."
+        case .unlockPasswordPrompt:
+            return "Enter your password."
         case .couldNotEdit:
             return "Notes couldn't save this change. Your next change saves the note."
         case .couldNotCreate:
-            return "Notes couldn't create a note."
+            return "Notes couldn't create a note. Try again."
         case .couldNotDelete:
-            return "Notes couldn't delete the note."
+            return "Notes couldn't delete the note. Try again."
         case .couldNotUndo:
-            return "Notes couldn't undo the delete."
+            return "Notes couldn't undo the delete. Try again."
         case .couldNotRead:
             return "Notes couldn't load your notes. It will try again."
         case .cantOpenNotes:
@@ -172,11 +174,20 @@ struct LockedDetail: Equatable {
     var justSealed: Bool
     var working = false
     var failure: Message?
+    /// Kept through the failures after it: the session keeps its password here, and a typo alone would turn the
+    /// detail to the state with no field.
+    var asksForPassword = false
 }
 
 struct UndoOffer: Equatable {
     let note: Note
     let clearedSelection: Bool
+}
+
+/// A locked row a password change left on the password it was locked with, as the change saw it.
+struct LeftNote: Equatable {
+    let id: String
+    let updatedAt: Int
 }
 
 private struct Unsaved: Equatable {
@@ -192,9 +203,12 @@ enum StoreFailure: Equatable {
 enum AttentionLine: Equatable {
     case sync(String, needsAction: Bool)
     case storeFailure(Message)
+    case leftNotes([Int])
     case undoOffer
 
-    static func first(status: SyncStatus, listFailure: Message?, undoOffered: Bool) -> AttentionLine? {
+    static func first(
+        status: SyncStatus, listFailure: Message?, leftNotes: [Int], undoOffered: Bool
+    ) -> AttentionLine? {
         switch status {
         case .failed(let message):
             return .sync(message, needsAction: true)
@@ -206,6 +220,9 @@ enum AttentionLine: Equatable {
         if let listFailure {
             return .storeFailure(listFailure)
         }
+        if !leftNotes.isEmpty {
+            return .leftNotes(leftNotes)
+        }
         return undoOffered ? .undoOffer : nil
     }
 
@@ -213,7 +230,7 @@ enum AttentionLine: Equatable {
         switch self {
         case .sync(_, let needsAction):
             return needsAction
-        case .storeFailure:
+        case .storeFailure, .leftNotes:
             return true
         case .undoOffer:
             return false
@@ -282,6 +299,7 @@ final class AppModel {
     private var undoTimer: Task<Void, Never>?
     private var unsaved: Unsaved?
     private(set) var storeFailure: StoreFailure?
+    private(set) var leftNotes: [LeftNote] = []
 
     var listStoreFailure: Message? {
         if case .inList(let message) = storeFailure { return message }
@@ -324,7 +342,16 @@ final class AppModel {
     }
 
     var attentionLine: AttentionLine? {
-        AttentionLine.first(status: status, listFailure: listStoreFailure, undoOffered: undoOffer != nil)
+        AttentionLine.first(
+            status: status, listFailure: listStoreFailure, leftNotes: leftNotesStillInList.map(\.updatedAt),
+            undoOffered: undoOffer != nil)
+    }
+
+    /// Read off the list each time, never kept up by the delete, the undo and the pull that move a row.
+    private var leftNotesStillInList: [LeftNote] {
+        leftNotes.filter { left in
+            notes.contains { $0.id == left.id && $0.isLocked && $0.updatedAt == left.updatedAt }
+        }
     }
 
     private var canLockSelectedNote: Bool {
@@ -359,8 +386,8 @@ final class AppModel {
         case .ready:
             prepareReady()
             return .ready
-        case .askServer(let prompt):
-            return await LockedDecisions.keyringRoute(keyring: readKeyring(), prompt: prompt)
+        case .askServer(let prompt, let failure):
+            return await LockedDecisions.keyringRoute(keyring: readKeyring(), prompt: prompt, failure: failure)
         }
     }
 
@@ -388,8 +415,9 @@ final class AppModel {
         case .ready:
             phase = .ready
             await syncNow()
-        case .unlock(let prompt, let keyring):
+        case .unlock(let prompt, let keyring, let failure):
             unlockPrompt = prompt
+            actionError = failure
             phase = .unlock(keyring)
         case .setup:
             phase = .setup
@@ -472,8 +500,8 @@ final class AppModel {
         let keyring: KeyringResponse
         do {
             guard case .present(let fetched) = try await api.getKeyring() else {
-                changeFailure = .noKeyringToChangePassword
-                return false
+                syncAtOnce()
+                return true
             }
             keyring = fetched
         } catch {
@@ -602,14 +630,14 @@ final class AppModel {
         admitPassword(pending.new)
         openSelectedDetail()
         reloadNotes()
-        let left = await settleLockedRows(written: written, pending: pending)
+        leftNotes = await settleLockedRows(written: written, pending: pending)
         reloadNotes()
-        changeFailure = left.isEmpty ? nil : .changedLeftNotes(left)
-        return left.isEmpty
+        changeFailure = nil
+        return true
     }
 
-    private func settleLockedRows(written: [String], pending: PendingChange) async -> [Int] {
-        var left: [Int] = []
+    private func settleLockedRows(written: [String], pending: PendingChange) async -> [LeftNote] {
+        var left: [LeftNote] = []
         for row in notes where row.isLocked && !written.contains(row.id) {
             guard let blob = row.blob else {
                 preconditionFailure("locked row \(row.id) has no blob")
@@ -624,14 +652,14 @@ final class AppModel {
                 let landed = try store.replaceLockedBlobs(
                     [BlobChange(id: row.id, expected: blob, blob: sealed.blob)], now: nowMs())
                 if landed != [row.id] {
-                    left.append(row.updatedAt)
+                    left.append(LeftNote(id: row.id, updatedAt: row.updatedAt))
                 } else if var copy = openCopies[row.id] {
                     copy.key = sealed.key
                     copy.blob = sealed.blob
                     openCopies[row.id] = copy
                 }
             } catch {
-                left.append(row.updatedAt)
+                left.append(LeftNote(id: row.id, updatedAt: row.updatedAt))
             }
         }
         return left
@@ -710,7 +738,8 @@ final class AppModel {
         let keyring: KeyringResponse
         do {
             guard case .present(let fetched) = try await api.getKeyring() else {
-                return .failed(.noKeyringToLock)
+                syncAtOnce()
+                return .gone
             }
             keyring = fetched
         } catch {
@@ -859,6 +888,7 @@ final class AppModel {
             detail.working = false
             if case .failed(let message) = outcome {
                 detail.failure = message
+                detail.asksForPassword = detail.asksForPassword || message == .lockedWithAnotherPassword
             }
             lockedDetail = detail
         }
@@ -880,10 +910,41 @@ final class AppModel {
             if lockedDetail?.noteID == id {
                 lockedDetail = nil
             }
-            admitPassword(password)
+            // A second password that opens one note is not the account's.
+            if source == .typed, verifiedPassword == nil {
+                admitPassword(password)
+            }
             return .opened
         } catch {
-            return .failed(failing(LockedDecisions.openFailure(error, password: source)))
+            return .failed(await failureOfOpen(error, password: password, source: source))
+        }
+    }
+
+    /// The session's password is no typo, so a blob's refusal is the note's or the account's: the keyring says which.
+    private func failureOfOpen(
+        _ error: any Error, password: String, source: LockedDecisions.PasswordSource
+    ) async -> Message {
+        guard source == .verified, error as? NotesCrypto.Error != .unsupportedBlobFormat else {
+            return LockedDecisions.blobFailure(error)
+        }
+        return failing(LockedDecisions.verifiedOpenFailure(keyring: await checkKeyring(under: password)))
+    }
+
+    private func checkKeyring(under password: String) async -> LockedDecisions.KeyringCheck {
+        let keyring: KeyringResponse
+        do {
+            guard case .present(let fetched) = try await api.getKeyring() else {
+                return .unknown
+            }
+            keyring = fetched
+        } catch {
+            return LockedDecisions.keyringCheck(readFailed: error)
+        }
+        do {
+            _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password) }
+            return .opens
+        } catch {
+            return LockedDecisions.keyringCheck(unwrapFailed: error)
         }
     }
 
@@ -956,7 +1017,7 @@ final class AppModel {
     func appBecameActive() {
         switch phase {
         case .ready:
-            Task { await syncNow() }
+            syncAtOnce()
         case .noConnection:
             Task { await retryConnection() }
         case .checking, .setup, .unlock:
@@ -969,6 +1030,10 @@ final class AppModel {
         // into the stale-key one.
         guard case .ready = phase else { return }
         await handleSyncStatus(sync.syncNow())
+    }
+
+    private func syncAtOnce() {
+        Task { await syncNow() }
     }
 
     private func scheduleSync() {

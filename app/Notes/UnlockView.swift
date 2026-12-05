@@ -57,13 +57,12 @@ struct PasswordPrompt: View {
     }
 }
 
-/// Plain VStack, not Form: SetupView says why.
 struct UnlockView: View {
     let model: AppModel
     @State private var password = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        FormColumn {
             #if os(iOS)
                 // SetupView says why the screen states its own title on iOS.
                 Text("Unlock Notes")
@@ -79,9 +78,6 @@ struct UnlockView: View {
                 Task { await model.unlock(with: password) }
             }
         }
-        .padding(24)
-        .frame(maxWidth: 400, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Unlock Notes")
     }
 }

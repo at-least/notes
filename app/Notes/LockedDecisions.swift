@@ -31,32 +31,24 @@ enum LockedDecisions {
         case prompt
     }
 
-    static func lockedDetailLayout(justSealed: Bool, hasVerifiedPassword: Bool) -> LockedDetailLayout {
-        guard hasVerifiedPassword else { return .prompt }
+    static func lockedDetailLayout(
+        justSealed: Bool, hasVerifiedPassword: Bool, asksForPassword: Bool
+    ) -> LockedDetailLayout {
+        guard hasVerifiedPassword, !asksForPassword else { return .prompt }
         return justSealed ? .justSealed : .opening
-    }
-
-    enum SwipeAction: Equatable {
-        case selectForUnlock
-        case delete
-    }
-
-    /// A sealed note with no open copy is not deleted by a swipe: its plaintext is nowhere on the device, so one
-    /// missed undo would lose it for good.
-    static func swipeAction(isLocked: Bool, isOpen: Bool) -> SwipeAction {
-        isLocked && !isOpen ? .selectForUnlock : .delete
     }
 
     enum LaunchRoute: Equatable {
         case ready
-        case unlock(prompt: Message, keyring: KeyringResponse)
+        /// `failure` stands in the unlock screen's red line until a typed password replaces it.
+        case unlock(prompt: Message, keyring: KeyringResponse, failure: Message? = nil)
         case setup
         case noConnection
     }
 
     enum KeychainRoute: Equatable {
         case ready
-        case askServer(prompt: Message)
+        case askServer(prompt: Message, failure: Message?)
     }
 
     static func keychainRoute(_ read: KeychainRead) -> KeychainRoute {
@@ -64,16 +56,16 @@ enum LockedDecisions {
         case .key:
             return .ready
         case .notFound:
-            return .askServer(prompt: .unlockFirstDevicePrompt)
+            return .askServer(prompt: .unlockFirstDevicePrompt, failure: nil)
         case .failed:
-            return .askServer(prompt: .unlockKeychainUnreadable)
+            return .askServer(prompt: .unlockPasswordPrompt, failure: .unlockKeychainUnreadable)
         }
     }
 
-    static func keyringRoute(keyring: KeyringState?, prompt: Message) -> LaunchRoute {
+    static func keyringRoute(keyring: KeyringState?, prompt: Message, failure: Message? = nil) -> LaunchRoute {
         switch keyring {
         case .present(let keyring):
-            return .unlock(prompt: prompt, keyring: keyring)
+            return .unlock(prompt: prompt, keyring: keyring, failure: failure)
         case .absent:
             return .setup
         case nil:
@@ -86,8 +78,16 @@ enum LockedDecisions {
         case verified
     }
 
-    /// The verified password opened the keyring or a blob this session, so its refusal means the password changed
-    /// on another device.
+    enum KeyringCheck: Equatable {
+        case opens
+        case refuses
+        case unusable
+        case unreachable
+        case unknown
+    }
+
+    /// The verified password opened the keyring or a blob this session, so a seal's refusal of it means the password
+    /// changed on another device.
     static func passwordRefusal(of password: PasswordSource) -> Message {
         switch password {
         case .typed:
@@ -100,12 +100,12 @@ enum LockedDecisions {
     static func keyringFailure(
         _ error: any Error, failed: Message, password: PasswordSource = .typed
     ) -> Message {
-        switch error {
-        case NotesCrypto.Error.authenticationFailed:
+        switch keyringCheck(unwrapFailed: error) {
+        case .refuses:
             return passwordRefusal(of: password)
-        case NotesCrypto.Error.unsupportedBlobFormat, is DecodingError:
+        case .unusable:
             return .keyringUnusable
-        default:
+        case .opens, .unreachable, .unknown:
             return failed
         }
     }
@@ -119,10 +119,43 @@ enum LockedDecisions {
 
     /// A moved blob, tampering and a failed KDF share the wrong password's sentence; only the format error has a
     /// repair of its own.
-    static func openFailure(_ error: any Error, password: PasswordSource) -> Message {
+    static func blobFailure(_ error: any Error) -> Message {
         if error as? NotesCrypto.Error == .unsupportedBlobFormat {
             return .unlockNoteUnreadable
         }
-        return passwordRefusal(of: password)
+        return .wrongPassword
+    }
+
+    /// A note's blob refused the password the session holds: the keyring decides which of the two is the odd one.
+    ///
+    /// A read that says nothing (a 500, a bad response, no keyring, a failed KDF) refuses no password.
+    static func verifiedOpenFailure(keyring: KeyringCheck) -> Message {
+        switch keyring {
+        case .opens:
+            return .lockedWithAnotherPassword
+        case .refuses:
+            return .changedElsewhere
+        case .unknown:
+            return .couldNotUnlock
+        case .unusable:
+            return .keyringUnusable
+        case .unreachable:
+            return .noConnection
+        }
+    }
+
+    static func keyringCheck(readFailed error: any Error) -> KeyringCheck {
+        error as? NotesAPIError == .network ? .unreachable : .unknown
+    }
+
+    static func keyringCheck(unwrapFailed error: any Error) -> KeyringCheck {
+        switch error {
+        case NotesCrypto.Error.authenticationFailed:
+            return .refuses
+        case NotesCrypto.Error.unsupportedBlobFormat, is DecodingError:
+            return .unusable
+        default:
+            return .unknown
+        }
     }
 }

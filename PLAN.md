@@ -240,14 +240,16 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   On 409: "Your password was changed on another device. Enter that password to continue.", the verified password
   dropped, and nothing else. Other devices are unaffected: they hold the master key. A forgotten password has no path
   back; the keyring can only be replaced by wiping the notes (out of v1).
+  - No keyring on the server: the change starts a sync at once and the form closes saying nothing; the sync's stale-key
+    check routes to setup (Stale key). A lock that finds none does the same: the press ends, the lock sheet closes.
   - The keyring PUT comes before the local commit: with the commit first, a sync in the window would
     push re-wrapped blobs no keyring opens, lost on every other device; PUT first, the worst case is local.
   - A PUT whose answer was lost is settled by one read: a keyring that opens under the new password took it (one
     KDF, that path alone); otherwise nothing landed.
   - A commit that throws leaves the keyring on the new password and this device's locked notes on the old one — the one
     state a transaction's throw can leave. The commit is kept and the same button retries it with no KDF and no network;
-    the form says "Notes changed the password on the server, but couldn't update the locked notes on this device. They
-    still open with your old password. Try again."
+    until it lands, the form is that button and the sentence alone, with no fields: "Notes changed the password on the
+    server, but couldn't update the locked notes on this device. They still open with your old password. Try again."
   - A locked row that changed or arrived while the change ran, and one that did not open under the current password
     (sealed under a third one, or in a format this build does not read), is settled after the commit: opened under the
     current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. One that does
@@ -255,17 +257,19 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     sentence for both kinds: "Notes changed the password. One locked note still has the password it was locked with:
     the one updated {time}. To move it to the new password, open it with that password and copy its text into a new
     note." (for several: "{n} locked notes still have the password they were locked with: the ones updated {t1},
-    {t2}. To move them to the new password, open each with that password and copy its text into a new note.").
+    {t2}. To move them to the new password, open each with that password and copy its text into a new note."). The
+    sentence stands in the attention line (Status), red. A change that leaves notes is finished all the same, and the
+    form closes saying nothing.
 - **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the server has
   no keyring, delete the Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty notes
   upload after unlock. Two causes beside these keep the item and stop the sync with their own sentence in the attention
-  line: a Keychain item that cannot be read —
-  "Notes can't read its key in the Keychain. Unlock the device and try again." — and a keyring that does not parse — "The
-  server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired." One
-  sentence per state, the same on every screen. The launch meets a failed Keychain read the same way: with a keyring on
-  the server, the unlock screen with the Keychain sentence, nothing deleted (no keyring is still
-  setup, a failed read still the no-connection screen); and the unlock screen answers a keyring that does not parse with
-  the keyring sentence, not a refused password.
+  line: a Keychain item that cannot be read — "Notes can't read its key in the Keychain. Unlock the device and try
+  again." — and a keyring that does not parse — "The server's password record is damaged. Notes can't sync, lock, unlock
+  or change a password until it is repaired." One sentence per state, the same on every screen. The launch meets a
+  failed Keychain read the same way: with a keyring on the server, the unlock screen asking "Enter your password." with
+  the Keychain sentence standing in its red line until a password is tried, nothing deleted (no keyring is still
+  setup, a failed read still the no-connection screen); and the unlock screen answers a keyring that does not parse
+  with the keyring sentence, not a refused password.
 - Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
   password and an old keyring from a NAS snapshot; rotation is the answer to that and will use the format byte.
 
@@ -295,20 +299,20 @@ CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the
 **Editing**: the editor writes to the store on every change (`revision += 1`, `edited_at = now`, dirty), so the
 store always holds what is on screen. A text write lands only on a living plain row (`setText` says whether it did):
 a keystroke on a row that was locked or deleted meanwhile writes nothing, and the list and the detail are read again
-from the store. The editor's text is the store's: a sync that replaces a
-clean open note's text (another device's edit) is followed by the editor, which shows the new text with the caret
-at its end, so the next keystroke never writes the old text over the pulled one; a sync that removes the open
-note closes its editor. An empty note is discarded when it is left (the selection moves off it or clears) and each time the notes
-screen is entered, by the store's one rule (`discardEmptyNote`): a never-uploaded row is removed, an uploaded one becomes a
-tombstone, and a note with text or a locked one stays. A write the store refuses keeps the typed text on
-screen and says "Notes couldn't save this change. Your next change saves the note." — red, where the user is, no retry
-button: the next change writes the whole text again, and leaving the note drops it (the row too, once it is empty). A
-read the store refuses keeps the list as it was and says "Notes couldn't load your notes. It will try again." The
-edit's stands under the open note; a refused create ("Notes couldn't create a note."), delete ("Notes couldn't delete the
-note.") or undo ("Notes couldn't undo the delete.") says it in the attention line instead, where it happened; a refused
-read stands under the open note, or in the attention line when none is open. Only the sync trigger waits 2 s.
-Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a tombstone
-(`deleted = 1`, no content).
+from the store. The editor's text is the store's: a sync that replaces a clean open note's text (another device's
+edit) is followed by the editor, which shows the new text with the caret at its end, so the next keystroke never
+writes the old text over the pulled one; a sync that removes the open note closes its editor. An empty note is
+discarded when it is left (the selection moves off it or clears) and each time the notes screen is entered, by the
+store's one rule (`discardEmptyNote`): a never-uploaded row is removed, an uploaded one becomes a tombstone, and a
+note with text or a locked one stays. A write the store refuses keeps the typed text on screen and says "Notes
+couldn't save this change. Your next change saves the note." — red, where the user is, no retry button: the next
+change writes the whole text again, and leaving the note drops it (the row too, once it is empty). A read the store
+refuses keeps the list as it was and says "Notes couldn't load your notes. It will try again." The edit's stands
+under the open note; a refused create ("Notes couldn't create a note. Try again."), delete ("Notes couldn't delete
+the note. Try again.") or undo ("Notes couldn't undo the delete. Try again.") says it in the attention line instead,
+where it happened; a refused read stands under the open note, or in the attention line when none is open. Only the
+sync trigger waits 2 s. Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a
+tombstone (`deleted = 1`, no content).
 
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
@@ -384,18 +388,24 @@ After a full resync, every clean local note with `base_version > 0` whose id the
 restore: set `base_version = 0` and mark it dirty, so the next push re-creates it.
 
 **When**: app launch, app becomes active (on the notes screen alone: the no-connection screen rechecks instead,
-and nothing runs on the unlock and setup screens), and 2 s after the last edit — a delete, an
+and nothing runs on the unlock and setup screens), at once when a lock or a Change Password finds no keyring on the
+server (App), and 2 s after the last edit — a delete, an
 undo, a discarded empty note, a lock, a relock and an edit to an open locked note included; creating a note is not a
 trigger, its first edit is. Pull-to-refresh is not offered: it would duplicate the automatic triggers and has no gesture on macOS.
 
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its
 words are the first of these that stands: a sync failure's message (red where the user must act or the sync
-stopped, secondary where the next sync heals it), the store's refusal of a create, delete or undo, or of a read while no
-note is open (red; a refused
-restore's sentence stands where "Note deleted." stood, the button kept), and — for the five seconds after a delete — "Note deleted."
-(secondary). While an undo offer stands, the Undo button sits at the row's trailing edge whatever the words: a sync
-message that stays up never takes a delete's five seconds back with it. A healthy sync, an offline device and a
-note waiting to sync show nothing; they resolve on their own.
+stopped, secondary where the next sync heals it), the store's refusal of a create, delete or undo, or of a read
+while no note is open (red; a refused restore's sentence stands where "Note deleted." stood, the button kept), the
+sentence naming the locked notes a password change left on the old password (red; it names the notes still in the list,
+locked and unmoved since the change, so a delete, an undo and a pull that moves a row change it with no action of
+their own; a change that finishes remakes it, one that fails leaves it, a relaunch ends it, and it yields to every
+line above), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the
+Undo button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a delete's
+five seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and
+right with the search field. On a compact width, where the open note covers the list, the same row stands under the
+open note while that shows no lock failure and no store refusal; a regular width has the list's row alone. A healthy
+sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
@@ -404,39 +414,63 @@ note waiting to sync show nothing; they resolve on their own.
   device. Restart the device, then try again. Notes that finished syncing are safe on the server.", with a "Try Again"
   that opens the notes afresh; no loop — a store does not heal by itself.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
-  first, in-memory local search, New Note, swipe to delete with a five-second Undo offer; a locked note's swipe
-  deletes it like any other once the session holds a copy open — the Undo restores it, blob and all — and opens
-  the unlock flow while none is) and a plain-text Markdown editor with a Preview toggle. Change Password is one
-  form with one entry point on iPhone, the list's toolbar (a key glyph, "Change Password"; a gear promises a list
-  of settings): the open note's toolbar keeps New Note and the note's own buttons. It is a sheet on iOS, the
-  Settings scene on macOS. macOS
-  starts on the newest note and carries New Note and Lock in the menu bar (File > New Note ⌘N; a Note menu with
-  Lock Note ⌘L). The sync status is the attention line at the bottom of the note list (see Status).
+  first, in-memory local search, New Note, swipe to delete with a five-second Undo offer — a locked note like any
+  other, whether the session holds a copy open or not; the Undo restores the row with its blob, uploaded or not) and a
+  plain-text Markdown editor with a Preview toggle. An empty list says "No Notes" on the list's background, not in a
+  row. Change Password is one form that closes when a change finishes, with one entry point on iPhone, the list's
+  toolbar (a key glyph, "Change Password"; a gear promises a list of settings): the open note's toolbar keeps New Note
+  and the note's own buttons. It is a sheet on iOS, the Settings scene on macOS; the sheet's title is inline in its
+  bar, since the form's own button says "Change Password"; both close on a change that finishes, and both go with the
+  notes screen when a sync takes it down. macOS starts on the newest note and carries New Note and Lock in the menu
+  bar (File > New Note ⌘N; a Note menu with Lock Note ⌘L). The sync status is the attention line at the bottom of the
+  note list (see Status).
 - A locked note shows a lock in the list and a password prompt in the detail; unlocking opens it for this session
   only, and locking asks for the current account password when the session has not verified it already (the same
   one the keyring verifies), because a typo there would seal the note with no way back. With the session's
   verified password, Lock seals straight away — the note reopens under the same password, so the confirm would
   guard nothing — and the sealed note's detail stays on the locked state (an Unlock press reopens it): the press
-  ending back in the editor would read as nothing happening.
-- One Lock press and one Unlock press at a time: the toolbar's Lock Note, the menu's and the
-  just-sealed detail's Unlock are disabled while their flow runs, and the editor takes no typing while a press does.
-  Each form has its own working state and failure line, cleared before each attempt.
+  ending back in the editor would read as nothing happening. That Unlock is a prominent button on iPhone like the
+  forms' submits. An open the session's password starts on its own (a locked note selected from the list) shows no
+  button while it works; when it fails, its sentence stands with this Unlock under it, which tries the open again.
+- One Lock press and one Unlock press at a time: the toolbar's Lock Note, the menu's and the locked detail's Unlock
+  are disabled while their flow runs, and the editor takes no typing while a press does. Each form has its own
+  working state and failure line, cleared before each attempt.
 - A lock's keyring read that fails for transport says "Notes can't reach the server to lock this note. Connect to
   your tailnet and try again."; any other answer says "Notes couldn't lock the note. Try again." A keyring that does not
-  parse says the keyring sentence (Flows, Stale key). Locking an open copy again writes nothing: the
+  parse says the keyring sentence (Flows, Stale key). No keyring on the server ends the press and starts a sync
+  at once, which routes to setup (Stale key), as a Change Password does. Locking an open copy again writes nothing: the
   store already holds its latest blob, so the row keeps its last edit's date.
-- The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF
-  say "That password is incorrect. Try again." and clear the field; a blob in a format this reader does not know says
-  "Notes can't read this note's lock. Update Notes on this device and try again." and keeps the typing. The
-  verified-password open keeps the cache on the format error; it drops it on a refusal — and a refusal of the session's
-  password, by a note's blob on the open or by the keyring on a seal, is never a typing mistake: it says "Your password
-  was changed on another device. Enter that password to continue."; a Lock press refused that way opens the lock
-  sheet with the sentence and its field.
+- The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password
+  is incorrect. Try again." and clear the field; a blob in a format this reader does not know says "Notes can't read
+  this note's lock. Update Notes on this device and try again." and keeps the typing. The password a typed open
+  succeeds with becomes the session's only while the session holds none: a second password that opens one note is not
+  the account's. The verified-password open keeps the cache on the format error. Refused by the note's blob, it reads
+  the keyring once:
+  - the keyring still opens under the session's password: the note is the odd one. "This note wasn't locked with your
+    current password. Enter the password it was locked with." The session keeps its password, and the detail stands
+    the prompt for that password, a later typo in it included.
+  - the keyring refuses it too: "Your password was changed on another device. Enter that password to continue." and
+    the session's password is dropped.
+  - the read fails for transport: "Notes can't reach the server. Connect to your tailnet and try again."; a keyring
+    that does not parse says the keyring sentence (Flows, Stale key); a keyring that says nothing (a 500, a bad
+    response, none on the server, a failed KDF): "Notes couldn't unlock the note. Try again." The session keeps its
+    password through all three, and the state with no field stands the Unlock under the sentence that tries the open
+    again.
+  A refusal of the session's password by the keyring on a seal is never a typing mistake either: it says the
+  changed-on-another-device sentence, and a Lock press refused that way opens the lock sheet with the sentence and its
+  field.
+- The editor's first line and the Preview's start at one top and left edge, in the same body font: neither view
+  keeps an inset of its own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal. A list row
   reads its title and second line the same way, through the same parser (`Markdown.plain`): no `#`, `**`, `*` or
   backtick markers, a link by its text. `Note.title` stays the source's first trimmed line, which sync's messages
   and the conflict copy quote.
+- Every password form (setup, unlock, the lock sheet, the locked note's prompt) hangs from the top of its screen
+  and the leading edge of a 400 pt column, not centred: a failure line that appears or changes length moves the
+  button alone, never the prompt or the field the typing goes back to. On iPhone the form scrolls: taller than the
+  room over the keyboard at an accessibility size, it keeps its lines and scrolls to the field instead of squeezing
+  the sentences into fewer lines.
 - On iPhone every password form's submit is the prominent button (setup, unlock, the lock sheet, the locked note's
   prompt, Change Password); macOS keeps the plain buttons. The lock sheet's Cancel is disabled while the seal runs:
   the sheet closes by itself when the seal ends.

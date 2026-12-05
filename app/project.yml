@@ -38,6 +38,8 @@ targets:
       properties:
         CFBundleDisplayName: Notes
         UILaunchScreen: {}
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
   Notes:
     type: application
     platform: macOS
@@ -60,6 +62,8 @@ targets:
       path: Notes/Info.plist
       properties:
         CFBundleDisplayName: Notes
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
   NotesUITests_iOS:
     type: bundle.ui-testing
     platform: iOS
