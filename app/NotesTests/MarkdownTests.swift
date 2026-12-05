@@ -217,5 +217,7 @@ struct MarkdownTests {
     @Test func plainLeavesWhatTheParserDoesNotKnowAsWritten() {
         #expect(Markdown.plain(line: "- plain item") == "- plain item")
         #expect(Markdown.plain(line: "#### four") == "#### four")
+        #expect(Markdown.plain(line: "#tag") == "#tag")
+        #expect(Markdown.render(line: "#tag").isHeading == false)
     }
 }
