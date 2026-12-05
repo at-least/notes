@@ -111,3 +111,56 @@ private func fixtureBytes(_ base64: String) throws -> Data {
         try NotesCrypto.keyringKeyID(formatMissing)
     }
 }
+
+@Test func aNoteBlobThatStartsWithAnotherFormatsByteIsRefusedAsThat() throws {
+    let key = NotesCrypto.generateMasterKey()
+    let (locked, _) = try makeLockedNoteData("locked elsewhere", id: fixtureID, password: fixturePassword)
+    let sealed = try NotesCrypto.encryptNote("plain", id: fixtureID, key: key)
+
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.decryptNote(locked, id: fixtureID, key: key)
+    }
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.decryptNote(Data([0x00]) + sealed.dropFirst(), id: fixtureID, key: key)
+    }
+    #expect(try NotesCrypto.decryptNote(sealed, id: fixtureID, key: key) == "plain")
+}
+
+@Test func aLockedBlobShorterThanItsHeaderIsRefusedAsAnotherFormat() throws {
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.unlockLockedNote(Data(), id: fixtureID, password: fixturePassword)
+    }
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.unlockLockedNote(Data([0x02, 0x01, 0x02, 0x03]), id: fixtureID, password: fixturePassword)
+    }
+}
+
+@Test func aKeyringWhoseIterationCountPBKDF2CannotTakeIsRefusedAsAnotherFormat() throws {
+    let key = NotesCrypto.generateMasterKey()
+    let sealed = try makeKeyringData(key: key, password: "password 12")
+    var fields = try #require(
+        try JSONSerialization.jsonObject(with: sealed) as? [String: Any], "the keyring is a JSON object")
+
+    // Below 1, and one above what a UInt32 holds.
+    for count in [0, -1, 4_294_967_297] {
+        fields["iterations"] = count
+        let damaged = try JSONSerialization.data(withJSONObject: fields)
+        #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+            try NotesCrypto.unwrapKeyring(damaged, password: "password 12")
+        }
+    }
+}
+
+@Test func aChangedKeyringCarriesTheBuildsIterationCount() throws {
+    let key = NotesCrypto.generateMasterKey()
+    // Sealed at 100 iterations, so a change that kept the old count would show.
+    let sealed = try makeKeyringData(key: key, password: "old password 12")
+    let changed = try NotesCrypto.changePassword(
+        sealed, currentPassword: "old password 12", newPassword: "new password 12")
+    let fields = try #require(
+        try JSONSerialization.jsonObject(with: changed) as? [String: Any], "the changed keyring is a JSON object")
+
+    #expect(fields["iterations"] as? Int == 600_000)
+    #expect(fields["format"] as? Int == 1)
+    #expect(fields["keyID"] as? String == NotesCrypto.keyID(for: key))
+}

@@ -879,3 +879,148 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(!row.deleted)
     #expect(try #require(try store.note(id: id)).isDirty == false)
 }
+
+@Test func ofTwoTooLargeNotesTheFirstSentIsNamed() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let older = testID()
+    let newer = testID()
+    try store.createNote(id: older, text: "older edit", now: 1)
+    try store.createNote(id: newer, text: "newer edit", now: 2)
+    await fake.setPutError(id: older, error: .tooLarge)
+    await fake.setPutError(id: newer, error: .tooLarge)
+
+    #expect(await sync.syncNow() == .failed("“older edit” is too large to sync. Shorten it or split it."))
+}
+
+@Test func ofTwoRejectedNotesTheFirstSentIsNamed() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let older = testID()
+    let newer = testID()
+    try store.createNote(id: older, text: "older edit", now: 1)
+    try store.createNote(id: newer, text: "newer edit", now: 2)
+    await fake.setPutError(id: older, error: .badRequest)
+    await fake.setPutError(id: newer, error: .badRequest)
+
+    #expect(await sync.syncNow() == .failed("“older edit” couldn't sync. Copy its text into a new note."))
+}
+
+@Test func aRefusedNoteIsNamedByItsFirstLine() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "title line\n\nthe body", now: 1)
+    await fake.setPutError(id: id, error: .tooLarge)
+
+    #expect(await sync.syncNow() == .failed("“title line” is too large to sync. Shorten it or split it."))
+}
+
+@Test func aRefusedNoteIsNamedByItsFirstLineThatIsNotBlank() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "   \n\n  title line  \nthe body", now: 1)
+    await fake.setPutError(id: id, error: .tooLarge)
+
+    #expect(await sync.syncNow() == .failed("“title line” is too large to sync. Shorten it or split it."))
+}
+
+@Test func aNetworkErrorOnOneNotesUploadEndsTheSyncThere() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let first = testID()
+    let second = testID()
+    try store.createNote(id: first, text: "first", now: 1)
+    try store.createNote(id: second, text: "second", now: 2)
+    await fake.setPutError(id: first, error: .network)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.putCalls() == [first])
+    #expect(await fake.changeCalls().isEmpty)
+
+    await fake.setPutError(id: first, error: nil)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.putCalls() == [first, first, second])
+}
+
+@Test func aTextWriteOnATombstoneWritesNothingAndSaysSo() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "going", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    try store.deleteNote(id: id, now: 2)
+
+    #expect(try store.setText(id: id, text: "typed over the delete", now: 3) == false)
+    #expect(try store.notes().isEmpty)
+    #expect(try #require(try store.note(id: id)).updatedAt == 2)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id) == nil)
+    let row = try #require(await fake.row(id: id))
+    #expect(row.deleted)
+    #expect(row.blob == nil)
+}
+
+@Test func aServerDeleteAtTheNotesOwnVersionStillRemovesTheNote() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "mine", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    await fake.overwriteRow(id: id, version: 1, deleted: true, blob: nil)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id) == nil)
+}
+
+@Test func aDeleteMadeDuringAFirstUploadKeepsTheEditsPlaceInThePushOrder() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let deleted = testID()
+    let other = testID()
+    try store.createNote(id: deleted, text: "typed", now: 10)
+    try store.createNote(id: other, text: "other", now: 20)
+    await fake.setEditDuringPut { id in
+        guard id == deleted else { return }
+        do {
+            try store.setText(id: deleted, text: "typed during the upload", now: 11)
+            try store.deleteNote(id: deleted, now: 12)
+        } catch {
+            Issue.record("the edit and delete during the first upload failed: \(error)")
+        }
+    }
+    #expect(await sync.syncNow() == .idle)
+    await fake.setEditDuringPut(nil)
+
+    try store.setText(id: other, text: "other v2", now: 5)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.putCalls() == [deleted, other, other, deleted])
+    #expect(try store.note(id: deleted) == nil)
+    #expect(await fake.row(id: deleted)?.deleted == true)
+}

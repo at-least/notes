@@ -9,6 +9,7 @@ struct URLSessionNotesAPITests {
         StubURLProtocol.handler = nil
         StubURLProtocol.failure = nil
         StubURLProtocol.rawResponse = nil
+        StubURLProtocol.rawBody = nil
     }
 
     @Test func changesRequestsSinceAtTheChangesPath() async throws {
@@ -337,11 +338,12 @@ struct URLSessionNotesAPITests {
         }
     }
 
-    @Test func aNonHTTPResponseIsABadResponse() async throws {
+    @Test func aNonHTTPResponseIsABadResponseWhateverItsBody() async throws {
         StubURLProtocol.rawResponse = URLResponse(
             url: try #require(URL(string: "https://notes.example.com/v1/keyring")),
             mimeType: nil, expectedContentLength: 0, textEncodingName: nil
         )
+        StubURLProtocol.rawBody = Data(#"{"version":3,"blob":"AAEC"}"#.utf8)
         do {
             let keyring = try await Self.makeStubbedAPI().getKeyring()
             Issue.record("expected a bad response, got \(keyring)")
@@ -406,6 +408,7 @@ final class StubURLProtocol: URLProtocol {
     nonisolated(unsafe) static var handler: (@Sendable (URLRequest) -> (Int, Data?))?
     nonisolated(unsafe) static var failure: (any Error)?
     nonisolated(unsafe) static var rawResponse: URLResponse?
+    nonisolated(unsafe) static var rawBody: Data?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -422,7 +425,7 @@ final class StubURLProtocol: URLProtocol {
         }
         if let raw = Self.rawResponse {
             client?.urlProtocol(self, didReceive: raw, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data())
+            client?.urlProtocol(self, didLoad: Self.rawBody ?? Data())
             client?.urlProtocolDidFinishLoading(self)
             return
         }
