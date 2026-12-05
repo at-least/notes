@@ -239,7 +239,6 @@ import Testing
     }
 }
 
-/// The seal a change writes carries the work factor it was asked for.
 @Test func aSealWritesTheRequestedWorkFactor() throws {
     let id = "0b79ec50-eeee-4fbd-8654-4566a6b1eeee"
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
@@ -267,6 +266,20 @@ import Testing
     #expect(originalSalt != firstSalt)
     #expect(firstSalt != secondSalt)
     #expect(originalSalt != secondSalt)
+}
+
+/// The server's keyring is outside this device's control: a work factor PBKDF2 cannot take is a damaged record,
+/// refused as a format this reader does not know, never a trap.
+@Test(arguments: [-1, 0, 4_294_967_296])
+func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throws {
+    let made = try NotesCrypto.makeKeyring(
+        masterKey: NotesCrypto.generateMasterKey(), password: "p 12345678", iterations: 100)
+    var json = try #require(try JSONSerialization.jsonObject(with: made) as? [String: Any])
+    json["iterations"] = iterations
+    let damaged = try JSONSerialization.data(withJSONObject: json)
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.unwrapKeyring(damaged, password: "p 12345678")
+    }
 }
 
 @Test func truncatedLockedBlobIsUnsupportedFormat() throws {

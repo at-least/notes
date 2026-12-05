@@ -182,8 +182,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   device tell that its Keychain key is not the current one without trying to decrypt a note.
   Each `sealed` is the combined AES-GCM box of the master key's 32 bytes; salt is 16 random bytes; authenticated
   data `"notes/v1/keyring/password"`. Unwrapping reads `iterations` from the blob,
-  so a later raise needs no format change. Any other `format` is refused as `unsupportedBlobFormat` before the KDF
-  runs.
+  so a later raise needs no format change. Any other `format`, and an `iterations` PBKDF2 cannot take (below 1 or
+  above a UInt32), is refused as `unsupportedBlobFormat` before the KDF runs.
 - **KDF**: PBKDF2-HMAC-SHA256 via `CCKeyDerivationPBKDF`, 600,000 iterations, 32-byte output. Rejected: Argon2id
   (OWASP's first choice) needs a vendored C library; PBKDF2 at the OWASP figure needs none. No minimum password
   length: the only rule is non-empty, because an empty password
