@@ -6,11 +6,6 @@ import NotesSync
 import NotesSyncTestSupport
 import Testing
 
-/// End-to-end: a real Go server on lab, two Sync instances with separate
-/// LocalStores.
-///
-/// The ordinary gate stays hermetic: without NOTES_E2E=1 the trait skips
-/// the test — reported as skipped, never as a green pass.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["NOTES_E2E"] == "1", "rehearsal: run with NOTES_E2E=1"))
 func twoDevicesSyncThroughLabServer() async throws {
 
@@ -40,11 +35,8 @@ func twoDevicesSyncThroughLabServer() async throws {
         "/usr/bin/rsync", arguments: ["-a", "--delete", "/Volumes/projects/notes/server/", "lab:\(remote)/"], label: "rsync"
     )
     try runCommand("/usr/bin/ssh", arguments: ["lab", "cd \(remote) && go build -o notes-server ."], label: "go build")
-    // The exec form matters: `cd … && nohup … &` backgrounds the whole list,
-    // so a bash subshell holds the ssh channel's stdout while it waits for
-    // the server and the ssh client never returns. With exec the subshell
-    // becomes the server itself (its fds fully redirected) and ssh closes at
-    // once.
+    // exec, not `cd … && nohup … &`: that backgrounds the whole list, and a bash subshell holds the ssh channel's
+    // stdout, so the ssh client never returns.
     let started = try runCommand(
         "/usr/bin/ssh",
         arguments: [
@@ -87,8 +79,6 @@ func twoDevicesSyncThroughLabServer() async throws {
     #expect(await deviceB.sync.syncNow() == .idle)
     #expect(try deviceB.store.notes().map(\.text) == ["hello from A" as String?])
 
-    // Both edit the same note offline; A syncs first and wins the race:
-    // B gets a conflict copy and keeps its text.
     try deviceA.store.setText(id: id, text: "A text", now: 2)
     try deviceB.store.setText(id: id, text: "B text", now: 3)
     #expect(await deviceA.sync.syncNow() == .idle)

@@ -2,12 +2,6 @@
 
 package main
 
-// Acceptance tests: every one of these enters through the HTTP API and
-// reads back through it — the boundary another program of this project
-// calls. The acc tag runs them alone (scripts/server-gate.sh), and the
-// gate's grep keeps this file from naming how the server is made. A test
-// that needs more is a unit test and lives in server_test.go.
-
 import (
 	"encoding/base64"
 	"encoding/json"
@@ -80,10 +74,6 @@ func TestRecreateWithBaseZeroConflicts(t *testing.T) {
 	}
 }
 
-// A base over 0 against a missing note conflicts with a null current — the
-// server database was restored and lost the row — and writes nothing: the
-// client rebases onto nothing and creates on its next push. The key is
-// present and null, not absent.
 func TestMissingNoteWithABaseConflictsWithNullCurrent(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -158,9 +148,6 @@ func TestLiveNoteReadsDeletedFalse(t *testing.T) {
 	}
 }
 
-// No shipped client sends an empty blob (a note encrypts to at least a
-// 28-byte box), but the rejection must not depend on that: it guards the
-// read-side contract. See handlePutNote for the driver behavior behind it.
 func TestEmptyBlobWithLiveNoteIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -300,8 +287,7 @@ func TestEmptyChangesPageKeepsSince(t *testing.T) {
 	if body["more"] != false {
 		t.Errorf("more: %v, want false", body["more"])
 	}
-	// since is int64: an offset no 32-bit int holds still parses and comes
-	// back unchanged.
+	// 5000000000 is past what a 32-bit int holds.
 	status, body = c.do("GET", "/v1/changes?since=5000000000", nil)
 	if status != 200 {
 		t.Fatalf("changes since 5,000,000,000: status %d, want 200", status)
@@ -499,8 +485,7 @@ func TestBodyOver4MiBIs413(t *testing.T) {
 func TestBodyUnder4MiBIsAccepted(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	// A blob of 3,000,000 bytes is exactly 4,000,000 base64 characters on
-	// the wire, safely under the 4 MiB body limit.
+	// 3,000,000 bytes are 4,000,000 base64 characters, under the 4 MiB body limit.
 	big := blobOf(strings.Repeat("x", 3_000_000))
 	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": big})
 	if status != 200 {
@@ -511,9 +496,6 @@ func TestBodyUnder4MiBIsAccepted(t *testing.T) {
 	}
 }
 
-// notePutBodyOfSize is a note PUT body of exactly size bytes: a blob of zero
-// bytes in base64, and as many spaces after the first comma as base64's four
-// characters per three bytes leaves over.
 func notePutBodyOfSize(size int) string {
 	const fixed = len(`{"base_version":0,"deleted":false,"blob":""}`)
 	b64 := size - fixed
@@ -523,7 +505,6 @@ func notePutBodyOfSize(size int) string {
 		base64.StdEncoding.EncodeToString(blob) + `"}`
 }
 
-// The cap is to the byte: 4 MiB of body is stored, one byte more is 413.
 func TestBodyCapIs4MiBToTheByte(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -543,7 +524,6 @@ func TestBodyCapIs4MiBToTheByte(t *testing.T) {
 	}
 }
 
-// Every route answers 405 to a method that is not its own.
 func TestWrongMethodAndPath(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -609,9 +589,6 @@ func TestUpdatedAtStampsEachWrite(t *testing.T) {
 	}
 }
 
-// The default clock is the wall clock, so a write's updated_at is a
-// current epoch-millisecond; the stamped server above pins each write to
-// its own clock value.
 func TestUpdatedAtIsTheWallClock(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -656,8 +633,7 @@ func TestChangesOrderedBySeq(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("update: status %d, want 200", status)
 	}
-	// The update moves noteA past noteB in seq: seq order and insert order
-	// differ.
+	// The update moves noteA past noteB: seq order and insert order differ.
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
 		t.Fatalf("changes: status %d, want 200", status)
@@ -708,8 +684,6 @@ func TestBadJSONIs400(t *testing.T) {
 	}
 }
 
-// The JSON answers a client parses declare application/json in their
-// headers: a full page and an error body both.
 func TestJSONContentType(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	for _, tt := range []struct {
@@ -737,9 +711,6 @@ func TestJSONContentType(t *testing.T) {
 	}
 }
 
-// A one-byte blob is the smallest write: the driver scans an empty stored
-// blob back as null, so the read side must keep the byte and not collapse
-// it.
 func TestOneByteBlobRoundTrips(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -771,9 +742,6 @@ func TestOneByteBlobRoundTrips(t *testing.T) {
 	}
 }
 
-// Writes are taken one at a time: puts sent together each answer 200, and
-// every note comes back in the changes feed. A put that lost its turn would
-// answer 500, and its note would be missing.
 func TestConcurrentPutsAllSucceedAndAllComeBack(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}

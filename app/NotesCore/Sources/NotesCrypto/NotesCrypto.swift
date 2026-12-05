@@ -11,7 +11,6 @@ public enum NotesCrypto {
         case kdfFailed(Int32)
     }
 
-    /// v1 has no rotation; the fixed key is generated once per keyring.
     public static func generateMasterKey() -> SymmetricKey {
         SymmetricKey(size: .bits256)
     }
@@ -31,23 +30,16 @@ public enum NotesCrypto {
         Data("notes/v1/note/".utf8) + Data(id.utf8)
     }
 
-    /// Returns the key's identifier, 16 hex digits of a hash of the key.
-    ///
-    /// It lets a device tell that its Keychain key is not the current one
-    /// without trying to decrypt a note.
     public static func keyID(for key: SymmetricKey) -> String {
         let digest = SHA256.hash(data: Data("notes/v1/key-id".utf8) + key.withUnsafeBytes(Data.init))
         return Data(digest.prefix(8)).hexEncoded
     }
 
-    /// OWASP's minimum for PBKDF2-HMAC-SHA256 is 600,000 iterations; the
-    /// count travels inside the keyring blob, so a later raise needs no
-    /// format change.
+    /// OWASP's minimum for PBKDF2-HMAC-SHA256.
     static let pbkdf2Iterations = 600_000
 
     static func deriveKey(password: Data, salt: Data, iterations: Int) throws -> SymmetricKey {
-        // The count arrives in a blob the server holds: one PBKDF2 cannot
-        // take is a damaged record.
+        // The count comes from a stored blob, so one PBKDF2 cannot take is a damaged record, not a KDF failure.
         guard let rounds = UInt32(exactly: iterations), rounds > 0 else { throw Error.unsupportedBlobFormat }
         var output = [UInt8](repeating: 0, count: 32)
         let status = password.withUnsafeBytes { passwordBuffer -> Int32 in
@@ -68,8 +60,7 @@ public enum NotesCrypto {
         return SymmetricKey(data: output)
     }
 
-    /// SecRandomCopyBytes reports an OSStatus, so its failure shares the
-    /// kdfFailed case.
+    /// SecRandomCopyBytes reports an OSStatus, so its failure shares the kdfFailed case.
     static func randomBytes(_ count: Int) throws -> Data {
         var bytes = [UInt8](repeating: 0, count: count)
         let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
@@ -96,8 +87,6 @@ public enum NotesCrypto {
         }
     }
 
-    /// Seals bytes under the key a password derives with the salt kept
-    /// beside the box: one path for the keyring wrap and the locked-note wrap.
     static func sealWithPassword(
         _ secret: Data, password: String, salt: Data, iterations: Int, aad: Data
     ) throws -> Data {
@@ -114,9 +103,6 @@ public enum NotesCrypto {
 }
 
 extension Data {
-    /// The bytes as lowercase hex.
-    ///
-    /// - Complexity: O(n) in the byte count.
     var hexEncoded: String {
         map { String(format: "%02x", $0) }.joined()
     }

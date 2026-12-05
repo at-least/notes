@@ -57,8 +57,8 @@ These are settled; do not reopen them in code or in questions.
 
 ## Repository layout
 
-One repo, cloned on the mini and on lab. Go work happens on lab, Swift work on the mini (global CLAUDE.md,
-"Machines").
+One repo, cloned on the mini and on lab. Swift builds and tests on the mini alone; the server's gate runs on either
+(global CLAUDE.md, "Machines").
 
 ```
 README.md               human-facing; first line per global CLAUDE.md
@@ -69,7 +69,7 @@ server/                 Go module `notes/server`
   api.go                HTTP handlers
   *_test.go
 scripts/deploy.sh       run on lab: build ~/go/bin/notes, restart notes.service
-scripts/server-gate.sh  run on lab
+scripts/server-gate.sh  run on the mini or lab
 scripts/app-gate.sh     run on the mini
 scripts/swift-format.sh lint|format over app/, with .swift-format
 app/
@@ -77,6 +77,7 @@ app/
                         UI-test bundle per platform
   Notes/                SwiftUI sources; FakeServerAPI (the server contract in process) and UITestHooks
                         exist for the UI tests
+  NotesTests/           unit tests of the app's decisions and of the model over a store of its own
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
                         target); no UI, no third-party dependency
@@ -171,8 +172,10 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   still locked out, which is the point. Change Password re-wraps every locked note with the new password: each is an
   open under the current password and a seal under the new one (the seal hands back the key it drew, so an open copy
   adopts it: 2 + 2N KDFs for N closed locked notes, one fewer per open copy). A note's key carries its wrap header
-  (the blob's bytes before the note box), so sealing an edit under it is one call with no KDF per keystroke. An open session copy records the stored blob it is current with; a sync that replaces or removes that blob (another device locked, unlocked or deleted
-  the note) closes the copy, because its key would otherwise seal edits into a blob no password opens.
+  (the blob's bytes before the note box), so sealing an edit under it is one call with no KDF per keystroke. An open
+  session copy records the stored blob it is current with; a sync that replaces or removes that blob (another device
+  locked, unlocked or deleted the note) closes the copy, because its key would otherwise seal edits into a blob no
+  password opens.
 - **Locked-blob writes are compare-and-swap on the blob they replace** (`replaceLockedBlobs`): an
   edit writes against the copy's blob, a change's commit against the blob it read — all in
   one transaction when there are several. A pull's write keeps the `revision`, so the blob is what tells a row moved;
@@ -422,10 +425,10 @@ note waiting to sync show nothing; they resolve on their own.
 
 ## Stages
 
-Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3–6 on the mini.
+Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6 on the mini.
 
 1. **Server** (`server/`). Schema, handlers, `main.go`. Tests in `server/server_test.go`, one per rule of the
-   contract above. Gate: `scripts/server-gate.sh` on lab.
+   contract above. Gate: `scripts/server-gate.sh`.
 2. **Deploy**. `scripts/deploy.sh` on lab builds `~/go/bin/notes` and restarts `notes.service`, a unit in dotfiles
    `nixos/lab/services.nix` copying ferry's (`User = newlix`); a `notes.least.at` block in dotfiles
    `config/caddy/Caddyfile` copies ferry's. The database's backups are the NAS's hourly zrepl pull of lab's
@@ -440,7 +443,7 @@ Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3
    ssh and runs two `Sync` instances with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each checkout's own simulator device, `notes-<checkout folder>`, made by the gate and passed by id.
-   UI tests in `app/UITests`.
+   Unit tests in `app/NotesTests`, UI tests in `app/UITests`.
    Gate `scripts/app-gate.sh` on the mini: `scripts/swift-format.sh lint app`, `swift test` in `NotesCore`, then
    `xcodebuild` (never `/usr/bin/xcodebuild`) build on the macOS destination and on the checkout's simulator, and
    test on it; macOS UI tests stay out of the gate for now (macOS 27.2 beta XCUITest infrastructure is unreliable —

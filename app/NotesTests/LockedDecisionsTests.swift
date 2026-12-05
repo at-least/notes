@@ -1,8 +1,3 @@
-// Unit tests for the locked-note flows' decisions: the lock press's route,
-// a swipe's action, the locked detail's layout, the launch's first step,
-// what each failure says, which failures refuse the password and which
-// empties the field it was typed in. Values alone — no api, no store,
-// no keychain, no app launch.
 import CryptoKit
 import Foundation
 import NotesAPI
@@ -21,8 +16,6 @@ struct LockedDecisionsTests {
     private let key = SymmetricKey(data: Data((0..<32).map(UInt8.init)))
     private let keyring = KeyringResponse(version: 2, blob: Data([0x01]))
 
-    // MARK: the press
-
     @Test func anOpenCopyLocksAgainAtOnceWhateverTheSessionHolds() {
         #expect(LockedDecisions.lockRoute(noteIsOpen: true, verifiedPassword: nil) == .relock)
         #expect(LockedDecisions.lockRoute(noteIsOpen: true, verifiedPassword: "pw") == .relock)
@@ -33,17 +26,12 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.lockRoute(noteIsOpen: false, verifiedPassword: nil) == .sheet)
     }
 
-    /// A seal in flight holds the button whichever note is selected.
-    ///
-    /// Its finish would otherwise clear a second press's working state.
     @Test func aSealInFlightHoldsTheLockButtonWhateverIsSelected() {
         #expect(LockedDecisions.takesLockPress(canLock: true, pressInFlight: false, sheetUp: false))
         #expect(!LockedDecisions.takesLockPress(canLock: true, pressInFlight: true, sheetUp: false))
         #expect(!LockedDecisions.takesLockPress(canLock: true, pressInFlight: false, sheetUp: true))
         #expect(!LockedDecisions.takesLockPress(canLock: false, pressInFlight: false, sheetUp: false))
     }
-
-    // MARK: the swipe
 
     @Test func aSwipeOnASealedNoteWithNoOpenCopySelectsItForItsUnlockAndNeverDeletes() {
         #expect(LockedDecisions.swipeAction(isLocked: true, isOpen: false) == .selectForUnlock)
@@ -54,18 +42,12 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.swipeAction(isLocked: true, isOpen: true) == .delete)
     }
 
-    // MARK: the locked detail
-
     @Test func theJustSealedStateShowsOnlyWhileTheSessionHoldsThePassword() {
         #expect(LockedDecisions.lockedDetailLayout(justSealed: true, hasVerifiedPassword: true) == .justSealed)
         #expect(LockedDecisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: true) == .opening)
-        // A refused password drops the cache under the just-sealed detail:
-        // the prompt comes back, with its sentence.
         #expect(LockedDecisions.lockedDetailLayout(justSealed: true, hasVerifiedPassword: false) == .prompt)
         #expect(LockedDecisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: false) == .prompt)
     }
-
-    // MARK: the launch's first step
 
     @Test func aKeyRoutesStraightToTheNotesWithNoKeyringRead() {
         #expect(LockedDecisions.keychainRoute(.key(key)) == .ready)
@@ -75,15 +57,12 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.keychainRoute(.notFound) == .askServer(prompt: .unlockFirstDevicePrompt))
     }
 
-    /// A Keychain read that failed asks the server with its own sentence,
-    /// never the stale-key one.
     @Test func aKeychainReadThatFailedAsksTheServerWithItsOwnSentence() {
         #expect(
             LockedDecisions.keychainRoute(.failed(errSecInteractionNotAllowed))
                 == .askServer(prompt: .unlockKeychainUnreadable))
     }
 
-    /// The server's answer under each prompt the first step hands on.
     @Test func theServersKeyringRoutesADeviceWithNoKeyUnderTheFirstStepsPrompt() {
         for prompt: Message in [.unlockFirstDevicePrompt, .unlockKeychainUnreadable] {
             #expect(
@@ -93,8 +72,6 @@ struct LockedDecisionsTests {
             #expect(LockedDecisions.keyringRoute(keyring: nil, prompt: prompt) == .noConnection)
         }
     }
-
-    // MARK: what a failure says
 
     @Test func aRefusedKeyringIsThePasswordsSentenceAndAnUnreadableOneNamesTheRecord() {
         #expect(LockedDecisions.keyringFailure(NotesCrypto.Error.authenticationFailed, failed: .couldNotLock) == .wrongPassword)
@@ -106,11 +83,6 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.keyringFailure(NotesCrypto.Error.kdfFailed(-1), failed: .couldNotLock) == .couldNotLock)
     }
 
-    /// A verified password refused is never a typing mistake.
-    ///
-    /// Nobody typed the session's verified password, so its refusal says the
-    /// password changed on another device. The format errors keep their own
-    /// sentences, whichever password was being checked.
     @Test func aVerifiedPasswordRefusedSaysThePasswordChangedElsewhereAndATypedOneIsAMistake() {
         #expect(LockedDecisions.passwordRefusal(of: .typed) == .wrongPassword)
         #expect(LockedDecisions.passwordRefusal(of: .verified) == .changedElsewhere)
@@ -130,8 +102,6 @@ struct LockedDecisionsTests {
                 == .unlockNoteUnreadable)
     }
 
-    /// Only a transport failure says to connect: a server error is the
-    /// task's own failure.
     @Test func onlyATransportFailureSaysToConnect() {
         #expect(
             LockedDecisions.keyringReadFailure(NotesAPIError.network, unreachable: .noConnectionToLock, failed: .couldNotLock)
@@ -153,8 +123,6 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.openFailure(NotesCrypto.Error.kdfFailed(-1), password: .typed) == .wrongPassword)
     }
 
-    // MARK: which failure empties the typed field
-
     @Test func onlyAWrongTypedPasswordEmptiesTheFieldItWasTypedIn() {
         #expect(Message.wrongPassword.clearsTypedPassword)
         for kept: Message in [
@@ -166,8 +134,6 @@ struct LockedDecisionsTests {
         }
     }
 
-    // MARK: which failures refuse the password
-
     @Test func aRefusedPasswordAndA409DropTheCacheAndNothingElseDoes() {
         #expect(Message.wrongPassword.refusesPassword)
         #expect(Message.changedElsewhere.refusesPassword)
@@ -178,8 +144,6 @@ struct LockedDecisionsTests {
             #expect(!kept.refusesPassword)
         }
     }
-
-    // MARK: the left notes' sentence
 
     @Test func theLeftNotesSentenceNamesOneRowByItsUpdatedTime() {
         let text = Message.changedLeftNotes([1_700_000_000_000]).text
@@ -207,15 +171,12 @@ struct LockedDecisionsTests {
         #expect(text.contains("\(olderTime), \(newerTime)."), "\(text)")
     }
 
-    // MARK: an open copy
-
     @Test func aCopyIsCurrentOnlyWithTheStoreHoldingItsExactBlob() throws {
         let (blob, key) = try NotesCrypto.makeLockedNote(
             "secret", id: "0b79ec50-1111-4fbd-8654-4566a6b1a111", password: "pw 12345678")
         let copy = OpenCopy(key: key, text: "secret", blob: blob)
         #expect(copy.isCurrent(with: blob))
         #expect(!copy.isCurrent(with: blob + Data([0])))
-        // A failed read closes the copy too.
         #expect(!copy.isCurrent(with: nil))
     }
 }

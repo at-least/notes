@@ -23,8 +23,6 @@ struct ContentView: View {
                         NoteRowView(note: note)
                     }
                     .onDelete { offsets in
-                        // A swipe is one row (no edit button: nothing here
-                        // selects several).
                         guard let offset = offsets.first,
                             let note = model.visibleNotes.indices.contains(offset) ? model.visibleNotes[offset] : nil
                         else { return }
@@ -41,14 +39,8 @@ struct ContentView: View {
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
                 Group {
-                    // One row, whatever it says. The words are the first
-                    // that stands — a sync failure, then a refusal of a
-                    // create, delete or undo (they happen at the list, with
-                    // no detail pane to say so), then the undo offer's own
-                    // sentence — but only the words: the Undo button stands
-                    // at the trailing edge while an offer lives, so a sync
-                    // message that stays up never takes the five seconds of
-                    // a delete back with it.
+                    // Undo follows the offer, not the line: a sync message that stands must not hide a delete's
+                    // five seconds of Undo.
                     if let line = model.attentionLine {
                         HStack {
                             Text(words(of: line)).foregroundStyle(line.isError ? Color.red : Color.secondary)
@@ -70,10 +62,8 @@ struct ContentView: View {
             }
             #if os(iOS)
                 .toolbar { appToolbar }
-                // Change Password's button is not in the bottom bar: with
-                // a bottom-bar item present the search field leaves the
-                // accessibility tree entirely (measured on the iOS 27.2
-                // simulator, 2026-11-28), so it stays in the top bar.
+                // Not in the bottom bar: with a bottom-bar item present the search field leaves the accessibility
+                // tree (iOS 27.2 simulator, measured 2026-11-28).
                 .toolbar { settingsToolbarItem }
             #endif
         } detail: {
@@ -96,20 +86,11 @@ struct ContentView: View {
                                     model.saveEdit(id: note.id, to: text)
                                 })
                         )
-                        // While a press's seal works, the indicator below
-                        // stands in the editor's place.
                         .disabled(model.lockPress?.working == true)
                     }
                 }
                 .id(note.id)
                 .safeAreaInset(edge: .bottom) {
-                    // A failure says so where it happened — the detail
-                    // pane: a Lock press's under the note it named, a
-                    // refused store write's under the open note, its typed
-                    // text still on screen. (The lock sheet and the locked
-                    // detail's own flows report inside their forms; the
-                    // attention line is sync's, and the store's for a refused
-                    // create, delete or undo.)
                     Group {
                         if let press = model.lockPress, press.noteID == note.id {
                             ActionStatus(error: press.failure, isWorking: press.working)
@@ -123,11 +104,7 @@ struct ContentView: View {
                 }
                 .toolbar {
                     #if os(iOS)
-                        // Compact widths hide the sidebar's toolbar with
-                        // the sidebar, so New Note stays reachable here.
-                        // Change Password does not: one entry point, the
-                        // list's, and the note's own toolbar keeps to the
-                        // note.
+                        // Compact widths hide the sidebar's toolbar with the sidebar, so New Note stays reachable here.
                         if horizontalSizeClass == .compact {
                             ToolbarItem(placement: .primaryAction) { newNoteButton }
                         }
@@ -147,19 +124,12 @@ struct ContentView: View {
                             Button {
                                 model.pressLock()
                             } label: {
-                                // The outline lock is the action; the list
-                                // row's lock.fill is the state. The name is
-                                // the menu's: "Lock Note" (the sheet's own
-                                // button is "Lock").
                                 Label("Lock Note", systemImage: "lock")
                             }
                             #if os(iOS)
                                 .keyboardShortcut("l", modifiers: .command)
                             #endif
                             .accessibilityIdentifier("LockToolbar")
-                            // One press at a time: a second press during a
-                            // seal would report a failure for a seal that
-                            // succeeded.
                             .disabled(!model.lockNoteEnabled)
                         }
                     }
@@ -174,12 +144,9 @@ struct ContentView: View {
                 )
             }
         }
-        // Where the toolbar lives is a measured platform difference. macOS
-        // 27.2 parks items attached to the sidebar's List in the ">>" overflow
-        // menu at every window width, so they go on the split view itself.
-        // iOS (iPhone, compact width) shows nothing for a toolbar on the
-        // split view before a note is selected, so there they stay on the
-        // List.
+        // macOS 27.2 parks items attached to the sidebar's List in the ">>" overflow menu at every window width, so
+        // they go on the split view; iPhone shows nothing for a toolbar on the split view before a note is
+        // selected, so there they stay on the List.
         #if os(macOS)
             .toolbar { appToolbar }
         #endif
@@ -190,7 +157,6 @@ struct ContentView: View {
         #endif
         .sheet(item: $model.lockSheet) { sheet in
             LockNoteSheet(model: model, noteID: sheet.noteID)
-                // The swipe down is a Cancel too, while the seal runs.
                 .interactiveDismissDisabled(model.lockSheet?.working == true)
         }
     }
@@ -208,15 +174,12 @@ struct ContentView: View {
         } label: {
             Label("New Note", systemImage: "square.and.pencil")
         }
-        // The macOS shortcut lives in the File > New Note command; on iOS
-        // the button is the only holder.
+        // On macOS the File > New Note command holds the shortcut.
         #if os(iOS)
             .keyboardShortcut("n", modifiers: .command)
         #endif
     }
 
-    // The Change Password button is iOS-only: macOS opens the form from
-    // the app menu ("Settings… ⌘,", NotesApp's Settings scene).
     #if os(iOS)
         @ToolbarContentBuilder
         private var settingsToolbarItem: some ToolbarContent {
@@ -225,9 +188,7 @@ struct ContentView: View {
             }
         }
 
-        // The label names the sheet's one task — the form it opens — not a
-        // destination, and the key is that task's: a gear promises a list
-        // of settings, and this opens one form.
+        // A key, not a gear: a gear promises a list of settings, and this opens one form.
         private var settingsButton: some View {
             Button {
                 showsSettings = true
@@ -252,16 +213,9 @@ struct ContentView: View {
 private struct NoteRowView: View {
     let note: Note
 
-    // A row reads as the preview does, markers gone: it shows what the note
-    // says, not how that is written down. `Note.title` keeps the source's
-    // first line, which sync's messages and the conflict copy quote.
     var body: some View {
         if note.isLocked {
-            // The row stays selectable, so it keeps the primary voice — a
-            // dimmed look says unavailable, so it lands on the glyph alone
-            // and the text stays primary. The title is inside the blob, so
-            // the generic label carries the row and the relative date tells
-            // two locked rows apart.
+            // Only the glyph is dimmed: a dimmed row says unavailable, and the row stays selectable.
             VStack(alignment: .leading, spacing: 4) {
                 Label {
                     Text("Locked Note")
@@ -284,18 +238,11 @@ private struct NoteRowView: View {
         }
     }
 
-    /// The note's lines; a locked note has none.
-    ///
-    /// - Complexity: O(n) in the note text's length.
     private var lines: [Substring] {
         guard let text = note.text else { return [] }
         return text.split(whereSeparator: \.isNewline)
     }
 
-    /// The text's second line, trimmed; nil when there is none or it is
-    /// blank.
-    ///
-    /// - Complexity: O(n) in the note text's length.
     private var secondLine: String? {
         let body = lines.count > 1 ? Markdown.plain(line: lines[1].trimmingCharacters(in: .whitespaces)) : ""
         if body.isEmpty {
@@ -304,10 +251,8 @@ private struct NoteRowView: View {
         return body
     }
 
-    // A relative Text keeps counting while the row is on screen; a
-    // pre-formatted String is stale the moment it renders. The named
-    // presentation is the one sync's decrypt-failed message uses, so one
-    // arrival time reads the same in the row and in the message.
+    // The named presentation is the one sync's decrypt-failed message uses, so one arrival time reads the same in
+    // the row and in the message.
     @ViewBuilder
     private var previewLine: some View {
         if let second = secondLine {
@@ -341,11 +286,6 @@ private struct LockedNoteDetailView: View {
         Group {
             switch layout {
             case .justSealed:
-                // This session sealed the note a press ago: the seal's
-                // result should show, and ending the press back in the
-                // editor would read as nothing happening. Unlock re-runs the
-                // session's own open — the cached password, the KDF being
-                // the progress.
                 VStack(alignment: .center, spacing: 16) {
                     Label("Locked Note", systemImage: "lock.fill")
                     Button("Unlock") {
@@ -354,18 +294,10 @@ private struct LockedNoteDetailView: View {
                     .disabled(detail?.working ?? false)
                     ActionStatus(error: detail?.failure, isWorking: detail?.working ?? false)
                 }
-                // Centered in the 400-pt column, not hung on its leading
-                // edge: this pane is the seal's result screen, and a
-                // left-hung label and button inside a centered column
+                // Centered, not hung on the column's leading edge like the forms: a left-hung label and button
                 // read as a layout accident.
                 .frame(maxWidth: .infinity, alignment: .center)
             case .opening:
-                // The session already verified the password (the app
-                // unlock, a previous note unlock or seal): the model opens
-                // the note on its own, no prompt. The ~1 s KDF is the
-                // progress below; a failure takes its place, and a refused
-                // password has already dropped the cache, so the render
-                // turns to the prompt with the sentence.
                 ActionStatus(error: detail?.failure, isWorking: detail?.working ?? false)
             case .prompt:
                 PasswordPrompt(
@@ -390,12 +322,6 @@ private struct LockedNoteDetailView: View {
     }
 }
 
-/// Seals one note under the typed password.
-///
-/// The sheet opens when the session holds no verified password, or when
-/// the keyring refused the session's — pressLock seals straight away
-/// otherwise — and the password is verified against the keyring before
-/// anything seals, so a typo can never produce a note nobody can open.
 private struct LockNoteSheet: View {
     let model: AppModel
     let noteID: String
@@ -422,18 +348,13 @@ private struct LockNoteSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    // Disabled while the seal runs: the sheet closes by
-                    // itself when the seal ends, and a Cancel in that window
-                    // would leave a note still locking behind a sheet already
-                    // gone.
+                    // A Cancel while the seal runs would leave a note still locking behind a sheet already gone.
                     Button("Cancel") { dismiss() }
                         .disabled(sheet?.working ?? false)
                 }
             }
         }
-        // .medium, not a .height detent: SwiftUI has no content-fitting
-        // detent, and a fixed height clips the form at accessibility text
-        // sizes (skipped on that cost).
+        // .medium, not a .height detent: a fixed height clips the form at accessibility text sizes.
         .presentationDetents([.medium])
     }
 }

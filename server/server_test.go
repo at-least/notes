@@ -2,11 +2,6 @@
 
 package main
 
-// Unit tests: these name how the server is made (the revisions table, the
-// pragmas, the seq column), so they are not acceptance tests. The HTTP-only
-// tests live in acceptance_test.go under the acc tag; the fixtures both
-// share are in testing_test.go.
-
 import (
 	"bytes"
 	"log"
@@ -15,8 +10,6 @@ import (
 	"testing"
 )
 
-// A revision keeps what its write stored and when: the blob, the deleted
-// mark and the server's clock at that write.
 func TestRevisionPerWrite(t *testing.T) {
 	var clock int64
 	ts, store := newStampedTestServer(t, "", func() int64 {
@@ -51,7 +44,6 @@ func TestRevisionPerWrite(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("read revisions: %v", err)
 	}
-	// The deleted revision's blob is SQL NULL, which scans as nil.
 	want := []revision{
 		{1, false, blobOf("v1"), 1000},
 		{2, false, blobOf("v2"), 2000},
@@ -62,9 +54,6 @@ func TestRevisionPerWrite(t *testing.T) {
 	}
 }
 
-// A client that has read the feed up to any seq finds the next write after
-// it: the write takes a seq above every seq given before, also when it
-// rewrites the note that held the highest one.
 func TestEachWriteTakesASeqAboveEveryEarlierOne(t *testing.T) {
 	_, store := newTestServer(t, "")
 	var last int64
@@ -120,9 +109,6 @@ func TestStoreOpensWithWalAndBusyTimeout(t *testing.T) {
 	}
 }
 
-// A store read or write that fails (here: the database closed under the
-// running handlers) answers 500 with that operation's message; clients
-// surface the bodies verbatim.
 func TestStoreFailuresAnswer500(t *testing.T) {
 	ts, store := newTestServer(t, "")
 	c := client{t, ts}
@@ -147,8 +133,6 @@ func TestStoreFailuresAnswer500(t *testing.T) {
 	}
 }
 
-// The 500 body names the operation alone, so the log is the only place the
-// store's cause is heard.
 func TestStoreFailureIsLoggedWithItsCause(t *testing.T) {
 	ts, store := newTestServer(t, "")
 	c := client{t, ts}

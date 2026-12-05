@@ -1,9 +1,3 @@
-// Acceptance tests for NotesSync: each enters through Sync and LocalStore's
-// public API and reads back through it, with the server faked in process
-// (FakeNotesAPI, NotesSyncTestSupport). The gate holds this package to the
-// entry points and the fixtures: its imports are plain, and it never opens
-// the store file — a redesign of the store's own bookkeeping cannot break
-// these tests.
 import CryptoKit
 import Foundation
 import NotesCrypto
@@ -77,11 +71,8 @@ private struct UnreadableKeyError: Error {}
             id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
     }
     #expect(await firstSync.syncNow() == .idle)
-    // The last page (one row, more=false) leaves the cursor at its end.
     #expect(await fake.changeCalls() == [0, 2])
 
-    // Reopening and syncing with nothing new on the server asks for only the
-    // page after the cursor — not the last page's rows again.
     let reopened = try LocalStore(path: path)
     let reopenedSync = Sync(store: reopened, api: fake, masterKey: { key })
     #expect(await reopenedSync.syncNow() == .idle)
@@ -122,8 +113,6 @@ private struct UnreadableKeyError: Error {}
     #expect(row.blob == nil)
 }
 
-/// An empty note left before its first upload is gone outright, and the
-/// next sync has nothing to send for it.
 @Test func discardingAnEmptyNoteNeverUploadedRemovesTheRowAndSendsNothing() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -134,16 +123,12 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "", now: 1)
     #expect(try store.discardEmptyNote(id: id, now: 2))
     #expect(try store.note(id: id) == nil)
-    // Gone already: a second leaving (the launch's sweep) writes nothing and
-    // throws nothing.
     #expect(try !store.discardEmptyNote(id: id, now: 3))
 
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.putCalls().isEmpty)
 }
 
-/// An empty note the server already holds is left as a tombstone, and the
-/// next sync pushes the delete: no device keeps a row nobody wrote.
 @Test func discardingAnUploadedEmptyNoteLeavesATombstoneTheNextSyncPushes() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -157,7 +142,6 @@ private struct UnreadableKeyError: Error {}
 
     #expect(try store.discardEmptyNote(id: id, now: 2))
     #expect(try store.notes().isEmpty)
-    // The tombstone is no note to leave: a second leaving writes nothing and says so.
     #expect(try !store.discardEmptyNote(id: id, now: 3))
 
     #expect(await sync.syncNow() == .idle)
@@ -225,11 +209,6 @@ private struct UnreadableKeyError: Error {}
     #expect(note.isDirty)
 }
 
-/// The two stops that keep the Keychain item, through the sync's entry
-/// point.
-///
-/// A keyring that does not parse, and a Keychain read that fails. Neither is `.needsUnlock`, which the app answers by
-/// deleting the item.
 @Test func anUnreadableKeyringStopsTheSyncWithItsOwnMessage() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -276,7 +255,6 @@ private struct UnreadableKeyError: Error {}
     #expect(note.updatedAt == 200)
 }
 
-/// The lock seals the text the row holds when it runs, not a text read earlier.
 @Test func sealingAPlainNoteSealsTheTextTheRowHoldsWhenItRuns() throws {
     let store = try LocalStore(path: tempStoreURL("seal-latest"))
     let id = testID()
@@ -294,7 +272,6 @@ private struct UnreadableKeyError: Error {}
     #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "lock password 12").text == "typed since")
 }
 
-/// A locked row, a tombstone and a missing row are no plain note to seal: nothing is written and nothing sealed.
 @Test func sealingSealsNothingOnALockedRowATombstoneOrAMissingRow() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -338,7 +315,6 @@ private struct UnreadableKeyError: Error {}
     try lockNote(store, id, blob: blob, now: 2)
     try store.deleteNote(id: id, now: 3)
 
-    // The server stores no blob on a deleted row.
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(row.deleted)
@@ -432,7 +408,6 @@ private struct UnreadableKeyError: Error {}
     #expect(await fake.changeCalls().isEmpty)
 }
 
-/// One signal, awaited by as many callers as like: how a test waits for an actor to get somewhere.
 private actor Arrival {
     private var arrived = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -457,23 +432,16 @@ private actor Arrival {
     }
 }
 
-/// The held sync, the second caller and what each was handed.
 private struct SecondCallerRun {
     let held: String
     let late: String
-    /// The first caller's status and the waiting caller's.
     let statuses: (SyncStatus, SyncStatus)
     let fake: FakeNotesAPI
     let store: LocalStore
 }
 
-/// Holds one sync inside its first `changes`, types a note meanwhile, calls `syncNow` a second time and releases.
-///
-/// A caller that reaches `Sync` while a sync runs is parked inside it, and nothing outside can see that. So the
-/// scenario certifies it instead: the late note is refused, the held run ends idle and the rerun ends failed, and
-/// the first caller is handed the rerun's status only when the second caller arrived while the first was held.
-/// When the scheduler ran the second caller after the held sync had ended, nothing was exercised and nil comes
-/// back for the caller to try again.
+/// A try where the second caller ran after the held sync had ended exercised nothing (the first status is idle)
+/// and is made again.
 private func aSecondCallerDuringAHeldSync() async throws -> SecondCallerRun? {
     for _ in 0..<3 {
         let key = NotesCrypto.generateMasterKey()
@@ -511,19 +479,14 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
         "in 3 tries no second caller reached the sync while it was held (or the sync never asked for its first page)")
 }
 
-/// A second caller waits for the running sync, and one more sync runs for it: the edit made during the first sync
-/// is pushed as soon as that one ends, not at the next launch, activation or edit.
 @Test func aSecondSyncWhileOneRunsWaitsForItAndOneMoreRuns() async throws {
     let run = try await requireASecondCallerDuringAHeldSync()
 
-    // One pull for the held sync, one for the run the second caller waited for; the late edit was pushed in
-    // that run.
     #expect(await run.fake.changeCalls() == [0, 1])
     #expect(await run.fake.putCalls() == [run.held, run.late])
     #expect(try #require(try run.store.note(id: run.held)).isDirty == false)
 }
 
-/// A waiting caller is handed the status of the sync that ran for it, and so is the caller that was held.
 @Test func aWaitingCallerGetsTheStatusOfTheSyncThatRanForIt() async throws {
     let run = try await requireASecondCallerDuringAHeldSync()
 
@@ -562,9 +525,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(try store.notes().allSatisfy { !$0.isDirty })
 }
 
-/// The 413's message names the too-large note even when a 400 failed
-/// earlier in the same push: each message must tell the truth about its
-/// own note, and the 413's way out wins.
 @Test func aTooLargeAndABadRequestNoteNameTheTooLargeOne() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -613,7 +573,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    // The pull alone resolved the delete: the single put is the create.
     #expect(await fake.putCalls() == [id])
 }
 
@@ -630,9 +589,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
     #expect(await sync.syncNow() == .idle)
 
-    // A pull that took the server's row must leave the note clean on that
-    // version: each later edit then goes up as the next version, not as a
-    // conflict.
     try store.setText(id: id, text: "v3", now: 2)
     #expect(await sync.syncNow() == .idle)
     try store.setText(id: id, text: "v4", now: 3)
@@ -662,10 +618,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(!note.isDirty)
 }
 
-/// The device's own upload keeps the device's edit time: a clean note
-/// already on the row's version is that upload come back, and the pull
-/// writes nothing for it — a just-edited note does not move in the list by
-/// the clock difference.
 @Test func theDevicesOwnUploadKeepsItsEditTime() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -683,14 +635,11 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(row.updatedAt != 5)
 }
 
-/// A page that says more and does not advance would be asked for forever;
-/// the sync ends as a server problem instead.
 @Test func aPageThatNeverAdvancesEndsTheSyncAsAServerProblem() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
-    // A page size of zero makes every page empty, `more` true and `next`
-    // equal to the `since` asked for.
+    // A page size of zero makes every page empty, `more` true and `next` equal to the `since` asked for.
     await fake.setMaxPageSize(0)
     let (_, sync) = try makeClient(fake: fake, key: key)
 
@@ -700,7 +649,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.changeCalls() == [0])
 }
 
-/// An edit moves its note to the top of the list: the edit time is the edit's.
 @Test func anEditMovesTheNoteToTheTopOfTheList() throws {
     let store = try LocalStore(path: tempStoreURL("edit-order"))
     let a = testID()
@@ -714,7 +662,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(try store.note(id: a)?.updatedAt == 300)
 }
 
-/// A write that names a note the store no longer holds is refused, not dropped: the editor says so.
 @Test func aWriteToANoteThatIsGoneIsRefused() throws {
     let store = try LocalStore(path: tempStoreURL("missing-note"))
     let id = testID()
@@ -725,8 +672,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(throws: (any Error).self) { try store.deleteNote(id: id, now: 4) }
 }
 
-/// A never-uploaded note deleted while an earlier note uploads is gone when its turn comes: the push sends
-/// nothing for it and the sync stays idle.
 @Test func aNeverUploadedNoteDeletedDuringThePushSendsNothing() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -755,9 +700,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.putCalls() == [first])
 }
 
-/// A delete made while the note's own upload is in flight is still uploaded: the push's answer does not mark the tombstone clean.
-///
-/// Here the upload is the note's lock, so the delete meets a locked row on the server.
 @Test func aDeleteDuringItsOwnUploadIsStillUploaded() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -779,7 +721,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.notes().isEmpty)
-    // The tombstone is still to upload: the accepted lock did not mark it clean.
     #expect(try #require(try store.note(id: id)).isDirty)
 
     await fake.setEditDuringPut(nil)
@@ -789,13 +730,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.row(id: id)?.deleted == true)
 }
 
-/// A delete made while the upload of the note's own edit is in flight stays
-/// deleted.
-///
-/// The push's answer is refused by the guard, and the tombstone takes the
-/// version the server applied, so its next push is a delete the server
-/// accepts. On the old base it would meet this device's own upload as
-/// another device's edit, and an edit wins over a delete: the note would come back.
 @Test func aDeleteDuringTheUploadOfItsOwnEditStillDeletes() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -822,8 +756,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.row(id: id)?.deleted == true)
 }
 
-/// A never-uploaded note deleted while its own first upload is in flight stays deleted: the server took the
-/// create, so the device owes it a delete and the same sync's pull does not bring the note back.
 @Test func aNeverUploadedNoteDeletedDuringItsOwnFirstUploadStaysDeleted() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -848,8 +780,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.row(id: id)?.deleted == true)
 }
 
-/// A lock made while the note's own upload is in flight is still uploaded: the push's answer does not mark the
-/// sealed row clean, and the server ends by holding the blob, not the text.
 @Test func aLockDuringItsOwnUploadIsStillUploaded() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -881,7 +811,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(try #require(try store.note(id: id)).isDirty == false)
 }
 
-/// A blob write on a tombstone lands nothing and throws nothing: a delete is no lock to replace.
 @Test func aBlobWriteOnATombstoneLandsNothing() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -901,7 +830,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.row(id: id)?.deleted == true)
 }
 
-/// An undo after the delete has uploaded recreates the note, and the next sync uploads it.
 @Test func anUndoAfterTheDeleteUploadedRecreatesTheNoteAndTheNextSyncUploadsIt() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -921,7 +849,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(restored.text == "keep")
     #expect(restored.isDirty)
 
-    // The push first meets the delete the server holds, rebases onto it, and the next one un-deletes.
     #expect(await sync.syncNow() == .idle)
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))

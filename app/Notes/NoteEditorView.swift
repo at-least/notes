@@ -1,22 +1,11 @@
 import NotesSync
 import SwiftUI
 
-/// The editor's text is the model's, which is the store's: a sync that
-/// replaces a clean open note's text shows here at once, and a keystroke
-/// writes the whole text back, never the old text over the pulled one.
-///
-/// A brand-new note is dirty and empty and takes focus; a clean empty note
-/// came from another device and must not — unless the New Note press found
-/// that note still open and asked for the focus itself (`wantsAutofocus`).
-/// An empty note is discarded as it is left, so that press creates a note
-/// only when the open one is not already empty.
+/// A dirty empty note is brand new and takes focus; a clean empty one came from another device and does not.
 struct NoteEditorView: View {
     let note: Note
     let showsPreview: Bool
-    /// The New Note press's focus request for the empty note it selected
-    /// again instead of creating one.
     let wantsAutofocus: Bool
-    /// The store's text for the note; its set is the save.
     let text: Binding<String>
     @FocusState private var isTextFocused: Bool
 
@@ -53,9 +42,6 @@ struct NoteEditorView: View {
     }
 }
 
-/// The rendered form of a note's Markdown, one `Text` per line
-/// (`Markdown.render`): inline syntax styled, `#`–`###` headings without
-/// their markers, everything else literal.
 private struct MarkdownPreview: View {
     let text: String
 
@@ -80,35 +66,20 @@ private struct MarkdownPreview: View {
         }
     }
 
-    /// Each line of the text, parsed to its rendered form with its heading
-    /// flag.
-    ///
-    /// - Complexity: O(n) in the text's length.
     private var lines: [Markdown.Rendered] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map { Markdown.render(line: String($0)) }
     }
 }
 
 #if os(iOS)
-    /// The iOS editor is UITextView, not TextEditor.
-    ///
-    /// Measured across eight
-    /// UI-test runs on the iOS 27.2 simulator: SwiftUI's keyboard toolbar
-    /// swallowed taps on one of its buttons outright (never fired, hittable or
-    /// not), TextEditor's selection binding raced its text update so the caret
-    /// landed in the wrong place, and its accessibility tree reported "Invalid
-    /// frame dimension" throughout. UITextView gives selectedRange and
-    /// inputAccessoryView without any of that.
+    /// UITextView, not TextEditor: on the iOS 27.2 simulator SwiftUI's keyboard toolbar swallowed taps on one of its
+    /// buttons, TextEditor's selection binding raced its text update so the caret landed in the wrong place, and its
+    /// accessibility tree reported "Invalid frame dimension" (eight UI-test runs).
     private struct MarkdownEditor: UIViewRepresentable {
         @Binding var text: String
         var isFocused: FocusState<Bool>.Binding
-        /// Whether the editor should take focus when it can.
-        ///
-        /// The request must
-        /// wait for the window arrival: becomeFirstResponder on a view outside
-        /// the window fails silently (measured on an iPhone SE — the keyboard
-        /// never came up after New Note), and a FocusState write from onAppear
-        /// races both the window join and updateUIView's only call.
+        /// Waits for the window: becomeFirstResponder on a view outside a window fails silently (iPhone SE: the
+        /// keyboard never came up after New Note), and a FocusState write from onAppear races the window join.
         var wantsFocus: Bool
 
         func makeUIView(context: Context) -> UITextView {
@@ -130,15 +101,11 @@ private struct MarkdownPreview: View {
         func updateUIView(_ textView: UITextView, context: Context) {
             context.coordinator.parent = self
             if textView.text != text {
-                // The store's text moved under a clean editor (a pull): the
-                // caret goes to its end. After the user's own keystroke the
-                // two agree, so nothing is written and the caret stays.
                 textView.text = text
                 textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
             }
-            // Only ever requests focus; never resigns from here. A resign
-            // here raced the FocusState write-back and dismissed the keyboard
-            // mid-edit (measured in the UI test).
+            // Never resigns here: a resign raced the FocusState write-back and dismissed the keyboard mid-edit
+            // (measured in the UI test).
             if isFocused.wrappedValue, !textView.isFirstResponder {
                 textView.becomeFirstResponder()
             }
@@ -178,9 +145,6 @@ private struct MarkdownPreview: View {
                 parent.isFocused.wrappedValue = false
             }
 
-            /// The six buttons, one per `Markdown.Tool` case.
-            ///
-            /// Each is one transformation, an edit like a keystroke.
             func makeToolbar() -> UIView {
                 let stack = UIStackView(arrangedSubviews: [
                     makeSymbolButton("number", identifier: "Markdown Heading", label: "Heading") { self.transform(.heading) },
@@ -194,9 +158,8 @@ private struct MarkdownPreview: View {
                 ])
                 stack.axis = .horizontal
                 stack.distribution = .fillEqually
-                // The keyboard sizes the accessory from its frame plus this mask;
-                // constraints alone left the bar at zero size (measured on the
-                // iOS 27.2 simulator, see the struct comment).
+                // The keyboard sizes the accessory from its frame plus this mask; constraints alone left the bar at
+                // zero size (iOS 27.2 simulator).
                 let bar = UIView(frame: CGRect(x: 0, y: 0, width: 402, height: 44))
                 bar.autoresizingMask = .flexibleWidth
                 bar.addSubview(stack)
@@ -217,8 +180,6 @@ private struct MarkdownPreview: View {
                 let button = UIButton(type: .system)
                 button.setImage(UIImage(systemName: systemName), for: .normal)
                 button.accessibilityIdentifier = identifier
-                // The identifier is the UI tests' query; VoiceOver reads the
-                // shorter label.
                 button.accessibilityLabel = label
                 button.addAction(UIAction { _ in action() }, for: .touchUpInside)
                 return button
@@ -232,7 +193,6 @@ private struct MarkdownPreview: View {
                 textView.selectedRange = edited.selection
             }
 
-            /// Reads the text view, decides in `Markdown.apply`, writes back.
             private func transform(_ tool: Markdown.Tool) {
                 guard let textView else { return }
                 apply(Markdown.apply(tool, text: textView.text, selection: textView.selectedRange))
@@ -240,8 +200,6 @@ private struct MarkdownPreview: View {
         }
     }
 
-    /// A UITextView that reports when it joins a window: the one moment a
-    /// pending focus request can actually succeed.
     private final class FocusTextView: UITextView {
         var onWindowArrival: (() -> Void)?
 

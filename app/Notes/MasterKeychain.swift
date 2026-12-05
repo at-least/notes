@@ -6,26 +6,18 @@ import os
 
 private let keychainLog = Logger(subsystem: "com.newlix.notesapp", category: "keychain")
 
-/// What reading the Keychain item gave.
-///
-/// The three are kept apart because the app answers each differently: no
-/// item routes like a new device, and only a stale key may delete the item.
-/// A read that failed says nothing about the key — the device may be locked
-/// before first unlock — so it gets its own sentences and the item stays.
+/// A failed read says nothing about the key (the device may be locked before first unlock), so it is not
+/// `notFound` and the item stays.
 enum KeychainRead: Equatable {
     case key(SymmetricKey)
     case notFound
     case failed(OSStatus)
 }
 
-/// The master key's Keychain storage: one instance for the app's process,
-/// built in NotesApp with its service name.
 struct MasterKeychain: Sendable {
     private let service: String
     private let account = "master-key"
-    /// The Keychain's write; a test's stands in for a refusal.
     private let add: @Sendable ([String: Any]) -> OSStatus
-    /// The key a refused save left, for this process alone.
     private let memory = MemoryKey()
 
     init(service: String, add: @escaping @Sendable ([String: Any]) -> OSStatus = { SecItemAdd($0 as CFDictionary, nil) }) {
@@ -33,9 +25,6 @@ struct MasterKeychain: Sendable {
         self.add = add
     }
 
-    /// The app's keychain: the service gains the UI-test temp store
-    /// directory's suffix, so one test's keys never meet another test's or
-    /// the user's; with no suffix the plain app service stands.
     static func app(tempStoreSuffix: String?) -> MasterKeychain {
         MasterKeychain(service: "com.newlix.notes" + (tempStoreSuffix ?? ""))
     }
@@ -53,8 +42,6 @@ struct MasterKeychain: Sendable {
             }
             return .key(SymmetricKey(data: data))
         case errSecItemNotFound:
-            // A save the Keychain refused left the key in memory: it stands
-            // in for the item until the process ends.
             if let key = memory.key {
                 return .key(key)
             }
@@ -64,12 +51,8 @@ struct MasterKeychain: Sendable {
         }
     }
 
-    /// Puts the key in the Keychain, replacing the item.
-    ///
-    /// A refused save keeps the key in memory instead: the key is the right
-    /// one (setup made it, or the keyring verified the password that
-    /// unwrapped it), so this process goes on syncing, and the next launch
-    /// asks again.
+    /// A refused save keeps the key in memory: the key is the right one, so this process goes on syncing and the
+    /// next launch asks again.
     func save(_ key: SymmetricKey) {
         delete()
         var attributes = baseQuery
@@ -80,8 +63,6 @@ struct MasterKeychain: Sendable {
         }
     }
 
-    /// Deletes the item, and the in-memory copy with it: only the stale-key
-    /// teardown calls this, and that key is stale.
     func delete() {
         let status = SecItemDelete(baseQuery as CFDictionary)
         if status != errSecSuccess, status != errSecItemNotFound {
@@ -91,11 +72,6 @@ struct MasterKeychain: Sendable {
         memory.key = nil
     }
 
-    /// The key for the sync: nil with no item, a throw when the item cannot
-    /// be read.
-    ///
-    /// Not "no key" for a failed read, which routes as a new device, and
-    /// never the item's deletion.
     func masterKey() throws -> SymmetricKey? {
         switch read() {
         case .key(let key):
@@ -117,8 +93,7 @@ struct MasterKeychain: Sendable {
     }
 }
 
-/// The key a refused Keychain save left, read on the sync's actor and
-/// written on the main actor.
+/// Read on the sync's actor and written on the main actor, hence the lock.
 private final class MemoryKey: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: SymmetricKey?

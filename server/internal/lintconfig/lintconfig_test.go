@@ -11,12 +11,7 @@ import (
 	"honnef.co/go/tools/stylecheck"
 )
 
-// golangci-lint takes no "inherit", so .golangci.yml writes staticcheck's defaults as "all" less the quick fixes,
-// less each check honnef marks NonDefault: this fails when an upgraded staticcheck marks another check NonDefault,
-// which "all" would otherwise turn on. intentionalOn names the NonDefault checks the style file turns on anyway
-// (go.md decision 8). The list is honest in both directions: a NonDefault check missing from intentionalOn fails the
-// test (the config would turn it off), and a name here that staticcheck stops marking NonDefault — or stops defining
-// — fails it too, because the entry would then guard nothing.
+// golangci-lint takes no "inherit", and "all" would turn on a check an upgraded staticcheck newly marks NonDefault.
 var intentionalOn = []string{"ST1003", "ST1016"}
 
 func TestStaticcheckChecksAreItsDefaults(t *testing.T) {

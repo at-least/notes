@@ -1,8 +1,3 @@
-// Unit tests for the Markdown decisions: the iPhone toolbar's six
-// transformations (`Markdown.apply`), each rule and the eleven-step trace the
-// UI test drives, the preview's line (`Markdown.render`) and the list row's
-// plain reading of it (`Markdown.plain`). Values alone — no text view, no
-// model, no app launch.
 import Foundation
 import SwiftUI
 import Testing
@@ -21,8 +16,6 @@ struct MarkdownTests {
         Markdown.apply(tool, text: text, selection: range)
     }
 
-    /// What a text view does to a keystroke: the typed text replaces the
-    /// selection, and the caret lands after it.
     private func typing(_ typed: String, into edited: Markdown.Edited) -> Markdown.Edited {
         let text = edited.text as NSString
         return Markdown.Edited(
@@ -33,8 +26,6 @@ struct MarkdownTests {
     private func caret(_ edited: Markdown.Edited) -> Int {
         edited.selection.location
     }
-
-    // MARK: wrapping
 
     @Test func boldWrapsASelectionAndKeepsItOnTheInnerText() {
         let edited = apply(.bold, "hello world", selecting: NSRange(location: 6, length: 5))
@@ -56,8 +47,6 @@ struct MarkdownTests {
         }
     }
 
-    // MARK: link
-
     @Test func aLinkWithNothingSelectedLandsWithTextLabelled() {
         let edited = apply(.link, "see ", caret: 4)
         #expect(edited.text == "see [text](url)")
@@ -70,8 +59,6 @@ struct MarkdownTests {
         #expect(edited.selection == NSRange(location: 17, length: 3))
     }
 
-    // MARK: list
-
     @Test func aListPrefixesTheCaretsLineAndShiftsTheSelection() {
         let edited = apply(.list, "one\ntwo", selecting: NSRange(location: 5, length: 2))
         #expect(edited.text == "one\n- two")
@@ -82,8 +69,6 @@ struct MarkdownTests {
         let first = apply(.list, "one", caret: 0)
         #expect(apply(.list, first.text, caret: caret(first)).text == "- - one")
     }
-
-    // MARK: heading
 
     @Test func aPlainLineGainsOneHeadingLevel() {
         let edited = apply(.heading, "ab\ncd", caret: 4)
@@ -116,14 +101,10 @@ struct MarkdownTests {
     }
 
     @Test func theCaretNeverLandsBeforeTheLinesStart() {
-        // The caret sits just after the marker being removed: it lands on the
-        // line's start, not in the line above.
         let edited = apply(.heading, "### x", caret: 3)
         #expect(edited.text == "x")
         #expect(edited.selection == NSRange(location: 0, length: 0))
     }
-
-    // MARK: the trace the UI test drives
 
     @Test func theElevenStepTraceHoldsItsTextAndCarets() {
         var edited = Markdown.Edited(text: "", selection: NSRange(location: 0, length: 0))
@@ -157,8 +138,6 @@ struct MarkdownTests {
         #expect(edited.selection == NSRange(location: 26, length: 0), "11. the caret moved with the line")
     }
 
-    // MARK: the preview's line
-
     @Test func aHeadingRendersWithoutItsMarkersAtItsLevelsSize() {
         let (one, two, three) = (
             Markdown.render(line: "# One"), Markdown.render(line: "## Two"), Markdown.render(line: "### Three")
@@ -188,8 +167,6 @@ struct MarkdownTests {
         #expect(String(blank.styled.characters) == " ")
     }
 
-    // MARK: the list row's line
-
     @Test func plainReadsAHeadingWithoutItsMarkers() {
         #expect(Markdown.plain(line: "# One") == "One")
         #expect(Markdown.plain(line: "### **Bold** title") == "Bold title")
@@ -205,15 +182,11 @@ struct MarkdownTests {
         #expect(Markdown.plain(line: "see [example.com](https://example.com) now") == "see example.com now")
     }
 
-    /// The preview pads a blank line to keep its height; a row's line has
-    /// the row's padding and reads empty, so a blank stays no line.
     @Test func aLineThatReadsBlankIsTheEmptyString() {
         #expect(Markdown.plain(line: "") == "")
         #expect(Markdown.plain(line: "# ") == "")
     }
 
-    /// What the parser does not know stays the source, as in the preview:
-    /// the row never claims a rendering the preview would not show.
     @Test func plainLeavesWhatTheParserDoesNotKnowAsWritten() {
         #expect(Markdown.plain(line: "- plain item") == "- plain item")
         #expect(Markdown.plain(line: "#### four") == "#### four")

@@ -34,18 +34,11 @@ struct PasswordPrompt: View {
             Button(buttonTitle) {
                 submit()
             }
-            // The form's one action: the prominent button, as every password
-            // form's submit is on iPhone.
             #if os(iOS)
                 .buttonStyle(.borderedProminent)
             #endif
             .disabled(password.isEmpty || isWorking)
         }
-        // A wrong password leaves nothing worth keeping: the field clears
-        // and takes focus back for the next attempt. Other failures (the
-        // keyring changed on another device, no connection, a blob in a
-        // format this reader does not know) say nothing about the password,
-        // so the typing stays. The error line above stands either way.
         .onChange(of: error) { _, error in
             guard error?.clearsTypedPassword == true else { return }
             password = ""
@@ -64,7 +57,7 @@ struct PasswordPrompt: View {
     }
 }
 
-/// Plain VStack, not Form — see SetupView for why.
+/// Plain VStack, not Form: SetupView says why.
 struct UnlockView: View {
     let model: AppModel
     @State private var password = ""
@@ -72,18 +65,11 @@ struct UnlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             #if os(iOS)
-                // The title the screen states itself: the phase screens are
-                // the window's root on iOS, no NavigationStack, so
-                // navigationTitle alone never renders. macOS gets the title
-                // from navigationTitle, and the manual Text would double it.
+                // SetupView says why the screen states its own title on iOS.
                 Text("Unlock Notes")
                     .font(.title2.weight(.semibold))
             #endif
             PasswordPrompt(
-                // The prompt says which cause put the screen up: a stale
-                // key, a Keychain item that could not be read, or a first
-                // unlock on this device (the password was made elsewhere,
-                // so the field says so rather than sitting bare).
                 prompt: model.unlockPrompt.text,
                 password: $password,
                 error: model.actionError,

@@ -1,6 +1,3 @@
-// Unit tests for the model over a store of its own and the server faked in
-// process. The store refuses through a second connection to its file:
-// triggers on each write, the notes table dropped for a read.
 import CryptoKit
 import Foundation
 import NotesAPI
@@ -18,7 +15,6 @@ struct AppModelTests {
         .appendingPathComponent("notes-model-tests-" + UUID().uuidString, isDirectory: true)
     private let keychain = MasterKeychain.app(tempStoreSuffix: ".tests." + UUID().uuidString)
     private let api: FakeServerAPI
-    /// The model's way to `api`: a test drops it to fail a keyring request.
     private let line: Line
 
     init() throws {
@@ -30,7 +26,6 @@ struct AppModelTests {
 
     private struct NotReady: Error {}
 
-    /// The model, set up and on the notes screen.
     private func launched(password: String = "pw") async throws -> AppModel {
         let model = try AppModel(api: line, storeDirectory: directory, keychain: keychain)
         await model.beginSetup(password: password)
@@ -41,8 +36,6 @@ struct AppModelTests {
         return model
     }
 
-    /// A later launch over the same store and Keychain item: on the notes
-    /// screen, its session holding no verified password.
     private func relaunched() async throws -> AppModel {
         let model = try AppModel(api: line, storeDirectory: directory, keychain: keychain)
         await model.start()
@@ -53,17 +46,13 @@ struct AppModelTests {
         return model
     }
 
-    /// Another device on the same server, not launched.
-    ///
-    /// Its store and its Keychain item are its own; the caller deletes the
-    /// item.
+    /// The caller deletes the Keychain item.
     private func device(_ name: String) throws -> (model: AppModel, keychain: MasterKeychain) {
         let keychain = MasterKeychain.app(tempStoreSuffix: ".tests." + UUID().uuidString)
         let model = try AppModel(api: line, storeDirectory: directory.appendingPathComponent(name), keychain: keychain)
         return (model, keychain)
     }
 
-    /// The screen the model is on, by name: a Phase does not compare.
     private func screen(_ model: AppModel) -> String {
         switch model.phase {
         case .checking: "checking"
@@ -74,7 +63,6 @@ struct AppModelTests {
         }
     }
 
-    /// Creates a note with `text` through New Note and returns its id.
     private func noted(_ model: AppModel, _ text: String) throws -> String {
         model.newNote()
         let id = try #require(model.selectedNoteID, "New Note selected nothing")
@@ -82,20 +70,15 @@ struct AppModelTests {
         return id
     }
 
-    /// Locks the selected note through the press, and waits the seal out.
     private func locked(_ model: AppModel, id: String) async throws {
         model.pressLock()
         try await waitUntil("the seal") { model.selectedNote?.isLocked == true && model.lockPress == nil }
     }
 
-    /// The rows as the store holds them, read past the model's list: a write
-    /// the model made without reloading shows here.
     private func storedRows() throws -> [Note] {
         try storeElsewhere().notes()
     }
 
-    /// A second connection to the store's file: a write the model did not
-    /// make, as a sync's pull lands one.
     private func storeElsewhere() throws -> LocalStore {
         try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))
     }
@@ -108,8 +91,6 @@ struct AppModelTests {
         let description: String
     }
 
-    /// Waits for `condition`; a wait that runs out throws, so the test stops
-    /// at the wait and says which one.
     private func waitUntil(_ what: String, _ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<1_000 {
             if condition() { return }
@@ -118,9 +99,6 @@ struct AppModelTests {
         throw TimedOut(description: "timed out waiting for \(what)")
     }
 
-    // MARK: the store's refusals
-
-    /// The store refuses every write to its notes: a trigger on each.
     private func refuseWrites() throws {
         for event in ["INSERT", "UPDATE", "DELETE"] {
             try exec("CREATE TRIGGER refuse_\(event) BEFORE \(event) ON notes BEGIN SELECT RAISE(ABORT, 'refused'); END")
@@ -136,10 +114,7 @@ struct AppModelTests {
         return keyring.version
     }
 
-    /// The test's own connection to the store's file.
-    ///
-    /// The sync writes the same file from its actor, so the connection waits
-    /// for a lock as the store's does.
+    /// The sync writes the same file from its actor, so this connection waits for a lock as the store's does.
     private func connect() throws -> OpaquePointer {
         var db: OpaquePointer?
         guard sqlite3_open(directory.appendingPathComponent("notes.sqlite").path, &db) == SQLITE_OK, let opened = db else {
@@ -158,8 +133,6 @@ struct AppModelTests {
         }
     }
 
-    /// One integer read from the store's file, past every list: a tombstone
-    /// is in none.
     private func scalar(_ sql: String) throws -> Int {
         let db = try connect()
         defer { sqlite3_close(db) }
@@ -174,7 +147,6 @@ struct AppModelTests {
         return Int(sqlite3_column_int64(prepared, 0))
     }
 
-    /// The rows the store's file holds for `id`, tombstones included.
     private func rowCount(_ id: String) throws -> Int {
         try scalar("SELECT COUNT(*) FROM notes WHERE id = '\(id)'")
     }
@@ -183,8 +155,6 @@ struct AppModelTests {
         try scalar("SELECT COUNT(*) FROM notes WHERE id = '\(id)' AND deleted = 1")
     }
 
-    /// Rewrites the fake server's keyring, as another device's change of
-    /// password would leave it.
     private func moveServerKeyring(to keyring: Data) throws {
         var state = try serverState()
         state["keyringBlob"] = keyring.base64EncodedString()
@@ -192,7 +162,6 @@ struct AppModelTests {
         try JSONSerialization.data(withJSONObject: state).write(to: serverStateURL, options: .atomic)
     }
 
-    /// Takes the fake server's keyring away, as a wiped server holds none.
     private func wipeServerKeyring() throws {
         var state = try serverState()
         state["keyringBlob"] = nil
@@ -209,7 +178,6 @@ struct AppModelTests {
         return try #require(json as? [String: Any], "the fake server's state")
     }
 
-    /// The fake server's row for `id`, as another device would be served it.
     private func serverRow(_ id: String) throws -> [String: Any]? {
         let state = try serverState()
         let notes = try #require(state["notes"] as? [String: [String: Any]], "the fake server's notes")
@@ -241,7 +209,6 @@ struct AppModelTests {
         let saved = try #require(model.selectedNote)
         #expect(model.editorText(for: saved) == "typed more!", "the refused typing is shown over the write that landed")
 
-        // Leaving the note drops the typing and the sentence with it.
         model.saveEdit(id: id, to: "kept on screen")
         try refuseWrites()
         model.saveEdit(id: id, to: "kept on screen, refused")
@@ -303,7 +270,6 @@ struct AppModelTests {
         #expect(model.listStoreFailure == nil)
         #expect(model.notes.map(\.text) == ["kept"], "the refused read changed the list")
 
-        // Each refusal names its act, byte for byte.
         #expect(Message.couldNotEdit.text == "Notes couldn't save this change. Your next change saves the note.")
         #expect(Message.couldNotCreate.text == "Notes couldn't create a note.")
         #expect(Message.couldNotDelete.text == "Notes couldn't delete the note.")
@@ -324,8 +290,6 @@ struct AppModelTests {
         #expect(model.noteStoreFailure == nil)
     }
 
-    /// The sentences the notes screen hears from the sync are the ones the
-    /// unlock screen and the forms show: one per state.
     @Test
     func theKeychainAndTheDamagedRecordSentencesAreTheSameOnEveryScreen() async throws {
         defer { keychain.delete() }
@@ -349,8 +313,6 @@ struct AppModelTests {
         #expect(recordSentence == Message.keyringUnusable.text)
     }
 
-    // MARK: the lock
-
     @Test
     func aRelockOfAnOpenCopyWritesNothing() async throws {
         defer { keychain.delete() }
@@ -369,11 +331,7 @@ struct AppModelTests {
         #expect(after.blob == edited.blob, "the relock wrote a blob")
     }
 
-    /// The lock makes its key before the text is taken, and the store seals
-    /// the text it holds when the seal runs.
-    ///
-    /// Edits keep landing from a second connection until the row is sealed,
-    /// so the last one that landed fell inside the lock's KDFs.
+    /// Edits land from a second connection until the row is sealed, so the last that landed fell inside the lock's KDFs.
     @Test
     func anotherDevicesEditThatLandsWhileTheLockIsWorkingIsTheTextThatIsSealed() async throws {
         defer { keychain.delete() }
@@ -394,9 +352,7 @@ struct AppModelTests {
         #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw").text == landed)
     }
 
-    /// The server's keyring moves to another master key under the same
-    /// password, so the lock's own check of the password passes whichever
-    /// keyring it reads: only the stale key stands between it and the seal.
+    /// The moved keyring keeps the password, so the lock's own check passes and only the stale key stands before the seal.
     @Test
     func aLockStillWorkingWhenTheKeyIsFoundStaleSealsNothing() async throws {
         defer { keychain.delete() }
@@ -432,8 +388,6 @@ struct AppModelTests {
         #expect(model.selectedNote?.isLocked == true, "the screen still shows the note as plain")
         #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: false))
     }
-
-    // MARK: a change of password
 
     @Test
     func aLockedNoteThatDoesNotOpenUnderTheCurrentPasswordIsLeftAndNamedAndTheChangeGoesThrough() async throws {
@@ -472,9 +426,7 @@ struct AppModelTests {
         let sealedUnderOld = try #require(try stored(id)?.blob)
         try refuseWrites()
 
-        // The session holds the password setup verified; the change still stands on the typed one.
         #expect(await model.changePassword(current: "pw", new: "pw2") == false)
-        // The server is on the new password; this device's row is not.
         #expect(try await keyringVersion() == 2)
         #expect(try stored(id)?.blob == sealedUnderOld, "the refused commit landed")
         #expect(model.changeFailure == Message.changeNotFinished)
@@ -491,9 +443,6 @@ struct AppModelTests {
         _ = try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2")
     }
 
-    /// A typo in the form's current password refuses the typed password
-    /// alone: the session's verified one is still the right one, so Lock and
-    /// the locked notes go on without asking for it again.
     @Test
     func aWrongTypedCurrentPasswordKeepsTheSessionsVerifiedPassword() async throws {
         defer { keychain.delete() }
@@ -508,9 +457,6 @@ struct AppModelTests {
         #expect(try await keyringVersion() == 1, "a wrong current password sent the keyring")
     }
 
-    /// The session's verified password is not the form's source: the typed
-    /// current one is checked, and a wrong one is the typed password's own
-    /// sentence.
     @Test
     func aChangeStandsOnTheTypedCurrentPasswordNeverTheSessionsCachedOne() async throws {
         defer { keychain.delete() }
@@ -526,8 +472,6 @@ struct AppModelTests {
         #expect(try await keyringVersion() == 2)
         #expect(model.hasVerifiedPassword)
     }
-
-    // MARK: an empty note left
 
     @Test
     func anEmptyNoteLeftBeforeItsFirstUploadIsGone() async throws {
@@ -576,8 +520,6 @@ struct AppModelTests {
         #expect(model.notes.map(\.id) == [id])
     }
 
-    /// A process can end with an empty note open; the next launch finds
-    /// every one of them left, and so discards them.
     @Test
     func theLaunchDiscardsEveryEmptyNote() async throws {
         defer { keychain.delete() }
@@ -587,8 +529,6 @@ struct AppModelTests {
         #expect(try stored(neverUploaded) == nil, "the launch kept an empty note that was left")
         #expect(try serverRow(neverUploaded) == nil, "something was sent for a note that was never uploaded")
 
-        // An uploaded one too, left by a process that ended on it, beside a
-        // note with text that stays.
         let kept = try noted(model, "kept")
         model.newNote()
         let uploaded = try #require(model.selectedNoteID, "New Note selected nothing")
@@ -602,16 +542,12 @@ struct AppModelTests {
             Issue.record("the relaunch did not reach the notes")
             return
         }
-        // The launch's own sync has pushed the tombstone by the time start
-        // returns, so the server's delete is what is left to see.
+        // start returns after the launch's own sync, so the tombstone is already pushed.
         #expect(relaunched.notes.map(\.id) == [kept])
         #expect(try rowCount(uploaded) == 0, "the launch's tombstone was never pushed")
         #expect(try serverRow(uploaded)?["deleted"] as? Bool == true, "the launch sent no delete for the uploaded empty note")
     }
 
-    /// Every empty note is discarded as it is left, so no other row is left
-    /// to reuse: a second press on the open empty one creates nothing and
-    /// asks for its focus.
     @Test
     func aNewNotePressOnTheEmptyNoteThatIsOpenCreatesNothing() async throws {
         defer { keychain.delete() }
@@ -625,14 +561,6 @@ struct AppModelTests {
         #expect(try storedRows().count == 1)
     }
 
-    // MARK: the session's password, refused
-
-    /// A blob refusing the session's password says it changed on another
-    /// device.
-    ///
-    /// The session's verified password opens the selected sealed note; a
-    /// blob that refuses it was sealed under another password. Nobody typed
-    /// anything, so the sentence names the change, not a mistake.
     @Test
     func aBlobRefusingTheSessionsPasswordSaysItChangedOnAnotherDevice() async throws {
         defer { keychain.delete() }
@@ -653,13 +581,6 @@ struct AppModelTests {
         #expect(!model.isOpen(id))
     }
 
-    /// A keyring refusing the session's password says it changed on another
-    /// device.
-    ///
-    /// The session's verified password seals without a sheet; a keyring that
-    /// refuses it means another device changed the password. The cache goes,
-    /// the next press is the sheet's, and there a typed password is a typing
-    /// mistake like any other.
     @Test
     func aKeyringRefusingTheSessionsPasswordSaysItChangedOnAnotherDevice() async throws {
         defer { keychain.delete() }
@@ -678,8 +599,6 @@ struct AppModelTests {
         await model.submitLockSheet(password: "pw")
         #expect(model.lockSheet?.failure == Message.wrongPassword)
     }
-
-    // MARK: the lock's sheet and its failures
 
     @Test
     func aLockPressWithNoVerifiedPasswordOpensTheSheetAndItsSealAdmitsTheTypedPassword() async throws {
@@ -717,9 +636,6 @@ struct AppModelTests {
         #expect(try stored(id)?.isLocked == true)
     }
 
-    /// The seal's Task lands after the selection moved: the just-sealed
-    /// detail is the sealed note's own, never stood up under another
-    /// selection.
     @Test
     func aSealThatEndsAfterTheSelectionMovedStandsNoDetailUp() async throws {
         defer { keychain.delete() }
@@ -733,9 +649,6 @@ struct AppModelTests {
         #expect(model.lockedDetail == nil, "a detail stands for a note that is not the selection")
     }
 
-    /// The sheet is the answer only where its note is on screen: with the
-    /// selection moved, the refusal stays on the press, shown when its note
-    /// is selected again.
     @Test
     func aSessionPasswordRefusedAfterTheSelectionMovedIsSaidOnThePressAndOpensNoSheet() async throws {
         defer { keychain.delete() }
@@ -811,8 +724,6 @@ struct AppModelTests {
         #expect(model.lockNoteEnabled, "Lock is not offered for an open copy")
     }
 
-    // MARK: an open copy
-
     @Test
     func anOpenCopysEditsAreSealedIntoItsBlobOneAfterAnother() async throws {
         defer { keychain.delete() }
@@ -833,8 +744,6 @@ struct AppModelTests {
         #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw").text == "two")
     }
 
-    /// The copy's key seals only into the blob the copy was opened from: a
-    /// blob another device wrote holds another key.
     @Test
     func anEditOfACopyWhoseBlobWasReplacedIsDroppedAndTheNoteShowsLockedAgain() async throws {
         defer { keychain.delete() }
@@ -899,8 +808,6 @@ struct AppModelTests {
         #expect(!model.isOpen(id), "a sync opened the note this session just sealed")
     }
 
-    // MARK: the unlock prompt
-
     @Test
     func aTypoAtTheUnlockPromptIsSaidThereAndTheRightPasswordOpensTheNoteAndIsKept() async throws {
         defer { keychain.delete() }
@@ -923,10 +830,6 @@ struct AppModelTests {
         #expect(model.hasVerifiedPassword, "the password that opened the note was not kept for the session")
     }
 
-    // MARK: the stale key
-
-    /// Everything that was the session's goes with the key: the copy, the
-    /// sheet, the undo offer, the list and the selection.
     @Test
     func aStaleKeyTakesTheSessionDownToTheUnlockScreen() async throws {
         defer { keychain.delete() }
@@ -936,7 +839,6 @@ struct AppModelTests {
         #expect(await model.openLockedNote(id: opened) == .opened)
         let deleted = try noted(model, "deleted")
         _ = try noted(model, "plain")
-        // The session's password, refused by the keyring, is what puts the sheet up.
         let masterKey = try #require(try keychain.masterKey())
         try moveServerKeyring(to: NotesCrypto.makeKeyring(masterKey: masterKey, password: "another password 12"))
         model.pressLock()
@@ -975,8 +877,6 @@ struct AppModelTests {
         #expect(!model.hasPendingCommit, "a commit of the old session is kept for the next one's button")
     }
 
-    // MARK: a change of password, the keyring's answers
-
     @Test
     func aChangeWithNoKeyringOnTheServerSaysSoAndKeepsThePassword() async throws {
         defer { keychain.delete() }
@@ -988,9 +888,6 @@ struct AppModelTests {
         #expect(model.hasVerifiedPassword, "a missing keyring dropped a password nothing refused")
     }
 
-    /// Another device's change lands between this one's read and its PUT:
-    /// the PUT is refused, nothing is committed, and the session's password
-    /// may be the one that device replaced.
     @Test
     func aChangeAnotherDeviceBeatCommitsNothingAndDropsTheSessionsPassword() async throws {
         defer { keychain.delete() }
@@ -1070,8 +967,6 @@ struct AppModelTests {
         #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
     }
 
-    /// The keyring is on the new password from the PUT on, whatever the
-    /// commit did: the session's password moves with it.
     @Test
     func afterARefusedCommitALockPressSealsUnderTheNewPasswordWithNoSheet() async throws {
         defer { keychain.delete() }
@@ -1091,8 +986,6 @@ struct AppModelTests {
         #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
     }
 
-    /// A note another device sealed under the old password lands between
-    /// the change's read and its commit: the settle moves it too.
     @Test
     func aNoteSealedUnderTheOldPasswordThatArrivesDuringAChangeIsMovedToTheNewOne() async throws {
         defer { keychain.delete() }
@@ -1111,8 +1004,6 @@ struct AppModelTests {
         let moved = try #require(try stored(arriving)?.blob)
         #expect(try NotesCrypto.unlockLockedNote(moved, id: arriving, password: "pw2").text == "arrives sealed")
     }
-
-    // MARK: delete and undo
 
     @Test
     func deletingTheOpenNoteClearsTheSelectionAndItsUndoGivesItBack() async throws {
@@ -1159,8 +1050,6 @@ struct AppModelTests {
         #expect(stood >= .seconds(4.5), "the offer stood \(stood)")
     }
 
-    // MARK: New Note and the search
-
     @Test
     func aNewNoteAsksForTheFocusUntilItIsLeft() async throws {
         defer { keychain.delete() }
@@ -1200,8 +1089,6 @@ struct AppModelTests {
         #expect(Set(model.visibleNotes.map(\.id)) == [matching, other, sealed])
     }
 
-    // MARK: the launch's routes
-
     @Test
     func aSecondDeviceUnlocksWithTheFirstsPasswordAndKeepsItsKey() async throws {
         defer { keychain.delete() }
@@ -1213,7 +1100,6 @@ struct AppModelTests {
         #expect(screen(second.model) == "unlock")
         #expect(second.model.unlockPrompt == .unlockFirstDevicePrompt)
 
-        // A sync is the notes screen's: here it would read "no key" as a stale one.
         await second.model.syncNow()
         #expect(screen(second.model) == "unlock")
         #expect(second.model.unlockPrompt == .unlockFirstDevicePrompt, "a sync on the unlock screen changed its prompt")
@@ -1252,8 +1138,6 @@ struct AppModelTests {
         #expect(screen(model) == "setup")
     }
 
-    /// Two devices at setup: the second's PUT is refused, and the password
-    /// it typed is tried against the keyring the first one made.
     @Test
     func setupThatLostTheRaceUnlocksWithTheTypedPasswordOrShowsItsRefusalOnTheUnlockScreen() async throws {
         defer { keychain.delete() }
@@ -1286,18 +1170,12 @@ struct AppModelTests {
         #expect(!model.hasVerifiedPassword)
     }
 
-    // MARK: setup
-
     @Test
     func aOneCharacterPasswordSetsUp() async throws {
         defer { keychain.delete() }
         _ = try await launched(password: "a")
     }
 
-    // MARK: the sentences
-
-    /// One sentence per state, the same on every screen: these are pinned
-    /// byte for byte beside sync's own two.
     @Test
     func theScreensSentencesAreByteExact() {
         let keyringSentence =
@@ -1318,17 +1196,11 @@ struct AppModelTests {
     }
 }
 
-/// The model's line to the fake server, which a test can drop: a keyring
-/// request then fails as a lost connection does, where the fake itself
-/// always answers.
 private actor Line: NotesAPI {
     enum Fault {
         case none
-        /// No keyring read reaches the server.
         case keyringReadsFail
-        /// No keyring PUT reaches the server.
         case keyringPutNeverArrives
-        /// A keyring PUT lands and its answer is lost.
         case keyringPutAnswerIsLost
     }
 
@@ -1344,8 +1216,6 @@ private actor Line: NotesAPI {
         self.fault = fault
     }
 
-    /// Runs `act` once, while the next keyring PUT is on its way: what
-    /// another device did between a change's read and its PUT.
     func beforeNextKeyringPut(_ act: @escaping @Sendable () async throws -> Void) {
         beforeKeyringPut = act
     }

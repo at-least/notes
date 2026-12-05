@@ -3,17 +3,11 @@ import Foundation
 import NotesAPI
 import os
 
-/// Push, then pull, one sync at a time.
 public actor Sync {
     private let store: LocalStore
     private let api: NotesAPI
-    /// The device's master key: nil when the Keychain holds none; throws
-    /// `KeychainReadFailure.keychainUnreadable` when the item cannot be read.
     private let masterKey: @Sendable () async throws -> SymmetricKey?
     private var isRunning = false
-    /// Set by every caller that arrives during a run: one more sync runs for
-    /// all of them, so an edit made during a sync is pushed when it ends, not
-    /// at the next launch, activation or edit.
     private var needsRerun = false
     private var waiting: [CheckedContinuation<SyncStatus, Never>] = []
     private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
@@ -27,11 +21,6 @@ public actor Sync {
         self.masterKey = masterKey
     }
 
-    /// Runs one sync and returns its status.
-    ///
-    /// A call while a sync runs waits for it. One more sync then runs for every caller that arrived meanwhile, and
-    /// each gets its status — every caller's status is of a sync that started
-    /// after it called. With no second caller, no second run.
     @discardableResult
     public func syncNow() async -> SyncStatus {
         if isRunning {
@@ -57,8 +46,6 @@ public actor Sync {
     }
 
     private func run() async -> SyncStatus {
-        // The device's locale, zone and calendar at the sync: the two dated
-        // messages are the device's (PLAN: device-local time to the minute).
         let locale = Locale.current
         let timeZone = TimeZone.current
         var calendar = Calendar.current
@@ -67,11 +54,6 @@ public actor Sync {
         let end: SyncEnd?
         do {
             let key = try await readMasterKey()
-            // Stale key: the keyring's key_id tells whether the Keychain key
-            // is the current one without decrypting a note. The app deletes
-            // the Keychain item on .needsUnlock alone (a keyring that does
-            // not parse stops the sync with its own message and keeps it);
-            // local plaintext stays and dirty notes upload after unlock.
             guard case .present(let keyring) = try await api.getKeyring() else { throw SyncEnd.needsUnlock }
             if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
             try await push(key: key, timeZone: timeZone, refusals: &refusals)
@@ -80,12 +62,8 @@ public actor Sync {
         } catch let stop as SyncEnd {
             end = stop
         } catch let error as NotesAPIError {
-            // The keyring read or a changes page failed; the push handles
-            // its own answers per note.
             end = .of(error)
         } catch {
-            // A store write or an encryption failed: the status says the
-            // sync will try again, the log says why.
             logger.error("sync ended on a local failure: \(String(describing: error), privacy: .public)")
             end = .cantSync
         }
@@ -107,22 +85,10 @@ public actor Sync {
         return key
     }
 
-    // MARK: push
-
-    /// Uploads everything dirty, oldest edit first.
-    ///
-    /// Each row is read again right before its own request: a note edited
-    /// while earlier notes uploaded goes up with its latest text and guard,
-    /// instead of as the snapshot's text that the guard then refuses and the
-    /// next sync turns into a conflict copy of the device's own earlier text.
-    ///
-    /// The title of the first note refused as too large and of the first
-    /// rejected as malformed (nil when none) join `refusals` as they come, so
-    /// a give-up after them still reports them; the sync continues with the
-    /// next note. A give-up throws — every unfinished note stays dirty.
+    /// Each row is read right before its own request: sent from one snapshot, a note edited meanwhile comes back as a
+    /// conflict copy of the device's own earlier text.
     private func push(key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals) async throws {
         for id in try store.dirtyNoteIDs() {
-            // A note deleted meanwhile at base 0 is gone: nothing to send.
             guard let note = try store.note(id: id) else { continue }
             let content = try SyncDecisions.wireContent(of: note, key: key)
             do {
@@ -138,14 +104,11 @@ public actor Sync {
                 case .badRequest:
                     refusals.rejected = refusals.rejected ?? note.title
                 case .network, .serverError, .badResponse:
-                    // Nothing is lost; the next trigger retries.
                     throw error
                 }
             }
         }
     }
-
-    // MARK: pull
 
     private func pull(key: SymmetricKey) async throws {
         var point = try store.pullPoint()

@@ -11,8 +11,6 @@ struct URLSessionNotesAPITests {
         StubURLProtocol.rawResponse = nil
     }
 
-    // MARK: changes
-
     @Test func changesRequestsSinceAtTheChangesPath() async throws {
         StubURLProtocol.handler = { request in
             #expect(request.url?.path == "/v1/changes")
@@ -43,8 +41,6 @@ struct URLSessionNotesAPITests {
     }
 
     @Test func changesDecodesAPaddedBase64BlobBackToItsBytes() async throws {
-        // One byte encodes with the padding the contract's standard base64
-        // carries; it must survive both directions untouched.
         StubURLProtocol.handler = { _ in
             (
                 200,
@@ -119,8 +115,6 @@ struct URLSessionNotesAPITests {
     }
 
     @Test func a2xxOtherThan200IsABadResponse() async throws {
-        // The wire says 200; a stray 201 with a fine body is still not an
-        // answer this client reads.
         StubURLProtocol.handler = { _ in
             (201, Data(#"{"epoch":"e1","notes":[],"next":7,"more":false}"#.utf8))
         }
@@ -149,7 +143,6 @@ struct URLSessionNotesAPITests {
     }
 
     @Test func aFailingCallSendsExactlyOneRequest() async throws {
-        // No retries: the failure fails once; retrying is the caller's.
         final class Counter: @unchecked Sendable {
             let lock = NSLock()
             var count = 0
@@ -172,8 +165,6 @@ struct URLSessionNotesAPITests {
         }
         #expect(counter.count == 1)
     }
-
-    // MARK: put note
 
     @Test func putNotePutsTheNoteIDInThePath() async throws {
         StubURLProtocol.handler = { request in
@@ -250,7 +241,6 @@ struct URLSessionNotesAPITests {
         #expect(outcome == .conflict(current: nil))
     }
 
-    /// Each call reads its own answers alone: any other status is its error, never a body decoded by luck.
     @Test func aPutNoteStatusOutsideItsAnswersIsItsError() async throws {
         let cases: [(status: Int, expected: NotesAPIError)] = [
             (201, .badResponse), (400, .badRequest), (413, .tooLarge), (500, .serverError(500)),
@@ -262,8 +252,6 @@ struct URLSessionNotesAPITests {
             }
         }
     }
-
-    // MARK: keyring
 
     @Test func aKeyringStatusOutsideItsAnswersIsItsError() async throws {
         let cases: [(status: Int, expected: NotesAPIError)] = [
@@ -321,8 +309,6 @@ struct URLSessionNotesAPITests {
         let outcome = try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
         #expect(outcome == .conflict(currentVersion: 3))
     }
-
-    // MARK: transport
 
     @Test func connectionLostTransportCodesAreNetworkErrors() async throws {
         let codes: [URLError.Code] = [
@@ -399,8 +385,6 @@ struct URLSessionNotesAPITests {
         }
         guard let stream = request.httpBodyStream else {
             Issue.record("no request body reached the stub")
-            // An empty body fails the handler's own JSON assertions: the stub
-            // answers, but no test can pass on a body that never arrived.
             return Data()
         }
         stream.open()
@@ -419,10 +403,8 @@ struct URLSessionNotesAPITests {
 }
 
 final class StubURLProtocol: URLProtocol {
-    /// Set before the request; only one request runs per test.
     nonisolated(unsafe) static var handler: (@Sendable (URLRequest) -> (Int, Data?))?
     nonisolated(unsafe) static var failure: (any Error)?
-    /// A response that is not HTTP, to exercise the shape guard in `send`.
     nonisolated(unsafe) static var rawResponse: URLResponse?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -430,8 +412,6 @@ final class StubURLProtocol: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url else {
-            // A failed load reads as a response the client rejects, so the
-            // one test fails instead of the run crashing.
             Issue.record("no request url reached the stub")
             client?.urlProtocol(self, didFailWithError: NSError(domain: "StubURLProtocol", code: 1))
             return
@@ -447,8 +427,6 @@ final class StubURLProtocol: URLProtocol {
             return
         }
         guard let handler = Self.handler else {
-            // A failed load reads as a response the client rejects, so the
-            // one test fails instead of the run crashing.
             Issue.record("no stub handler installed")
             client?.urlProtocol(self, didFailWithError: NSError(domain: "StubURLProtocol", code: 1))
             return

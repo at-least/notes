@@ -1,7 +1,3 @@
-// Acceptance tests for the sync recovery paths: conflicts, lost responses,
-// server restores, undecryptable rows, and the store's lock guards. Like
-// SyncAcceptanceTests, each enters through Sync and LocalStore's public API
-// and reads back through it, with the server faked in process.
 import CryptoKit
 import Foundation
 import NotesAPI
@@ -26,7 +22,6 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "mine v2")
-    // The server's text survives in a conflict copy of the local note.
     let copies = try store.notes().filter { $0.id != id }
     #expect(copies.count == 1)
     let copy = try #require(copies.first)
@@ -34,7 +29,6 @@ import Testing
     #expect(copyText.hasPrefix("Conflicted copy of “mine v2”"))
     #expect(copyText.contains("theirs"))
 
-    // The copy uploads as its own create and the sync does not loop.
     #expect(await sync.syncNow() == .idle)
     #expect(try store.notes().count == 2)
     let row = await fake.row(id: copy.id)
@@ -56,9 +50,6 @@ import Testing
     #expect(await fake.row(id: id)?.version == 1)
     #expect(try #require(try store.note(id: id)).isDirty)
 
-    // The retry conflicts with the very text it sent: the server already
-    // holds it, so the note is accepted at that version — no duplicate, no
-    // conflict copy.
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "sent")
@@ -82,8 +73,6 @@ import Testing
     try store.setText(id: id, text: "mine v2", now: 2)
     await fake.setPutError(id: id, error: .badRequest)
 
-    // The push is rejected, the note stays dirty, and the pull must not
-    // overwrite the unsynced edit with the server row.
     #expect(await sync.syncNow() == .failed("“mine v2” couldn't sync. Copy its text into a new note."))
     let note = try #require(try store.note(id: id))
     #expect(note.text == "mine v2")
@@ -113,8 +102,6 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.row(id: id)?.version == 2)
 
-    // The server comes back with the older copy under a new epoch: the local
-    // text is newer, so it must survive and re-upload.
     let old = try NotesCrypto.encryptNote("v1", id: id, key: key)
     await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: false, blob: old)])
 
@@ -123,7 +110,6 @@ import Testing
     let note = try #require(try store.note(id: id))
     #expect(note.text == "v2")
     #expect(!note.isDirty)
-    // The older text is not a rival edit: no conflict copy is made.
     #expect(try store.notes().map(\.id) == [id])
     let row = try #require(await fake.row(id: id))
     #expect(row.version == 2)
@@ -142,8 +128,6 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     await fake.replaceEpoch("epoch-restored", rows: [])
 
-    // The new epoch resyncs from cursor 0, nothing returns, and the clean
-    // uploaded note is marked for re-upload.
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: id)).isDirty)
 
@@ -164,8 +148,7 @@ import Testing
     let id = testID()
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: Data([0x07, 0x01, 0x02, 0x03]))
 
-    // The message names the row by its arrival; the date is the locale's,
-    // so the stable words pin at the message's ends.
+    // The message's date is the locale's, so only the words at its ends are pinned.
     let first = await sync.syncNow()
     guard case .failed(let firstMessage) = first else {
         Issue.record("the sync did not fail on the undecryptable row: \(first)")
@@ -176,8 +159,6 @@ import Testing
     #expect(try store.notes().isEmpty)
     #expect(await fake.changeCalls() == [0])
 
-    // The cursor never passed the unreadable row, so the retry asks for the
-    // same page again.
     let retried = await sync.syncNow()
     guard case .failed(let retriedMessage) = retried else {
         Issue.record("the retried sync did not fail on the undecryptable row: \(retried)")
@@ -188,10 +169,6 @@ import Testing
     #expect(await fake.changeCalls() == [0, 0])
 }
 
-/// A blob sealed for one note cannot be read under another note's id: the
-/// note box is bound to the note (its id is the AAD), so a row that moves
-/// or swaps blobs between notes stops the sync like any unreadable row —
-/// nothing of the page is written and the cursor holds.
 @Test func aBlobMovedBetweenNotesStopsTheSyncAndHoldsTheCursor() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -212,8 +189,6 @@ import Testing
     #expect(message.hasSuffix("Notes stopped syncing."))
     #expect(try store.notes().isEmpty)
     #expect(await fake.putCalls().isEmpty)
-    // The cursor never passed the unreadable row, so the retry asks for the
-    // same page again.
     #expect(await fake.changeCalls() == [0])
 }
 
@@ -227,8 +202,6 @@ import Testing
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: blob)
 
-    // Another device's locked note lands with the master key untouched: the
-    // row stores verbatim, the list sees a locked note, no plaintext exists.
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.isLocked)
@@ -243,10 +216,8 @@ import Testing
     #expect(row.version == 1)
 }
 
-/// A moved row takes no blob, and two writes in one call land together.
-///
-/// The all-or-nothing of a mid-transaction throw is untested here: no
-/// store-level failure is reachable through the entry points alone.
+/// The all-or-nothing of a mid-transaction throw is untested here: no store failure is reachable through the
+/// entry points.
 @Test func aMovedRowTakesNoLockedBlobAndTwoWritesLandTogether() throws {
     let store = try LocalStore(path: tempStoreURL("lock-guards"))
     let id = testID()
@@ -258,17 +229,12 @@ import Testing
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try lockNote(store, id, blob: blob, now: 3)
 
-    // A second seal of the locked row, and a blob for a row whose expected
-    // blob is not what it holds (a plain row): neither lands, and neither is
-    // an error.
     let (relock, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     #expect(try store.sealPlainNote(id: id, now: 4) { _ in relock } == false)
     #expect(
         try store.replaceLockedBlobs([BlobChange(id: other, expected: blob, blob: relock)], now: 5).isEmpty)
     #expect(try store.note(id: other)?.text == "plain")
 
-    // The writes that land: two swaps, each against the blob its row
-    // holds, in one call.
     let (thirdBlob, _) = try makeLockedNoteData("third", id: third, password: "lock password 12")
     try lockNote(store, third, blob: thirdBlob, now: 3)
     let (rewrapped, _) = try makeLockedNoteData("rewrapped", id: id, password: "lock password 12")
@@ -299,8 +265,6 @@ import Testing
     let captured = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 2)
 
-    // The undo lands while the tombstone is in flight: the restore must
-    // raise the revision past the push, or the accepted delete erases it.
     await fake.setEditDuringPut { _ in
         do {
             try store.restoreNote(captured)
@@ -313,7 +277,6 @@ import Testing
 
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
-    // The rebased note undeletes the server row on the next push.
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(!row.deleted)
@@ -321,12 +284,9 @@ import Testing
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "keep")
 }
 
-/// Drops the `drop`-th `changes` call and forwards everything else: a walk
-/// that has committed its first resync page then loses the network mid-walk.
 private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     private let inner: FakeNotesAPI
     private let drop: Int
-    /// What the dropped call fails with.
     private let failure: NotesAPIError
     private let lock = NSLock()
     private var calls = 0
@@ -372,17 +332,11 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.row(id: id)?.version == 1)
 
-    // Another device seals a different text over the row while this device
-    // reseals its open copy (the app's edit of an open locked note): the
-    // row is dirty at base 1 while the server sits at version 2.
     let (moved, _) = try makeLockedNoteData("moved", id: id, password: "lock password 12")
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: moved)
     let (resealed, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
     try setLockedBlob(store, id, from: seal, blob: resealed, now: 3)
 
-    // The sealed blobs cannot be compared or merged, so the push rebases
-    // onto the server's version and stays dirty: a locked note makes no
-    // conflict copy, and the move is not acked away.
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.blob == resealed)
@@ -391,8 +345,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await fake.row(id: id)?.version == 2)
     #expect(await fake.row(id: id)?.blob == moved)
 
-    // The rebased push wins on the retry — base 2 now applies — with no
-    // loop and still no copy.
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(row.version == 3)
@@ -411,14 +363,10 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     try store.createNote(id: id, text: "mine", now: 1)
     #expect(await sync.syncNow() == .idle)
 
-    // Another device edits the note; this device deletes its copy offline.
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
     try store.deleteNote(id: id, now: 2)
 
-    // The edit outranks the delete: the server's text comes back as the
-    // note, clean — the row is not a tombstone any more, and the server's
-    // version stands with nothing more to upload.
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "theirs")
@@ -447,26 +395,18 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     try store.createNote(id: lostID, text: "precious", now: 2)
     #expect(await sync.syncNow() == .idle)
 
-    // The restore keeps one note and loses the other; the one-row pages
-    // make the walk two pages, and it drops before its sweep can run.
     let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
     await fake.replaceEpoch(
         "epoch-restored",
         rows: [(id: keptID, version: 1, deleted: false, blob: keptBlob)])
     #expect(await sync.syncNow() == .idle)
-    // The sweep never ran: the lost note is still clean on its old base.
     #expect(try #require(try store.note(id: lostID)).isDirty == false)
 
-    // An offline edit while the server holds no row for the note: the next
-    // sync's push — which runs before the pull — conflicts against a null
-    // current, and the note rebases onto zero and stays dirty.
     try store.setText(id: lostID, text: "edited offline", now: 3)
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: lostID)).isDirty)
     #expect(try #require(try store.note(id: lostID)).text == "edited offline")
 
-    // Rebased onto zero, the next push creates the note, and the resumed
-    // walk has swept nothing else.
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: lostID))
     #expect(row.version == 1)
@@ -483,10 +423,8 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
     let (store, _) = try makeClient(fake: fake, key: key)
-    // Calls 1–4 are the first walk (page size one, so its last page claims
-    // more and the walk ends on an empty page); call 5 probes the restored
-    // epoch, call 6 refetches from 0 and commits the first resync page, and
-    // call 7 — the one dropped — would have fetched the second.
+    // Calls 1–4 are the first walk (page size one: its last page claims more, so it ends on an empty page), 5
+    // the probe, 6 the refetch from 0; 7, the one dropped, is the second resync page.
     let sync = Sync(store: store, api: ChangesDrop(fake, drop: 7), masterKey: { key })
 
     let keptID = testID()
@@ -498,9 +436,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     #expect(try store.notes().allSatisfy { !$0.isDirty })
 
-    // The restore keeps the kept and other notes and loses the lost one; the
-    // walk pages one row at a time, so the sweep can only land on the walk's
-    // last page.
     let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
     let otherBlob = try NotesCrypto.encryptNote("other", id: otherID, key: key)
     await fake.replaceEpoch(
@@ -510,31 +445,18 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
             (id: otherID, version: 2, deleted: false, blob: otherBlob),
         ])
 
-    // The walk commits the kept row's page (.start, no sweep), then the
-    // network drops before the other row's page: the sync fails silently and
-    // nothing has swept.
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: lostID)).isDirty == false)
     #expect(try #require(try store.note(id: keptID)).isDirty == false)
 
-    // The resumed walk continues from the committed page's cursor, fetches
-    // the other row's page, finishes, and sweeps: the lost note is marked
-    // for re-creation, the kept and other notes untouched.
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: lostID)).isDirty)
     #expect(try #require(try store.note(id: otherID)).isDirty == false)
     #expect(try #require(try store.note(id: keptID)).isDirty == false)
-    // Sinces 0,1,2,3: the first walk — page size one, so its last page
-    // claims more and the walk ends on an empty page. 3: the restore probe
-    // (the restored rows sit below the cursor). 0: the refetch that commits
-    // the first resync page. 1: the dropped request never reached the fake,
-    // and the resumed walk's own request, from the committed page's cursor
-    // rather than from before the crash. 2: the empty page that ends the
-    // resumed walk and fires its sweep.
+    // The dropped call never reached the fake: the last 1 and 2 are the resumed walk's.
     let calls = await fake.changeCalls()
     #expect(calls == [0, 1, 2, 3, 3, 0, 1, 2])
 
-    // The next push re-creates the lost note on the server.
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: lostID))
     #expect(row.version == 1)
@@ -543,9 +465,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try store.notes().allSatisfy { !$0.isDirty })
 }
 
-/// A 413 in the push is still named when the pull then loses the network:
-/// the silence of idle is for being offline, not for a note that will not
-/// sync until the user acts.
 @Test func aTooLargeNoteIsStillNamedWhenThePullGoesOffline() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -561,9 +480,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try #require(try store.note(id: id)).isDirty)
 }
 
-/// A local delete outranks an older server row: the tombstone rebases onto
-/// the restored row's version and the delete lands, instead of the older
-/// text coming back as the note.
 @Test func aTombstoneSurvivesAnOlderRestoredServerRow() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -587,9 +503,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await fake.row(id: id)?.deleted == true)
 }
 
-/// An edit that lands while the note's own upload is in flight is not
-/// acked away: the note stays dirty and the pull must not replace the typed
-/// text with the row just uploaded.
 @Test func anEditDuringTheUploadKeepsTheTypedText() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -614,8 +527,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let uploaded = try #require(await fake.row(id: id))
     #expect(try NotesCrypto.decryptNote(try #require(uploaded.blob), id: id, key: key) == "v2")
 
-    // The typed text goes up on the next sync and nothing is lost: v2 —
-    // the device's own earlier text — survives as the conflict copy.
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
     #expect(await sync.syncNow() == .idle)
@@ -625,9 +536,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v3")
 }
 
-/// An edit that lands while the pull is in flight is kept: the edit makes
-/// the note dirty before the page is applied, the pull leaves a dirty note
-/// alone, and the next push resolves the server's row as an edit conflict.
 @Test func anEditDuringThePullKeepsTheTypedText() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -652,8 +560,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(note.text == "mine")
     #expect(note.isDirty)
 
-    // The push then meets the server's edit: both texts survive, the
-    // typed one under the note's own id.
     await fake.setChangesWait(nil)
     #expect(await sync.syncNow() == .idle)
     #expect(await sync.syncNow() == .idle)
@@ -664,8 +570,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "mine")
 }
 
-/// A pulled row carries the server's edit time: the list orders a note
-/// received from another device by when it was edited there.
 @Test func aPulledNoteCarriesTheServersEditTime() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -686,10 +590,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try store.note(id: id)?.updatedAt == editedRow.updatedAt)
 }
 
-/// A note edited while an earlier note uploads goes up with its latest text
-/// and guard, instead of as the snapshot's text that the guard then refuses
-/// and the next sync turns into a conflict copy of the device's own earlier
-/// text.
 @Test func anEditToALaterNoteDuringAnEarlierUploadGoesUpWithItsLatestText() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -716,12 +616,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let note = try #require(try store.note(id: later))
     #expect(note.text == "v2 typed during the upload")
     #expect(!note.isDirty)
-    // Nothing of the device's own text became a conflict copy.
     #expect(try store.notes().map(\.id).sorted() == [first, later].sorted())
 }
 
-/// The copy's line carries the server row's edit time in the device's zone, numeric to the minute: the
-/// user tells one copy from another by it.
 @Test func aConflictCopysLineDatesTheServersEditToTheMinute() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -746,8 +643,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(copy.text == "Conflicted copy of “mine v2”, \(date)\n\ntheirs")
 }
 
-/// The copy took the server row's edit time, not the local note's: the list places it by when it was edited
-/// there.
 @Test func aConflictCopyTookTheServersEditTime() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -767,7 +662,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(copy.updatedAt == serverEditedAt)
 }
 
-/// A note back from a lost delete is dated by the server's edit: it is the server's row now.
 @Test func aNoteBackFromALostDeleteCarriesTheServersEditTime() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -785,8 +679,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try store.note(id: id)?.updatedAt == (try #require(await fake.row(id: id))).updatedAt)
 }
 
-/// A restored server's older delete does not remove a newer local note: the note rebases onto it, stays dirty,
-/// and the next push un-deletes it there.
 @Test func anOlderRestoredServerDeleteDoesNotRemoveANewerLocalNote() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -800,7 +692,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
     #expect(await sync.syncNow() == .idle)
 
-    // The server comes back from a backup taken after the note was deleted at version 1.
     await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: true, blob: nil)])
 
     #expect(await sync.syncNow() == .idle)
@@ -816,7 +707,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "v2 from elsewhere")
 }
 
-/// A resync's last page still counts: a clean note that arrives there is not swept as lost.
 @Test func aResyncKeepsTheNoteArrivingOnItsLastPage() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -836,19 +726,14 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let restored = try ids.enumerated().map {
         (id: $1, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \($0)", id: $1, key: key))
     }
-    // The walk is two pages, and the second holds one row: the last page is not an empty one.
     await fake.replaceEpoch("epoch-restored", rows: restored)
 
     #expect(await sync.syncNow() == .idle)
     let calls = await fake.changeCalls()
-    // Sinces 0, 2: the first walk's two pages. 3: the restore probe. 0, 2: the walk begun afresh, its
-    // second page one row long.
     #expect(calls == [0, 2, 3, 0, 2])
     #expect(try store.notes().allSatisfy { !$0.isDirty })
 }
 
-/// A second restore during an interrupted resync starts the id list afresh: a note the first walk saw and the
-/// second restore lost is swept, so the next push re-creates it.
 @Test func aSecondRestoreDuringAnInterruptedResyncSweepsWhatTheFirstWalkSaw() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -865,12 +750,10 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     try store.createNote(id: lostID, text: "precious", now: 2)
     #expect(await sync.syncNow() == .idle)
 
-    // The first restore keeps one note; its walk commits one page, then the network drops.
     let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
     await fake.replaceEpoch("epoch-restore-1", rows: [(id: keptID, version: 1, deleted: false, blob: keptBlob)])
     #expect(await sync.syncNow() == .idle)
 
-    // The second restore, before the walk resumed, keeps the other note alone.
     let lostBlob = try NotesCrypto.encryptNote("precious", id: lostID, key: key)
     await fake.replaceEpoch("epoch-restore-2", rows: [(id: lostID, version: 1, deleted: false, blob: lostBlob)])
 
@@ -886,8 +769,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try store.notes().allSatisfy { !$0.isDirty })
 }
 
-/// A changes page the server refuses ends the sync as one that retries: the contract has no 400 there, so
-/// no note is named, and nothing is lost.
 @Test func aChangesPageTheServerRefusesEndsTheSyncAsOneThatRetries() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()

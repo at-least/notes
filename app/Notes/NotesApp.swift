@@ -7,7 +7,6 @@ import os
     import AppKit
 #endif
 
-/// The one deployment's server: a constant, not a setting (PLAN.md, App).
 private let serverURL: URL = {
     guard let url = URL(string: "https://notes.least.at") else {
         preconditionFailure("the server URL literal is a valid URL")
@@ -15,8 +14,6 @@ private let serverURL: URL = {
     return url
 }()
 
-/// The store's folder, in the app container's Application Support folder
-/// (on macOS ~/Library/Containers/…/Data/Library/Application Support).
 private let storeDirectory: URL = {
     guard
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -31,8 +28,6 @@ struct NotesApp: App {
     #if DEBUG
         private static let uiTestHooks = UITestHooks.fromEnvironment()
     #endif
-    /// Nil while the local store will not open: the app shows its one screen
-    /// for that, and Try Again opens the model afresh.
     @State private var model: AppModel?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -40,8 +35,6 @@ struct NotesApp: App {
         _model = State(initialValue: Self.openModel())
     }
 
-    /// Builds the model over its dependencies: the store's folder, the API
-    /// and the keychain, each by the launch's UI-test hooks.
     @MainActor
     private static func openModel() -> AppModel? {
         #if DEBUG
@@ -50,7 +43,6 @@ struct NotesApp: App {
             let keychain = MasterKeychain.app(tempStoreSuffix: hooks.keychainServiceSuffix)
             let api: NotesAPI
             if let tempStore = hooks.tempStoreDirectory {
-                // The temp store directory keys the fake's persisted state too.
                 api = FakeServerAPI(directory: tempStore, masterKey: { try keychain.masterKey() })
             } else {
                 api = URLSessionNotesAPI(baseURL: serverURL)
@@ -63,8 +55,6 @@ struct NotesApp: App {
         do {
             return try AppModel(api: api, storeDirectory: directory, keychain: keychain)
         } catch {
-            // The screen says that the store did not open, not why: why is
-            // for the log, read on this device.
             Logger(subsystem: "com.newlix.notesapp", category: "store")
                 .error("the local store did not open: \(String(describing: error), privacy: .public)")
             return nil
@@ -73,15 +63,11 @@ struct NotesApp: App {
 
     var body: some Scene {
         #if os(macOS)
-            // One window with an id of its own, not a WindowGroup: SwiftUI saves
-            // a WindowGroup window under the root view's whole type, and after a
-            // change to that type restoration finds no window and opens none.
+            // A Window with an id of its own, not a WindowGroup: SwiftUI saves a WindowGroup window under the root
+            // view's whole type, and after a change to that type restoration opens none.
             Window("Notes", id: "main") { root }
                 .windowResizability(.contentMinSize)
                 .commands {
-                    // New Note and Lock Note sit in the menu bar where macOS
-                    // users reach for them; at narrow window widths the
-                    // toolbar alone parks them in the ">>" overflow.
                     CommandGroup(replacing: .newItem) {
                         Button("New Note") {
                             model?.newNote()
@@ -126,10 +112,6 @@ struct NotesApp: App {
     }
 }
 
-/// The one screen while the local store will not open.
-///
-/// A store does not heal by itself, so there is no loop: the button re-runs
-/// the open, and a store that opens brings the launch's routing with it.
 private struct CantOpenNotesView: View {
     let retry: () -> Void
 
@@ -145,10 +127,8 @@ private struct CantOpenNotesView: View {
     }
 }
 
-// The model goes down by constructor, not by @Environment: on macOS 27.2 a
-// scene whose view tree reads an @Observable out of the environment never
-// gets its window (no window, no error, every launch). @Observable tracks
-// reads through the plain reference the same way, so nothing else changes.
+// By constructor, not @Environment: on macOS 27.2 a scene whose view tree reads an @Observable out of the
+// environment never gets its window (no error, every launch).
 private struct AppRootView: View {
     let model: AppModel
     let isUITestLaunch: Bool
@@ -172,10 +152,8 @@ private struct AppRootView: View {
         #if canImport(AppKit)
             .onAppear {
                 #if DEBUG
-                    // A UI test spawns the app without system focus and synthesized
-                    // keystrokes then find no keyboard focus; the app pulls itself
-                    // to the front (an app may always activate itself). One attempt
-                    // races the test's first click, so retry until active.
+                    // A UI test spawns the app without system focus, and synthesized keystrokes then find no keyboard
+                    // focus; one activation races the test's first click, so it retries until active.
                     if isUITestLaunch {
                         func activate() {
                             if NSApp.isActive { return }
@@ -191,21 +169,12 @@ private struct AppRootView: View {
 
     @ViewBuilder
     private var noConnectionView: some View {
-        // The short label carries the screen; the whole sentence
-        // would render large and bold, out-shouting the errors that
-        // need action. The state heals itself (the retry below), so
-        // the description names that instead of ordering a retry.
         ContentUnavailableView {
             Label("Can't Reach the Server", systemImage: "network.slash")
         } description: {
             Text(Message.noConnectionScreen.text)
         }
-        // The tailnet can come back without the app ever
-        // deactivating, so appBecameActive alone may never fire:
-        // recheck on a timer. A recheck leaves the phase on .noConnection
-        // while it runs, so the screen stays mounted and the loop ends on
-        // the retry that heals, or with the screen: its cancelled sleep
-        // throws.
+        // The tailnet can come back without the app ever deactivating, so appBecameActive alone may never fire.
         .task {
             while case .noConnection = model.phase {
                 do {
@@ -221,9 +190,6 @@ private struct AppRootView: View {
     }
 }
 
-/// The macOS Settings scene's change-password form: closing the window is
-/// the success signal — a cleared form alone is indistinguishable from a
-/// reset. iOS's sheet dismisses through SettingsSheet's own onSuccess.
 private struct SettingsChangePassword: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
