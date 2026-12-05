@@ -4,8 +4,9 @@ import NotesAPI
 import NotesCrypto
 
 #if DEBUG
-    /// State persists to a JSON file in the test's temp directory, so a
-    /// relaunch keeps the server state too.
+    /// The in-process fake server a UI-test launch and the model's unit
+    /// tests run on: its state persists to a JSON file in the test's temp
+    /// directory, so a relaunch keeps the server state too.
     actor FakeServerAPI: NotesAPI {
         /// Matches the server's fixed changes page size.
         private let changesLimit = 500
@@ -23,10 +24,10 @@ import NotesCrypto
             var keyringVersion = 0
             var keyringBlob: Data?
             var nextSeq = 0
-            /// UI-test hooks, scripted by a test's rewrite of the file
-            /// (DEBUG only; the real server has neither).
-            ///
-            /// Every keyring read waits this long first, so a test finds a
+            // The three fields below are UI-test hooks, scripted by a test's
+            // rewrite of the file; the real server has none of them.
+
+            /// How long every keyring read waits first, so a test finds a
             /// flow still in flight (a second Lock press while the first
             /// seals).
             var keyringReadDelayMs = 0
@@ -63,12 +64,13 @@ import NotesCrypto
             fileData = saved
         }
 
-        /// A UI test rewrites the file while the app runs, to change the
-        /// server under a live app (NotesUITests' home-press test).
+        /// Takes a test's rewrite of the file as the state, before a request
+        /// is served.
         ///
-        /// The real server has no file, so this is the fake's alone: before
-        /// a request is served, a file that no longer matches the last read
-        /// or write replaces the state. Bytes are compared, not the
+        /// A UI test rewrites the file while the app runs, to change the
+        /// server under a live app (NotesUITests' home-press test). The real
+        /// server has no file, so this is the fake's alone: a file that no
+        /// longer matches the last read or write replaces the state. Bytes are compared, not the
         /// modification date: the bytes are the truth and the date a proxy
         /// for them. A rewrite lands only once the app has no write in
         /// flight — one that did would be replaced by the app's own save.

@@ -73,11 +73,10 @@ struct ContentView: View {
             }
             #if os(iOS)
                 .toolbar { appToolbar }
-                // Change Password's button tried the bottom bar and it
-                // broke searchable: with a bottom-bar item present the
-                // search field left the accessibility tree entirely
-                // (measured on the iOS 27.2 simulator, 2026-11-28), so it
-                // stays in the top bar.
+                // Change Password's button is not in the bottom bar: with
+                // a bottom-bar item present the search field leaves the
+                // accessibility tree entirely (measured on the iOS 27.2
+                // simulator, 2026-11-28), so it stays in the top bar.
                 .toolbar { settingsToolbarItem }
             #endif
         } detail: {
@@ -328,7 +327,7 @@ private struct NoteRowView: View {
     }
 
     // A relative Text keeps counting while the row is on screen; a
-    // pre-formatted String went stale the moment it rendered. The named
+    // pre-formatted String is stale the moment it renders. The named
     // presentation is the one sync's decrypt-failed message uses, so one
     // arrival time reads the same in the row and in the message.
     @ViewBuilder

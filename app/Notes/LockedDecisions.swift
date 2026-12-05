@@ -73,7 +73,7 @@ enum LockedDecisions {
     ///
     /// A Keychain read that failed routes to the unlock screen like a device
     /// with no key does — the password, once the device can read the item
-    /// again, saves the key as it does today — with its own sentence, and
+    /// again, saves the key as any unlock does — with its own sentence, and
     /// nothing deleted.
     static func launchRoute(keychain: KeychainRead, keyring: KeyringState?) -> LaunchRoute {
         if case .key = keychain {

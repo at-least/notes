@@ -180,7 +180,6 @@ enum SealOutcome: Equatable {
     case failed(Message)
 }
 
-/// What an open did.
 enum OpenOutcome: Equatable {
     case opened
     case gone
@@ -324,7 +323,6 @@ final class AppModel {
     private(set) var lockPress: LockPress?
     /// The unlock screen's prompt: which of its causes put the screen up.
     private(set) var unlockPrompt: Message = .unlockFirstDevicePrompt
-    /// The selected sealed note's detail while no copy of it is open.
     private(set) var lockedDetail: LockedDetail?
     /// The note a New Note press wants focused.
     ///
@@ -368,7 +366,6 @@ final class AppModel {
     /// what it would restore.
     private(set) var undoOffer: UndoOffer?
     private var undoTimer: Task<Void, Never>?
-    /// An editor write the store refused, kept on screen.
     private var unsaved: Unsaved?
     /// The store's last refusal, said where it happened.
     ///
@@ -439,7 +436,7 @@ final class AppModel {
         }
     }
 
-    /// Silence means healthy.
+    /// The sync's failure or retry sentence for the attention line; nil while the sync is healthy.
     var attentionText: String? {
         switch status {
         case .failed(let message), .retrying(let message):
@@ -460,6 +457,8 @@ final class AppModel {
 
     /// Lock Note is offered exactly when the selected note is plain or open
     /// in the session (the toolbar and the menu share this one rule).
+    ///
+    /// - Complexity: O(n) in the note count.
     var canLockSelectedNote: Bool {
         guard let note = selectedNote else { return false }
         return !note.isLocked || isOpen(note.id)
@@ -472,6 +471,8 @@ final class AppModel {
     /// cannot run beside it. The buttons are disabled under it, and the
     /// model's guard is its word for them: a second press during a seal
     /// must never report a failure for a seal that succeeded.
+    ///
+    /// - Complexity: O(n) in the note count.
     var lockNoteEnabled: Bool {
         LockedDecisions.takesLockPress(
             canLock: canLockSelectedNote, pressInFlight: lockPress?.working == true, sheetUp: lockSheet != nil)
@@ -1148,12 +1149,12 @@ final class AppModel {
 
     // MARK: Unlock
 
-    /// The selected sealed note's detail while no copy of it is open.
+    /// Stands up the selected sealed note's locked detail while no copy of
+    /// it is open, and has openSelectedDetail open the note when the session
+    /// holds the verified password.
     ///
-    /// The locked detail, opened on its own by openSelectedDetail when the
-    /// session holds the verified password. A detail already standing keeps
-    /// its own failure or just-sealed state — a sync that lands changes
-    /// nothing it shows.
+    /// A detail already standing keeps its own failure or just-sealed state
+    /// — a sync that lands changes nothing it shows.
     private func showDetail() {
         guard let id = selectedNoteID, let note = notes.first(where: { $0.id == id }), note.isLocked,
             openCopies[id] == nil
@@ -1165,10 +1166,10 @@ final class AppModel {
         openSelectedDetail()
     }
 
-    /// The no-prompt open.
+    /// Starts the no-prompt open: the selected sealed note's detail opens
+    /// the note with the session's verified password.
     ///
-    /// The selected sealed note's detail opens the note with the session's
-    /// verified password. Called wherever a detail is stood up or the
+    /// Called wherever a detail is stood up or the
     /// verified password arrives while one stands — a change of password
     /// made from the prompt is the one path from no password to one with
     /// the detail still up.
@@ -1186,8 +1187,9 @@ final class AppModel {
         await openSelected(id: id, password: password, source: .typed)
     }
 
-    /// Opens it with the session's verified password, no prompt: the
-    /// selection's own open and the just-sealed detail's Unlock.
+    /// Opens the selected sealed note with the session's verified password,
+    /// no prompt: the selection's own open and the just-sealed detail's
+    /// Unlock.
     @discardableResult
     func openLockedNote(id: String) async -> OpenOutcome {
         guard let password = verifiedPassword else { return .gone }
@@ -1214,6 +1216,8 @@ final class AppModel {
         return outcome
     }
 
+    /// Opens the stored blob of `id` under `password` into a session copy.
+    ///
     /// A refusal of the typed password is the prompt's to show; one of the
     /// session's verified password means the password changed on another
     /// device since it was cached, and drops the cache.
@@ -1476,8 +1480,8 @@ final class AppModel {
         verifiedPassword = password
     }
 
-    /// It is dropped by a refused password, a 409 and a stale key — never by
-    /// a network or server failure.
+    /// Drops the verified password: a refused password, a 409 and a stale
+    /// key do — never a network or server failure.
     private func dropVerifiedPassword() {
         verifiedPassword = nil
     }
