@@ -135,22 +135,24 @@ func readNote(q rowQuerier, id string) (*noteRow, int64, error) {
 	return n, n.Version, nil
 }
 
-func (s *store) putNote(id string, base int64, blob []byte, now int64) (putResult[noteRow], error) {
-	return s.writeNoteWithBase(id, base, false, blob, now)
+func (s *store) putNote(id string, base int64, blob []byte, nowUnixMilli int64) (putResult[noteRow], error) {
+	return s.writeNoteWithBase(id, base, false, blob, nowUnixMilli)
 }
 
-func (s *store) deleteNote(id string, base int64, now int64) (putResult[noteRow], error) {
-	return s.writeNoteWithBase(id, base, true, nil, now)
+func (s *store) deleteNote(id string, base int64, nowUnixMilli int64) (putResult[noteRow], error) {
+	return s.writeNoteWithBase(id, base, true, nil, nowUnixMilli)
 }
 
-func (s *store) writeNoteWithBase(id string, base int64, deleted bool, blob []byte, now int64) (putResult[noteRow], error) {
+func (s *store) writeNoteWithBase(id string, base int64, deleted bool, blob []byte, nowUnixMilli int64) (putResult[noteRow], error) {
 	return putWithBase(s, base,
 		func(q rowQuerier) (*noteRow, int64, error) { return readNote(q, id) },
-		func(tx rowWriter, version int64) error { return writeNote(tx, id, version, deleted, blob, now) },
+		func(tx rowWriter, version int64) error {
+			return writeNote(tx, id, version, deleted, blob, nowUnixMilli)
+		},
 	)
 }
 
-func writeNote(tx rowWriter, id string, version int64, deleted bool, blob []byte, now int64) error {
+func writeNote(tx rowWriter, id string, version int64, deleted bool, blob []byte, nowUnixMilli int64) error {
 	var deletedInt int64
 	if deleted {
 		deletedInt = 1
@@ -163,11 +165,11 @@ func writeNote(tx rowWriter, id string, version int64, deleted bool, blob []byte
 		`INSERT INTO notes (id, version, seq, deleted, blob, updated_at) VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET version = excluded.version, seq = excluded.seq,
 		 deleted = excluded.deleted, blob = excluded.blob, updated_at = excluded.updated_at`,
-		id, version, seq, deletedInt, blob, now,
+		id, version, seq, deletedInt, blob, nowUnixMilli,
 	); err != nil {
 		return fmt.Errorf("write note: %w", err)
 	}
-	return insertRevision(tx, id, version, deletedInt, blob, now)
+	return insertRevision(tx, id, version, deletedInt, blob, nowUnixMilli)
 }
 
 func nextSeq(tx rowQuerier) (int64, error) {
@@ -178,10 +180,10 @@ func nextSeq(tx rowQuerier) (int64, error) {
 	return seq, nil
 }
 
-func insertRevision(tx rowWriter, id string, version int64, deleted int64, blob []byte, now int64) error {
+func insertRevision(tx rowWriter, id string, version int64, deleted int64, blob []byte, nowUnixMilli int64) error {
 	if _, err := tx.Exec(
 		`INSERT INTO revisions (note_id, version, deleted, blob, created_at) VALUES (?, ?, ?, ?, ?)`,
-		id, version, deleted, blob, now,
+		id, version, deleted, blob, nowUnixMilli,
 	); err != nil {
 		return fmt.Errorf("insert revision: %w", err)
 	}

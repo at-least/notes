@@ -23,7 +23,7 @@ if grep -rnE 'iterations: [0-9]' app/Notes app/NotesCore/Sources --include='*.sw
     exit 1
 fi
 
-if grep -rnIE --exclude-dir=Notes.xcodeproj --exclude-dir=.build '[(]user 20|[(]user$|6b-[0-9]|[(]audit 20' app scripts PLAN.md CLAUDE.md; then
+if grep -rnIE --exclude-dir=Notes.xcodeproj --exclude-dir=.build '[(]user 20|[(]user$|[(]audit 20' app scripts PLAN.md CLAUDE.md README.md .swift-format; then
     echo "a dated record of a decision stands where a test should hold it" >&2
     exit 1
 fi

@@ -16,7 +16,7 @@ func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
 	return newStampedTestServer(t, dbPath, func() int64 { return time.Now().UnixMilli() })
 }
 
-func newStampedTestServer(t *testing.T, dbPath string, now func() int64) (*httptest.Server, *store) {
+func newStampedTestServer(t *testing.T, dbPath string, nowUnixMilli func() int64) (*httptest.Server, *store) {
 	t.Helper()
 	if dbPath == "" {
 		dbPath = filepath.Join(t.TempDir(), "notes.db")
@@ -34,7 +34,7 @@ func newStampedTestServer(t *testing.T, dbPath string, now func() int64) (*httpt
 	if err != nil {
 		t.Fatalf("make epoch: %v", err)
 	}
-	ts := httptest.NewServer((&server{store: store, epoch: epoch, nowUnixMilli: now}).routes())
+	ts := httptest.NewServer((&server{store: store, epoch: epoch, nowUnixMilli: nowUnixMilli}).routes())
 	t.Cleanup(ts.Close)
 	return ts, store
 }

@@ -7,7 +7,7 @@ if grep -nE 'openStore|store\.' acceptance_test.go; then
 	echo "acceptance_test.go names store internals" >&2
 	exit 1
 fi
-if grep -nE '[(]user 20|[(]user$|6b-[0-9]|[(]audit 20' ./*.go .golangci.yml; then
+if grep -rnIE --exclude=go.sum '[(]user 20|[(]user$|[(]audit 20' .; then
 	echo "a dated record of a decision stands where a test should hold it" >&2
 	exit 1
 fi

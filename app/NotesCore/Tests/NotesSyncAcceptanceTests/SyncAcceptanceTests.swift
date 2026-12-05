@@ -5,7 +5,7 @@ import NotesSync
 import NotesSyncTestSupport
 import Testing
 
-private struct UnreadableKeyError: Error {}
+private struct KeyReaderFailure: Error {}
 
 @Test func offlineEditsQueueAndUploadInOneSync() async throws {
     let key = NotesCrypto.generateMasterKey()
@@ -56,12 +56,12 @@ private struct UnreadableKeyError: Error {}
     #expect(await fake.changeCalls() == [0, 2, 4])
 }
 
-@Test func aReopenedStoreDoesNotRepullRowsItsCursorAlreadyCovers() async throws {
+@Test func aReopenedStoreDoesNotRepullRowsItsResumePointAlreadyCovers() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(2)
-    let path = tempStoreURL("cursor-advance")
+    let path = tempStoreURL("resume-point-advance")
 
     let first = try LocalStore(path: path)
     let firstSync = Sync(store: first, api: fake, masterKey: { key })
@@ -399,10 +399,10 @@ private struct UnreadableKeyError: Error {}
     #expect(await noKeyring.changeCalls().isEmpty)
 }
 
-@Test func aMasterKeyThatCannotBeReadFailsTheSync() async throws {
+@Test func aKeyReadersFailureThatIsNotTheKeychainsIsRetried() async throws {
     let fake = FakeNotesAPI(epoch: "epoch-1")
     let store = try LocalStore(path: tempStoreURL("key-error"))
-    let sync = Sync(store: store, api: fake, masterKey: { throw UnreadableKeyError() })
+    let sync = Sync(store: store, api: fake, masterKey: { throw KeyReaderFailure() })
 
     #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
     #expect(await fake.changeCalls().isEmpty)
@@ -775,6 +775,30 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await sync.syncNow() == .idle)
     await fake.setEditDuringPut(nil)
     #expect(try store.notes().map(\.id) == [])
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id) == nil)
+    #expect(await fake.row(id: id)?.deleted == true)
+}
+
+@Test func aNeverUploadedNoteEditedDuringItsFirstUploadThenDeletedIsDeletedOnTheServer() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "typed", now: 1)
+    await fake.setEditDuringPut { _ in
+        do {
+            try store.setText(id: id, text: "typed during the first upload", now: 2)
+        } catch {
+            Issue.record("the edit during the first upload failed: \(error)")
+        }
+    }
+
+    #expect(await sync.syncNow() == .idle)
+    await fake.setEditDuringPut(nil)
+    try store.deleteNote(id: id, now: 3)
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
     #expect(await fake.row(id: id)?.deleted == true)

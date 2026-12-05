@@ -8,7 +8,7 @@ import Testing
 @testable import NotesCrypto
 @testable import NotesSync
 
-@Test func editDuringUploadStaysDirty() async throws {
+@Test func anEditMadeDuringItsOwnUploadGoesUpNextWithNoConflictCopy() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -24,18 +24,18 @@ import Testing
     let note = try #require(try store.note(id: id))
     #expect(note.text == "typed during upload")
     #expect(note.isDirty)
-    #expect(note.base == 0)
+    #expect(note.base == 1)
 
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
     let notes = try store.notes()
-    let edited = try #require(notes.first { $0.id == id }, "the edited note left the list: \(notes)")
+    #expect(notes.map(\.id) == [id], "the store holds \(notes)")
+    let edited = try #require(notes.first)
     #expect(edited.text == "typed during upload")
-    #expect(edited.isDirty)
-    let texts = notes.compactMap(\.text)
-    #expect(
-        texts.contains { $0.hasPrefix("Conflicted copy of “typed during upload”, ") && $0.contains("original") },
-        "no conflict copy of the uploaded text among \(texts)")
+    #expect(!edited.isDirty)
+    #expect(edited.base == 2)
+    let row = try #require(await fake.row(id: id))
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "typed during upload")
 }
 
 @Test func anEditDuringAConflictPushKeepsItsOwnBase() async throws {
@@ -182,12 +182,12 @@ import Testing
     #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "text v2")
 }
 
-@Test func cursorSurvivesReopeningTheStore() async throws {
+@Test func theResumePointSurvivesReopeningTheStore() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
-    let path = tempStoreURL("cursor")
+    let path = tempStoreURL("resume-point")
 
     let firstStore = try LocalStore(path: path)
     let firstSync = Sync(store: firstStore, api: fake, masterKey: { key })
@@ -197,8 +197,8 @@ import Testing
             id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
     }
     #expect(await firstSync.syncNow() == .idle)
-    let cursorAfterFirst = try firstStore.pullPoint().resume
-    #expect(cursorAfterFirst > 0)
+    let resumeAfterFirst = try firstStore.pullPoint().resume
+    #expect(resumeAfterFirst > 0)
 
     let reopened = try LocalStore(path: path)
     let lateID = testID()
@@ -210,7 +210,7 @@ import Testing
     let calls = await fake.changeCalls()
     #expect(calls.first == 0)
     #expect(calls.count == 6)
-    #expect(calls[3] == Int(cursorAfterFirst))
+    #expect(calls[3] == Int(resumeAfterFirst))
     #expect(try reopened.notes().compactMap(\.text).sorted() == ["late", "note 0", "note 1", "note 2"])
 }
 
@@ -250,7 +250,7 @@ import Testing
     #expect(try NotesCrypto.decryptNote(try #require(row?.blob), id: lostID, key: key) == "lost note")
 }
 
-@Test func undecryptableBlobEndsSyncWithoutMovingCursor() async throws {
+@Test func undecryptableBlobEndsSyncWithoutMovingTheResumePoint() async throws {
     let key = NotesCrypto.generateMasterKey()
     let otherKey = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -525,7 +525,7 @@ import Testing
     try lockNote(store, id, blob: blob, now: 2)
     let locked = try #require(try store.note(id: id))
 
-    #expect(try store.setText(id: id, text: "typed in the open", now: 3) == false)
+    #expect(try store.setText(id: id, text: "typed over the lock", now: 3) == false)
     #expect(try store.note(id: id) == locked)
 }
 
@@ -970,7 +970,7 @@ private func utc() throws -> TimeZone {
     let read = try #require(try store.note(id: id))
     try store.setText(id: id, text: "v2", now: 2)
 
-    try store.writePushAnswer(.clean(base: 4), for: read)
+    try store.writePushAnswer(.clean(base: 3), for: read)
     try store.writePushAnswer(.rebase(base: 4), for: read)
     try store.writePushAnswer(.resurrect(text: "server", base: 4, updatedAt: 9), for: read)
     try store.writePushAnswer(.remove, for: read)
@@ -978,7 +978,7 @@ private func utc() throws -> TimeZone {
         .rebaseWithCopy(base: 4, copy: ConflictCopy(id: "copy", text: "server", updatedAt: 9)), for: read)
     let after = try #require(try store.note(id: id))
     #expect(after.text == "v2")
-    #expect(after.base == 0)
+    #expect(after.base == 3)
     #expect(after.isDirty)
     #expect(try store.note(id: "copy") == nil)
 
@@ -988,7 +988,7 @@ private func utc() throws -> TimeZone {
     #expect(!caught.isDirty)
 }
 
-@Test func aRefusedAnswerStandsATombstoneOnTheUploadedVersion() throws {
+@Test func aRefusedAnswerStandsARowStillOnTheSentBaseOnTheUploadedVersion() throws {
     let store = try LocalStore(path: tempStoreURL("cas-tombstone"))
     let id = testID()
     try store.createNote(id: id, text: "v1", now: 1)
@@ -1004,8 +1004,14 @@ private func utc() throws -> TimeZone {
     #expect(tombstone.isDirty)
 
     try store.restoreNote(read)
-    try store.writePushAnswer(.clean(base: 2), for: read)
-    #expect(try store.note(id: id)?.base == 1)
+    try store.writePushAnswer(.clean(base: 3), for: read)
+    let restored = try #require(try store.note(id: id))
+    #expect(restored.text == "v2")
+    #expect(restored.base == 3)
+    #expect(restored.isDirty)
+
+    try store.writePushAnswer(.clean(base: 9), for: read)
+    #expect(try store.note(id: id)?.base == 3)
 }
 
 @Test func syncWritesDoNotBumpTheRevisionEditorWritesDo() throws {

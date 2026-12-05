@@ -85,8 +85,6 @@ public actor Sync {
         return key
     }
 
-    /// Each row is read right before its own request: sent from one snapshot, a note edited meanwhile comes back as a
-    /// conflict copy of the device's own earlier text.
     private func push(key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals) async throws {
         for id in try store.dirtyNoteIDs() {
             guard let note = try store.note(id: id) else { continue }

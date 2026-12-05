@@ -61,26 +61,30 @@ One repo, cloned on the mini and on lab. Swift builds and tests on the mini alon
 (global CLAUDE.md, "Machines").
 
 ```
-README.md               human-facing; first line per global CLAUDE.md
+README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
 server/                 Go module `notes/server`
   main.go               no flags; constants for the listen address and database path
   store.go              SQLite schema and queries
   api.go                HTTP handlers
-  *_test.go
+  acceptance_test.go    the contract's tests (build tag `acc`, HTTP only)
+  server_test.go        the store's unit tests
+  testing_test.go       fixtures both share
 scripts/deploy.sh       run on lab: build ~/go/bin/notes, restart notes.service
 scripts/server-gate.sh  run on the mini or lab
 scripts/app-gate.sh     run on the mini
 scripts/swift-format.sh lint|format over app/, with .swift-format
 app/
-  project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS) and a
-                        UI-test bundle per platform
+  project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
+                        UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
   Notes/                SwiftUI sources; FakeServerAPI (the server contract in process) and UITestHooks
                         exist for the UI tests
   NotesTests/           unit tests of the app's decisions and of the model over a store of its own
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
-                        target); no UI, no third-party dependency
+                        target); no UI, no third-party dependency. Test targets: NotesSyncAcceptanceTests
+                        (entry points only), NotesSyncTests, NotesCryptoTests, and NotesSyncTestSupport,
+                        which holds the fake server (FakeNotesAPI)
 ```
 
 ## Server contract
@@ -153,9 +157,15 @@ page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "n
 or 409 `{"version"}` (the current keyring version). `base_version > 0` while the keyring row is missing is 400, not
 a 409: a database restored past the keyring reaches clients as `.needsUnlock` long before a change-password can run.
 
+`PUT /v1/keyring` with a missing or empty `blob` is 400.
+
+Every error the handlers answer (400, 404 before setup, 413, 500) has the body `{"error": "<message>"}`; a 409
+carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause goes
+to the log.
+
 Any other path or method is 404 or 405 from `http.ServeMux` patterns (`"GET /v1/changes"`, …).
 
-## Crypto (NotesCore/Crypto)
+## Crypto (NotesCrypto)
 
 ```
 password ──PBKDF2──> wrapping key ──AES-GCM──> master key (random 256-bit, fixed) ──AES-GCM──> each note
@@ -169,9 +179,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   UInt32, a combined AES-GCM box holding the note's own random 256-bit key (authenticated data
   `"notes/v1/lock/" + id`), then a combined box of the note text under that key (authenticated data
   `"notes/v1/lock-note/" + id`). The master key cannot open a locked note: a device holding the Keychain key is
-  still locked out, which is the point. Change Password re-wraps every locked note with the new password: each is an
-  open under the current password and a seal under the new one (the seal hands back the key it drew, so an open copy
-  adopts it: 2 + 2N KDFs for N closed locked notes, one fewer per open copy). A note's key carries its wrap header
+  still locked out, which is the point. Change Password re-wraps every locked note that opens under the current
+  password: each is an open under the current password and a seal under the new one, two KDFs (the seal hands back
+  the key it drew, so an open copy adopts it and costs the seal's one). A note's key carries its wrap header
   (the blob's bytes before the note box), so sealing an edit under it is one call with no KDF per keystroke. An open
   session copy records the stored blob it is current with; a sync that replaces or removes that blob (another device
   locked, unlocked or deleted the note) closes the copy, because its key would otherwise seal edits into a blob no
@@ -184,7 +194,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   password against the keyring and makes the note's key first (the two KDFs, neither needing the text), then the store
   reads the row and writes its text sealed under that key. A pull or a keystroke that lands while the KDFs run is the
   text sealed, never overwritten by an older one; a row that is locked, deleted or gone by then takes nothing. A lock
-  still working when a sync finds the device's key stale seals nothing.
+  still working when a sync finds the device's key stale seals nothing, unless its KDFs end while the teardown is
+  still reading the keyring for the screen to show: the notes screen stands until that read answers.
 - **Keyring blob** (JSON; opaque to the server):
   `{"format":1, "keyID", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
   `keyID` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
@@ -240,9 +251,11 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   - A locked row that changed or arrived while the change ran, and one that did not open under the current password
     (sealed under a third one, or in a format this build does not read), is settled after the commit: opened under the
     current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. One that does
-    not open never fails the change: it is left as it is and named: "Notes changed the password. One locked note that changed while Notes was working
-    still opens with your old password: the one updated {time}. To move it to the new password, open it with the old
-    password and copy its text into a new note." (a count and a list for several).
+    not open, or whose row moved again under the settle, never fails the change: it is left as it is and named by one
+    sentence for both kinds: "Notes changed the password. One locked note still has the password it was locked with:
+    the one updated {time}. To move it to the new password, open it with that password and copy its text into a new
+    note." (for several: "{n} locked notes still have the password they were locked with: the ones updated {t1},
+    {t2}. To move them to the new password, open each with that password and copy its text into a new note.").
 - **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the server has
   no keyring, delete the Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty notes
   upload after unlock. Two causes beside these keep the item and stop the sync with their own sentence in the attention
@@ -256,7 +269,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 - Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
   password and an old keyring from a NAS snapshot; rotation is the answer to that and will use the format byte.
 
-## Client store and sync (NotesCore/LocalStore, NotesCore/Sync)
+## Client store and sync (NotesSync: LocalStore, Sync)
 
 System SQLite through `import SQLite3`, in the app container; no third-party dependency.
 
@@ -300,6 +313,9 @@ Deleting a note with `base_version = 0` removes the local row; otherwise it beco
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
 next sync handles it. This is the only protection against sync overwriting typing, so it applies to every rule below.
+Three writes are not guarded by `revision`, and none touches content: an accepted push whose guard refused it moves
+`base_version` alone on a row still on the sent base, and inserts the first-upload tombstone where no row is left
+(Push, 200); the resync sweep's conditions (living, clean, `base_version > 0`) are read in the write itself.
 
 `Sync` is an actor; one sync runs at a time. A sync is: keyring check (see Stale key), push, then pull. A call
 while a sync runs waits for it, and one more sync runs for every caller that arrived meanwhile, each getting its
@@ -309,15 +325,15 @@ status: an edit made during a sync is pushed as soon as that sync ends, not at t
 request, so a note edited while earlier notes uploaded goes up with its latest text and guard.
 Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `PUT` with `base_version`.
 - 200: `base_version = version`, the note goes clean; if the note is deleted, remove the local row.
-  An edit made during the upload stays dirty.
-  A delete made during the note's own upload leaves a tombstone on `version`: the push's answer is refused by the
-  guard, and on the old base the tombstone's next push would meet this device's own upload as another device's
-  edit, which wins over a delete. A never-uploaded note deleted during its first upload left no row: the answer
-  makes the tombstone on `version`, or the same sync's pull would bring the note back.
+  An edit or a delete made during the note's own upload stays dirty on `version`: the guard refuses the answer, and
+  left on the sent base the row's next push would meet this device's own upload as another device's edit (a
+  conflict copy of its own earlier text, or a delete lost to it). A never-uploaded note deleted during its first
+  upload left no row: the answer makes the tombstone on `version`, or the same sync's pull would bring the note back.
+- 409, `current` is null, or `current.version < base_version` (the server database was restored): set
+  `base_version` to `current.version` (0 when null); the note stays dirty and goes up on the next sync. This check
+  comes before every other 409 rule.
 - 409, `current` holds exactly what was sent (the same text for a living note, the same stored blob for a locked
   one): the earlier attempt was accepted and its response lost. Treat it as 200 with `current.version`.
-- 409, `current` is null, or `current.version < base_version` (the server database was restored): set
-  `base_version` to `current.version` (0 when null); the note stays dirty and goes up on the next sync.
 - Other 409: resolve by this table, then continue with the next note.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
   continue with the next note.
@@ -327,6 +343,9 @@ Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `
   a note: the too-large or rejected message is shown even when the pull then goes offline, since that note will not
   sync until the user acts. 5xx or a bad response: end it with "Notes couldn't sync. The
   server had a problem. It will try again.".
+- Anything else that ends a sync — the store failing on this device, a key reader's failure that is not the
+  Keychain's, a 400 or 413 outside a note's own upload — ends it with "Notes couldn't sync. It will try again."
+  (secondary: the next sync tries the same again).
 - A blob that fails to decrypt ends the sync with "A note received <relative date> couldn't be decrypted. Notes
   stopped syncing." — the title is unreadable, so the row is named by when it arrived, and the retry
   meets the same row, so no retry is promised; nothing past that row is
@@ -352,9 +371,9 @@ advancing `next` ends the sync as a server problem instead of being asked for fo
 page's local rows are read in one query (`WHERE id IN (…)`), each with its `revision`; then one local transaction
 per page, saving `resume = next` and `epoch` in it. Per row:
 - local note dirty → skip; its push resolves it.
-- local note clean and `row.version == base_version` → skip; the row is this device's own upload come back, so the
+- local note clean and a living row at `base_version` → skip; the row is this device's own upload come back, so the
   device's `edited_at` stands and a just-edited note does not move in the list by the clock difference (safe
-  because the server's versions are monotonic).
+  because the server's versions are monotonic). A deleted row at `base_version` is still a delete.
 - local note clean and `row.version < base_version` (server restored) → keep the local text, set
   `base_version = row.version`, mark dirty.
 - row deleted → remove the local row.
@@ -367,11 +386,12 @@ restore: set `base_version = 0` and mark it dirty, so the next push re-creates i
 **When**: app launch, app becomes active (on the notes screen alone: the no-connection screen rechecks instead,
 and nothing runs on the unlock and setup screens), and 2 s after the last edit — a delete, an
 undo, a discarded empty note, a lock, a relock and an edit to an open locked note included; creating a note is not a
-trigger, its first edit is. Pull-to-refresh is not offered: it duplicated the automatic triggers and has no gesture on macOS.
+trigger, its first edit is. Pull-to-refresh is not offered: it would duplicate the automatic triggers and has no gesture on macOS.
 
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its
 words are the first of these that stands: a sync failure's message (red where the user must act or the sync
-stopped, secondary where the next sync heals it), the store's refusal of a create, delete or undo (red; a refused
+stopped, secondary where the next sync heals it), the store's refusal of a create, delete or undo, or of a read while no
+note is open (red; a refused
 restore's sentence stands where "Note deleted." stood, the button kept), and — for the five seconds after a delete — "Note deleted."
 (secondary). While an undo offer stands, the Undo button sits at the row's trailing edge whatever the words: a sync
 message that stays up never takes a delete's five seconds back with it. A healthy sync, an offline device and a
@@ -427,8 +447,9 @@ note waiting to sync show nothing; they resolve on their own.
 
 Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6 on the mini.
 
-1. **Server** (`server/`). Schema, handlers, `main.go`. Tests in `server/server_test.go`, one per rule of the
-   contract above. Gate: `scripts/server-gate.sh`.
+1. **Server** (`server/`). Schema, handlers, `main.go`. The contract's tests are `server/acceptance_test.go`
+   (build tag `acc`), one per rule of the contract above; the store's unit tests are `server/server_test.go`; the
+   fixtures both share are `server/testing_test.go`. Gate: `scripts/server-gate.sh`.
 2. **Deploy**. `scripts/deploy.sh` on lab builds `~/go/bin/notes` and restarts `notes.service`, a unit in dotfiles
    `nixos/lab/services.nix` copying ferry's (`User = newlix`); a `notes.least.at` block in dotfiles
    `config/caddy/Caddyfile` copies ferry's. The database's backups are the NAS's hourly zrepl pull of lab's
@@ -437,17 +458,18 @@ Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6
    Gate: from the mini, `curl -fsS https://notes.least.at/healthz` prints `ok`, and `systemctl is-active notes` on
    lab prints `active`.
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
-4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. Unit tests in
-   `NotesCore/Tests/NotesSyncTests` use a fake `NotesAPI` that applies the server contract above. End-to-end test
-   (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `EndToEndTests.swift`: it builds the server on lab over
-   ssh and runs two `Sync` instances with separate stores against it.
+4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. The fake `NotesAPI` that applies the
+   server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
+   `NotesCore/Tests/NotesSyncAcceptanceTests`, unit tests in `NotesCore/Tests/NotesSyncTests`. End-to-end test
+   (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
+   the server on lab over ssh and runs two `Sync` instances with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each checkout's own simulator device, `notes-<checkout folder>`, made by the gate and passed by id.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`.
-   Gate `scripts/app-gate.sh` on the mini: `scripts/swift-format.sh lint app`, `swift test` in `NotesCore`, then
-   `xcodebuild` (never `/usr/bin/xcodebuild`) build on the macOS destination and on the checkout's simulator, and
-   test on it; macOS UI tests stay out of the gate for now (macOS 27.2 beta XCUITest infrastructure is unreliable —
-   see the script).
+   Gate `scripts/app-gate.sh` on the mini: `scripts/swift-format.sh lint app`, `swift test` in `NotesCore`, the
+   script's grep refusals, `xcodegen generate`, then `xcodebuild` (never `/usr/bin/xcodebuild`) build on the macOS
+   destination and on the checkout's simulator, and test on it; macOS UI tests stay out of the gate (macOS 27.2 beta
+   XCUITest infrastructure is unreliable — see the script).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.
