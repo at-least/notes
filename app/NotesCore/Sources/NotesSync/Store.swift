@@ -294,24 +294,28 @@ public final class LocalStore: Sendable {
             guard let note = try readNote(id: id) else {
                 throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
             }
-            if note.base == 0 {
-                // Never uploaded: the next sync sends nothing for it. An
-                // upload in flight is writePushAnswer's to settle.
-                try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: id) })
-            } else {
-                // The tombstone carries no content — a delete on the wire
-                // has no blob.
-                try update(
-                    """
-                    UPDATE notes SET deleted = 1, text = NULL, blob = NULL, dirty = 1,
-                      revision = revision + 1, edited_at = ? WHERE id = ?
-                    """,
-                    bind: {
-                        bindInt(in: $0, at: 1, value: now)
-                        bindText(in: $0, at: 2, value: id)
-                    }
-                )
-            }
+            try delete(note, now: now)
+        }
+    }
+
+    private func delete(_ note: Note, now: Int) throws {
+        if note.base == 0 {
+            // Never uploaded: the next sync sends nothing for it. An
+            // upload in flight is writePushAnswer's to settle.
+            try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: note.id) })
+        } else {
+            // The tombstone carries no content — a delete on the wire
+            // has no blob.
+            try update(
+                """
+                UPDATE notes SET deleted = 1, text = NULL, blob = NULL, dirty = 1,
+                  revision = revision + 1, edited_at = ? WHERE id = ?
+                """,
+                bind: {
+                    bindInt(in: $0, at: 1, value: now)
+                    bindText(in: $0, at: 2, value: note.id)
+                }
+            )
         }
     }
 
@@ -324,9 +328,11 @@ public final class LocalStore: Sendable {
     /// leaving a note and for the launch sweeping every note that was left.
     @discardableResult
     public func discardEmptyNote(id: String, now: Int) throws -> Bool {
-        guard let note = try readNote(id: id), note.text == "", !note.deleted else { return false }
-        try deleteNote(id: id, now: now)
-        return true
+        try locked {
+            guard let note = try readNote(id: id), note.text == "", !note.deleted else { return false }
+            try delete(note, now: now)
+            return true
+        }
     }
 
     /// The editor's undo of deleteNote: writes the captured note back exactly
