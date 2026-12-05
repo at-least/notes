@@ -320,14 +320,14 @@ import Testing
 /// Drops the `drop`-th `changes` call and forwards everything else: a walk
 /// that has committed its first resync page then loses the network mid-walk.
 private final class ChangesDrop: NotesAPI, @unchecked Sendable {
-    private let inner: NotesAPI
+    private let inner: FakeNotesAPI
     private let drop: Int
     /// What the dropped call fails with.
     private let failure: NotesAPIError
     private let lock = NSLock()
     private var calls = 0
 
-    init(_ inner: NotesAPI, drop: Int, failure: NotesAPIError = .network) {
+    init(_ inner: FakeNotesAPI, drop: Int, failure: NotesAPIError = .network) {
         self.inner = inner
         self.drop = drop
         self.failure = failure

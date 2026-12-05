@@ -615,7 +615,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
 /// The device's own upload keeps the device's edit time: a clean note
 /// already on the row's version is that upload come back, and the pull
-/// writes nothing for it — a just-edited note no longer moves in the list by
+/// writes nothing for it — a just-edited note does not move in the list by
 /// the clock difference.
 @Test func theDevicesOwnUploadKeepsItsEditTime() async throws {
     let key = NotesCrypto.generateMasterKey()
@@ -746,7 +746,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 /// The push's answer is refused by the guard, and the tombstone takes the
 /// version the server applied, so its next push is a delete the server
 /// accepts. On the old base it would meet this device's own upload as
-/// another device's edit, and an edit wins over a delete: the note came back.
+/// another device's edit, and an edit wins over a delete: the note would come back.
 @Test func aDeleteDuringTheUploadOfItsOwnEditStillDeletes() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()

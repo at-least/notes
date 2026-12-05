@@ -11,11 +11,11 @@ public actor Sync {
     /// The device's master key: nil when the Keychain holds none; throws
     /// `KeychainReadFailure.keychainUnreadable` when the item cannot be read.
     private let masterKey: @Sendable () async throws -> SymmetricKey?
-    private var running = false
+    private var isRunning = false
     /// Set by every caller that arrives during a run: one more sync runs for
     /// all of them, so an edit made during a sync is pushed when it ends, not
     /// at the next launch, activation or edit.
-    private var rerun = false
+    private var needsRerun = false
     private var waiting: [CheckedContinuation<SyncStatus, Never>] = []
     private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
 
@@ -28,19 +28,19 @@ public actor Sync {
         self.masterKey = masterKey
     }
 
-    /// A call while a sync runs waits for it.
+    /// Runs one sync and returns its status.
     ///
-    /// One more sync then runs for every caller that arrived meanwhile, and
+    /// A call while a sync runs waits for it. One more sync then runs for every caller that arrived meanwhile, and
     /// each gets its status — every caller's status is of a sync that started
     /// after it called. With no second caller, no second run.
     @discardableResult
     public func syncNow() async -> SyncStatus {
-        if running {
-            rerun = true
+        if isRunning {
+            needsRerun = true
             return await withCheckedContinuation { waiting.append($0) }
         }
-        running = true
-        defer { running = false }
+        isRunning = true
+        defer { isRunning = false }
         let status = await runUntilNoWaiter()
         let waiters = waiting
         waiting = []
@@ -51,9 +51,9 @@ public actor Sync {
     private func runUntilNoWaiter() async -> SyncStatus {
         var status: SyncStatus
         repeat {
-            rerun = false
+            needsRerun = false
             status = await run()
-        } while rerun
+        } while needsRerun
         return status
     }
 
@@ -155,7 +155,7 @@ public actor Sync {
         while true {
             let page = try await api.changes(since: since)
             let resync: ResyncWrite
-            switch SyncDecisions.walkWrite(point: point, since: since, page: page) {
+            switch SyncDecisions.walkPlan(point: point, since: since, page: page) {
             case .refetchFromZero:
                 since = 0
                 continue
@@ -166,7 +166,7 @@ public actor Sync {
             // it would ask the server forever.
             if page.more && page.next == since { throw SyncEnd.serverProblem }
             let local = try store.notes(ids: page.notes.map(\.id))
-            let writes = try SyncDecisions.pullPage(local: local, rows: page.notes, key: key)
+            let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
             try store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
             point = PullPoint(resume: page.next, epoch: page.epoch, pending: resync.walkContinues)
             since = page.next

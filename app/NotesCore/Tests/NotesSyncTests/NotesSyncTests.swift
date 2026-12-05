@@ -762,7 +762,7 @@ private func utc() throws -> TimeZone {
         return [note.id: note]
     }
     func plan(_ local: [String: Note], _ rows: [NoteRow]) throws -> [RowWrite] {
-        try SyncDecisions.pullPage(local: local, rows: rows, key: key)
+        try SyncDecisions.pullWrites(local: local, rows: rows, key: key)
     }
     let deleted = row(version: 3, deleted: true, blob: nil)
     let living = row(version: 3, deleted: false, blob: serverText)
@@ -867,25 +867,25 @@ private func utc() throws -> TimeZone {
 
     // The epoch differs and the walk had left 0: drop the page, ask from 0 —
     // mid-walk or not.
-    #expect(SyncDecisions.walkWrite(point: settled, since: 5, page: page(epoch: "e2", more: false)) == .refetchFromZero)
-    #expect(SyncDecisions.walkWrite(point: afterFirstPage, since: 1, page: page(epoch: "e3", more: false)) == .refetchFromZero)
+    #expect(SyncDecisions.walkPlan(point: settled, since: 5, page: page(epoch: "e2", more: false)) == .refetchFromZero)
+    #expect(SyncDecisions.walkPlan(point: afterFirstPage, since: 1, page: page(epoch: "e3", more: false)) == .refetchFromZero)
 
     // The epoch differs at 0 — a first sync, or the page from 0 after a flip:
     // the walk starts here, and ends too when the page is the last.
-    #expect(SyncDecisions.walkWrite(point: fresh, since: 0, page: page(epoch: "e1", more: true)) == .apply(.started(ids: ["a"])))
+    #expect(SyncDecisions.walkPlan(point: fresh, since: 0, page: page(epoch: "e1", more: true)) == .apply(.started(ids: ["a"])))
     #expect(
-        SyncDecisions.walkWrite(point: settled, since: 0, page: page(epoch: "e2", more: false))
+        SyncDecisions.walkPlan(point: settled, since: 0, page: page(epoch: "e2", more: false))
             == .apply(.startedAndEnded(ids: ["a"])))
 
     // The same epoch: a pending walk continues and ends on the page that says
     // no more; with no walk pending, an ordinary page.
     #expect(
-        SyncDecisions.walkWrite(point: afterFirstPage, since: 1, page: page(epoch: "e1", more: true))
+        SyncDecisions.walkPlan(point: afterFirstPage, since: 1, page: page(epoch: "e1", more: true))
             == .apply(.continued(ids: ["a"])))
     #expect(
-        SyncDecisions.walkWrite(point: afterFirstPage, since: 1, page: page(epoch: "e1", more: false))
+        SyncDecisions.walkPlan(point: afterFirstPage, since: 1, page: page(epoch: "e1", more: false))
             == .apply(.ended(ids: ["a"])))
-    #expect(SyncDecisions.walkWrite(point: settled, since: 5, page: page(epoch: "e1", more: false)) == .apply(.none))
+    #expect(SyncDecisions.walkPlan(point: settled, since: 5, page: page(epoch: "e1", more: false)) == .apply(.none))
 }
 
 /// Every row of the status table with values alone (spec 6).
@@ -968,7 +968,7 @@ private func utc() throws -> TimeZone {
 }
 
 @Test func conflictCopyTextCarriesTheTitleTheDateAndTheServerText() throws {
-    let text = SyncDecisions.conflictCopy(
+    let text = SyncDecisions.conflictCopyText(
         localTitle: "Trip", serverEditedAt: 55, serverText: "server text", timeZone: try utc())
     // The date is the server row's edit time in the zone given, numeric to
     // the minute.
@@ -981,14 +981,14 @@ private func utc() throws -> TimeZone {
     // 1_700_000_000_000 ms is 2023-11-14 22:13 UTC; the copy pins it to the
     // minute so the same edit reads the same on every device.
     #expect(
-        SyncDecisions.conflictCopy(
+        SyncDecisions.conflictCopyText(
             localTitle: "Trip", serverEditedAt: 1_700_000_000_000, serverText: "server text", timeZone: try utc())
             == "Conflicted copy of “Trip”, 2023-11-14 22:13\n\nserver text")
     // The zone is an argument, not the process's: the same instant reads
     // 2023-11-15 07:13 in Tokyo.
     let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
     #expect(
-        SyncDecisions.conflictCopy(
+        SyncDecisions.conflictCopyText(
             localTitle: "Trip", serverEditedAt: 1_700_000_000_000, serverText: "server text", timeZone: tokyo)
             == "Conflicted copy of “Trip”, 2023-11-15 07:13\n\nserver text")
 }

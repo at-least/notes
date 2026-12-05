@@ -43,7 +43,7 @@ public func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: 
 
 extension FakeNotesAPI {
     public func setNetworkDown(_ down: Bool) { self.networkDown = down }
-    public func setLoseResponseAfterApply(_ lose: Bool) { self.loseResponseAfterApply = lose }
+    public func setLoseResponseAfterApply(_ lose: Bool) { self.losesResponseAfterApply = lose }
     public func setEditDuringPut(_ hook: (@Sendable (String) -> Void)?) { self.editDuringPut = hook }
     public func setChangesWait(_ wait: (@Sendable () async -> Void)?) { self.changesWait = wait }
     public func setPutError(id: String, error: NotesAPIError?) { self.putErrors[id] = error }

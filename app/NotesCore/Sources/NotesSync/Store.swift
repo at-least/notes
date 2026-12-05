@@ -2,6 +2,8 @@ import Foundation
 import NotesCrypto
 import SQLite3
 
+/// What a store call throws.
+///
 /// Internal: the app surfaces failures as strings, so no caller outside the
 /// target needs to match on the case; tests reach it via @testable.
 enum LocalStoreError: Error {
@@ -205,7 +207,7 @@ public final class LocalStore: Sendable {
     /// Every not-deleted note, locked rows included; what a locked row shows
     /// in the list is the app's decision.
     public func notes() throws -> [Note] {
-        try locked {
+        try withLock {
             try rows(
                 "SELECT \(Self.noteColumns) FROM notes WHERE deleted = 0 ORDER BY edited_at DESC",
                 read: Self.readNote
@@ -214,13 +216,15 @@ public final class LocalStore: Sendable {
     }
 
     public func note(id: String) throws -> Note? {
-        try locked { try readNote(id: id) }
+        try withLock { try readNote(id: id) }
     }
 
-    /// The editor's create and the sync conflict copy (the server accepts it
-    /// as a create, so the table never loops) both go through this shape.
+    /// Inserts a plain note, dirty and never uploaded.
+    ///
+    /// The sync's conflict copy takes the same shape: the server accepts it
+    /// as a create, so the table never loops.
     public func createNote(id: String, text: String, now: Int) throws {
-        try locked {
+        try withLock {
             try update(
                 "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 0)",
                 bind: {
@@ -232,10 +236,12 @@ public final class LocalStore: Sendable {
         }
     }
 
+    /// Replaces the note's text and marks it dirty.
+    ///
     /// On a locked note this is the unlock: the plaintext replaces the blob,
     /// so the locked/text pairing never breaks.
     public func setText(id: String, text: String, now: Int) throws {
-        try locked {
+        try withLock {
             let changed = try update(
                 "UPDATE notes SET text = ?, blob = NULL, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ?",
                 bind: {
@@ -267,7 +273,7 @@ public final class LocalStore: Sendable {
                 "replaceLockedBlobs on \(change.id) with a blob without the 0x02 format byte"
             )
         }
-        return try locked {
+        return try withLock {
             try transaction {
                 var written: [String] = []
                 for change in changes {
@@ -290,7 +296,7 @@ public final class LocalStore: Sendable {
     }
 
     public func deleteNote(id: String, now: Int) throws {
-        try locked {
+        try withLock {
             guard let note = try readNote(id: id) else {
                 throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
             }
@@ -328,7 +334,7 @@ public final class LocalStore: Sendable {
     /// leaving a note and for the launch sweeping every note that was left.
     @discardableResult
     public func discardEmptyNote(id: String, now: Int) throws -> Bool {
-        try locked {
+        try withLock {
             guard let note = try readNote(id: id), note.text == "", !note.deleted else { return false }
             try delete(note, now: now)
             return true
@@ -343,7 +349,7 @@ public final class LocalStore: Sendable {
     /// A row the tombstone push already removed is recreated; the next push
     /// uploads the restore (an undelete for a base above 0, a create for 0).
     public func restoreNote(_ note: Note) throws {
-        try locked {
+        try withLock {
             try update(
                 """
                 INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision)
@@ -370,7 +376,7 @@ public final class LocalStore: Sendable {
     ///
     /// Each row is read again right before its own request.
     func dirtyNoteIDs() throws -> [String] {
-        try locked {
+        try withLock {
             try rows(
                 "SELECT id FROM notes WHERE dirty = 1 ORDER BY edited_at",
                 read: { columnText(from: $0, at: 0) }
@@ -380,7 +386,7 @@ public final class LocalStore: Sendable {
 
     /// The pull's standing, read once per pull.
     func pullPoint() throws -> PullPoint {
-        try locked {
+        try withLock {
             var state: [String: String] = [:]
             for (key, value) in try rows(
                 "SELECT key, value FROM sync_state",
@@ -399,7 +405,7 @@ public final class LocalStore: Sendable {
     /// each with the revision its write compares against.
     func notes(ids: [String]) throws -> [String: Note] {
         guard !ids.isEmpty else { return [:] }
-        return try locked {
+        return try withLock {
             let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
             let found = try rows(
                 "SELECT \(Self.noteColumns) FROM notes WHERE id IN (\(placeholders))",
@@ -428,7 +434,7 @@ public final class LocalStore: Sendable {
     /// sync's pull would bring the note back. A rebase and its copy are one
     /// transaction: both land or neither.
     func writePushAnswer(_ write: PushWrite, for note: Note) throws {
-        try locked {
+        try withLock {
             try transaction {
                 switch write {
                 case .clean(let base):
@@ -525,7 +531,7 @@ public final class LocalStore: Sendable {
     ///
     /// A write whose revision moved is dropped silently.
     func writePullPage(writes: [RowWrite], resume: Int, epoch: String, resync: ResyncWrite) throws {
-        try locked {
+        try withLock {
             try transaction {
                 for write in writes {
                     switch write {
@@ -603,7 +609,7 @@ public final class LocalStore: Sendable {
     /// another (the lock is not re-entrant) — they share the unlocked
     /// helpers instead.
     @discardableResult
-    private func locked<T>(_ body: () throws -> T) throws -> T {
+    private func withLock<T>(_ body: () throws -> T) throws -> T {
         lock.lock()
         defer { lock.unlock() }
         return try body()
