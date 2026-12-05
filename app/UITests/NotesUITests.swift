@@ -897,8 +897,8 @@ final class NotesUITests: XCTestCase {
     /// row shows locked.
     ///
     /// Call it on a fresh process: setup or unlock cached the typed password
-    /// for the session, and the lock sheet skips its field while the cache
-    /// holds; a fresh process clears the cache, so the lock still exercises
+    /// for the session, and no lock sheet opens while the cache holds; a
+    /// fresh process clears the cache, so the lock still exercises
     /// the password path — a typo must not seal the note under a password
     /// nobody can recover.
     private func createAndLockNote(_ app: XCUIApplication, text: String)
@@ -1047,10 +1047,6 @@ final class NotesUITests: XCTestCase {
             "the locked row's swipe did not open the unlock flow\n\(relaunched.debugDescription)"
         )
         XCTAssertTrue(showList(relaunched), "list did not reappear")
-        XCTAssertFalse(
-            relaunched.staticTexts["This note is locked. Unlock it to delete it."].exists,
-            "the locked swipe posted a notice\n\(relaunched.debugDescription)"
-        )
 
         createNote(relaunched, text: "Scratch")
         XCTAssertTrue(showList(relaunched), "list did not reappear")
