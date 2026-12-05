@@ -17,18 +17,8 @@ struct KeyringBlob: Codable {
 }
 
 extension NotesCrypto {
-    /// The keyring format this build writes and the only one it reads.
     fileprivate static let keyringFormatVersion = 1
 
-    /// Seals the master key under the password and returns the keyring
-    /// blob.
-    ///
-    /// The password is the only way in: forgotten means the notes stay
-    /// encrypted (no recovery code).
-    ///
-    /// The KDF's work factor is not a choice the caller makes: the
-    /// production path always seals at the OWASP figure, and only tests
-    /// reach the `iterations:` overload through `@testable`.
     public static func makeKeyring(masterKey: SymmetricKey, password: String) throws -> Data {
         try makeKeyring(masterKey: masterKey, password: password, iterations: pbkdf2Iterations)
     }
@@ -52,12 +42,6 @@ extension NotesCrypto {
         return try unwrap(keyring.wraps.password, password: password, iterations: keyring.iterations)
     }
 
-    /// Re-wraps the master key under the new password and returns the new
-    /// keyring blob; other devices keep working, they hold the same master
-    /// key.
-    ///
-    /// The rewrap applies the current work factor, so a keyring made with
-    /// fewer iterations comes back upgraded.
     public static func changePassword(
         _ keyringBlob: Data, currentPassword: String, newPassword: String
     ) throws -> Data {
@@ -110,12 +94,6 @@ extension KeyringBlob {
         return try encoder.encode(self)
     }
 
-    /// The one decoder behind `unwrapKeyring`, `keyringKeyID` and
-    /// `changePassword`. `format` is checked before any field is used, as
-    /// the note blobs check their leading byte: a blob written by a later
-    /// format may lay the wraps out differently, and a key read out of it
-    /// by luck of the layout would be the wrong one. `iterations` is not
-    /// versioned: the reader takes it from the blob (PLAN.md, Crypto).
     fileprivate init(decoded blob: Data) throws {
         let keyring = try JSONDecoder().decode(KeyringBlob.self, from: blob)
         guard keyring.format == NotesCrypto.keyringFormatVersion else {

@@ -4,8 +4,6 @@ import Testing
 
 @testable import NotesCrypto
 
-// MARK: Note boxes (master key)
-
 @Test func noteRoundTripsThroughTheMasterKey() throws {
     let key = NotesCrypto.generateMasterKey()
     let id = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
@@ -42,8 +40,6 @@ import Testing
         try NotesCrypto.decryptNote(blob, id: id, key: key)
     }
 }
-
-// MARK: Keyring (password wraps the master key)
 
 @Test func keyringUnwrapsWithThePassword() throws {
     let masterKey = NotesCrypto.generateMasterKey()
@@ -167,8 +163,6 @@ import Testing
     }
 }
 
-// MARK: Locked notes
-
 @Test func lockedNoteRoundTripsThroughThePassword() throws {
     let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
     let (blob, key) = try NotesCrypto.makeLockedNote(
@@ -198,8 +192,6 @@ import Testing
     #expect(reopened == key)
 }
 
-/// The opened note's key carries its wrap, so an edit is sealed with no
-/// password and no KDF, and the password still opens it.
 @Test func anEditSealedUnderAnOpenedNotesKeyOpensUnderTheSamePassword() throws {
     let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
     let blob = try NotesCrypto.makeLockedNote(
@@ -211,8 +203,6 @@ import Testing
     #expect(try NotesCrypto.unlockLockedNote(edited, id: id, password: "correct horse battery").text == "私人日記\n下雨了")
 }
 
-/// A key is one note's: its wrap is bound to the id it was made for, so a
-/// blob sealed with it for another note opens as neither.
 @Test func aKeyFromOneNoteSealsNoBlobThatOpensAsAnother() throws {
     let made = "0b79ec50-4444-4fbd-8654-4566a6b1a444"
     let other = "0b79ec50-5555-4fbd-8654-4566a6b1a555"
@@ -241,8 +231,6 @@ import Testing
 @Test func lockedNoteIsBoundToItsNoteID() throws {
     let id = "0b79ec50-4444-4fbd-8654-4566a6b1a444"
     let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "open sesame", iterations: 100)
-    // Both the wrap and the note box carry the id, so the blob must fail
-    // through either path.
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
         try NotesCrypto.unlockLockedNote(blob, id: "0b79ec50-5555-4fbd-8654-4566a6b1a555", password: "open sesame")
     }
@@ -251,9 +239,6 @@ import Testing
     }
 }
 
-/// A change of password is an open under the current password, then a
-/// seal under the new one: the new blob opens under the new password, and
-/// the old key opens nothing in it.
 @Test func anOpenThenSealUnderANewPasswordRetiresTheOldKey() throws {
     let id = "0b79ec50-7777-4fbd-8654-4566a6b1a777"
     let (blob, oldKey) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
@@ -280,8 +265,6 @@ import Testing
     #expect(try NotesCrypto.unlockLockedNote(sealed, id: id, password: "new password 34").text == "secret")
 }
 
-/// Every seal draws its own salt: two seals of the same text under the same
-/// password differ from the blob they re-wrap and from each other.
 @Test func eachSealDrawsAFreshSalt() throws {
     let id = "0b79ec50-bbbb-4fbd-8654-4566a6b1bbbb"
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
@@ -298,8 +281,6 @@ import Testing
     #expect(originalSalt != secondSalt)
 }
 
-/// The server's keyring is outside this device's control: a work factor PBKDF2 cannot take is a damaged record,
-/// refused as a format this reader does not know, never a trap.
 @Test(arguments: [-1, 0, 4_294_967_296])
 func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throws {
     let made = try NotesCrypto.makeKeyring(
@@ -312,8 +293,6 @@ func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throw
     }
 }
 
-/// The one decoder checks the format before any field is used: the unwrap, the key-id read and the password
-/// change all refuse a keyring of a format this build does not write.
 @Test func aKeyringOfAnotherFormatIsRefusedByEveryReader() throws {
     let made = try NotesCrypto.makeKeyring(
         masterKey: NotesCrypto.generateMasterKey(), password: "p 12345678", iterations: 100)
@@ -345,9 +324,6 @@ func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throw
     let headerLength =
         1 + NotesCrypto.saltLength + NotesCrypto.lockedIterationsLength
         + NotesCrypto.lockedWrapLength
-    // Exactly the wrap header with no note box: the wrap still opens, so the
-    // missing box is tampering — the same error a caller reads for a wrong
-    // password — not an unknown format.
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
         try NotesCrypto.unlockLockedNote(blob.prefix(headerLength), id: id, password: "p 12345678")
     }
@@ -362,8 +338,6 @@ func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throw
     let noteStart = wrapStart + NotesCrypto.lockedWrapLength
     #expect(blob.first == NotesCrypto.lockedFormatVersion)
     #expect(NotesCrypto.bigEndianUInt32Value(blob.subdata(in: iterationsStart..<wrapStart)) == 1000)
-    // The note box is a combined AES-GCM box: 12-byte nonce, ciphertext,
-    // 16-byte tag.
     #expect(blob.count == noteStart + 12 + text.utf8.count + 16)
 }
 
@@ -372,8 +346,6 @@ func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throw
     let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
     var foreign = blob
     foreign[0] = 0x03
-    // The session opens a held key's blob directly, so the format byte is
-    // checked on that path too, not only behind the password.
     #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
         try NotesCrypto.openLockedNote(foreign, id: id, key: key)
     }

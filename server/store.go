@@ -8,8 +8,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// store serializes every access through one connection: writes cannot race,
-// so max(seq)+1 inside the write transaction is safe without a separate lock.
+// One connection serializes every access: max(seq)+1 inside the write transaction needs no lock.
 type store struct {
 	db *sql.DB
 }
@@ -88,27 +87,18 @@ func scanNote(scanner rowScanner) (*noteRow, error) {
 		return nil, err
 	}
 	n.Deleted = deleted != 0
-	// An empty stored blob never occurs (the API rejects the combination), so
-	// nil here means SQL NULL, which is exactly the deleted case.
 	if len(blob) > 0 {
 		n.Blob = blob
 	}
 	return &n, nil
 }
 
-// putResult is one resolved PUT: the version written, or the conflict and
-// the stored row that beat the caller's base (nil when no row exists).
 type putResult[T any] struct {
 	version  int64
 	conflict bool
 	current  *T
 }
 
-// putWithBase applies the base-version rule shared by notes and the keyring
-// in one transaction: a missing row reads as version 0, so base 0 creates
-// the row at version 1 and any other base conflicts without writing. read
-// returns the stored row (nil when missing) with its version, 0 when missing.
-// write writes the resolved version.
 func putWithBase[T any](
 	s *store,
 	base int64,
@@ -126,8 +116,6 @@ func putWithBase[T any](
 		return putResult[T]{}, err
 	}
 	if base != version {
-		// A base over 0 against a missing row means the server database was
-		// restored and lost this row; the caller answers the nil current.
 		return putResult[T]{conflict: true, current: stored}, tx.Commit()
 	}
 	if err := write(tx, version+1); err != nil {
@@ -200,7 +188,6 @@ func insertRevision(tx rowWriter, id string, version int64, deleted int64, blob 
 	return nil
 }
 
-// changesPageSize: no client option, one page size for every client.
 const changesPageSize = 500
 
 func (s *store) changes(since int64) ([]noteRow, error) {
@@ -240,8 +227,6 @@ var (
 	_ rowQuerier = (*sql.Tx)(nil)
 )
 
-// rowWriter is the part of a transaction a write may use: it cannot commit
-// or roll back.
 type rowWriter interface {
 	rowQuerier
 	Exec(query string, args ...any) (sql.Result, error)

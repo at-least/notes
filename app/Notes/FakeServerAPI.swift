@@ -4,9 +4,6 @@ import NotesAPI
 import NotesCrypto
 
 #if DEBUG
-    /// The in-process fake server a UI-test launch and the model's unit
-    /// tests run on: its state persists to a JSON file in the test's temp
-    /// directory, so a relaunch keeps the server state too.
     actor FakeServerAPI: NotesAPI {
         /// Matches the server's fixed changes page size.
         private let changesLimit = 500
@@ -24,24 +21,11 @@ import NotesCrypto
             var keyringVersion = 0
             var keyringBlob: Data?
             var nextSeq = 0
-            // The three fields below are UI-test hooks, scripted by a test's
-            // rewrite of the file; the real server has none of them.
+            // The three fields below are written by a UI test's rewrite of the file; the real server has none.
 
-            /// How long every keyring read waits first, so a test finds a
-            /// flow still in flight (a second Lock press while the first
-            /// seals).
             var keyringReadDelayMs = 0
-            /// The keyring PUT waits, polling the file, until a test's
-            /// rewrite clears it (60 s at most).
-            ///
-            /// That is the window in which a test lands a sync's pull during
-            /// a change of password. While it waits, a marker file beside
-            /// the state file says so, so the test knows the window is open.
             var holdKeyringPut = false
-            /// Notes the next changes read re-serves with this text — another
-            /// device's edit — at a new version and seq, sealed under the
-            /// device's own key (the only way a test can land a pulled edit:
-            /// the blob must open here).
+            /// Sealed under the device's own key: a pulled edit's blob must open here.
             var edits: [String: String] = [:]
         }
 
@@ -49,8 +33,6 @@ import NotesCrypto
         private let fileURL: URL
         private let holdMarkerURL: URL
         private let masterKey: @Sendable () throws -> SymmetricKey?
-        /// The file as this actor last read or wrote it; the disk holding
-        /// anything else is a test's rewrite.
         private var fileData: Data?
 
         init(directory: URL, masterKey: @escaping @Sendable () throws -> SymmetricKey?) {
@@ -63,14 +45,7 @@ import NotesCrypto
             }
         }
 
-        /// The state file's bytes; nil when there is no file yet, which is
-        /// a server nothing was sent to.
-        ///
-        /// A file that is there and cannot be read, or does not decode, is
-        /// broken test equipment: it stops the app, naming the file.
         private static func contents(of fileURL: URL) -> Data? {
-            // A folder that cannot be made (the store's own failure, which a
-            // test stages) holds no file either.
             guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
             do {
                 return try Data(contentsOf: fileURL)
@@ -87,16 +62,7 @@ import NotesCrypto
             }
         }
 
-        /// Takes a test's rewrite of the file as the state, before a request
-        /// is served.
-        ///
-        /// A UI test rewrites the file while the app runs, to change the
-        /// server under a live app (NotesUITests' home-press test). The real
-        /// server has no file, so this is the fake's alone: a file that no
-        /// longer matches the last read or write replaces the state. Bytes are compared, not the
-        /// modification date: the bytes are the truth and the date a proxy
-        /// for them. A rewrite lands only once the app has no write in
-        /// flight — one that did would be replaced by the app's own save.
+        /// A test's rewrite lands only while the app has no write in flight: the app's own save would replace it.
         private func reloadIfRewritten() {
             guard let data = Self.contents(of: fileURL), data != fileData else { return }
             state = Self.decoded(data, from: fileURL)
@@ -124,9 +90,6 @@ import NotesCrypto
             )
         }
 
-        /// Lands the test's edits before the page is cut: each row takes its
-        /// new text, sealed like a push would, and moves past the device's
-        /// cursor.
         private func applyEdits() throws {
             guard !state.edits.isEmpty else { return }
             guard let key = try masterKey() else { throw NotesAPIError.badResponse }

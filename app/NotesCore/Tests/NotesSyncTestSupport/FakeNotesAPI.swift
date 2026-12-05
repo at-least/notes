@@ -1,9 +1,6 @@
 import Foundation
 import NotesAPI
 
-/// The server faked in process: both test packages drive it the way the
-/// wire would — rows carry versions and a fresh seq per change, puts run a
-/// compare-and-set, and the hooks let a test hold or race a sync mid-run.
 public actor FakeNotesAPI: NotesAPI {
     public struct Row: Sendable {
         public var version: Int
@@ -18,22 +15,12 @@ public actor FakeNotesAPI: NotesAPI {
     private var keyringBlob: Data?
     var epoch: String
     private var clock: Int
-    /// Page size for `changes`.
-    ///
-    /// There is no limit parameter on the wire;
-    /// the paging tests lower this to exercise more than one page.
+    /// The wire has no limit parameter: the paging tests lower this.
     var maxPageSize = 500
     var networkDown = false
     var losesResponseAfterApply = false
-    /// Runs before the compare-and-set: edits the store the way a user
-    /// typing during the upload would.
     var editDuringPut: (@Sendable (String) -> Void)?
-    /// Awaited inside `changes` before the response; a test holds one sync
-    /// mid-run here to prove the next trigger waits for it and runs once
-    /// more.
     var changesWait: (@Sendable () async -> Void)?
-    /// Thrown for the id before the compare-and-set: one note rejected
-    /// (413, 400) while others are accepted.
     var putErrors: [String: NotesAPIError] = [:]
 
     private var nextSeq = 0
@@ -105,7 +92,6 @@ public actor FakeNotesAPI: NotesAPI {
             return .conflict(currentVersion: keyringVersion)
         }
         if keyringBlob == nil, baseVersion != 0 {
-            // The server answers 400 for this base: no keyring row exists.
             throw NotesAPIError.badRequest
         }
         keyringVersion = baseVersion + 1
@@ -122,18 +108,12 @@ public actor FakeNotesAPI: NotesAPI {
         notes[id]
     }
 
-    /// Overwrite one row the way another device's write would, with a fresh
-    /// seq so a pull returns it.
     public func overwriteRow(id: String, version: Int, deleted: Bool, blob: Data?) {
         nextSeq += 1
         notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
     }
 
-    /// A restored server: a new epoch, the rows rolled back to `rows` with
-    /// seqs numbered afresh from 1.
-    ///
-    /// The keyring and the recorded calls stay, so a test's call counts run
-    /// on across the restore.
+    /// The keyring and the recorded calls stay, so a test's call counts run on across the restore.
     public func replaceEpoch(_ newEpoch: String, rows: [(id: String, version: Int, deleted: Bool, blob: Data?)]) {
         epoch = newEpoch
         notes = [:]
@@ -164,8 +144,6 @@ public actor FakeNotesAPI: NotesAPI {
     }
 }
 
-/// Holds every waiter until release: a test parks one sync inside
-/// `changes` with it and proves a second caller waits for the first.
 public actor ChangesGate {
     private var released = false
     private var waiters: [CheckedContinuation<Void, Never>] = []

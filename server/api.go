@@ -46,8 +46,6 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
-// writeStoreError answers 500 with the operation alone; the cause goes to
-// the log, the only place it is heard.
 func writeStoreError(w http.ResponseWriter, operation string, err error) {
 	log.Printf("%s: %v", operation, err)
 	writeError(w, http.StatusInternalServerError, operation)
@@ -146,9 +144,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "blob must be null exactly when deleted is true")
 		return
 	}
-	// An empty blob never gets stored: the driver scans an empty stored blob
-	// back as nil, indistinguishable from NULL, so a read would answer
-	// "blob": null with deleted false. The store relies on the absence.
+	// The driver scans an empty stored blob back as nil, the same as NULL; scanNote relies on none being stored.
 	if !req.Deleted && len(req.Blob) == 0 {
 		writeError(w, http.StatusBadRequest, "blob must not be empty")
 		return
@@ -205,9 +201,7 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.conflict {
 		if res.current == nil {
-			// A 400, not a null-current 409: a database restored past the
-			// keyring reaches clients as .needsUnlock long before a
-			// change-password can run.
+			// Not a null-current 409: a database restored past the keyring reaches clients as .needsUnlock long before a change-password can run.
 			writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
 			return
 		}

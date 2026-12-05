@@ -7,15 +7,12 @@ options:
     macOS: "26.0"
 settings:
   base:
-    # the gate refuses a warning as it does an error (swift.md decision 10)
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
 packages:
   NotesCore:
     path: NotesCore
 targets:
-  # Two explicit targets: xcodegen's platform-list split left the iOS one
-  # on iphoneos only, so a simulator destination demanded a provisioning
-  # profile.
+  # xcodegen's platform-list split left the iOS target on iphoneos only, and a simulator destination then demanded a provisioning profile.
   Notes_iOS:
     type: application
     platform: iOS
@@ -92,8 +89,6 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
         CODE_SIGN_IDENTITY: "-"
-  # Hosted unit tests of the app's pure decisions, called with values alone
-  # (no api, store, keychain or app launch).
   NotesTests_iOS:
     type: bundle.unit-test
     platform: iOS
@@ -109,8 +104,7 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Automatic
 schemes:
-  # One scheme per platform, so the iOS destination never evaluates the
-  # macOS target and the other way around.
+  # One scheme per platform: the iOS destination never evaluates the macOS target, nor the other way around.
   Notes-macOS:
     build:
       targets:

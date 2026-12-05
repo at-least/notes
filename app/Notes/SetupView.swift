@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Plain VStack, not Form: on macOS 27.2 a WindowGroup whose content hosts
-/// a Form fails to create its window (reproduced with a two-line swiftc
-/// app), so the setup screen would never appear.
+/// Plain VStack, not Form: on macOS 27.2 a WindowGroup whose content hosts a Form fails to create its window
+/// (reproduced with a two-line swiftc app).
 struct SetupView: View {
     let model: AppModel
     @State private var password = ""
@@ -14,10 +13,8 @@ struct SetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             #if os(iOS)
-                // The phase screens are the window's root on iOS: no
-                // NavigationStack, so navigationTitle alone never renders.
-                // macOS gets the title from navigationTitle, and the manual
-                // Text would double it.
+                // With no NavigationStack on iOS navigationTitle never renders; on macOS it does, and this Text
+                // would double it.
                 Text("Set Up Notes")
                     .font(.title2.weight(.semibold))
             #endif
@@ -31,8 +28,6 @@ struct SetupView: View {
             Button("Set Password") {
                 beginSetup()
             }
-            // The screen's one action: the prominent button, as every
-            // password form's submit is on iPhone.
             #if os(iOS)
                 .buttonStyle(.borderedProminent)
             #endif
@@ -50,10 +45,6 @@ struct SetupView: View {
     }
 }
 
-/// The password fields setup and change-password share: one field with a
-/// reveal toggle, not a verify field, plus the warning that the password is
-/// the only way in — forgotten means the notes stay encrypted
-/// (no recovery code).
 struct NewPasswordFields: View {
     private enum Field {
         case currentPassword
@@ -64,10 +55,6 @@ struct NewPasswordFields: View {
     private var currentPassword: Binding<String>? = nil
     private let passwordLabel: String
     private let onSubmit: () -> Void
-    /// The flow's standing error line, shown by the caller's ActionStatus:
-    /// a wrong-current-password failure clears the field here, everything
-    /// else keeps the typing (a keyring changed on another device, no
-    /// connection — what was typed is still what the user meant).
     private let error: Message?
     @State private var showsPassword = false
     @State private var showsCurrentPassword = false
@@ -129,10 +116,6 @@ struct NewPasswordFields: View {
             // border is the field's own look on macOS.
             .textFieldStyle(.roundedBorder)
         #endif
-        // Only the current field clears: the failure is about it, and the
-        // new password is still what the user wants to change to. Setup
-        // shares these fields with neither a current-password field nor an
-        // error, so only Change Password's form reaches the clear.
         .onChange(of: error) { _, error in
             guard error?.clearsTypedPassword == true, let currentPassword else { return }
             currentPassword.wrappedValue = ""
@@ -144,10 +127,7 @@ struct NewPasswordFields: View {
     }
 }
 
-/// The password field's reveal toggle: the eye that swaps the field view.
-///
-/// The swap drops focus, so the caller hands it back — typing continues
-/// and the button never keeps it. The 44 pt frame makes the toggle land on
+/// Swapping the field view drops focus, so the caller hands it back; the 44 pt frame makes the toggle land on the
 /// first tap.
 struct PasswordRevealToggle: View {
     @Binding var showsPassword: Bool

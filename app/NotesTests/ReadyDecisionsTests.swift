@@ -1,8 +1,3 @@
-// Unit tests for the ready state's decisions over values: the selection
-// after a delete, the attention line's first source and its voice, and the
-// route of a device with no key by the server's keyring and the unlock
-// screen's standing prompt. No api, no store, no
-// keychain, no app launch.
 import Foundation
 import NotesAPI
 import Testing
@@ -12,8 +7,6 @@ import Testing
 @Suite
 struct ReadyDecisionsTests {
     private let keyring = KeyringResponse(version: 2, blob: Data([0x01]))
-
-    // MARK: the selection after a delete
 
     @Test func aDeletedSelectedNoteHandsTheSelectionToTheNoteAtItsPosition() {
         #expect(AppModel.selectionAfterDelete(deletedID: "b", in: ["a", "b", "c"], selectedID: "b") == "c")
@@ -34,12 +27,8 @@ struct ReadyDecisionsTests {
     }
 
     @Test func theRuleReadsTheListAsTheSearchLeftIt() {
-        // A search filtered the list to these two: the neighbor is taken
-        // from what was on screen, not from every note.
         #expect(AppModel.selectionAfterDelete(deletedID: "x", in: ["x", "y"], selectedID: "x") == "y")
     }
-
-    // MARK: the attention line
 
     @Test func aHealthySyncNoRefusalAndNoOfferShowNoRow() {
         #expect(AttentionLine.first(status: .idle, listFailure: nil, undoOffered: false) == nil)
@@ -74,8 +63,6 @@ struct ReadyDecisionsTests {
         #expect(!AttentionLine.sync("later", needsAction: false).isError)
         #expect(!AttentionLine.undoOffer.isError)
     }
-
-    // MARK: the keyring's route
 
     @Test func aPresentKeyringIsTheUnlockScreenWithTheStandingPrompt() {
         #expect(

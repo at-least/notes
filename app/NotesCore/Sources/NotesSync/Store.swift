@@ -2,14 +2,8 @@ import Foundation
 import NotesCrypto
 import SQLite3
 
-/// What a store call throws.
-///
-/// Internal: the app surfaces failures as strings, so no caller outside the
-/// target needs to match on the case; tests reach it via @testable.
 enum LocalStoreError: Error {
     case sqlite(String)
-    /// An editor-facing call named a row that does not exist, or whose
-    /// locked state the call excludes.
     case unexpectedState(String)
 }
 
@@ -49,8 +43,7 @@ private func columnTextOrNil(from stmt: OpaquePointer, at index: Int32) -> Strin
 
 private func columnBlobOrNil(from stmt: OpaquePointer, at index: Int32) -> Data? {
     guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
-    // The driver scans a zero-length blob as a nil pointer too, so nil
-    // here still means Data().
+    // The driver scans a zero-length blob as a nil pointer too, so nil here still means Data().
     guard let bytes = sqlite3_column_blob(stmt, index) else { return Data() }
     return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, index)))
 }
@@ -59,10 +52,8 @@ private func columnInt(from stmt: OpaquePointer, at index: Int32) -> Int {
     Int(sqlite3_column_int64(stmt, index))
 }
 
-/// One locked-blob write: the blob the row must hold for `blob` to replace it.
 public struct BlobChange: Equatable, Sendable {
     let id: String
-    /// The blob the row holds as the caller read it.
     let expected: Data
     let blob: Data
 
@@ -73,14 +64,6 @@ public struct BlobChange: Equatable, Sendable {
     }
 }
 
-/// Every note lives here, in one SQLite file; the store owns the schema, the
-/// migration, and every transaction.
-///
-/// Each method is one hold of the connection's lock, so every call is atomic
-/// to every other caller: an editor write can never join a sync's open transaction,
-/// and the lock never spans a network call because the sync-facing methods
-/// are short and synchronous — the engine reads before it sends and writes
-/// after, the compare-and-set on `revision` closing each read-to-write gap.
 public final class LocalStore: Sendable {
     fileprivate static let noteColumns = "id, text, blob, edited_at, base_version, deleted, dirty, revision"
 
@@ -116,10 +99,7 @@ public final class LocalStore: Sendable {
             case 1:
                 break  // the current file format
             case 0:
-                // No version stamp means a file an older build wrote — or a
-                // fresh one. Both take the one rebuild path; it creates the
-                // schema when there is no notes table and carries every column
-                // it finds when there is.
+                // 0 is a fresh file or one written before the version stamp.
                 if try db.tableExists("notes") {
                     try db.rebuild()
                 } else {
@@ -131,10 +111,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    // MARK: editor-facing API
-
-    /// Every not-deleted note, locked rows included; what a locked row shows
-    /// in the list is the app's decision.
     public func notes() throws -> [Note] {
         try database.withLock { db in
             try db.rows(
@@ -148,10 +124,6 @@ public final class LocalStore: Sendable {
         try database.withLock { db in try db.readNote(id: id) }
     }
 
-    /// Inserts a plain note, dirty and never uploaded.
-    ///
-    /// The sync's conflict copy takes the same shape: the server accepts it
-    /// as a create, so the table never loops.
     public func createNote(id: String, text: String, now: Int) throws {
         try database.withLock { db in
             try db.update(
@@ -165,11 +137,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// Replaces a living plain note's text and marks it dirty.
-    ///
-    /// A locked row and a tombstone take nothing, and the answer says so:
-    /// a locked note's text goes in through its blob alone. A missing row
-    /// throws.
     @discardableResult
     public func setText(id: String, text: String, now: Int) throws -> Bool {
         try database.withLock { db in
@@ -194,13 +161,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// Locks a living plain note: reads its text and writes `seal` of it as
-    /// the row's blob, in one transaction, so the text sealed is the text
-    /// the row holds and no write can land between the two.
-    ///
-    /// Returns false, with `seal` never called, for a row that is locked,
-    /// deleted or missing. `edited_at` moves and the row goes dirty: the
-    /// push uploads the blob verbatim.
     public func sealPlainNote(id: String, now: Int, seal: (String) throws -> Data) throws -> Bool {
         try database.withLock { db in
             try db.transaction {
@@ -221,15 +181,7 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// Replaces locked notes' blobs, each against the blob the caller read:
-    /// the row takes `blob` only while it still holds exactly `expected`.
-    ///
-    /// One transaction for every change, so all land or none. A pull that
-    /// replaced a row meanwhile is never overwritten: a pull's write keeps
-    /// the `revision`, so the blob is what tells the row moved. The ids
-    /// written come back; every other row was moved, deleted or unlocked,
-    /// and the caller decides what that means. `edited_at` moves with each
-    /// write, and the row goes dirty: the push uploads the blob verbatim.
+    /// Guarded by the blob, not the revision: a pull's write replaces the row and keeps its revision.
     public func replaceLockedBlobs(_ changes: [BlobChange], now: Int) throws -> [String] {
         for change in changes {
             precondition(
@@ -268,13 +220,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// An empty plain note, left by whoever had it open: removed outright when
-    /// it was never uploaded, a tombstone otherwise — deleteNote's two shapes,
-    /// so the sync needs no rule of its own.
-    ///
-    /// Writes nothing for a row with text, a locked one (its text is nil, not
-    /// empty) or none left, and says so with false. One rule for the editor
-    /// leaving a note and for the launch sweeping every note that was left.
     @discardableResult
     public func discardEmptyNote(id: String, now: Int) throws -> Bool {
         try database.withLock { db in
@@ -284,13 +229,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// The editor's undo of deleteNote: writes the captured note back exactly
-    /// as captured, dirty, with its revision raised past any delete upload
-    /// already in flight — so an accepted delete can never land after the
-    /// restore and erase the undo.
-    ///
-    /// A row the tombstone push already removed is recreated; the next push
-    /// uploads the restore (an undelete for a base above 0, a create for 0).
     public func restoreNote(_ note: Note) throws {
         try database.withLock { db in
             try db.update(
@@ -313,11 +251,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    // MARK: sync-facing API (Sync shares this target)
-
-    /// The push's snapshot: every dirty note's id, oldest edit first.
-    ///
-    /// Each row is read again right before its own request.
     func dirtyNoteIDs() throws -> [String] {
         try database.withLock { db in
             try db.rows(
@@ -327,7 +260,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// The pull's standing, read once per pull.
     func pullPoint() throws -> PullPoint {
         try database.withLock { db in
             var state: [String: String] = [:]
@@ -344,8 +276,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// A page's local rows in one query: what its rows are decided against,
-    /// each with the revision its write compares against.
     func notes(ids: [String]) throws -> [String: Note] {
         guard !ids.isEmpty else { return [:] }
         return try database.withLock { db in
@@ -363,19 +293,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// One push answer under the row's guard.
-    ///
-    /// Nothing is written when an editor write moved the revision between the
-    /// read and this write — the note's next push resolves it, as an edit —
-    /// with one exception: a delete made during the note's own upload left a
-    /// tombstone that descends from what the server took, so it stands on
-    /// that version. Still on the old one, its next push would meet the
-    /// device's own upload as another device's edit, and the table gives an
-    /// edit the win over a delete: the note would come back. A never-uploaded
-    /// note deleted during its first upload left no row at all, and the
-    /// server holds the create: the tombstone is made here, or the same
-    /// sync's pull would bring the note back. A rebase and its copy are one
-    /// transaction: both land or neither.
     func writePushAnswer(_ write: PushWrite, for note: Note) throws {
         try database.withLock { db in
             try db.transaction {
@@ -390,6 +307,8 @@ public final class LocalStore: Sendable {
                         }
                     )
                     if cleaned == 0 {
+                        // A tombstone made during the note's own upload takes the accepted version: left on the old
+                        // one, its next push meets this upload as another device's edit, and the note comes back.
                         try db.update(
                             "UPDATE notes SET base_version = ? WHERE id = ? AND deleted = 1 AND base_version = ?",
                             bind: {
@@ -399,6 +318,8 @@ public final class LocalStore: Sendable {
                             }
                         )
                         if note.base == 0 {
+                            // A never-uploaded note deleted during its first upload left no row and the server
+                            // holds the create: without this tombstone the same sync's pull brings the note back.
                             try db.update(
                                 """
                                 INSERT INTO notes (id, edited_at, base_version, deleted, dirty, revision)
@@ -468,11 +389,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// One pulled page: the rows' guarded writes, then the resume point and
-    /// epoch, then the resync bookkeeping — one transaction, the crash
-    /// boundary.
-    ///
-    /// A write whose revision moved is dropped silently.
     func writePullPage(writes: [RowWrite], resume: Int, epoch: String, resync: ResyncWrite) throws {
         try database.withLock { db in
             try db.transaction {
@@ -560,12 +476,7 @@ public final class LocalStore: Sendable {
     }
 }
 
-/// The store's one SQLite connection behind its lock.
-///
-/// `withLock` is the only way to the connection, so no statement runs
-/// outside the lock. The lock is not re-entrant: a body that calls a store
-/// method waits on itself. @unchecked because OpaquePointer is not Sendable;
-/// the lock serializes every use of the handle.
+/// `@unchecked`: OpaquePointer is not Sendable, and the lock serializes every use of the handle.
 private struct LockedConnection: @unchecked Sendable {
     private let connection: Connection
     private let lock = NSLock()
@@ -589,16 +500,9 @@ private struct LockedConnection: @unchecked Sendable {
     }
 }
 
-/// The connection as `LockedConnection.withLock` hands it to its body: every
-/// statement of the store runs through one.
 private struct Connection {
     let handle: OpaquePointer
 
-    // MARK: the statements the store's methods share
-
-    /// Creates the schema and stamps the file format.
-    ///
-    /// Fresh file only.
     func createSchema() throws {
         try exec(
             """
@@ -613,18 +517,8 @@ private struct Connection {
             """)
     }
 
-    /// Carries a pre-versioning file into the current shape: one transaction
-    /// that rebuilds the notes table from the columns the file actually has,
-    /// so every shape an older build wrote comes across — a pre-locking
-    /// file, a file an interrupted open left ALTERed, and every
-    /// current-build file with its locked notes' blobs.
-    ///
-    /// Tombstone content is dropped (the tombstone carries no content) and
-    /// a tombstone comes out dirty whatever the old arithmetic said (spec
-    /// 7.1: a tombstone is always dirty); nothing else is lost.
     func rebuild() throws {
-        // The old builds' shapes all have these columns; the blob column
-        // exists only where a build that knew locking had opened the file.
+        // `blob` exists only in a file a build that knew locking had opened.
         let columns = try tableColumns("notes")
         let blobExpression = columns.contains("blob") ? "blob" : "NULL"
         let newTable = LocalStore.schema.replacingOccurrences(
@@ -665,12 +559,9 @@ private struct Connection {
 
     func delete(_ note: Note, now: Int) throws {
         if note.base == 0 {
-            // Never uploaded: the next sync sends nothing for it. An
-            // upload in flight is writePushAnswer's to settle.
+            // An upload in flight is writePushAnswer's to settle.
             try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: note.id) })
         } else {
-            // The tombstone carries no content — a delete on the wire
-            // has no blob.
             try update(
                 """
                 UPDATE notes SET deleted = 1, text = NULL, blob = NULL, dirty = 1,
@@ -690,11 +581,8 @@ private struct Connection {
         }
     }
 
-    /// The end of a walk: clean uploaded notes it never returned were lost
-    /// in the restore — re-create them on the next push.
-    ///
-    /// The conditions are read at write time, so a note edited between the
-    /// page's read and its write is dirty already and left alone.
+    /// Unguarded by revision: the conditions are read at write time, so a note edited since the page's read is dirty
+    /// already and left alone.
     func sweep() throws {
         try update(
             """
@@ -736,10 +624,6 @@ private struct Connection {
         try rows(sql, read: { columnInt(from: $0, at: 0) }).first ?? 0
     }
 
-    // MARK: plumbing
-
-    /// One local transaction per plan and per pulled page; the lock is held,
-    /// so nothing writes between its BEGIN and COMMIT.
     func transaction<T>(_ body: () throws -> T) throws -> T {
         try exec("BEGIN IMMEDIATE")
         do {
@@ -747,8 +631,7 @@ private struct Connection {
             try exec("COMMIT")
             return result
         } catch {
-            // The original error is the reportable one; if the rollback also
-            // fails, SQLite's own recovery handles the open transaction.
+            // The first error is the one to report; a failed rollback is left to SQLite's own recovery.
             try? exec("ROLLBACK")
             throw error
         }

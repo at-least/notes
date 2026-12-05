@@ -1,24 +1,14 @@
 import Foundation
 
 public struct URLSessionNotesAPI: NotesAPI {
-    /// Injected base URL so the end-to-end tests can run plain HTTP against a
-    /// lab instance.
     private let baseURL: URL
     private let session: URLSession
 
-    /// The session the app runs on, made once per process.
-    ///
-    /// It gives up on a request that sends nothing for 20 s (PLAN's
-    /// Assumptions table holds the figure). The shared session's default
-    /// (60 s) held the editor and every form that long on a connection that
-    /// hung. It is an idle timeout, measured between packets, not over the
-    /// whole request: an upload that keeps sending is never cut, however
-    /// large the note.
+    /// The 20 s is an idle timeout between packets, not over the whole request: the default 60 s held the editor and
+    /// every form that long on a hung connection.
     static let appSession: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 20
-        // Every answer is the server's own: none from a cache, and no
-        // cookie carried from one request to the next.
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpCookieStorage = nil
@@ -26,12 +16,10 @@ public struct URLSessionNotesAPI: NotesAPI {
         return URLSession(configuration: configuration)
     }()
 
-    /// The app's client, on the session of its own.
     public init(baseURL: URL) {
         self.init(baseURL: baseURL, session: Self.appSession)
     }
 
-    /// On a session of the caller's: the tests' stubbed one.
     public init(baseURL: URL, session: URLSession) {
         self.baseURL = baseURL
         self.session = session
@@ -70,7 +58,6 @@ public struct URLSessionNotesAPI: NotesAPI {
         case 200:
             return .present(try decode(KeyringResponse.self, from: body))
         case 404:
-            // Not a failure: no keyring is the first device's answer.
             return .absent
         default:
             throw httpError(status)
@@ -92,8 +79,6 @@ public struct URLSessionNotesAPI: NotesAPI {
             throw httpError(status)
         }
     }
-
-    // MARK: plumbing
 
     private func get(_ path: String, query: [URLQueryItem]? = nil) async throws -> (status: Int, body: Data) {
         try await send(URLRequest(url: try url(path: path, query: query)))
@@ -124,10 +109,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         return (http.statusCode, body)
     }
 
-    /// The codes that mean the connection never produced a server answer.
-    ///
-    /// Any other transport failure — a cancelled task above all — is not
-    /// "the network is down", and reads as a response this client cannot use.
+    /// Every other code reads as badResponse: a cancelled task above all is not the network being down.
     private static let connectionLostCodes: Set<URLError.Code> = [
         .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
         .notConnectedToInternet, .networkConnectionLost, .secureConnectionFailed,
@@ -152,11 +134,8 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 }
 
-/// The wire's put body: all three keys always present, `blob` null exactly
-/// when `deleted` is true.
-///
-/// The custom encode is what sends the literal null: synthesized Codable
-/// would omit the key (`encodeIfPresent`), and the contract states null.
+/// The hand-written encode sends `blob` as a literal null, which the server's contract requires: the synthesized
+/// one omits the key.
 private struct PutNoteBody: Encodable {
     let baseVersion: Int
     let deleted: Bool
@@ -202,7 +181,6 @@ private struct ConflictResponse<T: Decodable>: Decodable {
     let current: T?
 }
 
-/// Both PUT endpoints answer `{"version"}` on 200 and on a keyring 409.
 private struct VersionResponse: Decodable {
     let version: Int
 }

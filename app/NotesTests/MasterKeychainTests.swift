@@ -1,5 +1,3 @@
-// Unit tests for the master key's Keychain storage, on the simulator's real
-// Keychain.
 import CryptoKit
 import Foundation
 import Security
@@ -12,7 +10,6 @@ struct MasterKeychainTests {
     private let key = SymmetricKey(size: .bits256)
     private let service = "com.newlix.notes.tests." + UUID().uuidString
 
-    /// The Keychain's answer to a save that is refused.
     private let refused: @Sendable ([String: Any]) -> OSStatus = { _ in errSecInteractionNotAllowed }
 
     @Test
@@ -20,7 +17,6 @@ struct MasterKeychainTests {
         let keychain = MasterKeychain(service: service, add: refused)
         keychain.save(key)
         #expect(keychain.read() == .key(key))
-        // The next launch is a new process: it finds no item and asks again.
         #expect(MasterKeychain(service: service, add: refused).read() == .notFound)
     }
 

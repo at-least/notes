@@ -1,5 +1,3 @@
-// Command notes stores opaque encrypted blobs behind a tailnet-only
-// listener. See PLAN.md for the design.
 package main
 
 import (
@@ -10,9 +8,6 @@ import (
 	"time"
 )
 
-// No flags: the one deployment has one address (caddy is the only client)
-// and one database path (the systemd unit mounts it). A flag would be a
-// way to run a second instance nobody runs.
 const (
 	listenAddr = "127.0.0.1:8790"
 	dbPath     = "/srv/db/notes/notes.db"
@@ -27,8 +22,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("make epoch: %v", err)
 	}
-	// A fresh epoch on every start tells clients that seqs may have gone
-	// backwards (a database restored from backup): they resync from 0.
 	server := &server{
 		store: store,
 		epoch: epoch,

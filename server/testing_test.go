@@ -1,9 +1,5 @@
 package main
 
-// Test fixtures shared by server_test.go (unit tests, which may name the
-// store) and acceptance_test.go (build tag acc, HTTP only). The acc tag
-// excludes each file from the other's run; this one compiles in both.
-
 import (
 	"bytes"
 	"encoding/json"
@@ -20,8 +16,6 @@ func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
 	return newStampedTestServer(t, dbPath, func() int64 { return time.Now().UnixMilli() })
 }
 
-// newStampedTestServer is newTestServer with the clock given: each note PUT
-// stamps updated_at with the value now returns.
 func newStampedTestServer(t *testing.T, dbPath string, now func() int64) (*httptest.Server, *store) {
 	t.Helper()
 	if dbPath == "" {
@@ -66,9 +60,6 @@ func (c client) do(method, path string, body any) (int, map[string]any) {
 	return status, parsed
 }
 
-// doRaw sends body as the request's bytes, for a body json.Marshal cannot
-// make (one of an exact size, or not JSON), and returns the error instead of
-// failing the test, so a goroutine can report it.
 func (c client) doRaw(method, path string, body []byte) (int, map[string]any, error) {
 	req, err := http.NewRequest(method, c.ts.URL+path, bytes.NewReader(body))
 	if err != nil {

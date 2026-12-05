@@ -18,8 +18,7 @@ final class NotesUITests: XCTestCase {
         super.tearDown()
         terminateRunningApp()
         let directory = try XCTUnwrap(tempDirectory, "the test never created its temp directory")
-        // Keep the directory on failure: the fake server's file is the first
-        // place to look when a relaunch test loses its data.
+        // Kept on failure: the fake server's file shows what a relaunch test lost.
         if testRun?.failureCount == 0 {
             try? FileManager.default.removeItem(at: directory)
         } else {
@@ -27,9 +26,7 @@ final class NotesUITests: XCTestCase {
         }
     }
 
-    /// A leftover instance would be adopted by the next
-    /// XCUIApplication(bundleIdentifier:) with the wrong temp directory and
-    /// server, so nothing may be alive.
+    /// A leftover instance is adopted by the next XCUIApplication(bundleIdentifier:), with the wrong temp directory and server.
     private func terminateRunningApp() {
         #if os(macOS)
             for running in NSWorkspace.shared.runningApplications
@@ -39,30 +36,16 @@ final class NotesUITests: XCTestCase {
         #endif
     }
 
-    /// macOS exec's the binary directly: the XCUITest launch never attaches
-    /// a window scene on this machine, and NSWorkspace openApplication drops
-    /// configuration.arguments (measured 2026-11-25).
-    ///
-    /// The app pulls itself
-    /// to the front on launch (NotesApp's -uitest hook). The waits stay
-    /// here; the caller asserts the app appeared.
     private func launchApp() throws -> XCUIApplication {
         try launchApp(storeDirectory: XCTUnwrap(tempDirectory, "the test has no temp directory"))
     }
 
-    /// Launches with `-uitest-temp-store <storeDirectory>`: the default is
-    /// the test's temp directory; a store that will not open (its folder
-    /// under a regular file) is reached through another path.
     private func launchApp(storeDirectory: URL) throws -> XCUIApplication {
         #if os(macOS)
             try spawnProcess(storeDirectory: storeDirectory)
             let app = XCUIApplication(bundleIdentifier: Self.bundleID)
-            // A wait that found nothing skips the activation below, as the
-            // caller's failing assert ends the test instead.
             guard app.waitForExistence(timeout: 30) else { return app }
-            // The test runner holds the frontmost slot between tests; the app's
-            // own retrying activation races it. activate() is the authoritative
-            // handover the synthesized events require.
+            // The test runner holds the frontmost slot between tests, and synthesized events need activate() to take it.
             app.activate()
             sleep(2)  // the app's own activation and first paint
             return app
@@ -75,6 +58,8 @@ final class NotesUITests: XCTestCase {
     }
 
     #if os(macOS)
+        /// The binary is exec'd: the XCUITest launch never attaches a window scene on this machine, and NSWorkspace
+        /// openApplication drops configuration.arguments (measured 2026-11-25).
         private func spawnProcess(storeDirectory: URL) throws {
             terminateRunningApp()
             for _ in 0..<50
@@ -108,10 +93,6 @@ final class NotesUITests: XCTestCase {
         }
     #endif
 
-    /// Launches and drives setup: type the password, tap Set Password.
-    ///
-    /// The wait for the setup screen stays here; the caller asserts the
-    /// screen appeared and the list followed.
     private func setUpThroughSetupFlow() throws -> (app: XCUIApplication, setupScreenShown: Bool) {
         let app = try launchApp()
         XCTAssertTrue(app.exists, "spawned app did not appear")
@@ -125,8 +106,7 @@ final class NotesUITests: XCTestCase {
         return (app, setupScreenShown)
     }
 
-    /// click on macOS (press(forDuration:) has a stricter foreground gate),
-    /// tap on iOS.
+    /// macOS clicks: press(forDuration:) has a stricter foreground gate.
     private func click(_ element: XCUIElement) {
         #if os(macOS)
             element.click()
@@ -135,18 +115,12 @@ final class NotesUITests: XCTestCase {
         #endif
     }
 
-    /// The list is shown when New Note exists — directly, or behind the
-    /// toolbar overflow popup: a narrow window hides it there (measured on a
-    /// 900 pt window, macOS 27.2).
+    /// A narrow window hides New Note behind the toolbar's overflow popup (measured on a 900 pt window, macOS 27.2).
     private func isListShown(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
         if app.buttons["New Note"].waitForExistence(timeout: timeout) { return true }
         return app.popUpButtons["more toolbar items"].waitForExistence(timeout: 5)
     }
 
-    /// Taps New Note — directly, or behind the toolbar overflow popup.
-    ///
-    /// Returns false when New Note is offered by neither the toolbar nor its
-    /// overflow.
     private func tapNewNote(_ app: XCUIApplication) -> Bool {
         let newNote = app.buttons["New Note"]
         if newNote.waitForExistence(timeout: 5) {
@@ -167,14 +141,7 @@ final class NotesUITests: XCTestCase {
         return false
     }
 
-    /// On iPhone the editor pushes over the list; on macOS both panes are
-    /// always visible.
-    ///
-    /// Returns to the list where a list assertion can run, and reports
-    /// whether it reappeared; the caller asserts.
     private func showList(_ app: XCUIApplication) -> Bool {
-        // The push's back button is the navigation bar's "Notes"; a caller
-        // already on the list, and every macOS caller, finds none at once.
         let back = app.navigationBars.buttons["Notes"]
         if back.exists {
             back.tap()
@@ -182,8 +149,6 @@ final class NotesUITests: XCTestCase {
         return isListShown(app, timeout: 10)
     }
 
-    /// Waits for the editor to appear and returns it; the caller asserts it
-    /// did.
     private func waitForEditor(_ app: XCUIApplication) -> XCUIElement {
         let editor = app.textViews.firstMatch
         _ = editor.waitForExistence(timeout: 10)
@@ -213,18 +178,11 @@ final class NotesUITests: XCTestCase {
         try JSONSerialization.data(withJSONObject: state).write(to: serverStateFileURL, options: .atomic)
     }
 
-    /// The fake server's keyring, rewritten by the test: garbage (an
-    /// unreadable record) or another key's.
     private enum ServerKeyring {
         static let unreadable = "AAAA"
 
-        /// A keyring of another device's key.
-        ///
-        /// Readable (format 1; the reader takes the work factor from the
-        /// blob, so 100 iterations), a key id that is not this device's, and
-        /// a wrap no password opens. The stale-key route is reached through
-        /// it alone: an unreadable keyring stops the sync and keeps the
-        /// Keychain item.
+        /// A readable keyring of another key, the only way to the stale-key route: an unreadable one stops the sync and
+        /// keeps the Keychain item.
         static var anotherKey: String {
             let json =
                 "{\"format\":1,\"keyID\":\"0123456789abcdef\",\"kdf\":\"pbkdf2-sha256\",\"iterations\":100,"
@@ -234,9 +192,7 @@ final class NotesUITests: XCTestCase {
         }
     }
 
-    /// A locked note the format writer sealed under another password (the
-    /// acceptance suite's golden): the row a test makes the server gain,
-    /// as a device with another password would publish one.
+    /// The acceptance suite's golden: a locked note sealed under another password.
     private static let arrivingLockedNoteID = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
     private static let arrivingLockedNoteBlob =
         "AqMW6iHldj5pgGqMexvGGiMACSfA7K8iMv6T81BheYXjTVg8sn/McsZIY5E84jsmEp4RriaXZuptR5hKt4iWFSxjomOXcjrqhnZZ02PfIvt1t78P37Nrm2ZnQNSvyqvYiamZ+XncXjGQo9WhwhlovlyvH9PuT6TBiwqlU7LBs6A=="
@@ -248,8 +204,6 @@ final class NotesUITests: XCTestCase {
         }
     }
 
-    /// Waits for the fake server to hold the keyring PUT (the marker file
-    /// it writes there) and returns whether it did.
     private func waitForKeyringPutHeld(timeout: TimeInterval) -> Bool {
         guard let marker = try? keyringPutHeldMarkerURL else { return false }
         let held = XCTNSPredicateExpectation(
@@ -257,8 +211,6 @@ final class NotesUITests: XCTestCase {
         return XCTWaiter.wait(for: [held], timeout: timeout) == .completed
     }
 
-    /// Rewrites the server state while the PUT is held: applies `change`
-    /// and releases the hold.
     private func releaseKeyringPut(_ change: (inout [String: Any]) -> Void) throws {
         var state = try XCTUnwrap(readServerState(), "server state unreadable at the release")
         change(&state)
@@ -266,10 +218,6 @@ final class NotesUITests: XCTestCase {
         try writeServerState(state)
     }
 
-    /// Opens Change Password from the list's toolbar — its one entry
-    /// point, so a caller inside a note goes back to the list first — types
-    /// the current and the new password, and submits: the form asks for
-    /// both whatever the session holds.
     private func submitChangePassword(_ app: XCUIApplication, current: String, new: String) throws {
         let settings = app.buttons["Change Password"]
         XCTAssertTrue(
@@ -289,11 +237,6 @@ final class NotesUITests: XCTestCase {
         click(app.buttons["ChangePasswordSubmit"])
     }
 
-    /// Polls the fake server's state file until `met` holds.
-    ///
-    /// `met` holding is the debounced push landing; the notes last read are
-    /// returned whether or not they met it, so the test can assert got vs
-    /// want.
     private func pollServerNotes(until met: @escaping ([String: [String: Any]]) -> Bool)
         -> [String: [String: Any]]?
     {
@@ -314,14 +257,10 @@ final class NotesUITests: XCTestCase {
         return notes
     }
 
-    /// Waits for the debounced push to reach the fake server and returns
-    /// the notes it holds; the test asserts they are there.
     private func waitForServerPush() -> [String: [String: Any]]? {
         pollServerNotes(until: { !$0.isEmpty })
     }
 
-    /// Swipes the row and taps Delete; returns whether the swipe surfaced
-    /// the Delete action, and the caller asserts it did.
     private func swipeToDelete(_ app: XCUIApplication, row: XCUIElement) -> Bool {
         row.swipeLeft()
         let swipeDelete = app.buttons["Delete"]
@@ -332,18 +271,10 @@ final class NotesUITests: XCTestCase {
         return shown
     }
 
-    /// Deletes the note and waits for the debounced push to reach the fake
-    /// server.
-    ///
-    /// It returns only after the push has landed, so the notes it returns
-    /// are the tombstone's. The test asserts the Undo offer appeared and the
-    /// server's notes all carry deleted.
     private func deleteNoteAndWaitForTheTombstonePush(_ app: XCUIApplication, row: XCUIElement)
         -> (undoOffered: Bool, serverNotes: [String: [String: Any]]?)
     {
         XCTAssertTrue(swipeToDelete(app, row: row), "swipe Delete action did not appear")
-        // The delete lands at once; the undo offer is the visible trace that
-        // the tap did.
         let undo = app.buttons["Undo"]
         let undoOffered = undo.waitForExistence(timeout: 5)
         let serverNotes = pollServerNotes(until: { notes in
@@ -352,8 +283,6 @@ final class NotesUITests: XCTestCase {
         return (undoOffered, serverNotes)
     }
 
-    /// Opens the note's row and waits for its editor; the caller asserts the
-    /// row was in the list and the editor opened.
     private func openNote(_ app: XCUIApplication, titled title: String) -> (editor: XCUIElement, rowShown: Bool) {
         let row = app.staticTexts[title]
         let rowShown = row.waitForExistence(timeout: 10)
@@ -391,28 +320,21 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(editor.exists, "editor did not open")
         editor.typeText("\nwhole milk")
         XCTAssertTrue(showList(app), "list did not reappear")
-        // Where the caret sat decides which line holds the typed text:
-        // match the row loosely.
+        // The caret's place decides which line holds the typed text, so the row is matched by CONTAINS.
         let editedRow = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "whole milk")).firstMatch
         XCTAssertTrue(editedRow.waitForExistence(timeout: 10), "edited text did not appear in the list")
 
-        // The delete below must hit a pushed note: an unpushed one is hard
-        // deleted, and no tombstone exists to keep it out of a broken list.
+        // Pushed first: an unpushed note is hard deleted and leaves no tombstone for a broken list to show.
         let pushedNotes = try XCTUnwrap(waitForServerPush(), "the pushed note never reached the fake server")
         XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
         XCTAssertTrue(swipeToDelete(app, row: editedRow), "swipe Delete action did not appear")
         XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5), "delete did not offer Undo")
-        // The row must vanish at once, before the debounced sync (2s) can
-        // clean a tombstone out of the store: a longer wait would also pass
-        // on a notes() that lists deleted rows, once the sync removes the
-        // tombstone for real.
+        // 1.5 s is under the debounced sync's 2 s: once the sync removes the tombstone, a list that shows deleted
+        // rows passes too.
         let rowGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: editedRow)
         wait(for: [rowGone], timeout: 1.5)
     }
 
-    /// The edit's sync trigger waits for the last keystroke: a second after
-    /// the typing ended the server holds nothing, and the note is there
-    /// within the ten seconds every push wait in this file allows.
     func testAnEditIsPushedAboutTwoSecondsAfterTheLastKeystroke() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -423,9 +345,8 @@ final class NotesUITests: XCTestCase {
         click(editor)
         editor.typeText("Debounced")
 
-        // The file is read from here, with no automation round trip: the
-        // first sample is a few milliseconds after the last keystroke went
-        // out, and the push that waited nothing lands inside the first few.
+        // Read in process: an automation round trip would take the first sample too late to catch a push that did
+        // not wait.
         let quiet: TimeInterval = 1
         let typingEnded = Date()
         var pushedAfter: TimeInterval?
@@ -445,8 +366,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
     }
 
-    /// The Undo offer is the delete's only trace, and it must not sit
-    /// forever: five seconds after the delete the note is gone for good.
     func testUndoOfferExpiresAfterFiveSeconds() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -490,8 +409,6 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// An empty note is discarded as it is left: back on the list after a
-    /// New Note that was never typed into, no row is left behind.
     func testAnAbandonedNewNoteLeavesNoRow() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
@@ -499,7 +416,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
         XCTAssertTrue(waitForEditor(app).exists, "editor did not appear")
         #if os(iOS)
-            // Change Password has one entry point, the list's toolbar.
             XCTAssertFalse(app.buttons["Change Password"].exists, "the note's toolbar offers Change Password")
         #endif
         XCTAssertTrue(showList(app), "list did not reappear")
@@ -508,9 +424,6 @@ final class NotesUITests: XCTestCase {
             "the abandoned new note left a row\(app.debugDescription)")
     }
 
-    /// The press after an abandoned one opens a fresh note on the editor,
-    /// keyboard up; the abandoned one is neither reopened nor left in the
-    /// list.
     func testANewNotePressAfterAnAbandonedOneFocusesTheEditor() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
@@ -554,8 +467,6 @@ final class NotesUITests: XCTestCase {
         wait(for: [bananaGone], timeout: 10)
     }
 
-    /// The line is shown, and in the error voice: a sync that stopped is
-    /// red, where a row's own title is not.
     func testAFailedSyncShowsTheAttentionLineInRed() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -577,13 +488,8 @@ final class NotesUITests: XCTestCase {
         #endif
     }
 
-    /// Whether the element's picture holds a red pixel.
-    ///
-    /// The voice is a color,
-    /// and the screen is the only place it shows: the error voice's red
-    /// (system red, 255/59/48) keeps its channel distances wherever
-    /// antialiasing blends it halfway into either background; the primary
-    /// and secondary grays never do.
+    /// The voice is a color only the screen shows: system red (255/59/48) keeps its channel distances where
+    /// antialiasing blends it into either background, and the grays never do.
     private func speaksInRed(_ element: XCUIElement) -> Bool {
         guard let picture = element.screenshot().image.cgImage else { return false }
         let width = picture.width
@@ -609,13 +515,6 @@ final class NotesUITests: XCTestCase {
         return false
     }
 
-    /// Makes a sync fail and keep failing: the pushed row is re-served with
-    /// a blob the master key cannot open, at a seq past the local cursor, so
-    /// the relaunch's pull stops on it — and so does every sync after, the
-    /// resume point never passing the row.
-    ///
-    /// The wait for the attention line stays here; the caller asserts it
-    /// appeared.
     private func relaunchOntoAFailedSync(_ app: XCUIApplication) throws
         -> (relaunched: XCUIApplication, attention: XCUIElement)
     {
@@ -642,9 +541,6 @@ final class NotesUITests: XCTestCase {
         return (relaunched, attention)
     }
 
-    /// A sync message that stands takes the bottom row's words, never its
-    /// Undo: a delete made under it still offers the button, and the button
-    /// takes the delete back.
     func testAStandingSyncMessageKeepsTheUndoOffer() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -685,8 +581,7 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// The relaunch is the only observation window: the list would otherwise
-    /// be rebuilt by a user action.
+    /// The relaunch is the only window: a user action would rebuild the list itself.
     func testPulledNoteAppearsInTheList() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -708,9 +603,6 @@ final class NotesUITests: XCTestCase {
             "the fake server notes are not all deleted")
         app.terminate()
 
-        // Rewind the server to the note's live blob, at a version and seq
-        // past what the local cursor has seen: the relaunch's pull must
-        // resurrect the note into the list.
         var state = try XCTUnwrap(readServerState(), "server state unreadable at rewrite time")
         var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
         let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
@@ -757,13 +649,9 @@ final class NotesUITests: XCTestCase {
             "# Heading one\n\n**bold** move",
             "the editor does not show the note's markdown after leaving the preview")
 
-        // Preview persists across a note switch: the mode belongs to the
-        // session's reading, not to the note it was switched on for.
-        // Creating a note is writing, so New Note still opens the editor.
         createNote(app, text: "# Second note\n\nplain second body")
         previewButton.tap()
         XCTAssertTrue(showList(app), "list did not reappear")
-        // The row reads as the preview does: no heading markers.
         let secondRow = app.staticTexts["Second note"]
         XCTAssertTrue(secondRow.waitForExistence(timeout: 10), "second row did not appear\n\(app.debugDescription)")
         secondRow.tap()
@@ -780,11 +668,6 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// Waits until the editor's text is `expected` and returns the text
-    /// last read, so no step races the one before it.
-    ///
-    /// The test asserts got vs want: an unasserted wait would let every
-    /// toolbar action no-op unnoticed.
     private func settledEditorText(_ editor: XCUIElement, expected: String) -> String {
         let matched = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", expected),
@@ -812,8 +695,6 @@ final class NotesUITests: XCTestCase {
                 settledEditorText(editor, expected: "****"),
                 "****",
                 "the editor does not show the expected text")
-            // The caret sits between the pairs: "\n" and every later action
-            // land inside the bold markers, not after them.
             editor.typeText("hi")
             XCTAssertEqual(
                 settledEditorText(editor, expected: "**hi**"),
@@ -835,7 +716,6 @@ final class NotesUITests: XCTestCase {
                 "**hi\n*yo***",
                 "the editor does not show the expected text")
             app.buttons["Markdown Heading"].tap()
-            // The heading action has one level, ###.
             XCTAssertEqual(
                 settledEditorText(editor, expected: "**hi\n### *yo***"),
                 "**hi\n### *yo***",
@@ -865,8 +745,6 @@ final class NotesUITests: XCTestCase {
                 settledEditorText(editor, expected: "**hi\n- ### *yo[example.com](url)***"),
                 "**hi\n- ### *yo[example.com](url)***",
                 "the editor does not show the expected text")
-            // The caret sits before the link's closing bracket; the code
-            // markers land there, the caret between them.
             app.buttons["Markdown Code"].tap()
             XCTAssertEqual(
                 settledEditorText(editor, expected: "**hi\n- ### *yo[example.com``](url)***"),
@@ -880,27 +758,13 @@ final class NotesUITests: XCTestCase {
         }
     #endif
 
-    /// The lock sheet's own Lock button.
-    ///
-    /// The toolbar's is "Lock Note" with an identifier, so the sheet's label
-    /// is the sheet's alone.
+    /// The toolbar's button is labelled "Lock Note", so the label "Lock" is the sheet's alone.
     private func lockSheetButton(_ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(
             NSPredicate(format: "label == %@", "Lock")
         ).firstMatch
     }
 
-    /// Creates a note, locks it through the lock sheet, and returns with
-    /// the list showing its locked row.
-    ///
-    /// The waits stay here; the caller asserts each screen appeared and the
-    /// row shows locked.
-    ///
-    /// Call it on a fresh process: setup or unlock cached the typed password
-    /// for the session, and no lock sheet opens while the cache holds; a
-    /// fresh process clears the cache, so the lock still exercises
-    /// the password path — a typo must not seal the note under a password
-    /// nobody can recover.
     private func createAndLockNote(_ app: XCUIApplication, text: String)
         -> (lockedRow: XCUIElement, lockToolbarShown: Bool, lockSheetShown: Bool, lockSheetButtonShown: Bool)
     {
@@ -916,10 +780,8 @@ final class NotesUITests: XCTestCase {
             click(sheetPassword)
             sheetPassword.typeText(Self.password)
         }
-        // Locking runs the KDF twice (verify, then seal); the sheet stays up
-        // while it works. The locked detail's own Password field would keep
-        // sheetPassword's query alive, so the dismiss is waited on through
-        // that button instead.
+        // The dismiss is waited on through the sheet's button: the locked detail's own Password field keeps
+        // sheetPassword's query alive.
         let sheetLockButton = lockSheetButton(app)
         let lockSheetButtonShown = sheetLockButton.waitForExistence(timeout: 5)
         if lockSheetButtonShown {
@@ -948,8 +810,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
 
-        // The seal cached the password for the session; only a fresh process
-        // (no cache) meets the prompt the swipe must open.
         let relaunched = try launchApp()
         XCTAssertTrue(relaunched.exists, "spawned app did not appear")
         let row = relaunched.staticTexts["Locked Note"]
@@ -970,9 +830,6 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// A locked note the session holds open deletes like any other: its
-    /// swipe is a delete, and the Undo offer brings the row back, blob and
-    /// all — it reads locked again, not as its plaintext.
     func testAnOpenedLockedNoteDeletesBySwipeAndUndoBringsItBack() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -987,8 +844,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockSheetButtonShown, "lock sheet button did not appear")
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
 
-        // A fresh process holds no verified password: the row's detail
-        // prompts, and this unlock opens the note for the session.
         let relaunched = try launchApp()
         XCTAssertTrue(relaunched.exists, "spawned app did not appear")
         let row = relaunched.staticTexts["Locked Note"]
@@ -1018,8 +873,6 @@ final class NotesUITests: XCTestCase {
             "the restored note lost its lock: its plaintext is in the row\n\(relaunched.debugDescription)")
     }
 
-    /// The locked swipe posts no notice — the unlock prompt it opened is
-    /// the whole answer — and a later delete still shows its undo offer.
     func testLockedSwipeOpensNoNoticeAndDeleteStillOffersUndo() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1086,11 +939,6 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// Unlocks the locked detail in front (its row was tapped): types the
-    /// password, taps Unlock, and returns the editor that opens.
-    ///
-    /// The waits stay here; the caller asserts the detail appeared and the
-    /// editor opened.
     private func unlockThroughDetail(_ app: XCUIApplication) -> (editor: XCUIElement, detailShown: Bool) {
         let detailPassword = app.secureTextFields["Password"]
         let detailShown = detailPassword.waitForExistence(timeout: 10)
@@ -1105,9 +953,6 @@ final class NotesUITests: XCTestCase {
         return (app.textViews.firstMatch, detailShown)
     }
 
-    /// A locked note survives the relaunch with an edit made while it was
-    /// unlocked: the migration path must not rebuild the store, and the
-    /// reseal must reach it.
     func testRelaunchKeepsAnUnlockedNoteEdit() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1121,9 +966,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
         XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
-        // The seal cached the password for that session: the detail would
-        // open on its own. A fresh process meets the prompt this test
-        // unlocks through.
         let relaunched = try launchApp()
         XCTAssertTrue(relaunched.exists, "spawned app did not appear")
         let row = relaunched.staticTexts["Locked Note"]
@@ -1173,8 +1015,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
 
-        // The seal verified the password into the session cache: the locked
-        // detail opens on its own, with no password field.
         lockedRow.tap()
         let editor = waitForEditor(fresh)
         XCTAssertTrue(editor.exists, "editor did not appear")
@@ -1184,12 +1024,9 @@ final class NotesUITests: XCTestCase {
             "unlocked text not visible; editor value: \(value)"
         )
 
-        // The edit reseals into the store under the session key, so it must
-        // survive the next unlock.
         click(editor)
         editor.typeText("\nedit after unlock")
 
-        // The session holds the key: no sheet appears and no KDF runs.
         let lockToolbarButton = fresh.buttons["LockToolbar"]
         let sheetLockButton = lockSheetButton(fresh)
         lockToolbarButton.tap()
@@ -1199,8 +1036,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(
             lockedRow.waitForExistence(timeout: 10), "row did not show the locked state after relock\n\(fresh.debugDescription)")
 
-        // A fresh process has no cached password: the locked detail prompts,
-        // and a typo is reported there while the note stays shut.
         let relaunched = try launchApp()
         XCTAssertTrue(relaunched.exists, "spawned app did not appear")
         let row = relaunched.staticTexts["Locked Note"]
@@ -1219,8 +1054,6 @@ final class NotesUITests: XCTestCase {
             typo.waitForExistence(timeout: 10),
             "the wrong password was never reported\n\(relaunched.debugDescription)"
         )
-        // The app cleared and refocused the field after the typo, so the
-        // retry types straight into it.
         let (reopenedEditor, reopenedDetailShown) = unlockThroughDetail(relaunched)
         XCTAssertTrue(reopenedDetailShown, "locked detail did not appear\n\(relaunched.debugDescription)")
         XCTAssertTrue(reopenedEditor.exists, "editor did not open after unlock")
@@ -1231,9 +1064,6 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// The server lost its keyring row (a restored database): no password
-    /// opens a keyring that is not there, so the next sync tears the session
-    /// down and setup returns — the only screen that can create a keyring.
     func testWipedServerKeyringReturnsToSetup() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1258,15 +1088,6 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// The unlock screen verifies the typed password before the session
-    /// starts: a wrong password is refused with the error line, and the app
-    /// never enters the notes.
-    ///
-    /// The screen is reached the way the app reaches it: the device's key
-    /// stops matching the server keyring (the password changed on another
-    /// device), the sync tears the session down, and the keyring check
-    /// routes to unlock. The keyring is another key's, so no password opens
-    /// it — but a wrong password must still be refused, not waved through.
     func testUnlockScreenRefusesAWrongPassword() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1292,13 +1113,6 @@ final class NotesUITests: XCTestCase {
             "the wrong password was never refused on the unlock screen\n\(relaunched.debugDescription)")
     }
 
-    /// A second device holds no key and meets the server's keyring: the
-    /// unlock screen asks for the password the first device set.
-    ///
-    /// A wrong one
-    /// is refused there, the right one reaches the list with the first
-    /// device's notes, and the relaunch needs no password again: the key was
-    /// saved.
     func testASecondDeviceUnlocksWithTheFirstOnesPasswordAndKeepsTheKey() throws {
         let (first, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(first.debugDescription)")
@@ -1309,10 +1123,7 @@ final class NotesUITests: XCTestCase {
         XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
         first.terminate()
 
-        // The fake keeps its state per store directory; one server stands
-        // behind both devices, so the second device's directory gets the
-        // first's server state. The directory's name is the Keychain
-        // service's suffix, so it is this test's alone.
+        // The directory's name is the Keychain service's suffix: the UUID keeps the second device's item this test's alone.
         let secondDirectory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
             .appendingPathComponent("second-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: true)
@@ -1333,7 +1144,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(
             refused.waitForExistence(timeout: 30),
             "the wrong password was never refused on the unlock screen\n\(second.debugDescription)")
-        // The refusal cleared the field and took the focus back.
         click(passwordField)
         passwordField.typeText(Self.password)
         click(second.buttons["Unlock"])
@@ -1352,16 +1162,6 @@ final class NotesUITests: XCTestCase {
             "the relaunch is on the unlock screen\n\(relaunched.debugDescription)")
     }
 
-    /// The stale-key flow deletes the Keychain item, and the relaunch is
-    /// what shows it.
-    ///
-    /// Reached the way the app reaches it (the other key's keyring above),
-    /// the flow tears the session down once the unlock screen is up — then
-    /// the app is terminated and relaunched. With the item deleted the launch
-    /// routes to the unlock screen; with the old key still in the Keychain
-    /// the launch would show the list first, and only the sync's keyring
-    /// check would tear it back down, with the stale-key prompt the
-    /// relaunch must never show.
     func testStaleKeyDeletesTheKeychainItem() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1380,13 +1180,8 @@ final class NotesUITests: XCTestCase {
             "the stale key never reached the unlock screen\n\(stale.debugDescription)")
         stale.terminate()
 
-        // The relaunch polls, and the list and the stale-key prompt are
-        // watched for the whole wait. The prompt is what tells the two
-        // launches apart: without the deletion the list lives only the
-        // milliseconds before the sync tears it down, less than the ~3 s the
-        // automation session takes to its first snapshot (measured
-        // 2026-12-02), and it comes back with the stale-key prompt; the
-        // list is watched anyway, for a slower teardown.
+        // Without the deletion the list lives only until the sync tears it down, less than the ~3 s the automation
+        // session takes to its first snapshot (measured 2026-12-02): the stale-key prompt tells the two launches apart.
         let relaunched = try launchApp()
         XCTAssertTrue(relaunched.exists, "spawned app did not appear")
         let passwordField = relaunched.secureTextFields["Password"]
@@ -1413,11 +1208,6 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// Becoming active syncs: a note another device deleted while the app
-    /// sat in the background leaves the list on return, with no edit of its
-    /// own to trigger the debounced push. The server changes under a live
-    /// app here — the fake rereads its file — and the only sync trigger left
-    /// is the scene coming back active.
     #if os(iOS)
         func testBecomingActiveSyncs() throws {
             let (app, setupScreenShown) = try setUpThroughSetupFlow()
@@ -1437,8 +1227,6 @@ final class NotesUITests: XCTestCase {
             )
             XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
 
-            // Another device's delete: the row becomes a tombstone at a
-            // version and seq past the local cursor.
             var state = try XCTUnwrap(readServerState(), "server state unreadable at the rewrite")
             var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
             let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
@@ -1454,9 +1242,7 @@ final class NotesUITests: XCTestCase {
             try writeServerState(state)
 
             app.activate()
-            // The list is waited back first: a negative wait evaluated on a
-            // snapshot taken before the list reappeared would pass with no
-            // sync at all.
+            // The list is waited back first: a negative wait on a snapshot taken before it reappeared passes with no sync.
             XCTAssertTrue(isListShown(app, timeout: 10), "the list did not come back on return")
             let rowGone = expectation(
                 for: NSPredicate(format: "exists == 0"), evaluatedWith: row)
@@ -1466,9 +1252,6 @@ final class NotesUITests: XCTestCase {
         }
     #endif
 
-    /// Another device's edit of the open note arrives through a sync: the
-    /// editor shows the store's new text, and the next keystroke lands on it
-    /// — never the old text written over the pulled one.
     #if os(iOS)
         func testAPulledEditReplacesTheOpenEditorsText() throws {
             let (app, setupScreenShown) = try setUpThroughSetupFlow()
@@ -1487,8 +1270,6 @@ final class NotesUITests: XCTestCase {
                 object: nil
             )
             XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
-            // The server re-serves the pushed note with another text at its
-            // next read, past the local cursor; becoming active pulls it.
             var state = try XCTUnwrap(readServerState(), "server state unreadable at the edit")
             state["edits"] = [try XCTUnwrap(pushedNotes.keys.first, "no note id on the server"): "Edited elsewhere"]
             try writeServerState(state)
@@ -1505,8 +1286,6 @@ final class NotesUITests: XCTestCase {
         }
     #endif
 
-    /// Another device's delete of the open note arrives through a sync: the
-    /// editor leaves with the note and the list no longer shows its row.
     #if os(iOS)
         func testAPulledDeleteClosesTheOpenNote() throws {
             let (app, setupScreenShown) = try setUpThroughSetupFlow()
@@ -1550,9 +1329,6 @@ final class NotesUITests: XCTestCase {
         }
     #endif
 
-    /// A local store that will not open is said in one screen, with a Try
-    /// Again that opens the model afresh once the store can: the store's folder under a regular file, the file gone,
-    /// then the button.
     func testAStoreThatWillNotOpenSaysSo() throws {
         let directory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
         let blocker = directory.appendingPathComponent("blocker")
@@ -1571,16 +1347,11 @@ final class NotesUITests: XCTestCase {
             "Try Again did not open the model once the store could: setup did not appear\n\(blocked.debugDescription)")
     }
 
-    /// The lock sheet verifies the typed password against the keyring before
-    /// anything seals: a typo must be refused with nothing sealed, because a
-    /// note sealed under a typo can never be opened again.
     func testLockWithATypoSealsNothing() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
         app.terminate()
-        // A fresh process holds no verified password, so the lock goes
-        // through the sheet this test types the typo into.
         let fresh = try launchApp()
         XCTAssertTrue(fresh.exists, "spawned app did not appear")
         createNote(fresh, text: "Precious")
@@ -1597,7 +1368,6 @@ final class NotesUITests: XCTestCase {
         click(lockSheetButton(fresh))
         let refused = fresh.staticTexts["That password is incorrect. Try again."]
         XCTAssertTrue(refused.waitForExistence(timeout: 10), "the typo was never refused\n\(fresh.debugDescription)")
-        // Nothing was sealed: canceling the sheet brings back the plain row.
         click(fresh.buttons["Cancel"])
         XCTAssertTrue(showList(fresh), "list did not reappear")
         XCTAssertTrue(
@@ -1610,15 +1380,11 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// The sheet's verified password joins the session cache: the next lock
-    /// seals straight away, with no sheet and no retyped password.
     func testSecondLockUsesTheSessionPassword() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
         app.terminate()
-        // A fresh process seals the first note through the sheet; the sheet's
-        // verified password joins the session cache.
         let fresh = try launchApp()
         XCTAssertTrue(fresh.exists, "spawned app did not appear")
         let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
@@ -1647,20 +1413,13 @@ final class NotesUITests: XCTestCase {
         )
     }
 
-    /// The lock sheet's Cancel is disabled while the seal runs: the sheet
-    /// closes by itself when the seal ends, and a Cancel in that window would
-    /// leave a note still locking behind a sheet already gone.
     func testTheLockSheetsCancelIsDisabledWhileTheSealRuns() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-        // A fresh process holds no verified password: the lock goes through
-        // the sheet, whose Cancel is the button under test.
         app.terminate()
         let fresh = try launchApp()
         XCTAssertTrue(fresh.exists, "the app did not appear")
-        // Every keyring read now takes a while, so the seal stays in flight
-        // long enough to read its sheet.
         var state = try XCTUnwrap(readServerState(), "server state unreadable at the slow read")
         state["keyringReadDelayMs"] = 8000
         try writeServerState(state)
@@ -1675,14 +1434,12 @@ final class NotesUITests: XCTestCase {
         click(sheetPassword)
         sheetPassword.typeText(Self.password)
         click(lockSheetButton(fresh))
-        // Cancel must still be up to count: a sheet that left reads the same
-        // as a disabled button.
+        // exists is checked too: a sheet that left reads the same as a disabled button.
         let disabled = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND enabled == false"), object: cancel)
         XCTAssertEqual(
             XCTWaiter.wait(for: [disabled], timeout: 10), .completed,
             "the sheet's Cancel stayed enabled while the seal ran\n\(fresh.debugDescription)")
-        // The seal lands and the sheet leaves by itself.
         let sheetGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockSheetButton(fresh))
         XCTAssertEqual(
             XCTWaiter.wait(for: [sheetGone], timeout: 60), .completed,
@@ -1693,17 +1450,11 @@ final class NotesUITests: XCTestCase {
             "the note was not sealed\n\(fresh.debugDescription)")
     }
 
-    /// Change Password rewraps every locked note under the new password and
-    /// retires the old one: the locked note opens under the new password, and
-    /// the old one is refused.
     func testChangePasswordRewrapsLockedNotesAndRetiresTheOldPassword() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
         app.terminate()
-        // A fresh process seals through the sheet, and the seal caches the
-        // password for the session: the change form asks for the current
-        // one all the same.
         let changed = try launchApp()
         XCTAssertTrue(changed.exists, "spawned app did not appear")
         let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
@@ -1730,16 +1481,12 @@ final class NotesUITests: XCTestCase {
         click(newField)
         newField.typeText("harbor window lamp")
         click(changed.buttons["ChangePasswordSubmit"])
-        // Success dismisses the sheet; the KDFs (verify, rewrap, seal) keep
-        // it up a while first.
+        // Three KDFs (verify, rewrap, seal) keep the sheet up a while.
         let changeGone = expectation(
             for: NSPredicate(format: "exists == 0"), evaluatedWith: changed.buttons["ChangePasswordSubmit"]
         )
         wait(for: [changeGone], timeout: 60)
 
-        // The detail opens on its own: the change cached the new password,
-        // and the store's blob only opens under it — the rewrap reached the
-        // store.
         XCTAssertTrue(showList(changed), "list did not reappear")
         XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row lost the locked state\n\(changed.debugDescription)")
         lockedRow.tap()
@@ -1749,8 +1496,6 @@ final class NotesUITests: XCTestCase {
             "the note did not open under the new password: the rewrap never reached the store\n\(changed.debugDescription)"
         )
 
-        // A fresh process holds no cached password: the old password must be
-        // refused there.
         changed.terminate()
         let second = try launchApp()
         XCTAssertTrue(second.exists, "spawned app did not appear")
@@ -1771,9 +1516,6 @@ final class NotesUITests: XCTestCase {
             "the old password still opened the note\n\(second.debugDescription)"
         )
 
-        // The server's keyring is on the new password as well: a seal typed
-        // with the old one is refused there, and the new one seals. (This
-        // process holds no verified password, so the seal asks.)
         XCTAssertTrue(showList(second), "list did not reappear")
         createNote(second, text: "Late stash")
         let lock = second.buttons["LockToolbar"]
@@ -1788,8 +1530,6 @@ final class NotesUITests: XCTestCase {
             refused.waitForExistence(timeout: 30),
             "the old password still verifies against the server's keyring: the change left it there\n\(second.debugDescription)"
         )
-        // The refusal cleared the field and took the focus back: the new
-        // password types straight into it.
         click(sheetPassword)
         sheetPassword.typeText("harbor window lamp")
         click(lockSheetButton(second))
@@ -1803,9 +1543,6 @@ final class NotesUITests: XCTestCase {
             "the note sealed under the new password is not locked\n\(second.debugDescription)")
     }
 
-    /// A keyring that does not parse stops the sync with its own sentence
-    /// and keeps the Keychain item: the notes stay, the stale-key prompt
-    /// never shows, and a relaunch finds the list again.
     func testAnUnreadableKeyringStopsSyncAndKeepsTheKeychainItem() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1829,8 +1566,6 @@ final class NotesUITests: XCTestCase {
             "an unreadable keyring was reported as a stale key\n\(stopped.debugDescription)")
         stopped.terminate()
 
-        // With the item kept, the relaunch shows the notes; a deletion would
-        // have routed it to the unlock screen.
         let relaunched = try launchApp()
         XCTAssertTrue(relaunched.exists, "spawned app did not appear")
         XCTAssertTrue(
@@ -1841,8 +1576,6 @@ final class NotesUITests: XCTestCase {
             "the relaunch asked for a password\n\(relaunched.debugDescription)")
     }
 
-    /// The keyring PUT refused (another device changed the password first,
-    /// 409): the form says so, stays up, and the note is still locked.
     func testAChangePasswordAnotherDeviceBeatSaysSo() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1858,9 +1591,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
         fresh.terminate()
 
-        // The PUT is held once the change reaches it; meanwhile another
-        // device's change moves the keyring's version, so the held PUT is
-        // refused with 409 when it goes through.
         var state = try XCTUnwrap(readServerState(), "server state unreadable at the hold")
         state["holdKeyringPut"] = true
         try writeServerState(state)
@@ -1889,9 +1619,6 @@ final class NotesUITests: XCTestCase {
             "the note did not stay locked after the refused change\n\(second.debugDescription)")
     }
 
-    /// A locked note another device published while Change Password ran
-    /// arrives through a sync before the commit: it is not lost, it is left
-    /// on the password it was sealed with, and the form names it.
     func testALockedNoteArrivingDuringAChangeIsLeftAndNamed() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1911,13 +1638,10 @@ final class NotesUITests: XCTestCase {
 
         let changed = try launchApp()
         XCTAssertTrue(changed.exists, "spawned app did not appear")
-        // The launch's sync runs first; a row added to the server before it
-        // would arrive before the change, not during it.
+        // The launch's sync is waited out: a row added before it would arrive before the change, not during it.
         XCTAssertTrue(isListShown(changed, timeout: 30), "note list did not appear after the relaunch")
         sleep(2)
 
-        // The server gains a locked note under another password, at a seq
-        // past the cursor, and the PUT of the change will be held.
         var state = try XCTUnwrap(readServerState(), "server state unreadable at the hold")
         var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
         let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
@@ -1933,8 +1657,7 @@ final class NotesUITests: XCTestCase {
         try submitChangePassword(changed, current: Self.password, new: "harbor window lamp")
         XCTAssertTrue(waitForKeyringPutHeld(timeout: 30), "the keyring PUT was never held")
 
-        // Becoming active syncs: the pull lands the arriving row while the
-        // PUT is held, after the change read its locked rows.
+        // Becoming active is the sync that lands the row while the PUT is held.
         XCUIDevice.shared.press(.home)
         let backgrounded = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in changed.state == .runningBackground }, object: nil)
@@ -1954,9 +1677,6 @@ final class NotesUITests: XCTestCase {
             "the form left as if nothing had been left\n\(changed.debugDescription)")
     }
 
-    /// A second Lock press while the first seal runs does nothing: the
-    /// button is disabled meanwhile, and no failure shows for a seal that
-    /// succeeded.
     func testASecondLockPressDuringTheFirstIsIgnored() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1971,8 +1691,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
 
-        // Every keyring read now takes a while, so the next seal stays in
-        // flight long enough for a second press.
         var state = try XCTUnwrap(readServerState(), "server state unreadable at the slow read")
         state["keyringReadDelayMs"] = 6000
         try writeServerState(state)
@@ -1986,12 +1704,9 @@ final class NotesUITests: XCTestCase {
         XCTAssertEqual(
             XCTWaiter.wait(for: [disabled], timeout: 10), .completed,
             "the Lock button stayed enabled while the press ran\n\(fresh.debugDescription)")
-        // A press on the disabled button: nothing starts.
         if lock.isHittable {
             lock.tap()
         }
-        // The seal lands: the toolbar's Lock leaves with the locked row, and
-        // no failure line shows for it.
         let sealed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == 0"), object: lock)
         XCTAssertEqual(
             XCTWaiter.wait(for: [sealed], timeout: 60), .completed,
@@ -2005,9 +1720,6 @@ final class NotesUITests: XCTestCase {
             "the second note did not seal under the session password\n\(fresh.debugDescription)")
     }
 
-    /// A change of password made while the sealed note's prompt stood puts
-    /// the verified password into the session: the row opens the note on its
-    /// own afterwards, no prompt and not a blank pane.
     func testAChangeFromThePromptOpensTheSealedNoteAfterwards() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -2023,8 +1735,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
         fresh.terminate()
 
-        // No verified password in this process: the sealed note's detail is
-        // the prompt.
         let changed = try launchApp()
         XCTAssertTrue(changed.exists, "spawned app did not appear")
         let row = changed.staticTexts["Locked Note"]
@@ -2033,16 +1743,12 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(
             changed.secureTextFields["Password"].waitForExistence(timeout: 10),
             "the sealed note's detail did not prompt\n\(changed.debugDescription)")
-        // Change Password has one entry point, the list's toolbar: back to
-        // the list for it.
         XCTAssertTrue(showList(changed), "list did not reappear")
         try submitChangePassword(changed, current: Self.password, new: "harbor window lamp")
         let changeGone = expectation(
             for: NSPredicate(format: "exists == 0"), evaluatedWith: changed.buttons["ChangePasswordSubmit"])
         wait(for: [changeGone], timeout: 60)
 
-        // The sheet left; the session holds the verified password, so the
-        // row opens the note with no second prompt.
         row.tap()
         let editor = changed.textViews.firstMatch
         XCTAssertTrue(

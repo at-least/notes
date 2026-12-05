@@ -1,6 +1,5 @@
 import Foundation
 
-/// One server note row from the wire.
 public struct NoteRow: Decodable, Sendable, Equatable {
     public let id: String
     public let version: Int
@@ -14,9 +13,6 @@ public struct NoteRow: Decodable, Sendable, Equatable {
         self.updatedAt = updatedAt
     }
 
-    /// The wire's shape rule is enforced on decode: a row whose `deleted`
-    /// flag and `blob` disagree, or that omits `blob`, is a shape failure —
-    /// never a row with defaults filled in.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -71,43 +67,27 @@ public struct KeyringResponse: Decodable, Sendable, Equatable {
     }
 }
 
-/// What a note holds on the wire, in a put and in a row: a living note's
-/// blob, or the delete.
-///
-/// The wire has no separate delete call — deletion rides an upload whose
-/// `blob` is null — so one value carries the decision and the wire's
-/// `deleted` flag and `blob` cannot disagree.
 public enum NoteContent: Sendable, Equatable {
     case live(Data)
     case deleted
 }
 
-/// PUT note's answer: the write landed at this version, or the server's
-/// current row beat it and the caller decides what to keep.
 public enum PutNoteOutcome: Sendable, Equatable {
     case applied(version: Int)
-    /// Nothing was written; the row is nil when the server has none — a
-    /// positive base against a restored database.
+    /// `current` is nil when the server holds no row: a positive base against a restored database.
     case conflict(current: NoteRow?)
 }
 
-/// The account keyring's presence, asked for at every sync and before every
-/// password flow.
 public enum KeyringState: Sendable, Equatable {
     case present(KeyringResponse)
-    /// Not set up yet — this is the first device.
     case absent
 }
 
-/// PUT keyring's answer: the write landed at this version, or another device
-/// changed the password first and nothing was written.
 public enum PutKeyringOutcome: Sendable, Equatable {
     case applied(version: Int)
     case conflict(currentVersion: Int)
 }
 
-/// A transport or server failure the caller branches on; a conflict is not
-/// one of these — it is an outcome of the put that got it.
 public enum NotesAPIError: Error, Sendable, Equatable {
     case badRequest
     case tooLarge
@@ -117,9 +97,6 @@ public enum NotesAPIError: Error, Sendable, Equatable {
 }
 
 public protocol NotesAPI: Sendable {
-    /// Returns one page of the server's changes after `since`.
-    ///
-    /// The server pages at a fixed 500 rows; there is no limit parameter.
     func changes(since: Int) async throws -> ChangesResponse
     func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome
     func getKeyring() async throws -> KeyringState
