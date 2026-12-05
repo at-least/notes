@@ -23,21 +23,15 @@ struct ContentView: View {
                         NoteRowView(note: note)
                     }
                     .onDelete { offsets in
-                        // A locked note's plaintext is nowhere on the device,
-                        // so one missed undo would lose it for good: unless
-                        // the session holds a copy open, its swipe opens
-                        // the unlock flow instead of deleting — the
-                        // selection shows the unlock prompt, which is the
-                        // swipe's whole answer. An open copy's swipe deletes
-                        // like any other's; the undo offer restores the
-                        // row, blob and all. A swipe is one row (no edit
-                        // button: nothing here selects several).
+                        // A swipe is one row (no edit button: nothing here
+                        // selects several).
                         guard let offset = offsets.first,
                             let note = model.visibleNotes.indices.contains(offset) ? model.visibleNotes[offset] : nil
                         else { return }
-                        if note.isLocked, !model.isOpen(note.id) {
+                        switch LockedDecisions.swipeAction(isLocked: note.isLocked, isOpen: model.isOpen(note.id)) {
+                        case .selectForUnlock:
                             model.selectedNoteID = note.id
-                        } else {
+                        case .delete:
                             model.delete(note)
                         }
                     }
@@ -55,19 +49,22 @@ struct ContentView: View {
                     // at the trailing edge while an offer lives, so a sync
                     // message that stays up never takes the five seconds of
                     // a delete back with it.
-                    if let text = attentionMessage {
-                        attentionLine(
-                            HStack {
-                                Text(text).foregroundStyle(attentionColor)
-                                if model.undoOffer != nil {
-                                    Spacer()
-                                    Button("Undo") { model.undoDelete() }
-                                }
+                    if let line = model.attentionLine {
+                        HStack {
+                            Text(words(of: line)).foregroundStyle(line.isError ? Color.red : Color.secondary)
+                            if model.undoOffer != nil {
+                                Spacer()
+                                Button("Undo") { model.undoDelete() }
                             }
-                        )
+                        }
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.vertical, 6)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .animation(.default, value: model.attentionText)
+                .animation(.default, value: model.attentionLine)
                 .animation(.default, value: model.storeFailure)
                 .animation(.default, value: model.undoOffer)
             }
@@ -240,33 +237,15 @@ struct ContentView: View {
         }
     #endif
 
-    /// The attention line's words.
-    ///
-    /// The sync's message, else the refusal the list owns (a create, delete,
-    /// undo or read), else the undo offer's sentence. Nil shows no row.
-    private var attentionMessage: String? {
-        if let message = model.attentionText { return message }
-        if let failure = model.listStoreFailure { return failure.text }
-        return model.undoOffer == nil ? nil : "Note deleted."
-    }
-
-    /// Red where the user must act or the sync stopped, and for a refusal
-    /// the list owns; secondary for a self-healing failure (the server had
-    /// a problem, the next trigger retries) and for the undo offer.
-    private var attentionColor: Color {
-        if model.attentionText != nil {
-            return model.attentionNeedsAction ? .red : .secondary
+    private func words(of line: AttentionLine) -> String {
+        switch line {
+        case .sync(let message, _):
+            return message
+        case .storeFailure(let failure):
+            return failure.text
+        case .undoOffer:
+            return "Note deleted."
         }
-        return model.listStoreFailure == nil ? .secondary : .red
-    }
-
-    private func attentionLine(_ content: some View) -> some View {
-        content
-            .font(.footnote)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.vertical, 6)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 

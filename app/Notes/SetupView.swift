@@ -68,7 +68,7 @@ struct NewPasswordFields: View {
     /// a wrong-current-password failure clears the field here, everything
     /// else keeps the typing (a keyring changed on another device, no
     /// connection — what was typed is still what the user meant).
-    let error: Message?
+    private let error: Message?
     @State private var showsPassword = false
     @State private var showsCurrentPassword = false
     @FocusState private var focusedField: Field?
@@ -134,7 +134,7 @@ struct NewPasswordFields: View {
         // shares these fields with neither a current-password field nor an
         // error, so only Change Password's form reaches the clear.
         .onChange(of: error) { _, error in
-            guard error == Message.wrongPassword, let currentPassword else { return }
+            guard error?.clearsTypedPassword == true, let currentPassword else { return }
             currentPassword.wrappedValue = ""
             focusedField = .currentPassword
         }

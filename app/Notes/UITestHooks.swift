@@ -1,5 +1,4 @@
 import Foundation
-import NotesAPI
 
 #if DEBUG
     /// UI tests drive the app hermetically: a launch argument swaps in the
@@ -10,7 +9,7 @@ import NotesAPI
     /// NotesApp parses the argument once and hands the
     /// values down; nothing below the composition root reads ProcessInfo.
     enum UITestHooks {
-        static let tempStoreFlag = "-uitest-temp-store"
+        private static let tempStoreFlag = "-uitest-temp-store"
 
         struct Hooks: Sendable {
             /// The temp store directory, or nil when the flag was not

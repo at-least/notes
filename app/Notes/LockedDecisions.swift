@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
@@ -59,6 +58,24 @@ enum LockedDecisions {
         return justSealed ? .justSealed : .opening
     }
 
+    /// What a swipe on a list row does.
+    enum SwipeAction: Equatable {
+        /// The row is selected, so its detail's unlock prompt is the
+        /// swipe's whole answer.
+        case selectForUnlock
+        case delete
+    }
+
+    /// What a swipe does to a row, by whether it is sealed and open.
+    ///
+    /// A sealed note with no copy open in the session is never deleted by a
+    /// swipe: its plaintext is nowhere on the device, so one missed undo
+    /// would lose it for good. An open copy's swipe deletes like any
+    /// other's; the undo offer restores the row, blob and all.
+    static func swipeAction(isLocked: Bool, isOpen: Bool) -> SwipeAction {
+        isLocked && !isOpen ? .selectForUnlock : .delete
+    }
+
     /// Where the launch routes.
     enum LaunchRoute: Equatable {
         case ready
@@ -68,22 +85,31 @@ enum LockedDecisions {
         case noConnection
     }
 
-    /// The launch's route from the Keychain read and, when it gave no key,
-    /// the server's keyring (nil: that read failed).
+    /// What the launch's Keychain read decides by itself.
+    enum KeychainRoute: Equatable {
+        /// The key decides nothing less than ready: the server's keyring is
+        /// not read, and the sync checks it.
+        case ready
+        /// No key to go on: the server's keyring routes (`keyringRoute`),
+        /// with `prompt` standing on the unlock screen.
+        case askServer(prompt: Message)
+    }
+
+    /// The launch's first step, from the Keychain read alone.
     ///
-    /// A Keychain read that failed routes to the unlock screen like a device
-    /// with no key does — the password, once the device can read the item
-    /// again, saves the key as any unlock does — with its own sentence, and
+    /// A Keychain read that failed asks the server like a device with no
+    /// key does — the password, once the device can read the item again,
+    /// saves the key as any unlock does — with its own sentence, and
     /// nothing deleted.
-    static func launchRoute(keychain: KeychainRead, keyring: KeyringState?) -> LaunchRoute {
-        if case .key = keychain {
+    static func keychainRoute(_ read: KeychainRead) -> KeychainRoute {
+        switch read {
+        case .key:
             return .ready
+        case .notFound:
+            return .askServer(prompt: .unlockFirstDevicePrompt)
+        case .failed:
+            return .askServer(prompt: .unlockKeychainUnreadable)
         }
-        var prompt = Message.unlockFirstDevicePrompt
-        if case .failed = keychain {
-            prompt = .unlockKeychainUnreadable
-        }
-        return keyringRoute(keyring: keyring, prompt: prompt)
     }
 
     /// Where a device with no key goes, by the server's keyring (nil: that
@@ -159,7 +185,7 @@ enum LockedDecisions {
     /// sentence and keeps the typing; a wrong password, a moved blob,
     /// tampering and a failed KDF share the password's refusal, which clears
     /// the typed field or names the changed password.
-    static func openFailure(_ error: any Error, password: PasswordSource = .typed) -> Message {
+    static func openFailure(_ error: any Error, password: PasswordSource) -> Message {
         if error as? NotesCrypto.Error == .unsupportedBlobFormat {
             return .unlockNoteUnreadable
         }

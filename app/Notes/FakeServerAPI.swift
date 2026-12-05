@@ -57,11 +57,34 @@ import NotesCrypto
             fileURL = directory.appendingPathComponent("fake-server.json")
             holdMarkerURL = directory.appendingPathComponent("fake-server-keyring-put-held")
             self.masterKey = masterKey
-            let saved = try? Data(contentsOf: fileURL)
-            if let saved, let decoded = try? JSONDecoder().decode(State.self, from: saved) {
-                state = decoded
+            if let saved = Self.contents(of: fileURL) {
+                state = Self.decoded(saved, from: fileURL)
+                fileData = saved
             }
-            fileData = saved
+        }
+
+        /// The state file's bytes; nil when there is no file yet, which is
+        /// a server nothing was sent to.
+        ///
+        /// A file that is there and cannot be read, or does not decode, is
+        /// broken test equipment: it stops the app, naming the file.
+        private static func contents(of fileURL: URL) -> Data? {
+            // A folder that cannot be made (the store's own failure, which a
+            // test stages) holds no file either.
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+            do {
+                return try Data(contentsOf: fileURL)
+            } catch {
+                preconditionFailure("the fake server's state file \(fileURL.path) cannot be read: \(error)")
+            }
+        }
+
+        private static func decoded(_ data: Data, from fileURL: URL) -> State {
+            do {
+                return try JSONDecoder().decode(State.self, from: data)
+            } catch {
+                preconditionFailure("the fake server's state file \(fileURL.path) does not decode: \(error)")
+            }
         }
 
         /// Takes a test's rewrite of the file as the state, before a request
@@ -75,10 +98,8 @@ import NotesCrypto
         /// for them. A rewrite lands only once the app has no write in
         /// flight — one that did would be replaced by the app's own save.
         private func reloadIfRewritten() {
-            guard let data = try? Data(contentsOf: fileURL), data != fileData,
-                let decoded = try? JSONDecoder().decode(State.self, from: data)
-            else { return }
-            state = decoded
+            guard let data = Self.contents(of: fileURL), data != fileData else { return }
+            state = Self.decoded(data, from: fileURL)
             fileData = data
         }
 
@@ -166,16 +187,18 @@ import NotesCrypto
             // The actor stays free while the PUT waits: a sync's pull lands
             // through it, which is the point of the hold.
             if state.holdKeyringPut {
-                // The marker is only ever polled for; a test's timeout says
-                // if it never came.
-                try? Data().write(to: holdMarkerURL, options: .atomic)
+                try Data().write(to: holdMarkerURL, options: .atomic)
             }
             while state.holdKeyringPut, waitedMs < 60_000 {
                 try? await Task.sleep(for: .milliseconds(100))
                 waitedMs += 100
                 reloadIfRewritten()
             }
-            try? FileManager.default.removeItem(at: holdMarkerURL)
+            do {
+                try FileManager.default.removeItem(at: holdMarkerURL)
+            } catch CocoaError.fileNoSuchFile {
+                // No hold, no marker.
+            }
             if state.keyringBlob != nil, state.keyringVersion != baseVersion {
                 return .conflict(currentVersion: state.keyringVersion)
             }

@@ -1,9 +1,11 @@
-import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
 import NotesSync
-import SwiftUI
+import Observation
+import os
+
+private let storeLog = Logger(subsystem: "com.newlix.notesapp", category: "store")
 
 /// Every sentence the app's screens show (CLAUDE.md, Conventions): the
 /// flows compare the case, the views show `text`.
@@ -134,6 +136,14 @@ enum Message: Equatable {
         self == .wrongPassword || self == .changedElsewhere
     }
 
+    /// Whether the sentence empties the field its password was typed in.
+    ///
+    /// A typing mistake leaves nothing worth keeping. Every other failure
+    /// says nothing about what was typed, so the typing stays.
+    var clearsTypedPassword: Bool {
+        self == .wrongPassword
+    }
+
     /// A sealed row shows nothing but its updated time, so that is how the
     /// sentence tells the rows apart.
     private static func changedLeftNotes(_ times: [Int]) -> String {
@@ -175,7 +185,7 @@ enum SetupConflictRecovery: Equatable {
 /// is said (the store no longer holds it as a plain note, deleted or locked
 /// elsewhere meanwhile, or the device's key was found stale meanwhile), or
 /// nothing was sealed and the sentence says why.
-enum SealOutcome: Equatable {
+private enum SealOutcome: Equatable {
     case sealed
     case gone
     case failed(Message)
@@ -252,7 +262,7 @@ struct UndoOffer: Equatable {
 
 /// An editor write the store refused: the typed text, kept on screen until a
 /// write of that note lands or the note is left.
-struct Unsaved: Equatable {
+private struct Unsaved: Equatable {
     let noteID: String
     let text: String
 }
@@ -266,9 +276,52 @@ enum StoreFailure: Equatable {
     case inList(Message)
 }
 
+/// What the list's attention line says: the first of its three sources that
+/// stands (PLAN "Status").
+enum AttentionLine: Equatable {
+    /// The sync's failure or retry sentence. `needsAction`: the user must
+    /// act or the sync stopped; false for a self-healing failure (the
+    /// server had a problem, the next trigger retries).
+    case sync(String, needsAction: Bool)
+    /// A refusal the list owns: a create, delete, undo or read.
+    case storeFailure(Message)
+    /// The undo offer's own sentence.
+    case undoOffer
+
+    /// The line for a sync's status, the list's refusal and a standing undo
+    /// offer; nil shows no row.
+    static func first(status: SyncStatus, listFailure: Message?, undoOffered: Bool) -> AttentionLine? {
+        switch status {
+        case .failed(let message):
+            return .sync(message, needsAction: true)
+        case .retrying(let message):
+            return .sync(message, needsAction: false)
+        case .idle, .needsUnlock:
+            break
+        }
+        if let listFailure {
+            return .storeFailure(listFailure)
+        }
+        return undoOffered ? .undoOffer : nil
+    }
+
+    /// Whether the line speaks in the error voice, beside the secondary one
+    /// of a self-healing failure and the undo offer.
+    var isError: Bool {
+        switch self {
+        case .sync(_, let needsAction):
+            return needsAction
+        case .storeFailure:
+            return true
+        case .undoOffer:
+            return false
+        }
+    }
+}
+
 /// One locked row a change of password re-wrapped, with the blob the store
 /// must still hold for the new one to land.
-struct RewrappedNote: Sendable {
+private struct RewrappedNote: Sendable {
     let id: String
     let oldBlob: Data
     let newBlob: Data
@@ -278,7 +331,7 @@ struct RewrappedNote: Sendable {
 
 /// A change whose keyring PUT went through: its re-wrapped blobs are this
 /// device's to commit, in one transaction.
-struct PendingChange {
+private struct PendingChange {
     let current: String
     let new: String
     let notes: [RewrappedNote]
@@ -303,7 +356,9 @@ final class AppModel {
                 pendingAutofocusID = nil
                 unsaved = nil
                 storeFailure = nil
-                discardIfEmpty(oldValue)
+                if let oldValue {
+                    discardIfEmpty(oldValue)
+                }
                 showDetail()
             }
         }
@@ -437,30 +492,16 @@ final class AppModel {
         }
     }
 
-    /// The sync's failure or retry sentence for the attention line; nil while the sync is healthy.
-    var attentionText: String? {
-        switch status {
-        case .failed(let message), .retrying(let message):
-            return message
-        default:
-            return nil
-        }
-    }
-
-    /// Whether the attention line speaks in the error voice: red where the
-    /// user must act or the sync stopped; a self-healing failure (the
-    /// server had a problem, the next trigger retries) renders in the
-    /// secondary voice, beside the undo offer.
-    var attentionNeedsAction: Bool {
-        if case .failed = status { return true }
-        return false
+    /// The list's attention line; nil shows no row.
+    var attentionLine: AttentionLine? {
+        AttentionLine.first(status: status, listFailure: listStoreFailure, undoOffered: undoOffer != nil)
     }
 
     /// Lock Note is offered exactly when the selected note is plain or open
     /// in the session (the toolbar and the menu share this one rule).
     ///
     /// - Complexity: O(n) in the note count.
-    var canLockSelectedNote: Bool {
+    private var canLockSelectedNote: Bool {
         guard let note = selectedNote else { return false }
         return !note.isLocked || isOpen(note.id)
     }
@@ -506,19 +547,13 @@ final class AppModel {
     /// hold. Nil when the phase already left .checking.
     private func routeLaunch() async -> LockedDecisions.LaunchRoute? {
         guard case .checking = phase else { return nil }
-        let keychainRead = keychain.read()
-        let keyring: KeyringState?
-        if case .key = keychainRead {
-            // The key decides nothing less than ready; the sync checks the keyring.
-            keyring = nil
-        } else {
-            keyring = await readKeyring()
-        }
-        let route = LockedDecisions.launchRoute(keychain: keychainRead, keyring: keyring)
-        if case .ready = route {
+        switch LockedDecisions.keychainRoute(keychain.read()) {
+        case .ready:
             prepareReady()
+            return .ready
+        case .askServer(let prompt):
+            return await LockedDecisions.keyringRoute(keyring: readKeyring(), prompt: prompt)
         }
-        return route
     }
 
     /// The server's keyring; nil when the read failed.
@@ -899,7 +934,7 @@ final class AppModel {
     /// be visible — an active search would filter it out. Every empty note
     /// is discarded as it is left, so no other row is left to reuse: the
     /// press creates one and selects it — except when the note open at the
-    /// press is itself empty, which is selected again and asked for the
+    /// press is itself empty, which stays selected and is asked for the
     /// focus (the store's row is the one the press would create). The focus
     /// request follows the selection, which clears it. Creation is not a
     /// sync trigger; the first keystroke is.
@@ -907,7 +942,6 @@ final class AppModel {
         searchQuery = ""
         showsPreview = false
         if let open = selectedNote, open.text == "" {
-            selectedNoteID = open.id
             pendingAutofocusID = open.id
             return
         }
@@ -926,11 +960,6 @@ final class AppModel {
 
     /// The note the selection just left, discarded when it is empty and
     /// plain (the store's rule; a locked row holds no text).
-    private func discardIfEmpty(_ id: String?) {
-        guard let id else { return }
-        discardIfEmpty(id)
-    }
-
     private func discardIfEmpty(_ id: String) {
         do {
             if try store.discardEmptyNote(id: id, now: nowMs()) {
@@ -1004,7 +1033,9 @@ final class AppModel {
     /// or is the session's verified one, which a refusal tells apart. The
     /// session writes are this function's; where the message shows is the
     /// caller's.
-    func sealLockedNote(id: String, password: String, source: LockedDecisions.PasswordSource) async -> SealOutcome {
+    private func sealLockedNote(
+        id: String, password: String, source: LockedDecisions.PasswordSource
+    ) async -> SealOutcome {
         let keyring: KeyringResponse
         do {
             guard case .present(let fetched) = try await api.getKeyring() else {
@@ -1438,11 +1469,16 @@ final class AppModel {
     /// a locked note's blob (another device locked it again), unlock it
     /// remotely, or delete it; the copy's key then seals edits into a blob
     /// whose wrap holds a different key — no password would open the note.
-    /// A failed read closes the copy too: the safe side, and the one
-    /// `try?` this part keeps by design.
+    /// A failed read closes the copy too: the safe side.
     private func reconcileOpenCopies() {
         for (id, copy) in openCopies {
-            let stored = try? store.note(id: id)?.blob
+            let stored: Data?
+            do {
+                stored = try store.note(id: id)?.blob
+            } catch {
+                storeLog.error("an open copy's row was not read: \(String(describing: error), privacy: .public)")
+                stored = nil
+            }
             if !copy.isCurrent(with: stored) {
                 openCopies[id] = nil
             }
