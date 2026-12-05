@@ -99,9 +99,8 @@ struct ContentView: View {
                                     model.saveEdit(id: note.id, to: text)
                                 })
                         )
-                        // Nothing can be typed into the window between a
-                        // press's read of the text and its write: the
-                        // indicator below stands in the editor's place.
+                        // While a press's seal works, the indicator below
+                        // stands in the editor's place.
                         .disabled(model.lockPress?.working == true)
                     }
                 }

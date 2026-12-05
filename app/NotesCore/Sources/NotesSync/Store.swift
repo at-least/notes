@@ -65,15 +65,14 @@ private struct Connection: @unchecked Sendable {
     let handle: OpaquePointer
 }
 
-/// One locked-blob write: what the row must hold for `blob` to land on it.
+/// One locked-blob write: the blob the row must hold for `blob` to replace it.
 public struct BlobChange: Equatable, Sendable {
     public let id: String
-    /// The blob the row holds as the caller read it; nil when the row must
-    /// be plain, which is the seal of a plain note.
-    public let expected: Data?
+    /// The blob the row holds as the caller read it.
+    public let expected: Data
     public let blob: Data
 
-    public init(id: String, expected: Data?, blob: Data) {
+    public init(id: String, expected: Data, blob: Data) {
         self.id = id
         self.expected = expected
         self.blob = blob
@@ -236,29 +235,64 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// Replaces the note's text and marks it dirty.
+    /// Replaces a living plain note's text and marks it dirty.
     ///
-    /// On a locked note this is the unlock: the plaintext replaces the blob,
-    /// so the locked/text pairing never breaks.
-    public func setText(id: String, text: String, now: Int) throws {
+    /// A locked row and a tombstone take nothing, and the answer says so:
+    /// a locked note's text goes in through its blob alone. A missing row
+    /// throws.
+    @discardableResult
+    public func setText(id: String, text: String, now: Int) throws -> Bool {
         try withLock {
             let changed = try update(
-                "UPDATE notes SET text = ?, blob = NULL, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ?",
+                """
+                UPDATE notes SET text = ?, dirty = 1, revision = revision + 1, edited_at = ?
+                  WHERE id = ? AND blob IS NULL AND deleted = 0
+                """,
                 bind: {
                     bindText(in: $0, at: 1, value: text)
                     bindInt(in: $0, at: 2, value: now)
                     bindText(in: $0, at: 3, value: id)
                 }
             )
-            guard changed == 1 else {
+            if changed == 1 {
+                return true
+            }
+            guard try readNote(id: id) != nil else {
                 throw LocalStoreError.unexpectedState("setText on missing note \(id)")
+            }
+            return false
+        }
+    }
+
+    /// Locks a living plain note: reads its text and writes `seal` of it as
+    /// the row's blob, in one transaction, so the text sealed is the text
+    /// the row holds and no write can land between the two.
+    ///
+    /// Returns false, with `seal` never called, for a row that is locked,
+    /// deleted or missing. `edited_at` moves and the row goes dirty: the
+    /// push uploads the blob verbatim.
+    public func sealPlainNote(id: String, now: Int, seal: (String) throws -> Data) throws -> Bool {
+        try withLock {
+            try transaction {
+                guard let note = try readNote(id: id), !note.deleted, let text = note.text else { return false }
+                let blob = try seal(text)
+                precondition(
+                    NotesCrypto.isLockedNote(blob), "sealPlainNote on \(id) with a blob without the 0x02 format byte")
+                try update(
+                    "UPDATE notes SET text = NULL, blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ?",
+                    bind: {
+                        bindBlob(in: $0, at: 1, value: blob)
+                        bindInt(in: $0, at: 2, value: now)
+                        bindText(in: $0, at: 3, value: id)
+                    }
+                )
+                return true
             }
         }
     }
 
-    /// Replaces a locked note's blob, or seals a plain note with one, each
-    /// against the blob the caller read: the row takes `blob` only while it
-    /// still holds exactly `expected` (nil: a plain row, the seal's case).
+    /// Replaces locked notes' blobs, each against the blob the caller read:
+    /// the row takes `blob` only while it still holds exactly `expected`.
     ///
     /// One transaction for every change, so all land or none. A pull that
     /// replaced a row meanwhile is never overwritten: a pull's write keeps
@@ -278,7 +312,7 @@ public final class LocalStore: Sendable {
                 var written: [String] = []
                 for change in changes {
                     let changed = try update(
-                        "UPDATE notes SET text = NULL, blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND deleted = 0 AND blob IS ?",
+                        "UPDATE notes SET blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND deleted = 0 AND blob = ?",
                         bind: {
                             bindBlob(in: $0, at: 1, value: change.blob)
                             bindInt(in: $0, at: 2, value: now)

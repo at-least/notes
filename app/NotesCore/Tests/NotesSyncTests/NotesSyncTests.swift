@@ -22,7 +22,7 @@ import Testing
     let id = testID()
     try store.createNote(id: id, text: "original", now: 1)
     await fake.setEditDuringPut { _ in
-        try? store.setText(id: id, text: "typed during upload", now: 2)
+        _ = try? store.setText(id: id, text: "typed during upload", now: 2)
     }
 
     #expect(await sync.syncNow() == .idle)
@@ -55,7 +55,7 @@ import Testing
     let blob = try NotesCrypto.encryptNote("server text", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: blob)
     await fake.setEditDuringPut { _ in
-        try? store.setText(id: id, text: "typed during the push", now: 3)
+        _ = try? store.setText(id: id, text: "typed during the push", now: 3)
     }
 
     // The edit lands while the push conflicts: the note keeps its own base,
@@ -292,7 +292,7 @@ import Testing
 
     // A moved row is an outcome, not an error: the write names the rows it took.
     let (relock, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
-    #expect(try store.replaceLockedBlobs([BlobChange(id: id, expected: nil, blob: relock)], now: 300).isEmpty)
+    #expect(try store.sealPlainNote(id: id, now: 300) { _ in relock } == false)
     #expect(try store.note(id: id)?.blob == blob)
 }
 
@@ -550,21 +550,18 @@ import Testing
     #expect(await fake.row(id: id)?.blob == secondBlob)
 }
 
-@Test func setTextOnALockedNoteIsTheUnlock() throws {
-    let store = try LocalStore(path: tempStoreURL("unlock-by-edit"))
+@Test func setTextOnALockedNoteWritesNothingAndSaysSo() throws {
+    let store = try LocalStore(path: tempStoreURL("text-on-locked"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "lock password 12", iterations: 100)
     try lockNote(store, id, blob: blob, now: 2)
+    let locked = try #require(try store.note(id: id))
 
-    // The plaintext replaces the blob, so the locked/text pairing never
-    // breaks and no plaintext of the locked form survives.
-    try store.setText(id: id, text: "typed in the open", now: 3)
-    let note = try #require(try store.note(id: id))
-    #expect(!note.isLocked)
-    #expect(note.text == "typed in the open")
-    #expect(note.blob == nil)
-    #expect(note.isDirty)
+    // A locked note's text goes in through its blob alone: a text write
+    // would leave the plaintext on disk and on the wire.
+    #expect(try store.setText(id: id, text: "typed in the open", now: 3) == false)
+    #expect(try store.note(id: id) == locked)
 }
 
 @Test func theListIsNewestEditFirst() throws {

@@ -261,19 +261,68 @@ private struct UnreadableKeyError: Error {}
     #expect(await fake.changeCalls().isEmpty)
 }
 
-@Test func setTextOnALockedNoteReplacesTheBlobWithThePlaintext() throws {
-    let store = try LocalStore(path: tempStoreURL("unlock"))
+@Test func setTextOnALockedNoteWritesNothingAndTheBlobStands() throws {
+    let store = try LocalStore(path: tempStoreURL("text-on-locked"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 100)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try lockNote(store, id, blob: blob, now: 200)
 
-    try store.setText(id: id, text: "typed after unlock", now: 300)
+    #expect(try store.setText(id: id, text: "typed over the lock", now: 300) == false)
     let note = try #require(try store.note(id: id))
-    #expect(!note.isLocked)
-    #expect(note.text == "typed after unlock")
-    #expect(note.blob == nil)
+    #expect(note.isLocked)
+    #expect(note.text == nil)
+    #expect(note.blob == blob)
+    #expect(note.updatedAt == 200)
+}
+
+/// The lock seals the text the row holds when it runs, not a text read earlier.
+@Test func sealingAPlainNoteSealsTheTextTheRowHoldsWhenItRuns() throws {
+    let store = try LocalStore(path: tempStoreURL("seal-latest"))
+    let id = testID()
+    try store.createNote(id: id, text: "first", now: 1)
+    let key = try makeLockedNoteData("", id: id, password: "lock password 12").key
+    try store.setText(id: id, text: "typed since", now: 2)
+
+    #expect(try store.sealPlainNote(id: id, now: 3) { try NotesCrypto.sealLockedNote($0, id: id, key: key) })
+    let note = try #require(try store.note(id: id))
+    #expect(note.isLocked)
+    #expect(note.text == nil)
     #expect(note.isDirty)
+    #expect(note.updatedAt == 3)
+    let blob = try #require(note.blob)
+    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "lock password 12").text == "typed since")
+}
+
+/// A locked row, a tombstone and a missing row are no plain note to seal: nothing is written and nothing sealed.
+@Test func sealingSealsNothingOnALockedRowATombstoneOrAMissingRow() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    let locked = testID()
+    let deleted = testID()
+    try store.createNote(id: locked, text: "secret", now: 1)
+    try store.createNote(id: deleted, text: "going", now: 1)
+    let (blob, noteKey) = try makeLockedNoteData("secret", id: locked, password: "lock password 12")
+    try lockNote(store, locked, blob: blob, now: 2)
+    // Uploaded first, so its delete leaves a tombstone.
+    #expect(await sync.syncNow() == .idle)
+    try store.deleteNote(id: deleted, now: 3)
+
+    for id in [locked, deleted, testID()] {
+        #expect(
+            try store.sealPlainNote(id: id, now: 4) { text in
+                Issue.record("the seal was handed \(text) for a row that is no plain note")
+                return try NotesCrypto.sealLockedNote(text, id: id, key: noteKey)
+            } == false)
+    }
+    #expect(try store.note(id: locked)?.blob == blob)
+    #expect(try store.note(id: locked)?.updatedAt == 2)
+    #expect(try store.notes().map(\.id) == [locked])
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: deleted) == nil)
+    #expect(await fake.row(id: deleted)?.deleted == true)
 }
 
 @Test func deletingALockedNoteSendsABloblessTombstone() async throws {
@@ -845,7 +894,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     try store.deleteNote(id: id, now: 2)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
 
-    #expect(try store.replaceLockedBlobs([BlobChange(id: id, expected: nil, blob: blob)], now: 3).isEmpty)
+    #expect(try store.sealPlainNote(id: id, now: 3) { _ in blob } == false)
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)

@@ -52,8 +52,8 @@ extension FakeNotesAPI {
 
 /// A fixture's seal of a plain row `id`: the store write a lock makes.
 public func lockNote(_ store: LocalStore, _ id: String, blob: Data, now: Int) throws {
-    let written = try store.replaceLockedBlobs([BlobChange(id: id, expected: nil, blob: blob)], now: now)
-    precondition(written == [id], "the fixture's seal of \(id) did not land")
+    let sealed = try store.sealPlainNote(id: id, now: now) { _ in blob }
+    precondition(sealed, "the fixture's seal of \(id) did not land")
 }
 
 /// A fixture's new blob for the locked row `id`, which must hold `old`: the
