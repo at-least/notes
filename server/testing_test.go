@@ -52,34 +52,44 @@ type client struct {
 
 func (c client) do(method, path string, body any) (int, map[string]any) {
 	c.t.Helper()
-	var reader io.Reader
+	var raw []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if raw, err = json.Marshal(body); err != nil {
 			c.t.Fatalf("marshal body: %v", err)
 		}
-		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, c.ts.URL+path, reader)
+	status, parsed, err := c.doRaw(method, path, raw)
 	if err != nil {
-		c.t.Fatalf("new request: %v", err)
+		c.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	return status, parsed
+}
+
+// doRaw sends body as the request's bytes, for a body json.Marshal cannot
+// make (one of an exact size, or not JSON), and returns the error instead of
+// failing the test, so a goroutine can report it.
+func (c client) doRaw(method, path string, body []byte) (int, map[string]any, error) {
+	req, err := http.NewRequest(method, c.ts.URL+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		c.t.Fatalf("%s %s: %v", method, path, err)
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.t.Fatalf("read body: %v", err)
+		return 0, nil, err
 	}
 	var parsed map[string]any
 	if len(raw) > 0 && raw[0] == '{' {
 		if err := json.Unmarshal(raw, &parsed); err != nil {
-			c.t.Fatalf("unmarshal %q: %v", raw, err)
+			return 0, nil, err
 		}
 	}
-	return resp.StatusCode, parsed
+	return resp.StatusCode, parsed, nil
 }
 
 // json.Marshal base64-encodes []byte, which is the wire format.
