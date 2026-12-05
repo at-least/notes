@@ -3,8 +3,7 @@ import NotesAPI
 
 /// What a finished sync wants the app to know.
 ///
-/// Only the displayed cases
-/// survive: `.failed` carries a message the user must act on or a sync that
+/// Every case is one the app shows: `.failed` carries a message the user must act on or a sync that
 /// stopped, `.retrying` one the next sync heals on its own, and
 /// `.needsUnlock` asks for the Keychain. A healthy or offline sync reports
 /// `.idle` — the app shows nothing for either.
@@ -145,7 +144,6 @@ enum SyncMessages {
         return "A note received " + date + " couldn't be decrypted. Notes stopped syncing."
     }
 
-    /// A note too large for the server.
     static func tooLarge(_ title: String) -> String {
         "“\(title)” is too large to sync. Shorten it or split it."
     }

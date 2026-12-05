@@ -154,7 +154,7 @@ enum SyncDecisions {
                 base: current.version,
                 copy: ConflictCopy(
                     id: newID,
-                    text: conflictCopy(
+                    text: conflictCopyText(
                         localTitle: local.title, serverEditedAt: current.updatedAt, serverText: serverText,
                         timeZone: timeZone),
                     updatedAt: current.updatedAt))
@@ -165,7 +165,7 @@ enum SyncDecisions {
     /// row's edit time in the device's local time, numeric to the minute —
     /// and stored with that zone's minute, which a conflict resolved in
     /// another zone keeps.
-    static func conflictCopy(localTitle: String, serverEditedAt: Int, serverText: String, timeZone: TimeZone) -> String {
+    static func conflictCopyText(localTitle: String, serverEditedAt: Int, serverText: String, timeZone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
@@ -183,7 +183,7 @@ enum SyncDecisions {
     /// A clean note already on the row's version is the device's own upload
     /// come back: the pull leaves it alone, so the device's `updatedAt`
     /// stands (safe because the server's versions are monotonic).
-    static func pullPage(local: [String: Note], rows: [NoteRow], key: SymmetricKey) throws -> [RowWrite] {
+    static func pullWrites(local: [String: Note], rows: [NoteRow], key: SymmetricKey) throws -> [RowWrite] {
         var local = local
         var writes: [RowWrite] = []
         for row in rows {
@@ -241,7 +241,7 @@ enum SyncDecisions {
         }
     }
 
-    /// The blob rule.
+    /// Returns what a pulled row carries, by the blob rule.
     ///
     /// A row whose blob starts with 0x02 is the note's locked blob, stored
     /// verbatim — the master key never touches it; any other is text under the
@@ -268,7 +268,7 @@ enum SyncDecisions {
     /// A six-row table over the point, the page's `since` and the page. A
     /// second flip during a walk lands on the first row too, and the page
     /// from 0 restarts the list.
-    static func walkWrite(point: PullPoint, since: Int, page: ChangesResponse) -> WalkPlan {
+    static func walkPlan(point: PullPoint, since: Int, page: ChangesResponse) -> WalkPlan {
         let ids = page.notes.map(\.id)
         if page.epoch != point.epoch {
             if since != 0 { return .refetchFromZero }

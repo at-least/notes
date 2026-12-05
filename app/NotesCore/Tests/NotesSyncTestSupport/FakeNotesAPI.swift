@@ -24,7 +24,7 @@ public actor FakeNotesAPI: NotesAPI {
     /// the paging tests lower this to exercise more than one page.
     var maxPageSize = 500
     var networkDown = false
-    var loseResponseAfterApply = false
+    var losesResponseAfterApply = false
     /// Runs before the compare-and-set: edits the store the way a user
     /// typing during the upload would.
     var editDuringPut: (@Sendable (String) -> Void)?
@@ -77,8 +77,8 @@ public actor FakeNotesAPI: NotesAPI {
         let blob: Data?
         let deleted: Bool
         switch content {
-        case .live(let data):
-            blob = data
+        case .live(let uploaded):
+            blob = uploaded
             deleted = false
         case .deleted:
             blob = nil
@@ -87,7 +87,7 @@ public actor FakeNotesAPI: NotesAPI {
         let version = (existing?.version ?? 0) + 1
         nextSeq += 1
         notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
-        if loseResponseAfterApply {
+        if losesResponseAfterApply {
             throw NotesAPIError.network
         }
         return .applied(version: version)
