@@ -12,48 +12,32 @@ struct ContentView: View {
         @Bindable var model = model
         NavigationSplitView {
             List(selection: $model.selectedNoteID) {
-                if model.visibleNotes.isEmpty {
-                    if model.searchQuery.isEmpty {
-                        ContentUnavailableView("No Notes", systemImage: "doc")
-                    } else {
-                        ContentUnavailableView.search
-                    }
-                } else {
-                    ForEach(model.visibleNotes) { note in
-                        NoteRowView(note: note)
-                    }
-                    .onDelete { offsets in
-                        guard let offset = offsets.first,
-                            let note = model.visibleNotes.indices.contains(offset) ? model.visibleNotes[offset] : nil
-                        else { return }
-                        switch LockedDecisions.swipeAction(isLocked: note.isLocked, isOpen: model.isOpen(note.id)) {
-                        case .selectForUnlock:
-                            model.selectedNoteID = note.id
-                        case .delete:
-                            model.delete(note)
-                        }
-                    }
+                ForEach(model.visibleNotes) { note in
+                    NoteRowView(note: note)
+                }
+                .onDelete { offsets in
+                    guard let offset = offsets.first,
+                        let note = model.visibleNotes.indices.contains(offset) ? model.visibleNotes[offset] : nil
+                    else { return }
+                    model.delete(note)
                 }
             }
             .searchable(text: $model.searchQuery)
             .navigationTitle("Notes")
+            .overlay {
+                // Over the list, not a row of it: as a row it is a card brighter than a failure standing under it.
+                if model.visibleNotes.isEmpty {
+                    emptyList.allowsHitTesting(false)
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 Group {
                     // Undo follows the offer, not the line: a sync message that stands must not hide a delete's
                     // five seconds of Undo.
                     if let line = model.attentionLine {
-                        HStack {
-                            Text(words(of: line)).foregroundStyle(line.isError ? Color.red : Color.secondary)
-                            if model.undoOffer != nil {
-                                Spacer()
-                                Button("Undo") { model.undoDelete() }
-                            }
-                        }
-                        .font(.footnote)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                        .padding(.vertical, 6)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        AttentionRow(line: line, undoOffered: model.undoOffer != nil) { model.undoDelete() }
+                            .padding(.horizontal, 28)
+                            .padding(.vertical, 6)
                     }
                 }
                 .animation(.default, value: model.attentionLine)
@@ -91,8 +75,14 @@ struct ContentView: View {
                             ActionStatus(error: press.failure, isWorking: press.working)
                         } else if let failure = model.noteStoreFailure {
                             ActionStatus(error: failure, isWorking: false)
+                        } else if horizontalSizeClass == .compact, let line = model.attentionLine {
+                            // A compact width covers the list and its line with the note; a regular width has the list's.
+                            AttentionRow(line: line, undoOffered: model.undoOffer != nil) { model.undoDelete() }
+                                .padding(.top, 6)
+                                .accessibilityIdentifier("DetailAttentionLine")
                         }
                     }
+                    .animation(.default, value: model.attentionLine)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
@@ -163,6 +153,15 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private var emptyList: some View {
+        if model.searchQuery.isEmpty {
+            ContentUnavailableView("No Notes", systemImage: "doc")
+        } else {
+            ContentUnavailableView.search
+        }
+    }
+
     private var newNoteButton: some View {
         Button {
             model.newNote()
@@ -192,13 +191,44 @@ struct ContentView: View {
             }
         }
     #endif
+}
 
-    private func words(of line: AttentionLine) -> String {
+private struct AttentionRow: View {
+    let line: AttentionLine
+    let undoOffered: Bool
+    let undo: () -> Void
+
+    var body: some View {
+        HStack {
+            Text(words).foregroundStyle(line.isError ? Color.red : Color.secondary)
+            if undoOffered {
+                Spacer()
+                Button(action: undo) {
+                    // The frame is the target: a footnote's word alone is a tap of about 30 by 15 pt (measured
+                    // 2026-12-06), and the offer stands for five seconds.
+                    #if os(iOS)
+                        Text("Undo")
+                            .frame(width: 44, height: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    #else
+                        Text("Undo")
+                    #endif
+                }
+            }
+        }
+        .font(.footnote)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private var words: String {
         switch line {
         case .sync(let message, _):
             return message
         case .storeFailure(let failure):
             return failure.text
+        case .leftNotes(let times):
+            return Message.changedLeftNotes(times).text
         case .undoOffer:
             return "Note deleted."
         }
@@ -278,23 +308,28 @@ private struct LockedNoteDetailView: View {
     }
 
     var body: some View {
-        Group {
-            switch layout {
-            case .justSealed:
-                VStack(alignment: .center, spacing: 16) {
-                    Label("Locked Note", systemImage: "lock.fill")
-                    Button("Unlock") {
-                        Task { await model.openLockedNote(id: note.id) }
-                    }
-                    .disabled(detail?.working ?? false)
-                    ActionStatus(error: detail?.failure, isWorking: detail?.working ?? false)
-                }
-                // Centered, not hung on the column's leading edge like the forms: a left-hung label and button
-                // read as a layout accident.
-                .frame(maxWidth: .infinity, alignment: .center)
-            case .opening:
+        switch layout {
+        case .justSealed:
+            VStack(alignment: .center, spacing: 16) {
+                Label("Locked Note", systemImage: "lock.fill")
+                unlockButton
                 ActionStatus(error: detail?.failure, isWorking: detail?.working ?? false)
-            case .prompt:
+            }
+            // Centered, not hung from the top like the forms: a top-hung label and button read as a layout accident.
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        case .opening:
+            VStack(spacing: 16) {
+                ActionStatus(error: detail?.failure, isWorking: detail?.working ?? false)
+                // This state has no field, so without the button a failure would have no way back but another note.
+                if detail?.failure != nil {
+                    unlockButton
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        case .prompt:
+            FormColumn {
                 PasswordPrompt(
                     prompt: "This note is locked. Enter your password to read it.",
                     password: $password,
@@ -306,14 +341,22 @@ private struct LockedNoteDetailView: View {
                 }
             }
         }
-        .padding(24)
-        .frame(maxWidth: 400, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var unlockButton: some View {
+        Button("Unlock") {
+            Task { await model.openLockedNote(id: note.id) }
+        }
+        #if os(iOS)
+            .buttonStyle(.borderedProminent)
+        #endif
+        .disabled(detail?.working ?? false)
     }
 
     private var layout: LockedDecisions.LockedDetailLayout {
         LockedDecisions.lockedDetailLayout(
-            justSealed: detail?.justSealed ?? false, hasVerifiedPassword: model.hasVerifiedPassword)
+            justSealed: detail?.justSealed ?? false, hasVerifiedPassword: model.hasVerifiedPassword,
+            asksForPassword: detail?.asksForPassword ?? false)
     }
 }
 
@@ -329,18 +372,17 @@ private struct LockNoteSheet: View {
 
     var body: some View {
         NavigationStack {
-            PasswordPrompt(
-                prompt: "Enter your password to lock this note. You'll need the same password to unlock it again.",
-                password: $password,
-                error: sheet?.failure,
-                isWorking: sheet?.working ?? false,
-                buttonTitle: "Lock"
-            ) {
-                Task { await model.submitLockSheet(password: password) }
+            FormColumn {
+                PasswordPrompt(
+                    prompt: "Enter your password to lock this note. You'll need the same password to unlock it again.",
+                    password: $password,
+                    error: sheet?.failure,
+                    isWorking: sheet?.working ?? false,
+                    buttonTitle: "Lock"
+                ) {
+                    Task { await model.submitLockSheet(password: password) }
+                }
             }
-            .padding(24)
-            .frame(maxWidth: 400, alignment: .leading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     // A Cancel while the seal runs would leave a note still locking behind a sheet already gone.

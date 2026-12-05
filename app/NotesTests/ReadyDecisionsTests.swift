@@ -31,35 +31,50 @@ struct ReadyDecisionsTests {
     }
 
     @Test func aHealthySyncNoRefusalAndNoOfferShowNoRow() {
-        #expect(AttentionLine.first(status: .idle, listFailure: nil, undoOffered: false) == nil)
-        #expect(AttentionLine.first(status: .needsUnlock, listFailure: nil, undoOffered: false) == nil)
+        #expect(AttentionLine.first(status: .idle, listFailure: nil, leftNotes: [], undoOffered: false) == nil)
+        #expect(AttentionLine.first(status: .needsUnlock, listFailure: nil, leftNotes: [], undoOffered: false) == nil)
     }
 
     @Test func theSyncsSentenceStandsOverARefusalAndTheUndoOffer() {
         #expect(
-            AttentionLine.first(status: .failed("stopped"), listFailure: .couldNotDelete, undoOffered: true)
+            AttentionLine.first(status: .failed("stopped"), listFailure: .couldNotDelete, leftNotes: [], undoOffered: true)
                 == .sync("stopped", needsAction: true))
         #expect(
-            AttentionLine.first(status: .retrying("later"), listFailure: .couldNotDelete, undoOffered: true)
+            AttentionLine.first(status: .retrying("later"), listFailure: .couldNotDelete, leftNotes: [], undoOffered: true)
                 == .sync("later", needsAction: false))
     }
 
     @Test func aRefusalTheListOwnsStandsOverTheUndoOffer() {
         #expect(
-            AttentionLine.first(status: .idle, listFailure: .couldNotUndo, undoOffered: true)
+            AttentionLine.first(status: .idle, listFailure: .couldNotUndo, leftNotes: [], undoOffered: true)
                 == .storeFailure(.couldNotUndo))
         #expect(
-            AttentionLine.first(status: .needsUnlock, listFailure: .couldNotCreate, undoOffered: false)
+            AttentionLine.first(status: .needsUnlock, listFailure: .couldNotCreate, leftNotes: [], undoOffered: false)
                 == .storeFailure(.couldNotCreate))
     }
 
     @Test func theUndoOfferSaysItsOwnSentenceWhenNothingElseStands() {
-        #expect(AttentionLine.first(status: .idle, listFailure: nil, undoOffered: true) == .undoOffer)
+        #expect(AttentionLine.first(status: .idle, listFailure: nil, leftNotes: [], undoOffered: true) == .undoOffer)
     }
 
-    @Test func theErrorVoiceIsForASyncThatNeedsActionAndARefusalAlone() {
+    @Test func aLeftNotesSentenceYieldsToASyncMessageAndARefusalAndStandsOverTheUndoOffer() {
+        #expect(AttentionLine.first(status: .idle, listFailure: nil, leftNotes: [7], undoOffered: false) == .leftNotes([7]))
+        #expect(
+            AttentionLine.first(status: .failed("stopped"), listFailure: nil, leftNotes: [7], undoOffered: false)
+                == .sync("stopped", needsAction: true))
+        #expect(
+            AttentionLine.first(status: .retrying("later"), listFailure: nil, leftNotes: [7], undoOffered: false)
+                == .sync("later", needsAction: false))
+        #expect(
+            AttentionLine.first(status: .idle, listFailure: .couldNotDelete, leftNotes: [7], undoOffered: false)
+                == .storeFailure(.couldNotDelete))
+        #expect(AttentionLine.first(status: .idle, listFailure: nil, leftNotes: [7], undoOffered: true) == .leftNotes([7]))
+    }
+
+    @Test func theErrorVoiceIsForASyncThatNeedsActionARefusalAndALeftNotesSentence() {
         #expect(AttentionLine.sync("stopped", needsAction: true).isError)
         #expect(AttentionLine.storeFailure(.couldNotRead).isError)
+        #expect(AttentionLine.leftNotes([7]).isError)
         #expect(!AttentionLine.sync("later", needsAction: false).isError)
         #expect(!AttentionLine.undoOffer.isError)
     }
@@ -71,6 +86,13 @@ struct ReadyDecisionsTests {
         #expect(
             LockedDecisions.keyringRoute(keyring: .present(keyring), prompt: .unlockFirstDevicePrompt)
                 == .unlock(prompt: .unlockFirstDevicePrompt, keyring: keyring))
+    }
+
+    @Test func aPresentKeyringCarriesTheLaunchsFailureIntoTheRedLine() {
+        #expect(
+            LockedDecisions.keyringRoute(
+                keyring: .present(keyring), prompt: .unlockPasswordPrompt, failure: .unlockKeychainUnreadable)
+                == .unlock(prompt: .unlockPasswordPrompt, keyring: keyring, failure: .unlockKeychainUnreadable))
     }
 
     @Test func anAbsentKeyringIsSetupAndAFailedReadIsNoConnectionWhateverThePrompt() {

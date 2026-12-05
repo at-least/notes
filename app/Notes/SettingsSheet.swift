@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Plain VStack, not Form: SetupView says why.
+/// A plain VStack, not Form: FormColumn says why.
 struct ChangePasswordForm: View {
     let model: AppModel
     let onSuccess: () -> Void
@@ -18,13 +18,16 @@ struct ChangePasswordForm: View {
                 Text("Change Password")
                     .font(.title2.weight(.semibold))
             #endif
-            NewPasswordFields(
-                password: $newPassword,
-                passwordLabel: "New password",
-                onSubmit: changePassword,
-                error: model.changeFailure,
-                currentPassword: $currentPassword
-            )
+            // The button then retries the kept commit and reads nothing typed: fields would take typing that goes nowhere.
+            if !model.hasPendingCommit {
+                NewPasswordFields(
+                    password: $newPassword,
+                    passwordLabel: "New password",
+                    onSubmit: changePassword,
+                    error: model.changeFailure,
+                    currentPassword: $currentPassword
+                )
+            }
             ActionStatus(error: model.changeFailure, isWorking: model.changeWorking)
             Button("Change Password") {
                 changePassword()
@@ -64,6 +67,10 @@ struct SettingsSheet: View {
                 ChangePasswordForm(model: model, onSuccess: { dismiss() })
             }
             .navigationTitle("Change Password")
+            // The form's own button is named the same: a large title would say it twice.
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

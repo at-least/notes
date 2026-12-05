@@ -12,17 +12,21 @@ struct MasterKeychainTests {
 
     private let refused: @Sendable ([String: Any]) -> OSStatus = { _ in errSecInteractionNotAllowed }
 
+    private var system: MasterKeychain {
+        MasterKeychain(service: service, add: MasterKeychain.systemAdd, copy: MasterKeychain.systemCopy)
+    }
+
     @Test
     func aRefusedSaveKeepsTheKeyForTheProcessAlone() {
-        let keychain = MasterKeychain(service: service, add: refused)
+        let keychain = MasterKeychain(service: service, add: refused, copy: MasterKeychain.systemCopy)
         keychain.save(key)
         #expect(keychain.read() == .key(key))
-        #expect(MasterKeychain(service: service, add: refused).read() == .notFound)
+        #expect(MasterKeychain(service: service, add: refused, copy: MasterKeychain.systemCopy).read() == .notFound)
     }
 
     @Test
     func theStaleKeyTeardownTakesTheKeptCopyWithTheItem() {
-        let keychain = MasterKeychain(service: service, add: refused)
+        let keychain = MasterKeychain(service: service, add: refused, copy: MasterKeychain.systemCopy)
         keychain.save(key)
         keychain.delete()
         #expect(keychain.read() == .notFound)
@@ -30,18 +34,18 @@ struct MasterKeychainTests {
 
     @Test
     func aSaveTheKeychainTookIsTheNextInstanceSItem() {
-        let keychain = MasterKeychain(service: service)
+        let keychain = system
         defer { keychain.delete() }
         keychain.save(key)
-        #expect(MasterKeychain(service: service).read() == .key(key))
+        #expect(system.read() == .key(key))
     }
 
     @Test
     func aSecondSaveReplacesTheItem() {
-        let keychain = MasterKeychain(service: service)
+        let keychain = system
         defer { keychain.delete() }
         keychain.save(SymmetricKey(size: .bits256))
         keychain.save(key)
-        #expect(MasterKeychain(service: service).read() == .key(key), "the item still holds the key the save replaced")
+        #expect(system.read() == .key(key), "the item still holds the key the save replaced")
     }
 }

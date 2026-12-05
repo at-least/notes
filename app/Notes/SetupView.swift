@@ -1,7 +1,36 @@
 import SwiftUI
 
-/// Plain VStack, not Form: on macOS 27.2 a WindowGroup whose content hosts a Form fails to create its window
-/// (reproduced with a two-line swiftc app).
+/// The shape of every password form.
+///
+/// A plain VStack, not Form: on macOS 27.2 (measured 2026-12-06) a WindowGroup whose content hosts a Form fails to
+/// create its window (reproduced with a two-line swiftc app). Hung from the top, not centred: a failure line that appears must leave
+/// the field where the typing goes back to it. On iOS it scrolls: squeezed into the room left over the keyboard at an
+/// accessibility size, a Text drops lines and moves the field anyway.
+struct FormColumn<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    private var column: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            content
+        }
+        .padding(24)
+        .frame(maxWidth: 400, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    var body: some View {
+        #if os(iOS)
+            ScrollView {
+                column
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        #else
+            column
+                .frame(maxHeight: .infinity, alignment: .top)
+        #endif
+    }
+}
+
 struct SetupView: View {
     let model: AppModel
     @State private var password = ""
@@ -11,7 +40,7 @@ struct SetupView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        FormColumn {
             #if os(iOS)
                 // With no NavigationStack on iOS navigationTitle never renders; on macOS it does, and this Text
                 // would double it.
@@ -33,9 +62,6 @@ struct SetupView: View {
             #endif
             .disabled(!inputIsValid || model.isWorking)
         }
-        .padding(24)
-        .frame(maxWidth: 400, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Set Up Notes")
     }
 
