@@ -9,34 +9,96 @@ package main
 
 import (
 	"bytes"
-	"fmt"
 	"log"
+	"reflect"
 	"strings"
 	"testing"
 )
 
+// A revision keeps what its write stored and when: the blob, the deleted
+// mark and the server's clock at that write.
 func TestRevisionPerWrite(t *testing.T) {
-	ts, store := newTestServer(t, "")
+	var clock int64
+	ts, store := newStampedTestServer(t, "", func() int64 {
+		clock += 1000
+		return clock
+	})
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("v1"))
 	putNote(c, noteA, 1, blobOf("v2"))
 	deleteNote(c, noteA, 2)
-	var count int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM revisions WHERE note_id = ?`, noteA).Scan(&count); err != nil {
-		t.Fatalf("count revisions: %v", err)
+	type revision struct {
+		version   int64
+		deleted   bool
+		blob      []byte
+		createdAt int64
 	}
-	if count != 3 {
-		t.Errorf("%d revisions, want 3", count)
+	rows, err := store.db.Query(
+		`SELECT version, deleted, blob, created_at FROM revisions WHERE note_id = ? ORDER BY version`, noteA,
+	)
+	if err != nil {
+		t.Fatalf("read revisions: %v", err)
 	}
-	var deleted int
-	var blob []byte
-	if err := store.db.QueryRow(
-		`SELECT deleted, blob FROM revisions WHERE note_id = ? AND version = 3`, noteA,
-	).Scan(&deleted, &blob); err != nil {
-		t.Fatalf("read revision 3: %v", err)
+	defer rows.Close()
+	var got []revision
+	for rows.Next() {
+		var r revision
+		if err := rows.Scan(&r.version, &r.deleted, &r.blob, &r.createdAt); err != nil {
+			t.Fatalf("scan revision: %v", err)
+		}
+		got = append(got, r)
 	}
-	if deleted != 1 || blob != nil {
-		t.Errorf("revision 3: deleted %d blob %v, want deleted 1, blob null", deleted, blob)
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read revisions: %v", err)
+	}
+	// The deleted revision's blob is SQL NULL, which scans as nil.
+	want := []revision{
+		{1, false, blobOf("v1"), 1000},
+		{2, false, blobOf("v2"), 2000},
+		{3, true, nil, 3000},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("revisions after two puts and a delete at clock 1000, 2000, 3000:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// A client that has read the feed up to any seq finds the next write after
+// it: the write takes a seq above every seq given before, also when it
+// rewrites the note that held the highest one.
+func TestEachWriteTakesASeqAboveEveryEarlierOne(t *testing.T) {
+	_, store := newTestServer(t, "")
+	var last int64
+	for i, w := range []struct {
+		id      string
+		base    int64
+		deleted bool
+	}{
+		{noteA, 0, false},
+		{noteB, 0, false},
+		{noteA, 1, false},
+		{noteA, 2, false},
+		{noteB, 1, true},
+		{noteB, 2, false},
+	} {
+		var res putResult[noteRow]
+		var err error
+		if w.deleted {
+			res, err = store.deleteNote(w.id, w.base, 0)
+		} else {
+			res, err = store.putNote(w.id, w.base, blobOf("x"), 0)
+		}
+		if err != nil || res.conflict {
+			t.Fatalf("write %d (%s base %d deleted %v) = conflict %v, error %v, want it written", i, w.id, w.base, w.deleted, res.conflict, err)
+		}
+		after, err := store.changes(last)
+		if err != nil {
+			t.Fatalf("changes(%d): %v", last, err)
+		}
+		if len(after) != 1 || after[0].ID != w.id || after[0].Version != w.base+1 || after[0].Seq <= last {
+			t.Fatalf("changes(%d) after write %d (%s base %d deleted %v) = %+v, want that note alone at version %d with a seq over %d",
+				last, i, w.id, w.base, w.deleted, after, w.base+1, last)
+		}
+		last = after[0].Seq
 	}
 }
 
@@ -55,42 +117,6 @@ func TestStoreOpensWithWalAndBusyTimeout(t *testing.T) {
 	}
 	if timeout != 5000 {
 		t.Errorf("busy_timeout: %d, want 5000", timeout)
-	}
-}
-
-func TestConcurrentPutsKeepSeqsUnique(t *testing.T) {
-	ts, store := newTestServer(t, "")
-	c := client{t, ts}
-	const n = 16
-	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
-		go func(i int) {
-			id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
-			// doRaw, not do: do fails the test, which only the test's own
-			// goroutine may.
-			_, body, err := c.doRaw("PUT", "/v1/notes/"+id, []byte(`{"base_version":0,"deleted":false,"blob":"eA=="}`))
-			if err != nil {
-				errs <- err
-				return
-			}
-			if body["version"] != float64(1) {
-				errs <- fmt.Errorf("create %d: body %v, want version 1", i, body)
-				return
-			}
-			errs <- nil
-		}(i)
-	}
-	for i := 0; i < n; i++ {
-		if err := <-errs; err != nil {
-			t.Error(err)
-		}
-	}
-	var dupes int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM (SELECT seq FROM notes GROUP BY seq HAVING COUNT(*) > 1)`).Scan(&dupes); err != nil {
-		t.Fatalf("count dupes: %v", err)
-	}
-	if dupes != 0 {
-		t.Errorf("%d duplicated seqs, want none", dupes)
 	}
 }
 

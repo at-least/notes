@@ -97,7 +97,7 @@ func TestMissingNoteWithABaseConflictsWithNullCurrent(t *testing.T) {
 		}
 		current, ok := body["current"]
 		if !ok || current != nil {
-			t.Errorf("current: %v (key present %v), want null under the key", current, ok)
+			t.Errorf("base 5 on a missing note (deleted %v): current %v (key present %v), want null under the key", tt.deleted, current, ok)
 		}
 	}
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
@@ -230,7 +230,7 @@ func TestChangesPaging(t *testing.T) {
 	total := 0
 	for page := 0; ; page++ {
 		if page > 5 {
-			t.Fatal("paging did not end")
+			t.Fatalf("paging did not end: page %d from since %v still says more after %d notes, want paging over within 6 pages", page, since, total)
 		}
 		status, body := c.do("GET", fmt.Sprintf("/v1/changes?since=%v", since), nil)
 		if status != 200 {
@@ -260,7 +260,7 @@ func TestChangesPaging(t *testing.T) {
 		status, body := c.do("GET", q, nil)
 		notes, ok := body["notes"].([]any)
 		if status != 200 || !ok || len(notes) != 500 || body["more"] != true {
-			t.Errorf("%s: status %d, want 200 with a full 500-note page and more true", q, status)
+			t.Errorf("%s: status %d with %d notes (an array %v) and more %v, want 200 with a full 500-note page and more true", q, status, len(notes), ok, body["more"])
 		}
 	}
 }

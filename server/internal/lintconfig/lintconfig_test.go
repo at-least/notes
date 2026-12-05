@@ -21,9 +21,10 @@ var intentionalOn = []string{"ST1003", "ST1016"}
 
 func TestStaticcheckChecksAreItsDefaults(t *testing.T) {
 	t.Parallel()
-	b, err := os.ReadFile("../../.golangci.yml")
+	const path = "../../.golangci.yml"
+	b, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read %s: %v", path, err)
 	}
 	var config struct {
 		Linters struct {
@@ -35,7 +36,7 @@ func TestStaticcheckChecksAreItsDefaults(t *testing.T) {
 		} `yaml:"linters"`
 	}
 	if err := yaml.Unmarshal(b, &config); err != nil {
-		t.Fatal(err)
+		t.Fatalf("yaml.Unmarshal(%s) = %v, want nil", path, err)
 	}
 	analyzers := slices.Concat(simple.Analyzers, staticcheck.Analyzers, stylecheck.Analyzers)
 	nonDefault := make(map[string]bool, len(analyzers))
