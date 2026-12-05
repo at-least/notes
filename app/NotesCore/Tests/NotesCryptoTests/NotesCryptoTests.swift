@@ -312,6 +312,25 @@ func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throw
     }
 }
 
+/// The one decoder checks the format before any field is used: the unwrap, the key-id read and the password
+/// change all refuse a keyring of a format this build does not write.
+@Test func aKeyringOfAnotherFormatIsRefusedByEveryReader() throws {
+    let made = try NotesCrypto.makeKeyring(
+        masterKey: NotesCrypto.generateMasterKey(), password: "p 12345678", iterations: 100)
+    var json = try #require(try JSONSerialization.jsonObject(with: made) as? [String: Any])
+    json["format"] = 2
+    let foreign = try JSONSerialization.data(withJSONObject: json)
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.unwrapKeyring(foreign, password: "p 12345678")
+    }
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.keyringKeyID(foreign)
+    }
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.changePassword(foreign, currentPassword: "p 12345678", newPassword: "q 12345678")
+    }
+}
+
 @Test func truncatedLockedBlobIsUnsupportedFormat() throws {
     let id = "0b79ec50-8888-4fbd-8654-4566a6b1a888"
     let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
