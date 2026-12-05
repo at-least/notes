@@ -118,10 +118,7 @@ public protocol NotesAPI: Sendable {
     ///
     /// The server pages at a fixed 500 rows; there is no limit parameter.
     func changes(since: Int) async throws -> ChangesResponse
-    /// Puts one note and answers what the server did with it.
     func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome
-    /// Asks whether the account keyring exists.
     func getKeyring() async throws -> KeyringState
-    /// Replaces the keyring at a base version.
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome
 }

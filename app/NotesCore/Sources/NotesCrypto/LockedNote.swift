@@ -13,10 +13,12 @@ public struct LockedNoteKey: Sendable, Equatable {
 }
 
 extension NotesCrypto {
-    /// Blob layout, all fields fixed width after the format byte: the
-    /// saltLength-byte salt, the iteration count as a big-endian UInt32, the
-    /// wrap box (the 32-byte note key in a combined AES-GCM box, so 60 bytes),
-    /// then the note box (combined, variable length).
+    /// The leading byte of a locked note's blob.
+    ///
+    /// The layout after it, all fields fixed width: the saltLength-byte
+    /// salt, the iteration count as a big-endian UInt32, the wrap box (the
+    /// 32-byte note key in a combined AES-GCM box, so 60 bytes), then the
+    /// note box (combined, variable length).
     static let lockedFormatVersion: UInt8 = 0x02
     static let saltLength = 16
     static let lockedIterationsLength = 4

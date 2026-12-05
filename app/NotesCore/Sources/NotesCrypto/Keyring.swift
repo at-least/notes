@@ -56,8 +56,8 @@ extension NotesCrypto {
     /// keyring blob; other devices keep working, they hold the same master
     /// key.
     ///
-    /// The rewrap applies the current work factor (600,000 PBKDF2
-    /// iterations), so a keyring made with fewer comes back upgraded.
+    /// The rewrap applies the current work factor, so a keyring made with
+    /// fewer iterations comes back upgraded.
     public static func changePassword(
         _ keyringBlob: Data, currentPassword: String, newPassword: String
     ) throws -> Data {

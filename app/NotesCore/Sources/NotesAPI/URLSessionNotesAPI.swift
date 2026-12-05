@@ -81,7 +81,6 @@ public struct URLSessionNotesAPI: NotesAPI {
         case 200:
             return .applied(version: try decode(VersionResponse.self, from: body).version)
         case 409:
-            // Both the 200 and the 409 answer the same `{"version"}` shape.
             return .conflict(currentVersion: try decode(VersionResponse.self, from: body).version)
         default:
             throw httpError(status)
@@ -138,9 +137,9 @@ public struct URLSessionNotesAPI: NotesAPI {
         }
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+    private func decode<T: Decodable>(_ type: T.Type, from body: Data) throws -> T {
         do {
-            return try JSONDecoder().decode(type, from: data)
+            return try JSONDecoder().decode(type, from: body)
         } catch {
             throw NotesAPIError.badResponse
         }

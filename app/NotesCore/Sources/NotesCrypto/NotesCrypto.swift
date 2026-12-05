@@ -31,7 +31,9 @@ public enum NotesCrypto {
         Data("notes/v1/note/".utf8) + Data(id.utf8)
     }
 
-    /// Lets a device tell that its Keychain key is not the current one
+    /// Returns the key's identifier, 16 hex digits of a hash of the key.
+    ///
+    /// It lets a device tell that its Keychain key is not the current one
     /// without trying to decrypt a note.
     public static func keyID(for key: SymmetricKey) -> String {
         let digest = SHA256.hash(data: Data("notes/v1/key-id".utf8) + key.withUnsafeBytes(Data.init))
@@ -44,6 +46,9 @@ public enum NotesCrypto {
     static let pbkdf2Iterations = 600_000
 
     static func deriveKey(password: Data, salt: Data, iterations: Int) throws -> SymmetricKey {
+        // The count arrives in a blob the server holds: one PBKDF2 cannot
+        // take is a damaged record.
+        guard let rounds = UInt32(exactly: iterations), rounds > 0 else { throw Error.unsupportedBlobFormat }
         var output = [UInt8](repeating: 0, count: 32)
         let status = password.withUnsafeBytes { passwordBuffer -> Int32 in
             salt.withUnsafeBytes { saltBuffer -> Int32 in
@@ -52,7 +57,7 @@ public enum NotesCrypto {
                     passwordBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self), password.count,
                     saltBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self), salt.count,
                     CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
-                    UInt32(iterations),
+                    rounds,
                     &output, output.count
                 )
             }
