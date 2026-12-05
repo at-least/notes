@@ -50,15 +50,23 @@ extension FakeNotesAPI {
     public func setMaxPageSize(_ size: Int) { self.maxPageSize = size }
 }
 
+/// A fixture's store write did not land: the row was not in the state the
+/// fixture needs.
+struct FixtureWriteRefused: Error, CustomStringConvertible {
+    let description: String
+}
+
 /// A fixture's seal of a plain row `id`: the store write a lock makes.
 public func lockNote(_ store: LocalStore, _ id: String, blob: Data, now: Int) throws {
-    let sealed = try store.sealPlainNote(id: id, now: now) { _ in blob }
-    precondition(sealed, "the fixture's seal of \(id) did not land")
+    guard try store.sealPlainNote(id: id, now: now, seal: { _ in blob }) else {
+        throw FixtureWriteRefused(description: "the fixture's seal of \(id) did not land")
+    }
 }
 
 /// A fixture's new blob for the locked row `id`, which must hold `old`: the
 /// store write a rewrap or an open copy's edit makes.
 public func setLockedBlob(_ store: LocalStore, _ id: String, from old: Data, blob: Data, now: Int) throws {
-    let written = try store.replaceLockedBlobs([BlobChange(id: id, expected: old, blob: blob)], now: now)
-    precondition(written == [id], "the fixture's new blob for \(id) did not land")
+    guard try store.replaceLockedBlobs([BlobChange(id: id, expected: old, blob: blob)], now: now) == [id] else {
+        throw FixtureWriteRefused(description: "the fixture's new blob for \(id) did not land")
+    }
 }

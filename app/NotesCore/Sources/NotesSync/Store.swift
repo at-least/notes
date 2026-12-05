@@ -59,18 +59,12 @@ private func columnInt(from stmt: OpaquePointer, at index: Int32) -> Int {
     Int(sqlite3_column_int64(stmt, index))
 }
 
-/// One SQLite connection. @unchecked because OpaquePointer is not Sendable;
-/// the store's lock serializes every use of the handle.
-private struct Connection: @unchecked Sendable {
-    let handle: OpaquePointer
-}
-
 /// One locked-blob write: the blob the row must hold for `blob` to replace it.
 public struct BlobChange: Equatable, Sendable {
-    public let id: String
+    let id: String
     /// The blob the row holds as the caller read it.
-    public let expected: Data
-    public let blob: Data
+    let expected: Data
+    let blob: Data
 
     public init(id: String, expected: Data, blob: Data) {
         self.id = id
@@ -82,19 +76,19 @@ public struct BlobChange: Equatable, Sendable {
 /// Every note lives here, in one SQLite file; the store owns the schema, the
 /// migration, and every transaction.
 ///
-/// One lock is held across each method, so every call is atomic to every
-/// other caller: an editor write can never join a sync's open transaction,
+/// Each method is one hold of the connection's lock, so every call is atomic
+/// to every other caller: an editor write can never join a sync's open transaction,
 /// and the lock never spans a network call because the sync-facing methods
 /// are short and synchronous — the engine reads before it sends and writes
 /// after, the compare-and-set on `revision` closing each read-to-write gap.
 public final class LocalStore: Sendable {
-    private static let noteColumns = "id, text, blob, edited_at, base_version, deleted, dirty, revision"
+    fileprivate static let noteColumns = "id, text, blob, edited_at, base_version, deleted, dirty, revision"
 
-    private static let resumeKey = "resume"
-    private static let epochKey = "epoch"
-    private static let resyncKey = "resync"
+    fileprivate static let resumeKey = "resume"
+    fileprivate static let epochKey = "epoch"
+    fileprivate static let resyncKey = "resync"
 
-    private static let schema = """
+    fileprivate static let schema = """
         CREATE TABLE notes (
           id           TEXT PRIMARY KEY,   -- lowercase UUID, chosen by the caller
           text         TEXT,               -- plaintext; NULL exactly while locked and on tombstones
@@ -111,94 +105,30 @@ public final class LocalStore: Sendable {
         )
         """
 
-    private let db: Connection
-    private let lock = NSLock()
+    private let database: LockedConnection
 
     public init(path: URL) throws {
-        var db: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
-        guard sqlite3_open_v2(path.path, &db, flags, nil) == SQLITE_OK, let opened = db else {
-            let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
-            sqlite3_close_v2(db)
-            throw LocalStoreError.sqlite("open \(path.path): \(message)")
-        }
-        self.db = Connection(handle: opened)
-        try exec("PRAGMA journal_mode = WAL")
-        try exec("PRAGMA busy_timeout = 5000")
-        switch try scalarInt("PRAGMA user_version") {
-        case 1:
-            break  // the current file format
-        case 0:
-            // No version stamp means a file an older build wrote — or a
-            // fresh one. Both take the one rebuild path; it creates the
-            // schema when there is no notes table and carries every column
-            // it finds when there is.
-            if try tableExists("notes") {
-                try rebuild()
-            } else {
-                try createSchema()
+        database = try LockedConnection(path: path)
+        try database.withLock { db in
+            try db.exec("PRAGMA journal_mode = WAL")
+            try db.exec("PRAGMA busy_timeout = 5000")
+            switch try db.scalarInt("PRAGMA user_version") {
+            case 1:
+                break  // the current file format
+            case 0:
+                // No version stamp means a file an older build wrote — or a
+                // fresh one. Both take the one rebuild path; it creates the
+                // schema when there is no notes table and carries every column
+                // it finds when there is.
+                if try db.tableExists("notes") {
+                    try db.rebuild()
+                } else {
+                    try db.createSchema()
+                }
+            case let version:
+                throw LocalStoreError.sqlite("store file version \(version) is newer than this build reads")
             }
-        case let version:
-            throw LocalStoreError.sqlite("store file version \(version) is newer than this build reads")
         }
-    }
-
-    /// Creates the schema and stamps the file format.
-    ///
-    /// Fresh file only.
-    private func createSchema() throws {
-        try exec(
-            """
-            BEGIN IMMEDIATE;
-            \(Self.schema);
-            CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE resync_seen (id TEXT PRIMARY KEY);
-            CREATE INDEX notes_list ON notes(deleted, edited_at DESC);
-            CREATE INDEX notes_push ON notes(dirty, edited_at);
-            PRAGMA user_version = 1;
-            COMMIT;
-            """)
-    }
-
-    /// Carries a pre-versioning file into the current shape: one transaction
-    /// that rebuilds the notes table from the columns the file actually has,
-    /// so every shape an older build wrote comes across — a pre-locking
-    /// file, a file an interrupted open left ALTERed, and every
-    /// current-build file with its locked notes' blobs.
-    ///
-    /// Tombstone content is dropped (the tombstone carries no content) and
-    /// a tombstone comes out dirty whatever the old arithmetic said (spec
-    /// 7.1: a tombstone is always dirty); nothing else is lost.
-    private func rebuild() throws {
-        // The old builds' shapes all have these columns; the blob column
-        // exists only where a build that knew locking had opened the file.
-        let columns = try tableColumns("notes")
-        let blobExpression = columns.contains("blob") ? "blob" : "NULL"
-        let newTable = Self.schema.replacingOccurrences(of: "CREATE TABLE notes (", with: "CREATE TABLE notes_new (")
-        try exec(
-            """
-            BEGIN IMMEDIATE;
-            \(newTable);
-            CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS resync_seen (id TEXT PRIMARY KEY);
-            UPDATE sync_state SET key = 'resume' WHERE key = 'cursor';
-            INSERT INTO notes_new (id, text, blob, edited_at, base_version, deleted, dirty, revision)
-              SELECT id,
-                     CASE WHEN deleted = 1 THEN NULL ELSE text END,
-                     CASE WHEN deleted = 1 THEN NULL ELSE \(blobExpression) END,
-                     updated_at,
-                     base_version,
-                     deleted,
-                     deleted = 1 OR local_rev > synced_rev,
-                     rowid
-              FROM notes;
-            DROP TABLE notes;
-            ALTER TABLE notes_new RENAME TO notes;
-            CREATE INDEX notes_list ON notes(deleted, edited_at DESC);
-            CREATE INDEX notes_push ON notes(dirty, edited_at);
-            PRAGMA user_version = 1;
-            COMMIT;
-            """)
     }
 
     // MARK: editor-facing API
@@ -206,8 +136,8 @@ public final class LocalStore: Sendable {
     /// Every not-deleted note, locked rows included; what a locked row shows
     /// in the list is the app's decision.
     public func notes() throws -> [Note] {
-        try withLock {
-            try rows(
+        try database.withLock { db in
+            try db.rows(
                 "SELECT \(Self.noteColumns) FROM notes WHERE deleted = 0 ORDER BY edited_at DESC",
                 read: Self.readNote
             )
@@ -215,7 +145,7 @@ public final class LocalStore: Sendable {
     }
 
     public func note(id: String) throws -> Note? {
-        try withLock { try readNote(id: id) }
+        try database.withLock { db in try db.readNote(id: id) }
     }
 
     /// Inserts a plain note, dirty and never uploaded.
@@ -223,8 +153,8 @@ public final class LocalStore: Sendable {
     /// The sync's conflict copy takes the same shape: the server accepts it
     /// as a create, so the table never loops.
     public func createNote(id: String, text: String, now: Int) throws {
-        try withLock {
-            try update(
+        try database.withLock { db in
+            try db.update(
                 "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 0)",
                 bind: {
                     bindText(in: $0, at: 1, value: id)
@@ -242,8 +172,8 @@ public final class LocalStore: Sendable {
     /// throws.
     @discardableResult
     public func setText(id: String, text: String, now: Int) throws -> Bool {
-        try withLock {
-            let changed = try update(
+        try database.withLock { db in
+            let changed = try db.update(
                 """
                 UPDATE notes SET text = ?, dirty = 1, revision = revision + 1, edited_at = ?
                   WHERE id = ? AND blob IS NULL AND deleted = 0
@@ -257,7 +187,7 @@ public final class LocalStore: Sendable {
             if changed == 1 {
                 return true
             }
-            guard try readNote(id: id) != nil else {
+            guard try db.readNote(id: id) != nil else {
                 throw LocalStoreError.unexpectedState("setText on missing note \(id)")
             }
             return false
@@ -272,13 +202,13 @@ public final class LocalStore: Sendable {
     /// deleted or missing. `edited_at` moves and the row goes dirty: the
     /// push uploads the blob verbatim.
     public func sealPlainNote(id: String, now: Int, seal: (String) throws -> Data) throws -> Bool {
-        try withLock {
-            try transaction {
-                guard let note = try readNote(id: id), !note.deleted, let text = note.text else { return false }
+        try database.withLock { db in
+            try db.transaction {
+                guard let note = try db.readNote(id: id), !note.deleted, let text = note.text else { return false }
                 let blob = try seal(text)
                 precondition(
                     NotesCrypto.isLockedNote(blob), "sealPlainNote on \(id) with a blob without the 0x02 format byte")
-                try update(
+                try db.update(
                     "UPDATE notes SET text = NULL, blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ?",
                     bind: {
                         bindBlob(in: $0, at: 1, value: blob)
@@ -307,11 +237,11 @@ public final class LocalStore: Sendable {
                 "replaceLockedBlobs on \(change.id) with a blob without the 0x02 format byte"
             )
         }
-        return try withLock {
-            try transaction {
+        return try database.withLock { db in
+            try db.transaction {
                 var written: [String] = []
                 for change in changes {
-                    let changed = try update(
+                    let changed = try db.update(
                         "UPDATE notes SET blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND deleted = 0 AND blob = ?",
                         bind: {
                             bindBlob(in: $0, at: 1, value: change.blob)
@@ -330,32 +260,11 @@ public final class LocalStore: Sendable {
     }
 
     public func deleteNote(id: String, now: Int) throws {
-        try withLock {
-            guard let note = try readNote(id: id) else {
+        try database.withLock { db in
+            guard let note = try db.readNote(id: id) else {
                 throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
             }
-            try delete(note, now: now)
-        }
-    }
-
-    private func delete(_ note: Note, now: Int) throws {
-        if note.base == 0 {
-            // Never uploaded: the next sync sends nothing for it. An
-            // upload in flight is writePushAnswer's to settle.
-            try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: note.id) })
-        } else {
-            // The tombstone carries no content — a delete on the wire
-            // has no blob.
-            try update(
-                """
-                UPDATE notes SET deleted = 1, text = NULL, blob = NULL, dirty = 1,
-                  revision = revision + 1, edited_at = ? WHERE id = ?
-                """,
-                bind: {
-                    bindInt(in: $0, at: 1, value: now)
-                    bindText(in: $0, at: 2, value: note.id)
-                }
-            )
+            try db.delete(note, now: now)
         }
     }
 
@@ -368,9 +277,9 @@ public final class LocalStore: Sendable {
     /// leaving a note and for the launch sweeping every note that was left.
     @discardableResult
     public func discardEmptyNote(id: String, now: Int) throws -> Bool {
-        try withLock {
-            guard let note = try readNote(id: id), note.text == "", !note.deleted else { return false }
-            try delete(note, now: now)
+        try database.withLock { db in
+            guard let note = try db.readNote(id: id), note.text == "", !note.deleted else { return false }
+            try db.delete(note, now: now)
             return true
         }
     }
@@ -383,8 +292,8 @@ public final class LocalStore: Sendable {
     /// A row the tombstone push already removed is recreated; the next push
     /// uploads the restore (an undelete for a base above 0, a create for 0).
     public func restoreNote(_ note: Note) throws {
-        try withLock {
-            try update(
+        try database.withLock { db in
+            try db.update(
                 """
                 INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision)
                   VALUES (?, ?, ?, ?, ?, 0, 1, 0)
@@ -410,8 +319,8 @@ public final class LocalStore: Sendable {
     ///
     /// Each row is read again right before its own request.
     func dirtyNoteIDs() throws -> [String] {
-        try withLock {
-            try rows(
+        try database.withLock { db in
+            try db.rows(
                 "SELECT id FROM notes WHERE dirty = 1 ORDER BY edited_at",
                 read: { columnText(from: $0, at: 0) }
             )
@@ -420,9 +329,9 @@ public final class LocalStore: Sendable {
 
     /// The pull's standing, read once per pull.
     func pullPoint() throws -> PullPoint {
-        try withLock {
+        try database.withLock { db in
             var state: [String: String] = [:]
-            for (key, value) in try rows(
+            for (key, value) in try db.rows(
                 "SELECT key, value FROM sync_state",
                 read: { (columnText(from: $0, at: 0), columnText(from: $0, at: 1)) }
             ) {
@@ -439,9 +348,9 @@ public final class LocalStore: Sendable {
     /// each with the revision its write compares against.
     func notes(ids: [String]) throws -> [String: Note] {
         guard !ids.isEmpty else { return [:] }
-        return try withLock {
+        return try database.withLock { db in
             let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
-            let found = try rows(
+            let found = try db.rows(
                 "SELECT \(Self.noteColumns) FROM notes WHERE id IN (\(placeholders))",
                 read: Self.readNote,
                 bind: { stmt in
@@ -468,11 +377,11 @@ public final class LocalStore: Sendable {
     /// sync's pull would bring the note back. A rebase and its copy are one
     /// transaction: both land or neither.
     func writePushAnswer(_ write: PushWrite, for note: Note) throws {
-        try withLock {
-            try transaction {
+        try database.withLock { db in
+            try db.transaction {
                 switch write {
                 case .clean(let base):
-                    let cleaned = try self.update(
+                    let cleaned = try db.update(
                         "UPDATE notes SET base_version = ?, dirty = 0 WHERE id = ? AND revision = ?",
                         bind: {
                             bindInt(in: $0, at: 1, value: base)
@@ -481,7 +390,7 @@ public final class LocalStore: Sendable {
                         }
                     )
                     if cleaned == 0 {
-                        try self.update(
+                        try db.update(
                             "UPDATE notes SET base_version = ? WHERE id = ? AND deleted = 1 AND base_version = ?",
                             bind: {
                                 bindInt(in: $0, at: 1, value: base)
@@ -490,7 +399,7 @@ public final class LocalStore: Sendable {
                             }
                         )
                         if note.base == 0 {
-                            try self.update(
+                            try db.update(
                                 """
                                 INSERT INTO notes (id, edited_at, base_version, deleted, dirty, revision)
                                   SELECT ?, ?, ?, 1, 1, 0 WHERE NOT EXISTS (SELECT 1 FROM notes WHERE id = ?)
@@ -505,7 +414,7 @@ public final class LocalStore: Sendable {
                         }
                     }
                 case .rebase(let base):
-                    try self.update(
+                    try db.update(
                         "UPDATE notes SET base_version = ? WHERE id = ? AND revision = ?",
                         bind: {
                             bindInt(in: $0, at: 1, value: base)
@@ -514,7 +423,7 @@ public final class LocalStore: Sendable {
                         }
                     )
                 case .resurrect(let text, let base, let updatedAt):
-                    try self.update(
+                    try db.update(
                         """
                         UPDATE notes SET text = ?, blob = NULL, deleted = 0, dirty = 0,
                           base_version = ?, edited_at = ? WHERE id = ? AND revision = ?
@@ -528,7 +437,7 @@ public final class LocalStore: Sendable {
                         }
                     )
                 case .remove:
-                    try self.update(
+                    try db.update(
                         "DELETE FROM notes WHERE id = ? AND revision = ?",
                         bind: {
                             bindText(in: $0, at: 1, value: note.id)
@@ -536,7 +445,7 @@ public final class LocalStore: Sendable {
                         }
                     )
                 case .rebaseWithCopy(let base, let copy):
-                    let rebased = try self.update(
+                    let rebased = try db.update(
                         "UPDATE notes SET base_version = ? WHERE id = ? AND revision = ?",
                         bind: {
                             bindInt(in: $0, at: 1, value: base)
@@ -545,7 +454,7 @@ public final class LocalStore: Sendable {
                         }
                     )
                     if rebased == 1 {
-                        try self.update(
+                        try db.update(
                             "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 0)",
                             bind: {
                                 bindText(in: $0, at: 1, value: copy.id)
@@ -565,12 +474,12 @@ public final class LocalStore: Sendable {
     ///
     /// A write whose revision moved is dropped silently.
     func writePullPage(writes: [RowWrite], resume: Int, epoch: String, resync: ResyncWrite) throws {
-        try withLock {
-            try transaction {
+        try database.withLock { db in
+            try db.transaction {
                 for write in writes {
                     switch write {
                     case .insert(let id, let text, let blob, let base, let updatedAt):
-                        try self.update(
+                        try db.update(
                             "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, ?, ?, 0, 0, 0)",
                             bind: {
                                 bindText(in: $0, at: 1, value: id)
@@ -581,7 +490,7 @@ public final class LocalStore: Sendable {
                             }
                         )
                     case .replace(let id, let revision, let text, let blob, let base, let updatedAt):
-                        try self.update(
+                        try db.update(
                             """
                             UPDATE notes SET text = ?, blob = ?, deleted = 0, dirty = 0,
                               base_version = ?, edited_at = ? WHERE id = ? AND revision = ?
@@ -596,7 +505,7 @@ public final class LocalStore: Sendable {
                             }
                         )
                     case .rebase(let id, let revision, let base):
-                        try self.update(
+                        try db.update(
                             "UPDATE notes SET dirty = 1, base_version = ? WHERE id = ? AND revision = ?",
                             bind: {
                                 bindInt(in: $0, at: 1, value: base)
@@ -605,7 +514,7 @@ public final class LocalStore: Sendable {
                             }
                         )
                     case .remove(let id, let revision):
-                        try self.update(
+                        try db.update(
                             "DELETE FROM notes WHERE id = ? AND revision = ?",
                             bind: {
                                 bindText(in: $0, at: 1, value: id)
@@ -618,46 +527,26 @@ public final class LocalStore: Sendable {
                 case .none:
                     break
                 case .started(let ids):
-                    try self.update("DELETE FROM resync_seen")
-                    try self.setSyncValue(forKey: Self.resyncKey, value: "1")
-                    try self.recordSeen(ids)
+                    try db.update("DELETE FROM resync_seen")
+                    try db.setSyncValue(forKey: Self.resyncKey, value: "1")
+                    try db.recordSeen(ids)
                 case .continued(let ids):
-                    try self.recordSeen(ids)
+                    try db.recordSeen(ids)
                 case .ended(let ids):
-                    try self.recordSeen(ids)
-                    try self.sweep()
+                    try db.recordSeen(ids)
+                    try db.sweep()
                 case .startedAndEnded(let ids):
-                    try self.update("DELETE FROM resync_seen")
-                    try self.recordSeen(ids)
-                    try self.sweep()
+                    try db.update("DELETE FROM resync_seen")
+                    try db.recordSeen(ids)
+                    try db.sweep()
                 }
-                try self.setSyncValue(forKey: Self.resumeKey, value: String(resume))
-                try self.setSyncValue(forKey: Self.epochKey, value: epoch)
+                try db.setSyncValue(forKey: Self.resumeKey, value: String(resume))
+                try db.setSyncValue(forKey: Self.epochKey, value: epoch)
             }
         }
     }
 
-    // MARK: plumbing
-
-    /// Every method body runs under this lock; no public method may call
-    /// another (the lock is not re-entrant) — they share the unlocked
-    /// helpers instead.
-    @discardableResult
-    private func withLock<T>(_ body: () throws -> T) throws -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body()
-    }
-
-    private func readNote(id: String) throws -> Note? {
-        try rows(
-            "SELECT \(Self.noteColumns) FROM notes WHERE id = ?",
-            read: Self.readNote,
-            bind: { bindText(in: $0, at: 1, value: id) }
-        ).first
-    }
-
-    private static func readNote(from stmt: OpaquePointer) -> Note {
+    fileprivate static func readNote(from stmt: OpaquePointer) -> Note {
         Note(
             id: columnText(from: stmt, at: 0),
             text: columnTextOrNil(from: stmt, at: 1),
@@ -669,8 +558,133 @@ public final class LocalStore: Sendable {
             revision: columnInt(from: stmt, at: 7)
         )
     }
+}
 
-    private func recordSeen(_ ids: [String]) throws {
+/// The store's one SQLite connection behind its lock.
+///
+/// `withLock` is the only way to the connection, so no statement runs
+/// outside the lock. The lock is not re-entrant: a body that calls a store
+/// method waits on itself. @unchecked because OpaquePointer is not Sendable;
+/// the lock serializes every use of the handle.
+private struct LockedConnection: @unchecked Sendable {
+    private let connection: Connection
+    private let lock = NSLock()
+
+    init(path: URL) throws {
+        var db: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+        guard sqlite3_open_v2(path.path, &db, flags, nil) == SQLITE_OK, let opened = db else {
+            let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
+            sqlite3_close_v2(db)
+            throw LocalStoreError.sqlite("open \(path.path): \(message)")
+        }
+        connection = Connection(handle: opened)
+    }
+
+    @discardableResult
+    func withLock<T>(_ body: (Connection) throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(connection)
+    }
+}
+
+/// The connection as `LockedConnection.withLock` hands it to its body: every
+/// statement of the store runs through one.
+private struct Connection {
+    let handle: OpaquePointer
+
+    // MARK: the statements the store's methods share
+
+    /// Creates the schema and stamps the file format.
+    ///
+    /// Fresh file only.
+    func createSchema() throws {
+        try exec(
+            """
+            BEGIN IMMEDIATE;
+            \(LocalStore.schema);
+            CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE resync_seen (id TEXT PRIMARY KEY);
+            CREATE INDEX notes_list ON notes(deleted, edited_at DESC);
+            CREATE INDEX notes_push ON notes(dirty, edited_at);
+            PRAGMA user_version = 1;
+            COMMIT;
+            """)
+    }
+
+    /// Carries a pre-versioning file into the current shape: one transaction
+    /// that rebuilds the notes table from the columns the file actually has,
+    /// so every shape an older build wrote comes across — a pre-locking
+    /// file, a file an interrupted open left ALTERed, and every
+    /// current-build file with its locked notes' blobs.
+    ///
+    /// Tombstone content is dropped (the tombstone carries no content) and
+    /// a tombstone comes out dirty whatever the old arithmetic said (spec
+    /// 7.1: a tombstone is always dirty); nothing else is lost.
+    func rebuild() throws {
+        // The old builds' shapes all have these columns; the blob column
+        // exists only where a build that knew locking had opened the file.
+        let columns = try tableColumns("notes")
+        let blobExpression = columns.contains("blob") ? "blob" : "NULL"
+        let newTable = LocalStore.schema.replacingOccurrences(
+            of: "CREATE TABLE notes (", with: "CREATE TABLE notes_new (")
+        try exec(
+            """
+            BEGIN IMMEDIATE;
+            \(newTable);
+            CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS resync_seen (id TEXT PRIMARY KEY);
+            UPDATE sync_state SET key = 'resume' WHERE key = 'cursor';
+            INSERT INTO notes_new (id, text, blob, edited_at, base_version, deleted, dirty, revision)
+              SELECT id,
+                     CASE WHEN deleted = 1 THEN NULL ELSE text END,
+                     CASE WHEN deleted = 1 THEN NULL ELSE \(blobExpression) END,
+                     updated_at,
+                     base_version,
+                     deleted,
+                     deleted = 1 OR local_rev > synced_rev,
+                     rowid
+              FROM notes;
+            DROP TABLE notes;
+            ALTER TABLE notes_new RENAME TO notes;
+            CREATE INDEX notes_list ON notes(deleted, edited_at DESC);
+            CREATE INDEX notes_push ON notes(dirty, edited_at);
+            PRAGMA user_version = 1;
+            COMMIT;
+            """)
+    }
+
+    func readNote(id: String) throws -> Note? {
+        try rows(
+            "SELECT \(LocalStore.noteColumns) FROM notes WHERE id = ?",
+            read: LocalStore.readNote,
+            bind: { bindText(in: $0, at: 1, value: id) }
+        ).first
+    }
+
+    func delete(_ note: Note, now: Int) throws {
+        if note.base == 0 {
+            // Never uploaded: the next sync sends nothing for it. An
+            // upload in flight is writePushAnswer's to settle.
+            try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: note.id) })
+        } else {
+            // The tombstone carries no content — a delete on the wire
+            // has no blob.
+            try update(
+                """
+                UPDATE notes SET deleted = 1, text = NULL, blob = NULL, dirty = 1,
+                  revision = revision + 1, edited_at = ? WHERE id = ?
+                """,
+                bind: {
+                    bindInt(in: $0, at: 1, value: now)
+                    bindText(in: $0, at: 2, value: note.id)
+                }
+            )
+        }
+    }
+
+    func recordSeen(_ ids: [String]) throws {
         for id in ids {
             try update("INSERT OR REPLACE INTO resync_seen (id) VALUES (?)", bind: { bindText(in: $0, at: 1, value: id) })
         }
@@ -681,7 +695,7 @@ public final class LocalStore: Sendable {
     ///
     /// The conditions are read at write time, so a note edited between the
     /// page's read and its write is dirty already and left alone.
-    private func sweep() throws {
+    func sweep() throws {
         try update(
             """
             UPDATE notes SET dirty = 1, base_version = 0
@@ -689,10 +703,11 @@ public final class LocalStore: Sendable {
               AND id NOT IN (SELECT id FROM resync_seen)
             """)
         try update("DELETE FROM resync_seen")
-        try update("DELETE FROM sync_state WHERE key = ?", bind: { bindText(in: $0, at: 1, value: Self.resyncKey) })
+        try update(
+            "DELETE FROM sync_state WHERE key = ?", bind: { bindText(in: $0, at: 1, value: LocalStore.resyncKey) })
     }
 
-    private func setSyncValue(forKey key: String, value: String) throws {
+    func setSyncValue(forKey key: String, value: String) throws {
         try update(
             "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             bind: {
@@ -702,7 +717,7 @@ public final class LocalStore: Sendable {
         )
     }
 
-    private func tableExists(_ name: String) throws -> Bool {
+    func tableExists(_ name: String) throws -> Bool {
         try !rows(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
             read: { columnInt(from: $0, at: 0) },
@@ -710,20 +725,22 @@ public final class LocalStore: Sendable {
         ).isEmpty
     }
 
-    private func tableColumns(_ name: String) throws -> [String] {
+    func tableColumns(_ name: String) throws -> [String] {
         try rows(
             "PRAGMA table_info(\(name))",
             read: { columnText(from: $0, at: 1) }
         )
     }
 
-    private func scalarInt(_ sql: String) throws -> Int {
+    func scalarInt(_ sql: String) throws -> Int {
         try rows(sql, read: { columnInt(from: $0, at: 0) }).first ?? 0
     }
 
-    /// One local transaction per plan and per pulled page; the caller holds
-    /// the store lock, so nothing writes between its BEGIN and COMMIT.
-    private func transaction<T>(_ body: () throws -> T) throws -> T {
+    // MARK: plumbing
+
+    /// One local transaction per plan and per pulled page; the lock is held,
+    /// so nothing writes between its BEGIN and COMMIT.
+    func transaction<T>(_ body: () throws -> T) throws -> T {
         try exec("BEGIN IMMEDIATE")
         do {
             let result = try body()
@@ -737,9 +754,9 @@ public final class LocalStore: Sendable {
         }
     }
 
-    private func exec(_ sql: String) throws {
+    func exec(_ sql: String) throws {
         var error: UnsafeMutablePointer<CChar>?
-        guard sqlite3_exec(db.handle, sql, nil, nil, &error) == SQLITE_OK else {
+        guard sqlite3_exec(handle, sql, nil, nil, &error) == SQLITE_OK else {
             let message = error.map { String(cString: $0) } ?? "unknown error"
             sqlite3_free(error)
             throw LocalStoreError.sqlite("\(message): \(sql)")
@@ -748,8 +765,8 @@ public final class LocalStore: Sendable {
 
     private func prepare(_ sql: String, bind: (OpaquePointer) throws -> Void) throws -> OpaquePointer {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db.handle, sql, -1, &stmt, nil) == SQLITE_OK, let prepared = stmt else {
-            throw LocalStoreError.sqlite("\(String(cString: sqlite3_errmsg(db.handle))): \(sql)")
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let prepared = stmt else {
+            throw LocalStoreError.sqlite("\(String(cString: sqlite3_errmsg(handle))): \(sql)")
         }
         do {
             try bind(prepared)
@@ -760,7 +777,7 @@ public final class LocalStore: Sendable {
         return prepared
     }
 
-    private func rows<T>(_ sql: String, read: (OpaquePointer) throws -> T, bind: (OpaquePointer) throws -> Void = { _ in })
+    func rows<T>(_ sql: String, read: (OpaquePointer) throws -> T, bind: (OpaquePointer) throws -> Void = { _ in })
         throws -> [T]
     {
         let stmt = try prepare(sql, bind: bind)
@@ -772,18 +789,18 @@ public final class LocalStore: Sendable {
             step = sqlite3_step(stmt)
         }
         guard step == SQLITE_DONE else {
-            throw LocalStoreError.sqlite("\(String(cString: sqlite3_errmsg(db.handle))): \(sql)")
+            throw LocalStoreError.sqlite("\(String(cString: sqlite3_errmsg(handle))): \(sql)")
         }
         return result
     }
 
     @discardableResult
-    private func update(_ sql: String, bind: (OpaquePointer) throws -> Void = { _ in }) throws -> Int {
+    func update(_ sql: String, bind: (OpaquePointer) throws -> Void = { _ in }) throws -> Int {
         let stmt = try prepare(sql, bind: bind)
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_DONE else {
-            throw LocalStoreError.sqlite("\(String(cString: sqlite3_errmsg(db.handle))): \(sql)")
+            throw LocalStoreError.sqlite("\(String(cString: sqlite3_errmsg(handle))): \(sql)")
         }
-        return Int(sqlite3_changes(db.handle))
+        return Int(sqlite3_changes(handle))
     }
 }

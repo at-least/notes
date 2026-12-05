@@ -69,6 +69,9 @@ enum WalkPlan: Equatable {
     /// The epoch flipped after the walk had left 0: the page is dropped and
     /// the pull asks from 0 — the walk restarts from the beginning.
     case refetchFromZero
+    /// The page says more and does not advance: the walk would ask the
+    /// server for it forever, so the sync ends as a server problem.
+    case stalled
     case apply(ResyncWrite)
 }
 
@@ -103,6 +106,22 @@ enum SyncDecisions {
         } catch {
             return .keyringUnusable
         }
+    }
+
+    /// What a note's push sends.
+    ///
+    /// A tombstone sends a delete; a locked note its stored blob verbatim,
+    /// which the master key never touches; a plain note its text under the
+    /// key.
+    static func wireContent(of note: Note, key: SymmetricKey) throws -> NoteContent {
+        if note.deleted {
+            return .deleted
+        }
+        if let stored = note.blob {
+            return .live(stored)
+        }
+        guard let text = note.text else { throw SyncEnd.cantSync }
+        return .live(try NotesCrypto.encryptNote(text, id: note.id, key: key))
     }
 
     /// The answer table of one pushed note.
@@ -221,7 +240,7 @@ enum SyncDecisions {
     }
 
     /// The local row a page's write leaves, or nil when it removes the row.
-    static func applying(_ write: RowWrite, over existing: Note?) -> Note? {
+    private static func applying(_ write: RowWrite, over existing: Note?) -> Note? {
         switch write {
         case .insert(let id, let text, let blob, let base, let updatedAt):
             return Note(
@@ -248,7 +267,7 @@ enum SyncDecisions {
     /// A blob that starts with 0x02 is the note's locked blob, stored
     /// verbatim — the master key never touches it; any other is text under the
     /// key. One the key cannot open ends the sync, named by the row's arrival.
-    static func content(of blob: Data, row: NoteRow, key: SymmetricKey) throws -> PulledContent {
+    private static func content(of blob: Data, row: NoteRow, key: SymmetricKey) throws -> PulledContent {
         if NotesCrypto.isLockedNote(blob) {
             return .lockedBlob(blob)
         }
@@ -265,13 +284,16 @@ enum SyncDecisions {
 
     /// The walk step of one page.
     ///
-    /// A six-row table over the point, the page's `since` and the page. A
+    /// A seven-row table over the point, the page's `since` and the page. A
     /// second flip during a walk lands on the first row too, and the page
-    /// from 0 restarts the list.
+    /// from 0 restarts the list. A page dropped for its epoch is never judged
+    /// stalled: the page from 0 is.
     static func walkPlan(point: PullPoint, since: Int, page: ChangesResponse) -> WalkPlan {
+        let flipped = page.epoch != point.epoch
+        if flipped && since != 0 { return .refetchFromZero }
+        if page.more && page.next == since { return .stalled }
         let ids = page.notes.map(\.id)
-        if page.epoch != point.epoch {
-            if since != 0 { return .refetchFromZero }
+        if flipped {
             return .apply(page.more ? .started(ids: ids) : .startedAndEnded(ids: ids))
         }
         guard point.pending else { return .apply(.none) }
@@ -281,7 +303,7 @@ enum SyncDecisions {
 
 /// What a pulled row carries: plaintext decrypted from an ordinary (0x01)
 /// blob, or a locked blob (0x02) stored verbatim — exactly one, never both.
-enum PulledContent: Sendable, Equatable {
+private enum PulledContent {
     case text(String)
     case lockedBlob(Data)
 

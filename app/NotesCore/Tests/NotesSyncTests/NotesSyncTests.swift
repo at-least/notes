@@ -278,7 +278,7 @@ import Testing
     // format it in this process, so the equality holds at any run date.
     #expect(
         await sync.syncNow()
-            == .failed(SyncMessages.undecryptable(receivedAt: 1_700_000_000_001, locale: .current, timeZone: .current)))
+            == .failed(SyncMessages.undecryptable(receivedAt: 1_700_000_000_001, locale: .current, calendar: .current)))
     #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, pending: false))
     #expect(await fake.changeCalls() == [0])
 }
@@ -846,13 +846,41 @@ private func utc() throws -> TimeZone {
             == [.rebase(id: "server-id", revision: 7, base: 1)])
 }
 
+/// What a push sends for each shape of note, with values alone.
+@Test func aPushSendsADeleteALockedBlobVerbatimOrTheTextUnderTheKey() throws {
+    let key = NotesCrypto.generateMasterKey()
+    #expect(try SyncDecisions.wireContent(of: makeNote(text: nil, blob: nil, deleted: true), key: key) == .deleted)
+
+    // The stored blob as it is: nothing is sealed again under the master key.
+    let lockedBlob = Data([2, 9, 9])
+    #expect(try SyncDecisions.wireContent(of: makeNote(text: nil, blob: lockedBlob), key: key) == .live(lockedBlob))
+
+    let plain = makeNote()
+    guard case .live(let sent) = try SyncDecisions.wireContent(of: plain, key: key) else {
+        Issue.record("a plain note's push sent no blob")
+        return
+    }
+    #expect(sent != Data(try #require(plain.text).utf8))
+    #expect(try NotesCrypto.decryptNote(sent, id: plain.id, key: key) == plain.text)
+}
+
+/// The master-key reader's two failures: the Keychain item it could not read
+/// keeps its own end, and anything else is retried.
+@Test func aKeyReadFailureEndsTheSyncByWhatTheReaderThrew() {
+    struct OtherFailure: Error {}
+    #expect(SyncEnd.of(keyReadFailure: KeychainReadFailure.keychainUnreadable) == .keychainUnreadable)
+    #expect(SyncEnd.of(keyReadFailure: OtherFailure()) == .cantSync)
+    #expect(SyncEnd.of(keyReadFailure: NotesAPIError.network) == .cantSync)
+}
+
 /// Every row of the walk table with values alone.
 @Test func theWalkTableMapsEveryPageToItsBookkeeping() {
-    func page(epoch: String, ids: [String] = ["a"], more: Bool) -> ChangesResponse {
+    // `next` is past every `since` the rows ask from unless a row sets it.
+    func page(epoch: String, ids: [String] = ["a"], next: Int = 9, more: Bool) -> ChangesResponse {
         ChangesResponse(
             epoch: epoch,
             notes: ids.map { NoteRow(id: $0, version: 1, content: .live(Data()), updatedAt: 1) },
-            next: 1, more: more)
+            next: next, more: more)
     }
     let fresh = PullPoint(resume: 0, epoch: nil, pending: false)
     let afterFirstPage = PullPoint(resume: 1, epoch: "e1", pending: true)
@@ -870,6 +898,16 @@ private func utc() throws -> TimeZone {
         SyncDecisions.walkPlan(point: settled, since: 0, page: page(epoch: "e2", more: false))
             == .apply(.startedAndEnded(ids: ["a"])))
 
+    // A page that says more and stands where it was asked from is stalled,
+    // whatever the walk: at 0, mid-walk and on an ordinary page. A page
+    // dropped for its epoch is not judged, and a last page ends the pull.
+    #expect(SyncDecisions.walkPlan(point: fresh, since: 0, page: page(epoch: "e1", next: 0, more: true)) == .stalled)
+    #expect(SyncDecisions.walkPlan(point: afterFirstPage, since: 1, page: page(epoch: "e1", next: 1, more: true)) == .stalled)
+    #expect(SyncDecisions.walkPlan(point: settled, since: 5, page: page(epoch: "e1", next: 5, more: true)) == .stalled)
+    #expect(
+        SyncDecisions.walkPlan(point: settled, since: 5, page: page(epoch: "e2", next: 5, more: true)) == .refetchFromZero)
+    #expect(SyncDecisions.walkPlan(point: settled, since: 5, page: page(epoch: "e1", next: 5, more: false)) == .apply(.none))
+
     // The same epoch: a pending walk continues and ends on the page that says
     // no more; with no walk pending, an ordinary page.
     #expect(
@@ -883,10 +921,11 @@ private func utc() throws -> TimeZone {
 
 /// Every row of the status table with values alone (spec 6).
 @Test func theStatusTableMapsEveryEndToItsStatus() throws {
-    let zone = try utc()
     let locale = Locale(identifier: "en_US")
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try utc()
     func status(_ end: SyncEnd?, _ refusals: Refusals = Refusals()) -> SyncStatus {
-        SyncStatus(end: end, refusals: refusals, locale: locale, timeZone: zone)
+        SyncStatus(end: end, refusals: refusals, locale: locale, calendar: calendar)
     }
     let tooLarge = Refusals(tooLarge: "Big", rejected: nil)
     let both = Refusals(tooLarge: "Big", rejected: "Bad")
@@ -921,8 +960,6 @@ private func utc() throws -> TimeZone {
     // An undecryptable row outranks a refusal: it stops every later sync.
     var style = Date.RelativeFormatStyle(presentation: .named)
     style.locale = locale
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = zone
     style.calendar = calendar
     let expected =
         "A note received " + Date(timeIntervalSince1970: 0.055).formatted(style)
@@ -995,19 +1032,18 @@ private func utc() throws -> TimeZone {
     #expect(SyncMessages.keyringUnusable == keyringSentence)
     #expect(SyncMessages.serverProblem == "Notes couldn't sync. The server had a problem. It will try again.")
     // The decrypt failure names the row by its arrival in the device's
-    // relative style, with the locale and zone given.
+    // relative style, with the locale and calendar given.
     let locale = Locale(identifier: "en_US")
-    let zone = try utc()
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try utc()
     var style = Date.RelativeFormatStyle(presentation: .named)
     style.locale = locale
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = zone
     style.calendar = calendar
     let expected =
         "A note received " + Date(timeIntervalSince1970: 0).formatted(style)
         + " couldn't be decrypted. Notes stopped syncing."
-    #expect(SyncMessages.undecryptable(receivedAt: 0, locale: locale, timeZone: zone) == expected)
-    #expect(SyncMessages.undecryptable(receivedAt: 0, locale: Locale(identifier: "fr_FR"), timeZone: zone) != expected)
+    #expect(SyncMessages.undecryptable(receivedAt: 0, locale: locale, calendar: calendar) == expected)
+    #expect(SyncMessages.undecryptable(receivedAt: 0, locale: Locale(identifier: "fr_FR"), calendar: calendar) != expected)
     #expect(SyncMessages.tooLarge("Trip") == "“Trip” is too large to sync. Shorten it or split it.")
     #expect(SyncMessages.rejected("Trip") == "“Trip” couldn't sync. Copy its text into a new note.")
 }
