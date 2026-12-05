@@ -47,7 +47,7 @@ Global CLAUDE.md, "Commits and pushes": a stage commits once its gate passes.
 ## Conventions
 
 - Commit subject `<Area>: <sentence>`, Area one of App, NotesSync, NotesSyncTests, NotesCrypto, NotesAPI,
-  NotesCore, UITests, Acceptance, Server.
+  NotesCore, UITests, Acceptance, Server, Docs.
 - A comment says why, with a measured number's date. A comment that restates the code or PLAN.md or tells
   the history of a replaced design goes. Who decided is held by a test named for the behavior; both gates
   refuse a dated record of one.
