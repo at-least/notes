@@ -39,4 +39,13 @@ struct MasterKeychainTests {
         keychain.save(key)
         #expect(MasterKeychain(service: service).read() == .key(key))
     }
+
+    @Test
+    func aSecondSaveReplacesTheItem() {
+        let keychain = MasterKeychain(service: service)
+        defer { keychain.delete() }
+        keychain.save(SymmetricKey(size: .bits256))
+        keychain.save(key)
+        #expect(MasterKeychain(service: service).read() == .key(key), "the item still holds the key the save replaced")
+    }
 }
