@@ -26,13 +26,13 @@ enum Message: Equatable {
     /// stayed unlocked.
     case noConnectionToLock
     /// The server's keyring does not parse (format, JSON, a field): the
-    /// password was never checked, so the verified one stays.
-    case lockKeyringUnusable
-    case changeKeyringUnusable
-    case unlockKeyringUnreadable
-    /// The keyring PUT was refused: another device changed the password
-    /// first. Also the unlock screen's prompt when a sync found the
-    /// device's key stale.
+    /// password was never checked, so the verified one stays. Sync says the
+    /// same sentence (SyncMessages.keyringUnusable).
+    case keyringUnusable
+    /// Another device changed the password: the keyring PUT was refused, or
+    /// the session's verified password was refused by a note's blob or the
+    /// keyring — nobody typed it, so it is never a typing mistake. Also the
+    /// unlock screen's prompt when a sync found the device's key stale.
     case changedElsewhere
     /// The commit after an accepted PUT threw: the keyring is on the new
     /// password and this device's locked notes on the old one. The same
@@ -41,16 +41,22 @@ enum Message: Equatable {
     /// The locked rows a change left as they were, by their updated times:
     /// they still open under the old password.
     case changedLeftNotes([Int])
-    /// The Keychain item could not be read; nothing was deleted.
+    /// The Keychain item could not be read; nothing was deleted. Sync says
+    /// the same sentence (SyncMessages.keychainUnreadable).
     case unlockKeychainUnreadable
     /// A note's blob in a format this reader does not know.
     case unlockNoteUnreadable
     /// The unlock screen on a device that holds no key yet.
     case unlockFirstDevicePrompt
-    /// The local store refused a write: the typing stays on screen and the
+    /// The local store refused an edit: the typing stays on screen and the
     /// next change writes it again — so the sentence asks for that, not for
     /// a retry button.
-    case couldNotSave
+    case couldNotEdit
+    /// The local store refused a create, a delete or an undo: each is said
+    /// where it happened, and names its own act.
+    case couldNotCreate
+    case couldNotDelete
+    case couldNotUndo
     /// The local store could not be read; the list stays as it was until the
     /// next read.
     case couldNotRead
@@ -66,30 +72,26 @@ enum Message: Equatable {
         case .noConnection:
             return "Notes can't reach the server. Connect to your tailnet and try again."
         case .noConnectionScreen:
-            return "Notes can't reach the server. Connect to your tailnet. Notes will keep trying."
+            return "Connect to your tailnet. Notes will keep trying."
         case .noKeyringToChangePassword:
             return "Notes can't change the password. The server has no password set up. "
-                + "Notes will return to setup on its next sync."
+                + "Notes will ask you to set one on its next sync."
         case .noKeyringToLock:
             return "Notes can't lock the note. The server has no password set up. "
-                + "Notes will return to setup on its next sync."
+                + "Notes will ask you to set one on its next sync."
         case .wrongPassword:
             return "That password is incorrect. Try again."
         case .couldNotSetUp:
-            return "Notes couldn't set up. Try again."
+            return "Notes couldn't set your password. Try again."
         case .couldNotChangePassword:
             return "Notes couldn't change the password. Try again."
         case .couldNotLock:
             return "Notes couldn't lock the note. Try again."
         case .noConnectionToLock:
             return "Notes can't reach the server to lock this note. Connect to your tailnet and try again."
-        case .lockKeyringUnusable:
-            return "Notes can't lock the note. The server's password record is damaged and can't be read."
-        case .changeKeyringUnusable:
-            return "Notes can't change the password. The server's password record is damaged and can't be read."
-        case .unlockKeyringUnreadable:
-            return "The server's password record is damaged and can't be read. "
-                + "Notes can't check a password until it is repaired."
+        case .keyringUnusable:
+            return "The server's password record is damaged. "
+                + "Notes can't sync, lock, unlock or change a password until it is repaired."
         case .changedElsewhere:
             return "Your password was changed on another device. Enter that password to continue."
         case .changeNotFinished:
@@ -98,19 +100,26 @@ enum Message: Equatable {
         case .changedLeftNotes(let times):
             return Self.changedLeftNotes(times)
         case .unlockKeychainUnreadable:
-            return "Notes can't read its Keychain item. Unlock the device, then enter your password to restore it."
+            return "Notes can't read its key in the Keychain. Unlock the device and try again."
         case .unlockNoteUnreadable:
             return "Notes can't read this note's lock. Update Notes on this device and try again."
         case .unlockFirstDevicePrompt:
             return "Enter the password you created on your other device."
-        case .couldNotSave:
-            return "Notes couldn't save. Try again."
+        case .couldNotEdit:
+            return "Notes couldn't save this change. Your next change saves the note."
+        case .couldNotCreate:
+            return "Notes couldn't create a note."
+        case .couldNotDelete:
+            return "Notes couldn't delete the note."
+        case .couldNotUndo:
+            return "Notes couldn't undo the delete."
         case .couldNotRead:
-            return "Notes couldn't read its notes. It will try again."
+            return "Notes couldn't load your notes. It will try again."
         case .cantOpenNotes:
             return "Can't Open Notes"
         case .cantOpenNotesDetail:
-            return "Notes can't open its notes on this device. Nothing was changed."
+            return "Notes can't open its notes on this device. Restart the device, then try again. "
+                + "Notes that finished syncing are safe on the server."
         case .tryAgain:
             return "Try Again"
         }
@@ -286,13 +295,15 @@ final class AppModel {
             // Leaving a note ends the states that belonged to its view
             // alone: the sealed note's stay-locked detail, the New Note
             // focus request, and a refused write's kept typing and
-            // sentence. A Lock press's record stays: its line is shown for
-            // its note alone, and its in-flight seal still holds the button.
+            // sentence; and an empty note is discarded. A Lock press's
+            // record stays: its line is shown for its note alone, and its
+            // in-flight seal still holds the button.
             if selectedNoteID != oldValue {
                 lockedDetail = nil
                 pendingAutofocusID = nil
                 unsaved = nil
                 storeFailure = nil
+                discardIfEmpty(oldValue)
                 showDetail()
             }
         }
@@ -316,9 +327,9 @@ final class AppModel {
     private(set) var lockedDetail: LockedDetail?
     /// The note a New Note press wants focused.
     ///
-    /// A reused empty
-    /// note is clean, so the editor's own dirty-and-empty rule alone would
-    /// leave it unfocused. Selecting a note from the list never sets this.
+    /// The press asks for the focus itself: the empty note it finds open
+    /// may be clean, when the editor's own dirty-and-empty rule would leave
+    /// it unfocused. Selecting a note from the list never sets this.
     private(set) var pendingAutofocusID: String?
     private var openCopies: [String: OpenCopy] = [:]
     /// The account password, verified against the server keyring this session
@@ -623,8 +634,7 @@ final class AppModel {
             // A keyring that does not parse says so: no password was checked
             // against it, where a refused wrap is the
             // password's own sentence.
-            actionError = LockedDecisions.keyringFailure(
-                error, unusable: .unlockKeyringUnreadable, failed: .wrongPassword)
+            actionError = LockedDecisions.keyringFailure(error, failed: .wrongPassword)
         }
     }
 
@@ -636,25 +646,22 @@ final class AppModel {
     /// change runs whole: read, decide in memory, send,
     /// commit.
     ///
-    /// `current` is the form's typed current password, used only while the
-    /// session holds no verified one (the form hides its field then). With
-    /// neither — the cache dropped under the form and nothing typed —
-    /// nothing is sent.
+    /// Both passwords are the form's, typed each time: the session's
+    /// verified one is never a source here, since a form that replaces the
+    /// password stands on what the person types now, not on one cached
+    /// earlier in the session. The form guards an empty field; nothing else
+    /// reaches this with one.
     ///
     /// Returns whether the password changed — the form's dismissal is the
     /// success signal. Every other outcome stays in `changeFailure`.
     @discardableResult
-    func changePassword(typedCurrent current: String, new: String) async -> Bool {
+    func changePassword(current: String, new: String) async -> Bool {
         guard !changeWorking else { return false }
         changeWorking = true
         defer { changeWorking = false }
         changeFailure = nil
         if let pending = pendingCommit {
             return await commitAndSettle(pending)
-        }
-        guard let current = verifiedPassword ?? (current.isEmpty ? nil : current) else {
-            changeFailure = .couldNotChangePassword
-            return false
         }
         // Phase 1, nothing sent or stored yet: read the keyring, verify the
         // current password against it, rewrap every locked note in memory.
@@ -680,9 +687,7 @@ final class AppModel {
                 try NotesCrypto.changePassword(keyring.blob, currentPassword: current, newPassword: new)
             }
         } catch {
-            changeFailure = failing(
-                LockedDecisions.keyringFailure(
-                    error, unusable: .changeKeyringUnusable, failed: .couldNotChangePassword))
+            changeFailure = failing(LockedDecisions.keyringFailure(error, failed: .couldNotChangePassword))
             return false
         }
         // Locked notes are sealed under the password itself, not the master
@@ -877,31 +882,61 @@ final class AppModel {
     ///
     /// Creating is writing: the editor opens even while the session is
     /// reading in preview, and the search clears because the new note must
-    /// be visible — an active search would filter it out. The newest row is
-    /// reused when it is a plain note with no text, so a second press never
-    /// duplicates it (a locked row has no text to reuse). The focus request
-    /// follows the selection, which clears it: a reused note is clean, so
-    /// the editor's own rule would leave the keyboard down. Creation is not
-    /// a sync trigger; the first keystroke is.
+    /// be visible — an active search would filter it out. Every empty note
+    /// is discarded as it is left, so no other row is left to reuse: the
+    /// press creates one and selects it — except when the note open at the
+    /// press is itself empty, which is selected again and asked for the
+    /// focus (the store's row is the one the press would create). The focus
+    /// request follows the selection, which clears it. Creation is not a
+    /// sync trigger; the first keystroke is.
     func newNote() {
         searchQuery = ""
         showsPreview = false
-        if let reused = notes.first, reused.text == "" {
-            selectedNoteID = reused.id
-            pendingAutofocusID = reused.id
+        if let open = selectedNote, open.text == "" {
+            selectedNoteID = open.id
+            pendingAutofocusID = open.id
             return
         }
         let id = UUID().uuidString.lowercased()
         do {
             try store.createNote(id: id, text: "", now: nowMs())
         } catch {
-            storeFailure = .inList(.couldNotSave)
+            storeFailure = .inList(.couldNotCreate)
             return
         }
         storeFailure = nil
         reloadNotes()
         selectedNoteID = id
         pendingAutofocusID = id
+    }
+
+    /// The note the selection just left, discarded when it is empty and
+    /// plain (the store's rule; a locked row holds no text).
+    private func discardIfEmpty(_ id: String?) {
+        guard let id else { return }
+        discardIfEmpty(id)
+    }
+
+    private func discardIfEmpty(_ id: String) {
+        do {
+            if try store.discardEmptyNote(id: id, now: nowMs()) {
+                reloadNotes()
+                scheduleSync()
+            }
+        } catch {
+            storeFailure = .inList(.couldNotDelete)
+        }
+    }
+
+    /// Every empty plain note goes, by the store's rule.
+    ///
+    /// Each was left: a process ended with one open, or another device left
+    /// one. The sync that follows the notes screen's entry pushes the
+    /// tombstones.
+    private func discardEmptyNotes() {
+        for note in notes where note.text == "" {
+            discardIfEmpty(note.id)
+        }
     }
 
     /// The Lock button and command's shared path, on the selected note.
@@ -925,13 +960,22 @@ final class AppModel {
         case .sealWithVerified(let password):
             lockPress = LockPress(noteID: note.id, working: true)
             Task {
-                let outcome = await sealLockedNote(id: note.id, password: password)
+                let outcome = await sealLockedNote(id: note.id, password: password, source: .verified)
                 switch outcome {
                 case .sealed, .gone:
                     // A failure says nothing was sealed; a seal's result is the just-sealed detail.
                     lockPress = nil
                 case .failed(let message):
-                    lockPress = LockPress(noteID: note.id, failure: message)
+                    // The session's password refused: nobody typed anything,
+                    // so the prompt is the answer — the sheet opens with the
+                    // sentence and its field, as a refused Face ID falls back
+                    // to the passcode.
+                    if message == .changedElsewhere, selectedNoteID == note.id {
+                        lockPress = nil
+                        lockSheet = LockSheet(noteID: note.id, failure: message)
+                    } else {
+                        lockPress = LockPress(noteID: note.id, failure: message)
+                    }
                 }
             }
         }
@@ -942,9 +986,10 @@ final class AppModel {
     /// For the press and the sheet alike: the password is verified against
     /// the keyring first — a typo must not seal the note under a password no
     /// one can recover — then the note is sealed and
-    /// stored. The session writes are this function's; where the message
-    /// shows is the caller's.
-    func sealLockedNote(id: String, password: String) async -> SealOutcome {
+    /// stored. `source` says whether it was typed or is the session's
+    /// verified one, which a refusal tells apart. The session writes are
+    /// this function's; where the message shows is the caller's.
+    func sealLockedNote(id: String, password: String, source: LockedDecisions.PasswordSource) async -> SealOutcome {
         let keyring: KeyringResponse
         do {
             guard case .present(let fetched) = try await api.getKeyring() else {
@@ -960,7 +1005,7 @@ final class AppModel {
         do {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password) }
         } catch {
-            return .failed(failing(LockedDecisions.keyringFailure(error, unusable: .lockKeyringUnusable, failed: .couldNotLock)))
+            return .failed(failing(LockedDecisions.keyringFailure(error, failed: .couldNotLock, password: source)))
         }
         do {
             // The text is read after the keyring check, the latest at that
@@ -1001,7 +1046,7 @@ final class AppModel {
         guard let noteID = lockSheet?.noteID, lockSheet?.working == false else { return }
         lockSheet?.working = true
         lockSheet?.failure = nil
-        let outcome = await sealLockedNote(id: noteID, password: password)
+        let outcome = await sealLockedNote(id: noteID, password: password, source: .typed)
         switch outcome {
         case .sealed, .gone:
             lockSheet = nil
@@ -1035,7 +1080,7 @@ final class AppModel {
                 storeFailure = nil
             } catch {
                 unsaved = Unsaved(noteID: id, text: text)
-                storeFailure = .underNote(.couldNotSave)
+                storeFailure = .underNote(.couldNotEdit)
                 return
             }
         }
@@ -1135,7 +1180,7 @@ final class AppModel {
     /// Unlock.
     @discardableResult
     func openLockedNote(id: String, password: String) async -> OpenOutcome {
-        await openSelected(id: id, password: password)
+        await openSelected(id: id, password: password, source: .typed)
     }
 
     /// Opens it with the session's verified password, no prompt: the
@@ -1143,19 +1188,19 @@ final class AppModel {
     @discardableResult
     func openLockedNote(id: String) async -> OpenOutcome {
         guard let password = verifiedPassword else { return .gone }
-        return await openSelected(id: id, password: password)
+        return await openSelected(id: id, password: password, source: .verified)
     }
 
     /// The open both callers share.
     ///
     /// The two differ only in where the password came from. One at a time:
     /// the detail's `working` is the button's disabled state and the model's guard.
-    private func openSelected(id: String, password: String) async -> OpenOutcome {
+    private func openSelected(id: String, password: String, source: LockedDecisions.PasswordSource) async -> OpenOutcome {
         guard var detail = lockedDetail, detail.noteID == id, !detail.working else { return .gone }
         detail.working = true
         detail.failure = nil
         lockedDetail = detail
-        let outcome = await open(id: id, password: password)
+        let outcome = await open(id: id, password: password, source: source)
         if var detail = lockedDetail, detail.noteID == id {
             detail.working = false
             if case .failed(let message) = outcome {
@@ -1166,7 +1211,10 @@ final class AppModel {
         return outcome
     }
 
-    private func open(id: String, password: String) async -> OpenOutcome {
+    /// A refusal of the typed password is the prompt's to show; one of the
+    /// session's verified password means the password changed on another
+    /// device since it was cached, and drops the cache.
+    private func open(id: String, password: String, source: LockedDecisions.PasswordSource) async -> OpenOutcome {
         let blob: Data
         do {
             guard let stored = try store.note(id: id), let storedBlob = stored.blob else { return .gone }
@@ -1187,7 +1235,7 @@ final class AppModel {
             admitPassword(password)
             return .opened
         } catch {
-            return .failed(failing(LockedDecisions.openFailure(error)))
+            return .failed(failing(LockedDecisions.openFailure(error, password: source)))
         }
     }
 
@@ -1221,7 +1269,7 @@ final class AppModel {
             stored = note
             try store.deleteNote(id: row.id, now: nowMs())
         } catch {
-            storeFailure = .inList(.couldNotSave)
+            storeFailure = .inList(.couldNotDelete)
             return
         }
         storeFailure = nil
@@ -1272,7 +1320,7 @@ final class AppModel {
         do {
             try store.restoreNote(offer.note)
         } catch {
-            storeFailure = .inList(.couldNotSave)
+            storeFailure = .inList(.couldNotUndo)
             return
         }
         undoOffer = nil
@@ -1393,11 +1441,12 @@ final class AppModel {
         await show(.ready)
     }
 
-    /// Everything enterReady does but the phase flip and the sync: notes and
-    /// the launch selection — safe to run while the phase still reads
-    /// .checking (see start's paint hold).
+    /// Everything enterReady does but the phase flip and the sync: the
+    /// notes, the empty ones left behind, and the launch selection — safe to
+    /// run while the phase still reads .checking (see start's paint hold).
     private func prepareReady() {
         reloadNotes()
+        discardEmptyNotes()
         #if os(macOS)
             // The launch's most common intent is the newest note; without a
             // selection the detail pane sits empty until a row is chosen.

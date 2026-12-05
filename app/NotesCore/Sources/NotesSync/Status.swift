@@ -112,11 +112,18 @@ extension SyncStatus {
 
 /// The failure messages, in one place.
 enum SyncMessages {
-    /// The Keychain item could not be read; the next sync reads again.
-    static let keychainUnreadable = "Notes can't read the key from the Keychain. Sync waits for it."
-    /// The server's keyring does not parse: no password can be checked
-    /// against it until it is repaired.
-    static let keyringUnusable = "Notes can't read the password record on the server. Sync is paused until it can."
+    /// The Keychain item could not be read.
+    ///
+    /// The app's unlock screen says the same sentence
+    /// (Message.unlockKeychainUnreadable): one state, one sentence, whichever
+    /// screen meets it.
+    static let keychainUnreadable = "Notes can't read its key in the Keychain. Unlock the device and try again."
+    /// The server's keyring does not parse.
+    ///
+    /// The app's lock, unlock and change-password forms say the same sentence
+    /// (Message.keyringUnusable).
+    static let keyringUnusable =
+        "The server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired."
 
     /// The key could not be read; also the catch-all for an unexpected
     /// local failure.

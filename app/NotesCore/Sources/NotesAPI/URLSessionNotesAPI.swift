@@ -6,7 +6,27 @@ public struct URLSessionNotesAPI: NotesAPI {
     let baseURL: URL
     let session: URLSession
 
-    public init(baseURL: URL, session: URLSession = .shared) {
+    /// The session the app runs on, made once per process.
+    ///
+    /// It gives up on a request that sends nothing for 20 s (PLAN's
+    /// Assumptions table holds the figure). The shared session's default
+    /// (60 s) held the editor and every form that long on a connection that
+    /// hung. It is an idle timeout, measured between packets, not over the
+    /// whole request: an upload that keeps sending is never cut, however
+    /// large the note.
+    static let appSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 20
+        return URLSession(configuration: configuration)
+    }()
+
+    /// The app's client, on the session of its own.
+    public init(baseURL: URL) {
+        self.init(baseURL: baseURL, session: Self.appSession)
+    }
+
+    /// On a session of the caller's: the tests' stubbed one.
+    public init(baseURL: URL, session: URLSession) {
         self.baseURL = baseURL
         self.session = session
     }

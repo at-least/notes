@@ -5,11 +5,11 @@
 // app-visible behaviors have their own package: NotesSyncAcceptanceTests.
 import CryptoKit
 import Foundation
-import NotesAPI
 import NotesSyncTestSupport
 import SQLite3
 import Testing
 
+@testable import NotesAPI
 @testable import NotesCrypto
 @testable import NotesSync
 
@@ -903,9 +903,12 @@ private func utc() throws -> TimeZone {
     #expect(status(.needsUnlock) == .needsUnlock)
     // The two stops that keep the Keychain item say so and need the user:
     // they are failures, not self-healing retries.
-    #expect(status(.keychainUnreadable) == .failed("Notes can't read the key from the Keychain. Sync waits for it."))
-    #expect(
-        status(.keyringUnusable) == .failed("Notes can't read the password record on the server. Sync is paused until it can."))
+    let keychainSentence = "Notes can't read its key in the Keychain. Unlock the device and try again."
+    let keyringSentence =
+        "The server's password record is damaged. "
+        + "Notes can't sync, lock, unlock or change a password until it is repaired."
+    #expect(status(.keychainUnreadable) == .failed(keychainSentence))
+    #expect(status(.keyringUnusable) == .failed(keyringSentence))
     #expect(status(.serverProblem) == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
     #expect(status(.cantSync) == .retrying("Notes couldn't sync. It will try again."))
 
@@ -918,7 +921,7 @@ private func utc() throws -> TimeZone {
     // not for a note that will not sync until the user acts. Any other early end still says what ended it.
     #expect(status(.offline, tooLarge) == .failed("“Big” is too large to sync. Shorten it or split it."))
     #expect(status(.offline, Refusals(rejected: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
-    #expect(status(.keychainUnreadable, tooLarge) == .failed("Notes can't read the key from the Keychain. Sync waits for it."))
+    #expect(status(.keychainUnreadable, tooLarge) == .failed(keychainSentence))
     #expect(status(.serverProblem, tooLarge) == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
     #expect(status(.cantSync, tooLarge) == .retrying("Notes couldn't sync. It will try again."))
 
@@ -991,9 +994,12 @@ private func utc() throws -> TimeZone {
 }
 
 @Test func theSyncMessagesAreByteExact() throws {
+    let keyringSentence =
+        "The server's password record is damaged. "
+        + "Notes can't sync, lock, unlock or change a password until it is repaired."
     #expect(SyncMessages.couldNotSync == "Notes couldn't sync. It will try again.")
-    #expect(SyncMessages.keychainUnreadable == "Notes can't read the key from the Keychain. Sync waits for it.")
-    #expect(SyncMessages.keyringUnusable == "Notes can't read the password record on the server. Sync is paused until it can.")
+    #expect(SyncMessages.keychainUnreadable == "Notes can't read its key in the Keychain. Unlock the device and try again.")
+    #expect(SyncMessages.keyringUnusable == keyringSentence)
     #expect(SyncMessages.serverProblem == "Notes couldn't sync. The server had a problem. It will try again.")
     // The decrypt failure names the row by its arrival in the device's
     // relative style, with the locale and zone given.
@@ -1096,6 +1102,36 @@ private func utc() throws -> TimeZone {
     #expect(tombstone.revision == 3)
     try store.restoreNote(locked)
     #expect(try store.note(id: id)?.revision == 4)
+}
+
+/// The app's session gives up on a request that sends nothing for the
+/// figure PLAN's Assumptions table holds; the session is the one NotesApp's
+/// client runs on.
+@Test func theAppsOwnSessionGivesUpAfterTwentyIdleSeconds() {
+    #expect(URLSessionNotesAPI.appSession.configuration.timeoutIntervalForRequest == 20)
+}
+
+/// A discarded empty note keeps deleteNote's two shapes: the row goes, or
+/// the tombstone is dirty with its revision moved past any push in flight.
+@Test func aDiscardedEmptyNoteTakesEitherDeleteShape() throws {
+    let store = try LocalStore(path: tempStoreURL("discard"))
+    let neverUploaded = testID()
+    try store.createNote(id: neverUploaded, text: "", now: 1)
+    #expect(try store.discardEmptyNote(id: neverUploaded, now: 2))
+    #expect(try store.note(id: neverUploaded) == nil)
+
+    let uploaded = testID()
+    try store.createNote(id: uploaded, text: "", now: 1)
+    try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: uploaded)))
+    #expect(try store.discardEmptyNote(id: uploaded, now: 3))
+    let tombstone = try #require(try store.note(id: uploaded))
+    #expect(tombstone.deleted)
+    #expect(tombstone.text == nil)
+    #expect(tombstone.blob == nil)
+    #expect(tombstone.isDirty)
+    #expect(tombstone.revision == 1)
+    #expect(tombstone.updatedAt == 3)
+    #expect(try store.notes().isEmpty)
 }
 
 @Test func theEditorRulesHoldForEveryWrite() throws {

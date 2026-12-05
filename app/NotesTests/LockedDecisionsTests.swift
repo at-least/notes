@@ -85,22 +85,37 @@ struct LockedDecisionsTests {
     // MARK: what a failure says
 
     @Test func aRefusedKeyringIsThePasswordsSentenceAndAnUnreadableOneNamesTheRecord() {
+        #expect(LockedDecisions.keyringFailure(NotesCrypto.Error.authenticationFailed, failed: .couldNotLock) == .wrongPassword)
         #expect(
-            LockedDecisions.keyringFailure(
-                NotesCrypto.Error.authenticationFailed, unusable: .lockKeyringUnusable, failed: .couldNotLock
-            ) == .wrongPassword)
-        #expect(
-            LockedDecisions.keyringFailure(
-                NotesCrypto.Error.unsupportedBlobFormat, unusable: .lockKeyringUnusable, failed: .couldNotLock
-            ) == .lockKeyringUnusable)
+            LockedDecisions.keyringFailure(NotesCrypto.Error.unsupportedBlobFormat, failed: .couldNotLock) == .keyringUnusable
+        )
         let missingField = DecodingError.keyNotFound(KeyringKey.format, .init(codingPath: [], debugDescription: ""))
-        #expect(
-            LockedDecisions.keyringFailure(missingField, unusable: .changeKeyringUnusable, failed: .couldNotChangePassword)
-                == .changeKeyringUnusable)
+        #expect(LockedDecisions.keyringFailure(missingField, failed: .couldNotChangePassword) == .keyringUnusable)
+        #expect(LockedDecisions.keyringFailure(NotesCrypto.Error.kdfFailed(-1), failed: .couldNotLock) == .couldNotLock)
+    }
+
+    /// A verified password refused is never a typing mistake.
+    ///
+    /// Nobody typed the session's verified password, so its refusal says the
+    /// password changed on another device. The format errors keep their own
+    /// sentences, whichever password was being checked.
+    @Test func aVerifiedPasswordRefusedSaysThePasswordChangedElsewhereAndATypedOneIsAMistake() {
+        #expect(LockedDecisions.passwordRefusal(of: .typed) == .wrongPassword)
+        #expect(LockedDecisions.passwordRefusal(of: .verified) == .changedElsewhere)
         #expect(
             LockedDecisions.keyringFailure(
-                NotesCrypto.Error.kdfFailed(-1), unusable: .lockKeyringUnusable, failed: .couldNotLock
-            ) == .couldNotLock)
+                NotesCrypto.Error.authenticationFailed, failed: .couldNotLock, password: .verified
+            ) == .changedElsewhere)
+        #expect(
+            LockedDecisions.openFailure(NotesCrypto.Error.authenticationFailed, password: .verified) == .changedElsewhere)
+        #expect(LockedDecisions.openFailure(NotesCrypto.Error.kdfFailed(-1), password: .verified) == .changedElsewhere)
+        #expect(
+            LockedDecisions.keyringFailure(
+                NotesCrypto.Error.unsupportedBlobFormat, failed: .couldNotLock, password: .verified
+            ) == .keyringUnusable)
+        #expect(
+            LockedDecisions.openFailure(NotesCrypto.Error.unsupportedBlobFormat, password: .verified)
+                == .unlockNoteUnreadable)
     }
 
     /// Only a transport failure says to connect: a server error is the
@@ -120,7 +135,8 @@ struct LockedDecisionsTests {
     }
 
     @Test func anUnknownFormatKeepsTheTypingAndEverythingElseIsThePasswordsSentence() {
-        #expect(LockedDecisions.openFailure(NotesCrypto.Error.unsupportedBlobFormat) == .unlockNoteUnreadable)
+        #expect(
+            LockedDecisions.openFailure(NotesCrypto.Error.unsupportedBlobFormat, password: .typed) == .unlockNoteUnreadable)
         #expect(LockedDecisions.openFailure(NotesCrypto.Error.authenticationFailed) == .wrongPassword)
         #expect(LockedDecisions.openFailure(NotesCrypto.Error.kdfFailed(-1)) == .wrongPassword)
     }
@@ -131,7 +147,7 @@ struct LockedDecisionsTests {
         #expect(Message.wrongPassword.refusesPassword)
         #expect(Message.changedElsewhere.refusesPassword)
         for kept: Message in [
-            .noConnection, .noConnectionToLock, .noKeyringToLock, .couldNotLock, .lockKeyringUnusable,
+            .noConnection, .noConnectionToLock, .noKeyringToLock, .couldNotLock, .keyringUnusable,
             .unlockNoteUnreadable, .changeNotFinished, .changedLeftNotes([1]),
         ] {
             #expect(!kept.refusesPassword)

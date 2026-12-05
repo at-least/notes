@@ -314,6 +314,20 @@ public final class LocalStore: Sendable {
         }
     }
 
+    /// An empty plain note, left by whoever had it open: removed outright when
+    /// it was never uploaded, a tombstone otherwise — deleteNote's two shapes,
+    /// so the sync needs no rule of its own.
+    ///
+    /// Writes nothing for a row with text, a locked one (its text is nil, not
+    /// empty) or none left, and says so with false. One rule for the editor
+    /// leaving a note and for the launch sweeping every note that was left.
+    @discardableResult
+    public func discardEmptyNote(id: String, now: Int) throws -> Bool {
+        guard let note = try readNote(id: id), note.text == "", !note.deleted else { return false }
+        try deleteNote(id: id, now: now)
+        return true
+    }
+
     /// The editor's undo of deleteNote: writes the captured note back exactly
     /// as captured, dirty, with its revision raised past any delete upload
     /// already in flight — so an accepted delete can never land after the
