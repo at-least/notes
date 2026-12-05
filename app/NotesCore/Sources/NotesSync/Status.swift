@@ -52,6 +52,16 @@ enum SyncEnd: Error, Equatable {
     /// message promises none.
     case undecryptable(Int)
 
+    /// The end of a sync whose master-key read threw `failure`: the reader
+    /// says when the Keychain item cannot be read, and anything else it
+    /// throws is retried.
+    static func of(keyReadFailure failure: any Error) -> SyncEnd {
+        if case KeychainReadFailure.keychainUnreadable = failure {
+            return .keychainUnreadable
+        }
+        return .cantSync
+    }
+
     /// The one mapping for every `NotesAPIError` the push does not handle
     /// per note (a 400 or a 413 on the keyring read or a changes page ends
     /// as a could-not-sync: the contract does not produce them).
@@ -81,10 +91,10 @@ extension SyncStatus {
     /// An undecryptable row outranks a refusal: it stops every later sync.
     /// A refusal outranks offline: the silence of `idle` is for being
     /// offline, not for a note that will not sync until the user acts.
-    init(end: SyncEnd?, refusals: Refusals, locale: Locale, timeZone: TimeZone) {
+    init(end: SyncEnd?, refusals: Refusals, locale: Locale, calendar: Calendar) {
         switch end {
         case .undecryptable(let receivedAt):
-            self = .failed(SyncMessages.undecryptable(receivedAt: receivedAt, locale: locale, timeZone: timeZone))
+            self = .failed(SyncMessages.undecryptable(receivedAt: receivedAt, locale: locale, calendar: calendar))
         case .needsUnlock:
             self = .needsUnlock
         case .keychainUnreadable:
@@ -130,13 +140,11 @@ enum SyncMessages {
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
     /// A note the key cannot open stopped the sync on.
     ///
-    /// The date is the device's relative style and calendar in the locale and
-    /// zone given;
-    /// the clock is Foundation's own (its anchored style describes the anchor
-    /// relative to the date, measured 2026-12-02, so it cannot stand in).
-    static func undecryptable(receivedAt: Int, locale: Locale, timeZone: TimeZone) -> String {
-        var calendar = Calendar.current
-        calendar.timeZone = timeZone
+    /// The date is the relative style in the locale and the calendar given,
+    /// whose zone is the device's; the clock is Foundation's own (its
+    /// anchored style describes the anchor relative to the date, measured
+    /// 2026-12-02, so it cannot stand in).
+    static func undecryptable(receivedAt: Int, locale: Locale, calendar: Calendar) -> String {
         var style = Date.RelativeFormatStyle(presentation: .named)
         style.locale = locale
         style.calendar = calendar

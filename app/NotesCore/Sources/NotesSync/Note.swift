@@ -1,5 +1,4 @@
 import Foundation
-import NotesCrypto
 
 /// One note as the store holds it, as the app and the sync see it.
 public struct Note: Identifiable, Sendable, Equatable {

@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import NotesAPI
-import NotesCrypto
 import os
 
 /// Push, then pull, one sync at a time.
@@ -58,45 +57,54 @@ public actor Sync {
     }
 
     private func run() async -> SyncStatus {
-        // The device's zone and locale at the sync: the two dated messages
-        // are the device's (PLAN: device-local time to the minute).
+        // The device's locale, zone and calendar at the sync: the two dated
+        // messages are the device's (PLAN: device-local time to the minute).
         let locale = Locale.current
         let timeZone = TimeZone.current
-        let key: SymmetricKey
-        do {
-            guard let unlocked = try await masterKey() else { return .needsUnlock }
-            key = unlocked
-        } catch KeychainReadFailure.keychainUnreadable {
-            return .failed(SyncMessages.keychainUnreadable)
-        } catch {
-            return .retrying(SyncMessages.couldNotSync)
-        }
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
         var refusals = Refusals()
+        let end: SyncEnd?
         do {
+            let key = try await readMasterKey()
             // Stale key: the keyring's key_id tells whether the Keychain key
             // is the current one without decrypting a note. The app deletes
             // the Keychain item on .needsUnlock alone (a keyring that does
             // not parse stops the sync with its own message and keeps it);
             // local plaintext stays and dirty notes upload after unlock.
-            guard case .present(let keyring) = try await api.getKeyring() else { return .needsUnlock }
-            if let end = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) {
-                return SyncStatus(end: end, refusals: refusals, locale: locale, timeZone: timeZone)
-            }
+            guard case .present(let keyring) = try await api.getKeyring() else { throw SyncEnd.needsUnlock }
+            if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
             try await push(key: key, timeZone: timeZone, refusals: &refusals)
             try await pull(key: key)
-            return SyncStatus(end: nil, refusals: refusals, locale: locale, timeZone: timeZone)
-        } catch let end as SyncEnd {
-            return SyncStatus(end: end, refusals: refusals, locale: locale, timeZone: timeZone)
+            end = nil
+        } catch let stop as SyncEnd {
+            end = stop
         } catch let error as NotesAPIError {
             // The keyring read or a changes page failed; the push handles
             // its own answers per note.
-            return SyncStatus(end: .of(error), refusals: refusals, locale: locale, timeZone: timeZone)
+            end = .of(error)
         } catch {
             // A store write or an encryption failed: the status says the
             // sync will try again, the log says why.
             logger.error("sync ended on a local failure: \(String(describing: error), privacy: .public)")
-            return SyncStatus(end: .cantSync, refusals: refusals, locale: locale, timeZone: timeZone)
+            end = .cantSync
         }
+        return SyncStatus(end: end, refusals: refusals, locale: locale, calendar: calendar)
+    }
+
+    private func readMasterKey() async throws(SyncEnd) -> SymmetricKey {
+        let key: SymmetricKey?
+        do {
+            key = try await masterKey()
+        } catch {
+            let end = SyncEnd.of(keyReadFailure: error)
+            if end == .cantSync {
+                logger.error("sync ended on a master key read: \(String(describing: error), privacy: .public)")
+            }
+            throw end
+        }
+        guard let key else { throw .needsUnlock }
+        return key
     }
 
     // MARK: push
@@ -116,17 +124,7 @@ public actor Sync {
         for id in try store.dirtyNoteIDs() {
             // A note deleted meanwhile at base 0 is gone: nothing to send.
             guard let note = try store.note(id: id) else { continue }
-            let content: NoteContent
-            if note.deleted {
-                content = .deleted
-            } else if let stored = note.blob {
-                // A locked note uploads its stored blob verbatim; the master
-                // key never touches it.
-                content = .live(stored)
-            } else {
-                guard let text = note.text else { throw SyncEnd.cantSync }
-                content = .live(try NotesCrypto.encryptNote(text, id: note.id, key: key))
-            }
+            let content = try SyncDecisions.wireContent(of: note, key: key)
             do {
                 let outcome = try await api.putNote(id: note.id, baseVersion: note.base, content: content)
                 let write = try SyncDecisions.pushWrite(
@@ -159,12 +157,11 @@ public actor Sync {
             case .refetchFromZero:
                 since = 0
                 continue
+            case .stalled:
+                throw SyncEnd.serverProblem
             case .apply(let write):
                 resync = write
             }
-            // The walk cannot advance on such a page, and without this line
-            // it would ask the server forever.
-            if page.more && page.next == since { throw SyncEnd.serverProblem }
             let local = try store.notes(ids: page.notes.map(\.id))
             let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
             try store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
