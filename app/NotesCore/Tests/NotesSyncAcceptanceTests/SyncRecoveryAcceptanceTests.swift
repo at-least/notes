@@ -781,3 +781,54 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
     #expect(try #require(try store.note(id: id)).isDirty == false)
 }
+
+@Test func aLockedBlobWriteAgainstABlobTheRowNoLongerHoldsLandsNothing() throws {
+    let store = try LocalStore(path: tempStoreURL("lock-stale-blob"))
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 1)
+    let (held, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+    try lockNote(store, id, blob: held, now: 2)
+    let (stale, _) = try makeLockedNoteData("an older seal", id: id, password: "lock password 12")
+    let (relocked, _) = try makeLockedNoteData("relocked", id: id, password: "lock password 12")
+
+    #expect(try store.replaceLockedBlobs([BlobChange(id: id, expected: stale, blob: relocked)], now: 3).isEmpty)
+    let note = try #require(try store.note(id: id))
+    #expect(note.blob == held)
+    #expect(note.updatedAt == 2)
+}
+
+@Test func aOnePageResyncSweepsWhatAnInterruptedWalkHadSeen() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    await fake.setMaxPageSize(1)
+    let (store, _) = try makeClient(fake: fake, key: key)
+    // Calls 1–3 are the first walk; call 4 probes the restore; call 5 refetches from 0 and commits the resync's
+    // first page; call 6, the one dropped, would have fetched the second.
+    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 6), masterKey: { key })
+
+    let keptID = testID()
+    let lostID = testID()
+    try store.createNote(id: keptID, text: "kept", now: 1)
+    try store.createNote(id: lostID, text: "precious", now: 2)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.changeCalls() == [0, 1, 2])
+
+    let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
+    await fake.replaceEpoch("epoch-restore-1", rows: [(id: keptID, version: 1, deleted: false, blob: keptBlob)])
+    #expect(await sync.syncNow() == .idle)
+
+    // One page this time, so the sweep that ends it finds the id list the interrupted walk left.
+    let lostBlob = try NotesCrypto.encryptNote("precious", id: lostID, key: key)
+    await fake.setMaxPageSize(2)
+    await fake.replaceEpoch("epoch-restore-2", rows: [(id: lostID, version: 1, deleted: false, blob: lostBlob)])
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try #require(try store.note(id: keptID)).isDirty)
+    #expect(try #require(try store.note(id: lostID)).isDirty == false)
+
+    #expect(await sync.syncNow() == .idle)
+    let row = try #require(await fake.row(id: keptID))
+    #expect(row.version == 1)
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+}
