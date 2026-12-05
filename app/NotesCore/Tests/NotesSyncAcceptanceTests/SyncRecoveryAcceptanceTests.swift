@@ -139,7 +139,7 @@ import Testing
     #expect(try #require(try store.note(id: id)).isDirty == false)
 }
 
-@Test func anUndecryptableNoteFailsTheSyncAndHoldsTheCursor() async throws {
+@Test func anUndecryptableNoteFailsTheSyncAndHoldsTheResumePoint() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -169,7 +169,7 @@ import Testing
     #expect(await fake.changeCalls() == [0, 0])
 }
 
-@Test func aBlobMovedBetweenNotesStopsTheSyncAndHoldsTheCursor() async throws {
+@Test func aBlobMovedBetweenNotesStopsTheSyncAndHoldsTheResumePoint() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -503,7 +503,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await fake.row(id: id)?.deleted == true)
 }
 
-@Test func anEditDuringTheUploadKeepsTheTypedText() async throws {
+@Test func anEditTypedDuringItsOwnUploadLeavesOneNoteAndNoConflictCopy() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -529,8 +529,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
-    #expect(await sync.syncNow() == .idle)
-    #expect(try store.notes().filter { $0.text?.contains("v2") == true }.count == 1)
+    #expect(try store.notes().map(\.text) == ["v3"])
     #expect(try store.notes().allSatisfy { !$0.isDirty })
     let row = try #require(await fake.row(id: id))
     #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v3")

@@ -1667,11 +1667,11 @@ final class NotesUITests: XCTestCase {
         try releaseKeyringPut { _ in }
 
         let named = changed.staticTexts.containing(
-            NSPredicate(format: "label CONTAINS %@", "still opens with your old password")
+            NSPredicate(format: "label CONTAINS %@", "still has the password it was locked with")
         ).firstMatch
         XCTAssertTrue(
             named.waitForExistence(timeout: 30),
-            "the arriving note was never named as left on the old password\n\(changed.debugDescription)")
+            "the arriving note was never named as left on the password it was locked with\n\(changed.debugDescription)")
         XCTAssertTrue(
             changed.buttons["ChangePasswordSubmit"].exists,
             "the form left as if nothing had been left\n\(changed.debugDescription)")

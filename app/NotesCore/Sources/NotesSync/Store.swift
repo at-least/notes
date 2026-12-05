@@ -194,7 +194,7 @@ public final class LocalStore: Sendable {
                 var written: [String] = []
                 for change in changes {
                     let changed = try db.update(
-                        "UPDATE notes SET blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND deleted = 0 AND blob = ?",
+                        "UPDATE notes SET blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND blob = ?",
                         bind: {
                             bindBlob(in: $0, at: 1, value: change.blob)
                             bindInt(in: $0, at: 2, value: now)
@@ -307,10 +307,10 @@ public final class LocalStore: Sendable {
                         }
                     )
                     if cleaned == 0 {
-                        // A tombstone made during the note's own upload takes the accepted version: left on the old
-                        // one, its next push meets this upload as another device's edit, and the note comes back.
+                        // A row edited or deleted during its own upload takes the accepted version and stays dirty:
+                        // left on the sent one, its next push meets this upload as another device's edit.
                         try db.update(
-                            "UPDATE notes SET base_version = ? WHERE id = ? AND deleted = 1 AND base_version = ?",
+                            "UPDATE notes SET base_version = ? WHERE id = ? AND base_version = ?",
                             bind: {
                                 bindInt(in: $0, at: 1, value: base)
                                 bindText(in: $0, at: 2, value: note.id)

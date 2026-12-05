@@ -104,13 +104,14 @@ enum Message: Equatable {
     private static func changedLeftNotes(_ times: [Int]) -> String {
         let sorted = times.sorted()
         let listed = sorted.map { updatedAt($0) }
-        let repair = "To move it to the new password, open it with the old password and copy its text into a new note."
         if sorted.count == 1 {
-            return "Notes changed the password. One locked note that changed while Notes was working still opens with "
-                + "your old password: the one updated \(listed[0]). \(repair)"
+            return "Notes changed the password. One locked note still has the password it was locked with: the one "
+                + "updated \(listed[0]). To move it to the new password, open it with that password and copy its text "
+                + "into a new note."
         }
-        return "Notes changed the password. \(sorted.count) locked notes that changed while Notes was working still open "
-            + "with your old password: the ones updated \(listed.joined(separator: ", ")). \(repair)"
+        return "Notes changed the password. \(sorted.count) locked notes still have the password they were locked "
+            + "with: the ones updated \(listed.joined(separator: ", ")). To move them to the new password, open each "
+            + "with that password and copy its text into a new note."
     }
 
     private static func updatedAt(_ ms: Int) -> String {

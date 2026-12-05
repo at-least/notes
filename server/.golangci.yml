@@ -80,7 +80,7 @@ linters:
         - pattern: ^exec\.(Command|CommandContext)$
           msg: the server runs no outside command
         - pattern: ^os\.(Getenv|LookupEnv|Environ)$
-          msg: the environment is read in package main alone
+          msg: "the server reads no environment: the one deployment's values are constants in main.go"
         - pattern: ^context\.Background$
           msg: context.Background starts in main
         - pattern: ^flag\.
@@ -89,14 +89,6 @@ linters:
           msg: compare with == or slices.Equal, maps.Equal
   exclusions:
     rules:
-      # package main is the whole module: main.go alone is its entry
-      - path: ^main\.go$
-        linters: [forbidigo]
-        text: (environment is read|context\.Background starts)
-      # a test's cleanup reads nothing of the program's
-      - path: _test\.go$
-        linters: [forbidigo]
-        text: (environment is read|context\.Background starts)
       # a test's comparison is its assertion
       - path: _test\.go$
         linters: [forbidigo]

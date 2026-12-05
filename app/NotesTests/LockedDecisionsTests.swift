@@ -149,11 +149,11 @@ struct LockedDecisionsTests {
         let text = Message.changedLeftNotes([1_700_000_000_000]).text
         #expect(
             text.hasPrefix(
-                "Notes changed the password. One locked note that changed while Notes was working still opens with your old password: the one updated "
+                "Notes changed the password. One locked note still has the password it was locked with: the one updated "
             ),
             "\(text)")
         #expect(
-            text.hasSuffix(". To move it to the new password, open it with the old password and copy its text into a new note."),
+            text.hasSuffix(". To move it to the new password, open it with that password and copy its text into a new note."),
             "\(text)")
     }
 
@@ -162,13 +162,17 @@ struct LockedDecisionsTests {
         let text = Message.changedLeftNotes([older + 60_000, older]).text
         #expect(
             text.hasPrefix(
-                "Notes changed the password. 2 locked notes that changed while Notes was working still open with your old password: the ones updated "
+                "Notes changed the password. 2 locked notes still have the password they were locked with: the ones updated "
             ),
             "\(text)")
         let olderTime = Date(timeIntervalSince1970: Double(older) / 1000).formatted(date: .abbreviated, time: .shortened)
         let newerTime =
             Date(timeIntervalSince1970: Double(older + 60_000) / 1000).formatted(date: .abbreviated, time: .shortened)
-        #expect(text.contains("\(olderTime), \(newerTime)."), "\(text)")
+        #expect(
+            text.hasSuffix(
+                ": the ones updated \(olderTime), \(newerTime). To move them to the new password, open each with that password and copy its text into a new note."
+            ),
+            "\(text)")
     }
 
     @Test func aCopyIsCurrentOnlyWithTheStoreHoldingItsExactBlob() throws {

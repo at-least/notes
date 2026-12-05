@@ -57,7 +57,6 @@ struct ContentView: View {
                     }
                 }
                 .animation(.default, value: model.attentionLine)
-                .animation(.default, value: model.storeFailure)
                 .animation(.default, value: model.undoOffer)
             }
             #if os(iOS)
@@ -79,10 +78,6 @@ struct ContentView: View {
                             text: Binding(
                                 get: { model.editorText(for: note) },
                                 set: { text in
-                                    // The model routes by its own copy, not
-                                    // by this render's: a copy a sync closed
-                                    // between the two must not take a
-                                    // keystroke as plaintext.
                                     model.saveEdit(id: note.id, to: text)
                                 })
                         )

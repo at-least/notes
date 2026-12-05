@@ -39,9 +39,9 @@ private func fixtureBytes(_ base64: String) throws -> Data {
     #expect(throws: NotesCrypto.Error.self) {
         try NotesCrypto.unlockLockedNote(blob, id: fixtureID, password: "another password 12")
     }
-    let resealed = try NotesCrypto.sealLockedNote("edited", id: fixtureID, key: opened.key)
-    #expect(NotesCrypto.isLockedNote(resealed))
-    #expect(try NotesCrypto.unlockLockedNote(resealed, id: fixtureID, password: fixturePassword).text == "edited")
+    let editedBlob = try NotesCrypto.sealLockedNote("edited", id: fixtureID, key: opened.key)
+    #expect(NotesCrypto.isLockedNote(editedBlob))
+    #expect(try NotesCrypto.unlockLockedNote(editedBlob, id: fixtureID, password: fixturePassword).text == "edited")
 }
 
 @Test func aKeyringSealedByTheFormatWriterStillUnwraps() throws {
