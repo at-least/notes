@@ -296,6 +296,9 @@ request, so a note edited while earlier notes uploaded goes up with its latest t
 Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `PUT` with `base_version`.
 - 200: `base_version = version`, the note goes clean; if the note is deleted, remove the local row.
   An edit made during the upload stays dirty.
+  A delete made during the note's own upload leaves a tombstone on `version`: the push's answer is refused by the
+  guard, and on the old base the tombstone's next push would meet this device's own upload as another device's
+  edit, which wins over a delete.
 - 409, `current` holds exactly what was sent (the same text for a living note, the same stored blob for a locked
   one): the earlier attempt was accepted and its response lost. Treat it as 200 with `current.version`.
 - 409, `current` is null, or `current.version < base_version` (the server database was restored): set
