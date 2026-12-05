@@ -3,10 +3,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -74,6 +76,64 @@ func TestRecreateWithBaseZeroConflicts(t *testing.T) {
 	}
 }
 
+func TestRecreateOverATombstoneConflictsWithIt(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	putNote(c, noteA, 0, blobOf("v1"))
+	if status, _ := deleteNote(c, noteA, 1); status != 200 {
+		t.Fatalf("delete: status %d, want 200", status)
+	}
+	status, body := putNote(c, noteA, 0, blobOf("again"))
+	if status != 409 {
+		t.Fatalf("create over the tombstone: status %d, want 409", status)
+	}
+	current, ok := body["current"].(map[string]any)
+	if !ok {
+		t.Fatalf("current: %v, want the tombstone's row", body["current"])
+	}
+	if current["version"] != float64(2) || current["deleted"] != true || current["blob"] != nil {
+		t.Errorf("current: %v, want the tombstone: version 2, deleted true, blob null", current)
+	}
+}
+
+func TestDeletedNoteComesBackAtItsNextVersion(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	putNote(c, noteA, 0, blobOf("v1"))
+	if status, _ := deleteNote(c, noteA, 1); status != 200 {
+		t.Fatalf("delete: status %d, want 200", status)
+	}
+	status, body := putNote(c, noteA, 2, blobOf("again"))
+	if status != 200 || body["version"] != float64(3) {
+		t.Fatalf("put over the tombstone at its version: status %d body %v, want 200 with version 3", status, body)
+	}
+	status, body = c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d, want 200", status)
+	}
+	notes, ok := body["notes"].([]any)
+	if !ok || len(notes) != 1 {
+		t.Fatalf("notes: %v, want one row", body["notes"])
+	}
+	n, ok := notes[0].(map[string]any)
+	if !ok {
+		t.Fatalf("row 0: %v, want an object", notes[0])
+	}
+	if n["deleted"] != false || n["version"] != float64(3) {
+		t.Errorf("the note back from its tombstone: %v, want deleted false at version 3", n)
+	}
+	blobText, ok := n["blob"].(string)
+	if !ok {
+		t.Fatalf("blob: %v, want a base64 string", n["blob"])
+	}
+	got, err := base64.StdEncoding.DecodeString(blobText)
+	if err != nil {
+		t.Errorf("decode blob %q: %v", blobText, err)
+	} else if string(got) != "again" {
+		t.Errorf("blob: %q, want %q", got, "again")
+	}
+}
+
 func TestMissingNoteWithABaseConflictsWithNullCurrent(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
@@ -124,6 +184,20 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 	}
 	if n["deleted"] != true || n["blob"] != nil || n["version"] != float64(2) {
 		t.Errorf("deleted row: %v, want deleted true, blob null, version 2", n)
+	}
+}
+
+func TestDeleteStampsUpdatedAt(t *testing.T) {
+	var stamp atomic.Int64
+	stamp.Store(1_700_000_000_000)
+	ts, _ := newStampedTestServer(t, "", func() int64 { return stamp.Add(1) })
+	c := client{t, ts}
+	putNote(c, noteA, 0, blobOf("v1"))
+	if status, _ := deleteNote(c, noteA, 1); status != 200 {
+		t.Fatalf("delete: status %d, want 200", status)
+	}
+	if got := readUpdatedAt(t, c); got != 1_700_000_000_002 {
+		t.Errorf("deleted row: updated_at %d, want the clock's stamp 1,700,000,000,002", got)
 	}
 }
 
@@ -378,9 +452,9 @@ func TestEpochChangesOnRestart(t *testing.T) {
 func TestKeyringMissingIs404(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, _ := c.do("GET", "/v1/keyring", nil)
-	if status != 404 {
-		t.Fatalf("empty keyring: status %d, want 404", status)
+	status, body := c.do("GET", "/v1/keyring", nil)
+	if status != 404 || body["error"] != "keyring not set up" {
+		t.Fatalf("keyring before setup: status %d body %v, want 404 {\"error\": \"keyring not set up\"}", status, body)
 	}
 }
 
@@ -797,6 +871,56 @@ func TestConcurrentPutsAllSucceedAndAllComeBack(t *testing.T) {
 	for _, id := range ids {
 		if !seen[id] {
 			t.Errorf("note %s is missing from the changes feed: %v", id, notes)
+		}
+	}
+}
+
+func TestStoreFailuresAnswer500(t *testing.T) {
+	c := client{t, newClosedStoreServer(t)}
+	for _, tt := range []struct {
+		request      string
+		method, path string
+		body         map[string]any
+		want         string
+	}{
+		{"changes", "GET", "/v1/changes?since=0", nil, "read changes"},
+		{"put note", "PUT", "/v1/notes/" + noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")}, "write note"},
+		{"get keyring", "GET", "/v1/keyring", nil, "read keyring"},
+		{"put keyring", "PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("x")}, "write keyring"},
+	} {
+		status, body := c.do(tt.method, tt.path, tt.body)
+		if status != 500 || len(body) != 1 || body["error"] != tt.want {
+			t.Errorf("%s on a failed store: status %d body %v, want 500 {\"error\": %q}", tt.request, status, body, tt.want)
+		}
+	}
+}
+
+func TestStoreFailureIsLoggedWithItsCause(t *testing.T) {
+	c := client{t, newClosedStoreServer(t)}
+	var logged bytes.Buffer
+	previousWriter, previousFlags := log.Writer(), log.Flags()
+	log.SetOutput(&logged)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(previousWriter)
+		log.SetFlags(previousFlags)
+	})
+	for _, tt := range []struct {
+		operation    string
+		method, path string
+		body         map[string]any
+	}{
+		{"read changes", "GET", "/v1/changes?since=0", nil},
+		{"write note", "PUT", "/v1/notes/" + noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")}},
+		{"write note", "PUT", "/v1/notes/" + noteA, map[string]any{"base_version": 0, "deleted": true, "blob": nil}},
+		{"read keyring", "GET", "/v1/keyring", nil},
+		{"write keyring", "PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("x")}},
+	} {
+		logged.Reset()
+		c.do(tt.method, tt.path, tt.body)
+		got := logged.String()
+		if !strings.HasPrefix(got, tt.operation+": ") || !strings.HasSuffix(got, ": sql: database is closed\n") {
+			t.Errorf("%s %s on a failed store logged %q, want a line \"%s: <what failed>: sql: database is closed\"", tt.method, tt.path, got, tt.operation)
 		}
 	}
 }
