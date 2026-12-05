@@ -1,7 +1,8 @@
 // Unit tests for the Markdown decisions: the iPhone toolbar's six
 // transformations (`Markdown.apply`), each rule and the eleven-step trace the
-// UI test drives, and the preview's line (`Markdown.render`). Values alone —
-// no text view, no model, no app launch.
+// UI test drives, the preview's line (`Markdown.render`) and the list row's
+// plain reading of it (`Markdown.plain`). Values alone — no text view, no
+// model, no app launch.
 import Foundation
 import SwiftUI
 import Testing
@@ -185,5 +186,36 @@ struct MarkdownTests {
     @Test func aBlankLineKeepsItsHeight() {
         let blank = Markdown.render(line: "")
         #expect(String(blank.styled.characters) == " ")
+    }
+
+    // MARK: the list row's line
+
+    @Test func plainReadsAHeadingWithoutItsMarkers() {
+        #expect(Markdown.plain(line: "# One") == "One")
+        #expect(Markdown.plain(line: "### **Bold** title") == "Bold title")
+    }
+
+    @Test func plainDropsTheInlineMarkers() {
+        #expect(Markdown.plain(line: "**bold** move") == "bold move")
+        #expect(Markdown.plain(line: "*italic* move") == "italic move")
+        #expect(Markdown.plain(line: "`code` move") == "code move")
+    }
+
+    @Test func plainKeepsALinksText() {
+        #expect(Markdown.plain(line: "see [example.com](https://example.com) now") == "see example.com now")
+    }
+
+    /// The preview pads a blank line to keep its height; a row's line has
+    /// the row's padding and reads empty, so a blank stays no line.
+    @Test func aLineThatReadsBlankIsTheEmptyString() {
+        #expect(Markdown.plain(line: "") == "")
+        #expect(Markdown.plain(line: "# ") == "")
+    }
+
+    /// What the parser does not know stays the source, as in the preview:
+    /// the row never claims a rendering the preview would not show.
+    @Test func plainLeavesWhatTheParserDoesNotKnowAsWritten() {
+        #expect(Markdown.plain(line: "- plain item") == "- plain item")
+        #expect(Markdown.plain(line: "#### four") == "#### four")
     }
 }

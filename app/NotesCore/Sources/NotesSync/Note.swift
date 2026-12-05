@@ -18,9 +18,12 @@ public struct Note: Identifiable, Sendable, Equatable {
     /// Whether an accepted upload has caught up with the last local edit.
     public var isDirty: Bool { dirty }
 
-    /// The title the list rows and the sync failure messages show: the
-    /// first non-empty trimmed line of the text, or `New Note` when there
-    /// is none.
+    /// The note's title, as the sync failure messages and the conflict copy
+    /// show it.
+    ///
+    /// The first non-empty trimmed line of the text as written, or `New Note`
+    /// when there is none. The list's rows show it without its Markdown
+    /// markers.
     ///
     /// - Complexity: O(n) where n is the text's length.
     public var title: String {

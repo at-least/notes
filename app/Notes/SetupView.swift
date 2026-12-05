@@ -31,6 +31,11 @@ struct SetupView: View {
             Button("Set Password") {
                 beginSetup()
             }
+            // The screen's one action: the prominent button, as every
+            // password form's submit is on iPhone.
+            #if os(iOS)
+                .buttonStyle(.borderedProminent)
+            #endif
             .disabled(!inputIsValid || model.isWorking)
         }
         .padding(24)
@@ -125,9 +130,9 @@ struct NewPasswordFields: View {
             .textFieldStyle(.roundedBorder)
         #endif
         // Only the current field clears: the failure is about it, and the
-        // new password is still what the user wants to change to. The
-        // cached-password branch (no current field) never carries a typed
-        // password, so there is nothing to clear there.
+        // new password is still what the user wants to change to. Setup
+        // shares these fields with neither a current-password field nor an
+        // error, so only Change Password's form reaches the clear.
         .onChange(of: error) { _, error in
             guard error == Message.wrongPassword, let currentPassword else { return }
             currentPassword.wrappedValue = ""

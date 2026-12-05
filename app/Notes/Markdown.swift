@@ -1,8 +1,8 @@
 import Foundation
 import SwiftUI
 
-/// The Markdown decisions the iPhone toolbar and the preview make, as
-/// functions over values.
+/// The Markdown decisions the iPhone toolbar, the preview and the list's
+/// rows make, as functions over values.
 ///
 /// No text view, no model: the coordinator reads the text view, decides
 /// here, and writes back.
@@ -127,25 +127,49 @@ enum Markdown {
     /// line the parser rejects renders raw — the one `try?` this keeps by
     /// design. A blank line keeps its height: an empty Text would collapse.
     static func render(line: String) -> Rendered {
+        let parsed = parse(line: line)
+        var styled = parsed.styled
+        if parsed.headingLevel > 0 {
+            // Size alone leaves a heading weaker than the text around it;
+            // the weight is what makes the line scan as a heading.
+            let fonts: [Font] = [.title.weight(.bold), .title2.weight(.bold), .title3.weight(.semibold)]
+            styled.font = fonts[parsed.headingLevel - 1]
+        }
+        if styled.characters.isEmpty {
+            styled = AttributedString(" ")
+        }
+        return Rendered(styled: styled, isHeading: parsed.headingLevel > 0)
+    }
+
+    /// The plain reading of one line.
+    ///
+    /// What the preview shows of it with no styling — inline markers gone, a
+    /// link by its text, a heading without its `#`s. The list's rows read a
+    /// note this way.
+    static func plain(line: String) -> String {
+        String(parse(line: line).styled.characters)
+    }
+
+    /// One parsed line: its characters, with the inline markers and a
+    /// heading's `#`s gone, and the heading's level, 0 for none.
+    private struct Parsed {
+        var styled: AttributedString
+        var headingLevel: Int
+    }
+
+    private static func parse(line: String) -> Parsed {
         var styled =
             (try? AttributedString(
                 markdown: line,
                 options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
             )) ?? AttributedString(line)
         let markers = line.prefix(while: { $0 == "#" })
-        var isHeading = false
+        var headingLevel = 0
         if (1...3).contains(markers.count), line.dropFirst(markers.count).hasPrefix(" ") {
             styled.removeSubrange(
                 styled.startIndex..<styled.index(styled.startIndex, offsetByCharacters: markers.count + 1))
-            // Size alone leaves a heading weaker than the text around it;
-            // the weight is what makes the line scan as a heading.
-            let fonts: [Font] = [.title.weight(.bold), .title2.weight(.bold), .title3.weight(.semibold)]
-            styled.font = fonts[markers.count - 1]
-            isHeading = true
+            headingLevel = markers.count
         }
-        if styled.characters.isEmpty {
-            styled = AttributedString(" ")
-        }
-        return Rendered(styled: styled, isHeading: isHeading)
+        return Parsed(styled: styled, headingLevel: headingLevel)
     }
 }

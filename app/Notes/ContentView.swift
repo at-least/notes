@@ -24,15 +24,18 @@ struct ContentView: View {
                     }
                     .onDelete { offsets in
                         // A locked note's plaintext is nowhere on the device,
-                        // so one missed undo would lose it for good: its
-                        // swipe opens the unlock flow instead of deleting —
-                        // the selection shows the unlock prompt, which is
-                        // the swipe's whole answer. A swipe is one row (no
-                        // edit button: nothing here selects several).
+                        // so one missed undo would lose it for good: unless
+                        // the session holds a copy open, its swipe opens
+                        // the unlock flow instead of deleting — the
+                        // selection shows the unlock prompt, which is the
+                        // swipe's whole answer. An open copy's swipe deletes
+                        // like any other's; the undo offer restores the
+                        // row, blob and all. A swipe is one row (no edit
+                        // button: nothing here selects several).
                         guard let offset = offsets.first,
                             let note = model.visibleNotes.indices.contains(offset) ? model.visibleNotes[offset] : nil
                         else { return }
-                        if note.isLocked {
+                        if note.isLocked, !model.isOpen(note.id) {
                             model.selectedNoteID = note.id
                         } else {
                             model.delete(note)
@@ -44,39 +47,22 @@ struct ContentView: View {
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
                 Group {
-                    // One line, newest need first: a sync failure outranks
-                    // the undo offer (it can expire unseen). The voice
-                    // follows the kind: red where the user must act or the
-                    // sync stopped; a self-healing failure (the server had
-                    // a problem, the next trigger retries) and the undo
-                    // offer stay secondary.
-                    if let attention = model.attentionText {
-                        attentionLine(
-                            Text(attention).foregroundStyle(
-                                model.attentionNeedsAction ? Color.red : Color.secondary
-                            )
-                        )
-                    } else if let failure = model.listStoreFailure {
-                        // A refused create, delete or undo happens at the
-                        // list, with no detail pane up to say so. A refused
-                        // restore takes the offer's row and leaves its
-                        // button, for the seconds the offer has.
+                    // One row, whatever it says. The words go to the
+                    // newest need — a sync failure, then a refusal of a
+                    // create, delete or undo (they happen at the list, with
+                    // no detail pane to say so), then the undo offer's own
+                    // sentence — but only the words: the Undo button stands
+                    // at the trailing edge while an offer lives, so a sync
+                    // message that stays up never takes the five seconds of
+                    // a delete back with it.
+                    if let text = attentionMessage {
                         attentionLine(
                             HStack {
-                                Text(failure.text).foregroundStyle(Color.red)
+                                Text(text).foregroundStyle(attentionColor)
                                 if model.undoOffer != nil {
                                     Spacer()
                                     Button("Undo") { model.undoDelete() }
                                 }
-                            }
-                        )
-                    } else if model.undoOffer != nil {
-                        attentionLine(
-                            HStack {
-                                Text("Note deleted.")
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("Undo") { model.undoDelete() }
                             }
                         )
                     }
@@ -87,10 +73,11 @@ struct ContentView: View {
             }
             #if os(iOS)
                 .toolbar { appToolbar }
-                // The gear tried the bottom bar and it broke searchable: with a
-                // bottom-bar item present the search field left the
-                // accessibility tree entirely (measured on the iOS 27.2
-                // simulator, 2026-11-28), so it stays in the top bar.
+                // Change Password's button tried the bottom bar and it
+                // broke searchable: with a bottom-bar item present the
+                // search field left the accessibility tree entirely
+                // (measured on the iOS 27.2 simulator, 2026-11-28), so it
+                // stays in the top bar.
                 .toolbar { settingsToolbarItem }
             #endif
         } detail: {
@@ -141,12 +128,13 @@ struct ContentView: View {
                 }
                 .toolbar {
                     #if os(iOS)
-                        // Compact widths hide the sidebar's toolbar with the
-                        // sidebar, so New Note and Change Password stay
-                        // reachable here too.
+                        // Compact widths hide the sidebar's toolbar with
+                        // the sidebar, so New Note stays reachable here.
+                        // Change Password does not: one entry point, the
+                        // list's, and the note's own toolbar keeps to the
+                        // note.
                         if horizontalSizeClass == .compact {
                             ToolbarItem(placement: .primaryAction) { newNoteButton }
-                            ToolbarItem(placement: .primaryAction) { settingsButton }
                         }
                     #endif
                     if !note.isLocked || model.isOpen(note.id) {
@@ -207,6 +195,8 @@ struct ContentView: View {
         #endif
         .sheet(item: $model.lockSheet) { sheet in
             LockNoteSheet(model: model, noteID: sheet.noteID)
+                // The swipe down is a Cancel too, while the seal runs.
+                .interactiveDismissDisabled(model.lockSheet?.working == true)
         }
     }
 
@@ -230,8 +220,8 @@ struct ContentView: View {
         #endif
     }
 
-    // The gear is iOS-only: macOS opens Settings from the app menu
-    // ("Settings… ⌘,", NotesApp's Settings scene).
+    // The Change Password button is iOS-only: macOS opens the form from
+    // the app menu ("Settings… ⌘,", NotesApp's Settings scene).
     #if os(iOS)
         @ToolbarContentBuilder
         private var settingsToolbarItem: some ToolbarContent {
@@ -241,15 +231,36 @@ struct ContentView: View {
         }
 
         // The label names the sheet's one task — the form it opens — not a
-        // destination.
+        // destination, and the key is that task's: a gear promises a list
+        // of settings, and this opens one form.
         private var settingsButton: some View {
             Button {
                 showsSettings = true
             } label: {
-                Label("Change Password", systemImage: "gearshape")
+                Label("Change Password", systemImage: "key")
             }
         }
     #endif
+
+    /// The attention line's words.
+    ///
+    /// The sync's message, else the refusal the list owns (a create, delete,
+    /// undo or read), else the undo offer's sentence. Nil shows no row.
+    private var attentionMessage: String? {
+        if let message = model.attentionText { return message }
+        if let failure = model.listStoreFailure { return failure.text }
+        return model.undoOffer == nil ? nil : "Note deleted."
+    }
+
+    /// Red where the user must act or the sync stopped, and for a refusal
+    /// the list owns; secondary for a self-healing failure (the server had
+    /// a problem, the next trigger retries) and for the undo offer.
+    private var attentionColor: Color {
+        if model.attentionText != nil {
+            return model.attentionNeedsAction ? .red : .secondary
+        }
+        return model.listStoreFailure == nil ? .secondary : .red
+    }
 
     private func attentionLine(_ content: some View) -> some View {
         content
@@ -264,6 +275,9 @@ struct ContentView: View {
 private struct NoteRowView: View {
     let note: Note
 
+    // A row reads as the preview does, markers gone: it shows what the note
+    // says, not how that is written down. `Note.title` keeps the source's
+    // first line, which sync's messages and the conflict copy quote.
     var body: some View {
         if note.isLocked {
             // The row stays selectable, so it keeps the primary voice — a
@@ -286,7 +300,7 @@ private struct NoteRowView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Text(note.title)
+                Text(Markdown.plain(line: note.title).isEmpty ? note.title : Markdown.plain(line: note.title))
                     .lineLimit(1)
                 previewLine
             }
@@ -306,7 +320,7 @@ private struct NoteRowView: View {
     ///
     /// - Complexity: O(n) in the note text's length.
     private var secondLine: String? {
-        let body = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespaces) : ""
+        let body = lines.count > 1 ? Markdown.plain(line: lines[1].trimmingCharacters(in: .whitespaces)) : ""
         if body.isEmpty {
             return nil
         }
@@ -431,7 +445,12 @@ private struct LockNoteSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
+                    // Disabled while the seal runs: the sheet closes by
+                    // itself when the seal ends, and a Cancel in that window
+                    // would leave a note still locking behind a sheet already
+                    // gone.
                     Button("Cancel") { dismiss() }
+                        .disabled(sheet?.working ?? false)
                 }
             }
         }

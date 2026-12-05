@@ -34,6 +34,11 @@ struct PasswordPrompt: View {
             Button(buttonTitle) {
                 submit()
             }
+            // The form's one action: the prominent button, as every password
+            // form's submit is on iPhone.
+            #if os(iOS)
+                .buttonStyle(.borderedProminent)
+            #endif
             .disabled(password.isEmpty || isWorking)
         }
         // A wrong password leaves nothing worth keeping: the field clears
