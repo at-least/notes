@@ -192,7 +192,7 @@ import NotesCrypto
         private func noteRow(id: String, row: Row) -> NoteRow {
             NoteRow(
                 id: id, version: row.version,
-                deleted: row.deleted, blob: row.blob, updatedAt: row.updatedAt
+                content: row.blob.map(NoteContent.live) ?? .deleted, updatedAt: row.updatedAt
             )
         }
     }

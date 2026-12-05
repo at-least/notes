@@ -652,8 +652,8 @@ private func makeNote(
     Note(id: id, text: text, updatedAt: 100, blob: blob, deleted: deleted, base: base, dirty: dirty, revision: revision)
 }
 
-private func row(version: Int, deleted: Bool, blob: Data?, updatedAt: Int = 55) -> NoteRow {
-    NoteRow(id: "server-id", version: version, deleted: deleted, blob: blob, updatedAt: updatedAt)
+private func row(version: Int, content: NoteContent, updatedAt: Int = 55) -> NoteRow {
+    NoteRow(id: "server-id", version: version, content: content, updatedAt: updatedAt)
 }
 
 private func utc() throws -> TimeZone {
@@ -692,58 +692,54 @@ private func utc() throws -> TimeZone {
 
     // An older server row — a delete included — is lost newer data: rebase
     // onto the older version, before any shape branch is read.
-    #expect(try write(living, .conflict(current: row(version: 1, deleted: true, blob: nil))) == .rebase(base: 1))
-    #expect(try write(locked, .conflict(current: row(version: 1, deleted: false, blob: Data([2, 1])))) == .rebase(base: 1))
+    #expect(try write(living, .conflict(current: row(version: 1, content: .deleted))) == .rebase(base: 1))
+    #expect(try write(locked, .conflict(current: row(version: 1, content: .live(Data([2, 1]))))) == .rebase(base: 1))
 
     // Both deleted: the row is removed outright.
-    #expect(try write(tombstone, .conflict(current: row(version: 2, deleted: true, blob: nil))) == .remove)
+    #expect(try write(tombstone, .conflict(current: row(version: 2, content: .deleted))) == .remove)
 
     // The local note against the server's delete: keep the text, rebase; the
     // next push undeletes.
-    #expect(try write(living, .conflict(current: row(version: 2, deleted: true, blob: nil))) == .rebase(base: 2))
+    #expect(try write(living, .conflict(current: row(version: 2, content: .deleted))) == .rebase(base: 2))
 
     // Locked against locked: the blobs decide. Equal is the earlier upload's
     // accepted answer whose response went missing (lost 200).
-    #expect(try write(locked, .conflict(current: row(version: 2, deleted: false, blob: lockedBlob))) == .clean(base: 2))
-    #expect(try write(locked, .conflict(current: row(version: 2, deleted: false, blob: Data([2, 8])))) == .rebase(base: 2))
+    #expect(try write(locked, .conflict(current: row(version: 2, content: .live(lockedBlob)))) == .clean(base: 2))
+    #expect(try write(locked, .conflict(current: row(version: 2, content: .live(Data([2, 8]))))) == .rebase(base: 2))
 
     // Anything against a locked row: nothing the master key can read, so
     // rebase without a copy — a tombstone included.
-    #expect(try write(living, .conflict(current: row(version: 2, deleted: false, blob: Data([2, 5])))) == .rebase(base: 2))
-    #expect(try write(tombstone, .conflict(current: row(version: 2, deleted: false, blob: Data([2, 5])))) == .rebase(base: 2))
+    #expect(try write(living, .conflict(current: row(version: 2, content: .live(Data([2, 5]))))) == .rebase(base: 2))
+    #expect(try write(tombstone, .conflict(current: row(version: 2, content: .live(Data([2, 5]))))) == .rebase(base: 2))
 
     // A locked note against an ordinary row: no plaintext to compare and no
     // copy — the sealed blob wins, rebased, and the row is never decrypted.
-    #expect(try write(locked, .conflict(current: row(version: 2, deleted: false, blob: unreadable))) == .rebase(base: 2))
+    #expect(try write(locked, .conflict(current: row(version: 2, content: .live(unreadable)))) == .rebase(base: 2))
 
     // Lost 200 on an ordinary row: the server already holds exactly what was
     // sent.
-    #expect(try write(living, .conflict(current: row(version: 2, deleted: false, blob: sameText))) == .clean(base: 2))
+    #expect(try write(living, .conflict(current: row(version: 2, content: .live(sameText)))) == .clean(base: 2))
 
     // The local delete lost against an edit: the server text wins, clean.
     #expect(
-        try write(tombstone, .conflict(current: row(version: 2, deleted: false, blob: serverText)))
+        try write(tombstone, .conflict(current: row(version: 2, content: .live(serverText))))
             == .resurrect(text: "server", base: 2, updatedAt: 55))
 
     // Both edited: the local text stays, rebased and dirty; the server text
     // survives in the conflict copy.
     #expect(
-        try write(living, .conflict(current: row(version: 2, deleted: false, blob: serverText)))
+        try write(living, .conflict(current: row(version: 2, content: .live(serverText))))
             == .rebaseWithCopy(
                 base: 2,
                 copy: ConflictCopy(id: "c", text: "Conflicted copy of “local”, 1970-01-01 00:00\n\nserver", updatedAt: 55)))
 
     // A conflict row the key cannot open — another key, a blob sealed for
-    // another note, no blob at all — ends the sync, named by the row's
-    // arrival.
+    // another note — ends the sync, named by the row's arrival.
     #expect(throws: SyncEnd.undecryptable(55)) {
-        try write(living, .conflict(current: row(version: 2, deleted: false, blob: unreadable)))
+        try write(living, .conflict(current: row(version: 2, content: .live(unreadable))))
     }
     #expect(throws: SyncEnd.undecryptable(55)) {
-        try write(living, .conflict(current: row(version: 2, deleted: false, blob: sealedForAnotherNote)))
-    }
-    #expect(throws: SyncEnd.undecryptable(55)) {
-        try write(living, .conflict(current: row(version: 2, deleted: false, blob: nil)))
+        try write(living, .conflict(current: row(version: 2, content: .live(sealedForAnotherNote))))
     }
 }
 
@@ -761,8 +757,8 @@ private func utc() throws -> TimeZone {
     func plan(_ local: [String: Note], _ rows: [NoteRow]) throws -> [RowWrite] {
         try SyncDecisions.pullWrites(local: local, rows: rows, key: key)
     }
-    let deleted = row(version: 3, deleted: true, blob: nil)
-    let living = row(version: 3, deleted: false, blob: serverText)
+    let deleted = row(version: 3, content: .deleted)
+    let living = row(version: 3, content: .live(serverText))
 
     // No local row: a tombstone is nothing; content inserts, clean on the
     // row's version at its edit time.
@@ -778,10 +774,10 @@ private func utc() throws -> TimeZone {
     // An older row — a delete included — lost newer data: keep the local
     // content, dirty on the older base, under the revision read.
     #expect(
-        try plan(local(dirty: false, base: 2), [row(version: 1, deleted: true, blob: nil)])
+        try plan(local(dirty: false, base: 2), [row(version: 1, content: .deleted)])
             == [.rebase(id: "server-id", revision: 7, base: 1)])
     #expect(
-        try plan(local(dirty: false, base: 2), [row(version: 1, deleted: false, blob: serverText)])
+        try plan(local(dirty: false, base: 2), [row(version: 1, content: .live(serverText))])
             == [.rebase(id: "server-id", revision: 7, base: 1)])
 
     // Past the base: the row wins — remove, or replace with the row's content.
@@ -793,7 +789,7 @@ private func utc() throws -> TimeZone {
     // The blob rule: a 0x02 row is the locked blob verbatim, whatever the
     // rest of its bytes.
     #expect(
-        try plan([:], [row(version: 3, deleted: false, blob: Data([2, 5]))])
+        try plan([:], [row(version: 3, content: .live(Data([2, 5])))])
             == [.insert(id: "server-id", text: nil, blob: Data([2, 5]), base: 3, updatedAt: 55)])
 
     // The device's own upload come back: a clean note already on the row's
@@ -801,14 +797,14 @@ private func utc() throws -> TimeZone {
     // is one the key cannot open. Only a living row at
     // its own version is that upload: a delete at the same version removes.
     #expect(try plan(local(dirty: false, base: 3), [living]) == [])
-    #expect(try plan(local(dirty: false, base: 3), [row(version: 3, deleted: false, blob: unreadable)]) == [])
+    #expect(try plan(local(dirty: false, base: 3), [row(version: 3, content: .live(unreadable))]) == [])
     #expect(try plan(local(dirty: false, base: 3), [deleted]) == [.remove(id: "server-id", revision: 7)])
 
     // A blob the key cannot open ends the sync, named by the row's arrival:
-    // another key, a blob sealed for another note, no blob on a living row.
-    for bad in [unreadable, sealedForAnotherNote, nil] {
+    // another key, a blob sealed for another note.
+    for bad in [unreadable, sealedForAnotherNote] {
         #expect(throws: SyncEnd.undecryptable(55)) {
-            try plan([:], [row(version: 3, deleted: false, blob: bad)])
+            try plan([:], [row(version: 3, content: .live(bad))])
         }
     }
 
@@ -818,8 +814,8 @@ private func utc() throws -> TimeZone {
         try plan(
             [:],
             [
-                row(version: 3, deleted: false, blob: serverText),
-                row(version: 4, deleted: false, blob: serverText),
+                row(version: 3, content: .live(serverText)),
+                row(version: 4, content: .live(serverText)),
             ])
             == [
                 .insert(id: "server-id", text: "server", blob: nil, base: 3, updatedAt: 55),
@@ -829,8 +825,8 @@ private func utc() throws -> TimeZone {
         try plan(
             local(dirty: false, base: 2),
             [
-                row(version: 3, deleted: true, blob: nil),
-                row(version: 4, deleted: false, blob: serverText),
+                row(version: 3, content: .deleted),
+                row(version: 4, content: .live(serverText)),
             ])
             == [
                 .remove(id: "server-id", revision: 7),
@@ -844,8 +840,8 @@ private func utc() throws -> TimeZone {
         try plan(
             [lockedLocal.id: lockedLocal],
             [
-                row(version: 1, deleted: false, blob: serverText),
-                row(version: 4, deleted: false, blob: serverText),
+                row(version: 1, content: .live(serverText)),
+                row(version: 4, content: .live(serverText)),
             ])
             == [.rebase(id: "server-id", revision: 7, base: 1)])
 }
@@ -855,7 +851,7 @@ private func utc() throws -> TimeZone {
     func page(epoch: String, ids: [String] = ["a"], more: Bool) -> ChangesResponse {
         ChangesResponse(
             epoch: epoch,
-            notes: ids.map { NoteRow(id: $0, version: 1, deleted: false, blob: nil, updatedAt: 1) },
+            notes: ids.map { NoteRow(id: $0, version: 1, content: .live(Data()), updatedAt: 1) },
             next: 1, more: more)
     }
     let fresh = PullPoint(resume: 0, epoch: nil, pending: false)
@@ -1131,6 +1127,16 @@ private func utc() throws -> TimeZone {
 /// client runs on.
 @Test func theAppsOwnSessionGivesUpAfterTwentyIdleSeconds() {
     #expect(URLSessionNotesAPI.appSession.configuration.timeoutIntervalForRequest == 20)
+}
+
+/// Every answer the app reads is the server's own: the app's session keeps
+/// no response cache and no cookies.
+@Test func theAppsOwnSessionKeepsNoCacheAndNoCookies() {
+    let configuration = URLSessionNotesAPI.appSession.configuration
+    #expect(configuration.urlCache == nil)
+    #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
+    #expect(configuration.httpCookieStorage == nil)
+    #expect(!configuration.httpShouldSetCookies)
 }
 
 /// A discarded empty note keeps deleteNote's two shapes: the row goes, or

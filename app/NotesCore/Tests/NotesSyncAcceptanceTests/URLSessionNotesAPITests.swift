@@ -36,7 +36,7 @@ struct URLSessionNotesAPITests {
         let page = try await Self.makeStubbedAPI().changes(since: 0)
         let row = try #require(page.notes.first)
         #expect(page.epoch == "e1")
-        #expect(row.updatedAt == 99 && row.blob == Data([0, 1, 2]) && !row.deleted)
+        #expect(row.updatedAt == 99 && row.content == .live(Data([0, 1, 2])))
         #expect(page.next == 8 && page.more)
     }
 
@@ -54,7 +54,7 @@ struct URLSessionNotesAPITests {
             )
         }
         let page = try await Self.makeStubbedAPI().changes(since: 0)
-        #expect(try #require(page.notes.first).blob == Data([9]))
+        #expect(try #require(page.notes.first).content == .live(Data([9])))
     }
 
     @Test func aRowWhoseDeletedFlagAndBlobDisagreeIsABadResponse() async throws {
@@ -238,8 +238,8 @@ struct URLSessionNotesAPITests {
             outcome
                 == .conflict(
                     current: NoteRow(
-                        id: "0b79ec50-1111-4fbd-8654-4566a6b1a111", version: 2, deleted: false,
-                        blob: Data([0, 1, 2]), updatedAt: 1234)))
+                        id: "0b79ec50-1111-4fbd-8654-4566a6b1a111", version: 2,
+                        content: .live(Data([0, 1, 2])), updatedAt: 1234)))
     }
 
     @Test func putNoteConflictWithoutACurrentRowCarriesNil() async throws {

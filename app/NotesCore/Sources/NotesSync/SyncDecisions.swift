@@ -126,11 +126,11 @@ enum SyncDecisions {
             if current.version < local.base {
                 return .rebase(base: current.version)
             }
-            if current.deleted {
+            guard case .live(let blob) = current.content else {
                 // Local text wins; the next push undeletes.
                 return local.deleted ? .remove : .rebase(base: current.version)
             }
-            if let blob = current.blob, NotesCrypto.isLockedNote(blob) {
+            if NotesCrypto.isLockedNote(blob) {
                 // A locked side holds nothing the master key can read, so
                 // the lost-race comparison and the copy cannot run — the
                 // stored blobs decide. Equal blobs mean the earlier upload
@@ -142,7 +142,7 @@ enum SyncDecisions {
             if local.isLocked {
                 return .rebase(base: current.version)
             }
-            let serverText = try text(of: current, key: key)
+            let serverText = try text(of: blob, row: current, key: key)
             if local.deleted {
                 return .resurrect(text: serverText, base: current.version, updatedAt: current.updatedAt)
             }
@@ -191,24 +191,26 @@ enum SyncDecisions {
             // Left alone: a dirty note, which its push resolves, and a clean
             // one already on a living row's version, this device's own
             // upload. A deleted row at the same version is still a delete.
-            if let existing, existing.dirty || (!row.deleted && row.version == existing.base) { continue }
+            if let existing, existing.dirty || (row.content != .deleted && row.version == existing.base) { continue }
             let write: RowWrite
-            if row.deleted {
-                guard let existing else { continue }
+            switch (row.content, existing) {
+            case (.deleted, nil):
+                continue
+            case (.deleted, let existing?):
                 write =
                     row.version < existing.base
                     ? .rebase(id: row.id, revision: existing.revision, base: row.version)
                     : .remove(id: row.id, revision: existing.revision)
-            } else if let existing {
-                let content = try content(of: row, key: key)
+            case (.live(let blob), let existing?):
+                let content = try content(of: blob, row: row, key: key)
                 write =
                     row.version < existing.base
                     ? .rebase(id: row.id, revision: existing.revision, base: row.version)
                     : .replace(
                         id: row.id, revision: existing.revision, text: content.text, blob: content.blob,
                         base: row.version, updatedAt: row.updatedAt)
-            } else {
-                let content = try content(of: row, key: key)
+            case (.live(let blob), nil):
+                let content = try content(of: blob, row: row, key: key)
                 write = .insert(
                     id: row.id, text: content.text, blob: content.blob, base: row.version, updatedAt: row.updatedAt)
             }
@@ -241,21 +243,19 @@ enum SyncDecisions {
         }
     }
 
-    /// Returns what a pulled row carries, by the blob rule.
+    /// Returns what a living row's blob carries, by the blob rule.
     ///
-    /// A row whose blob starts with 0x02 is the note's locked blob, stored
+    /// A blob that starts with 0x02 is the note's locked blob, stored
     /// verbatim — the master key never touches it; any other is text under the
-    /// key. A living row without a blob, or one the key cannot open, ends the
-    /// sync, named by the row's arrival.
-    static func content(of row: NoteRow, key: SymmetricKey) throws -> PulledContent {
-        if let blob = row.blob, NotesCrypto.isLockedNote(blob) {
+    /// key. One the key cannot open ends the sync, named by the row's arrival.
+    static func content(of blob: Data, row: NoteRow, key: SymmetricKey) throws -> PulledContent {
+        if NotesCrypto.isLockedNote(blob) {
             return .lockedBlob(blob)
         }
-        return .text(try text(of: row, key: key))
+        return .text(try text(of: blob, row: row, key: key))
     }
 
-    private static func text(of row: NoteRow, key: SymmetricKey) throws -> String {
-        guard let blob = row.blob else { throw SyncEnd.undecryptable(row.updatedAt) }
+    private static func text(of blob: Data, row: NoteRow, key: SymmetricKey) throws -> String {
         do {
             return try NotesCrypto.decryptNote(blob, id: row.id, key: key)
         } catch {

@@ -130,7 +130,8 @@ serialized, so `max(seq)+1` cannot race.
 
 A note row in responses is `{"id","version","deleted","blob","updated_at"}`; deleted rows have `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
-anchor, and the client's resume point comes from `next`.
+anchor, and the client's resume point comes from `next`. The client reads every answer from the server itself: its
+session keeps no response cache and no cookies.
 
 `GET /v1/changes?since=<seq>`: `since` is required, an integer ≥ 0, else 400. There is no `limit` parameter; every
 page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
