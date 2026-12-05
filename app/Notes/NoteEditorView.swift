@@ -182,8 +182,6 @@ private struct MarkdownPreview: View {
             ///
             /// Each is one transformation, an edit like a keystroke.
             func makeToolbar() -> UIView {
-                // Every button is a symbol, the heading's included: a text
-                // "#" among five glyphs read as a stray character.
                 let stack = UIStackView(arrangedSubviews: [
                     makeSymbolButton("number", identifier: "Markdown Heading", label: "Heading") { self.transform(.heading) },
                     makeSymbolButton("bold", identifier: "Markdown Bold", label: "Bold") { self.transform(.bold) },

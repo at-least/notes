@@ -210,7 +210,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   next launch asks for the password again. The stale-key teardown drops the in-memory copy with the item.
 - **Change Password**: the current password, then the new password once — one form shape whatever the session holds:
   the typed current password is the change's source, never the session's verified one → unwrap the master key with the
-  current one (wrong → "That password is incorrect. Try again.", nothing sent; a keyring that does not parse → "The
+  current one (wrong → "That password is incorrect. Try again.", nothing sent, the session's verified password
+  kept: the typo refused the typed one alone; a keyring that does not parse → "The
   server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired.") →
   replace `wraps.password` with a new 16-byte salt and a new sealed box → re-wrap every locked row
   the store holds, in memory (nothing sent until every one is re-wrapped) → `PUT /v1/keyring` with the version read →
@@ -298,7 +299,8 @@ Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `
   An edit made during the upload stays dirty.
   A delete made during the note's own upload leaves a tombstone on `version`: the push's answer is refused by the
   guard, and on the old base the tombstone's next push would meet this device's own upload as another device's
-  edit, which wins over a delete.
+  edit, which wins over a delete. A never-uploaded note deleted during its first upload left no row: the answer
+  makes the tombstone on `version`, or the same sync's pull would bring the note back.
 - 409, `current` holds exactly what was sent (the same text for a living note, the same stored blob for a locked
   one): the earlier attempt was accepted and its response lost. Treat it as 200 with `current.version`.
 - 409, `current` is null, or `current.version < base_version` (the server database was restored): set
@@ -357,7 +359,7 @@ trigger, its first edit is. Pull-to-refresh is not offered: it duplicated the au
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its
 words are the first of these that stands: a sync failure's message (red where the user must act or the sync
 stopped, secondary where the next sync heals it), the store's refusal of a create, delete or undo (red; a refused
-restore takes the Undo offer's row, the button kept), and — for the five seconds after a delete — "Note deleted."
+restore's sentence stands where "Note deleted." stood, the button kept), and — for the five seconds after a delete — "Note deleted."
 (secondary). While an undo offer stands, the Undo button sits at the row's trailing edge whatever the words: a sync
 message that stays up never takes a delete's five seconds back with it. A healthy sync, an offline device and a
 note waiting to sync show nothing; they resolve on their own.
@@ -376,8 +378,7 @@ note waiting to sync show nothing; they resolve on their own.
   of settings): the open note's toolbar keeps New Note and the note's own buttons. It is a sheet on iOS, the
   Settings scene on macOS. macOS
   starts on the newest note and carries New Note and Lock in the menu bar (File > New Note ⌘N; a Note menu with
-  Lock Note ⌘L). The sync status is the attention line at the bottom of the note list (see Status), not a Settings
-  entry.
+  Lock Note ⌘L). The sync status is the attention line at the bottom of the note list (see Status).
 - A locked note shows a lock in the list and a password prompt in the detail; unlocking opens it for this session
   only, and locking asks for the current account password when the session has not verified it already (the same
   one the keyring verifies), because a typo there would seal the note with no way back. With the session's
@@ -396,7 +397,8 @@ note waiting to sync show nothing; they resolve on their own.
   "Notes can't read this note's lock. Update Notes on this device and try again." and keeps the typing. The
   verified-password open keeps the cache on the format error; it drops it on a refusal — and a refusal of the session's
   password, by a note's blob on the open or by the keyring on a seal, is never a typing mistake: it says "Your password
-  was changed on another device. Enter that password to continue."
+  was changed on another device. Enter that password to continue."; a Lock press refused that way opens the lock
+  sheet with the sentence and its field.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal. A list row
   reads its title and second line the same way, through the same parser (`Markdown.plain`): no `#`, `**`, `*` or
@@ -439,4 +441,5 @@ Each stage ends with its gate passing, then a commit. Stages 1–2 run on lab, 3
 
 ## Out of v1
 
-Images and attachments, Markdown rendering, master-key rotation, sharing, a web client, Face ID app lock.
+Images and attachments, rendered Markdown lists and fences, master-key rotation, sharing, a web client, Face ID
+app lock.
