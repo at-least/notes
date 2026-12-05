@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,6 +134,27 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 	}
 	if n["deleted"] != true || n["blob"] != nil || n["version"] != float64(2) {
 		t.Errorf("deleted row: %v, want deleted true, blob null, version 2", n)
+	}
+}
+
+func TestLiveNoteReadsDeletedFalse(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	putNote(c, noteA, 0, false, blobOf("x"))
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d, want 200", status)
+	}
+	notes, ok := body["notes"].([]any)
+	if !ok || len(notes) != 1 {
+		t.Fatalf("notes: %v, want one row", body["notes"])
+	}
+	n, ok := notes[0].(map[string]any)
+	if !ok {
+		t.Fatalf("row 0: %v, want an object", notes[0])
+	}
+	if n["deleted"] != false {
+		t.Errorf("a live note's row: deleted %v, want false", n["deleted"])
 	}
 }
 
@@ -450,9 +472,17 @@ func TestKeyringGetReturnsCurrentBlob(t *testing.T) {
 func TestKeyringRequiresBlob(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0})
-	if status != 400 || body["error"] != "blob is required" {
-		t.Fatalf("keyring with no blob: status %d body %v, want 400 {\"error\": \"blob is required\"}", status, body)
+	for _, tt := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"no blob", map[string]any{"base_version": 0}},
+		{"an empty blob", map[string]any{"base_version": 0, "blob": []byte{}}},
+	} {
+		status, body := c.do("PUT", "/v1/keyring", tt.body)
+		if status != 400 || body["error"] != "blob is required" {
+			t.Errorf("keyring with %s: status %d body %v, want 400 {\"error\": \"blob is required\"}", tt.name, status, body)
+		}
 	}
 }
 
@@ -481,14 +511,55 @@ func TestBodyUnder4MiBIsAccepted(t *testing.T) {
 	}
 }
 
+// notePutBodyOfSize is a note PUT body of exactly size bytes: a blob of zero
+// bytes in base64, and as many spaces after the first comma as base64's four
+// characters per three bytes leaves over.
+func notePutBodyOfSize(size int) string {
+	const fixed = len(`{"base_version":0,"deleted":false,"blob":""}`)
+	b64 := size - fixed
+	pad := b64 % 4
+	blob := make([]byte, (b64-pad)/4*3)
+	return `{"base_version":0,` + strings.Repeat(" ", pad) + `"deleted":false,"blob":"` +
+		base64.StdEncoding.EncodeToString(blob) + `"}`
+}
+
+// The cap is to the byte: 4 MiB of body is stored, one byte more is 413.
+func TestBodyCapIs4MiBToTheByte(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	status, body, err := c.doRaw("PUT", "/v1/notes/"+noteA, []byte(notePutBodyOfSize(4<<20)))
+	if err != nil {
+		t.Fatalf("a 4,194,304-byte body: %v", err)
+	}
+	if status != 200 || body["version"] != float64(1) {
+		t.Errorf("a 4,194,304-byte body: status %d body %v, want 200 with version 1", status, body)
+	}
+	status, body, err = c.doRaw("PUT", "/v1/notes/"+noteB, []byte(notePutBodyOfSize(4<<20+1)))
+	if err != nil {
+		t.Fatalf("a 4,194,305-byte body: %v", err)
+	}
+	if status != 413 || body["error"] != "body over 4 MiB" {
+		t.Errorf("a 4,194,305-byte body: status %d body %v, want 413 {\"error\": \"body over 4 MiB\"}", status, body)
+	}
+}
+
+// Every route answers 405 to a method that is not its own.
 func TestWrongMethodAndPath(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, _ := c.do("POST", "/v1/notes/"+noteA, map[string]any{})
-	if status != 405 {
-		t.Errorf("POST note: status %d, want 405", status)
+	for _, tt := range []struct{ method, path string }{
+		{"POST", "/v1/notes/" + noteA},
+		{"PUT", "/v1/changes"},
+		{"POST", "/v1/changes"},
+		{"POST", "/v1/keyring"},
+		{"PUT", "/healthz"},
+	} {
+		status, _ := c.do(tt.method, tt.path, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
+		if status != 405 {
+			t.Errorf("%s %s: status %d, want 405", tt.method, tt.path, status)
+		}
 	}
-	status, _ = c.do("GET", "/v1/nope", nil)
+	status, _ := c.do("GET", "/v1/nope", nil)
 	if status != 404 {
 		t.Errorf("unknown path: status %d, want 404", status)
 	}
@@ -697,5 +768,67 @@ func TestOneByteBlobRoundTrips(t *testing.T) {
 		t.Errorf("decode blob %q: %v", blobText, err)
 	} else if string(got) != "x" {
 		t.Errorf("stored blob: %q, want %q", got, "x")
+	}
+}
+
+// Writes are taken one at a time: puts sent together each answer 200, and
+// every note comes back in the changes feed. A put that lost its turn would
+// answer 500, and its note would be missing.
+func TestConcurrentPutsAllSucceedAndAllComeBack(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	c := client{t, ts}
+	const puts = 16
+	ids := make([]string, puts)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
+	}
+	errs := make([]error, puts)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			status, body, err := c.doRaw("PUT", "/v1/notes/"+ids[i], []byte(`{"base_version":0,"deleted":false,"blob":"eA=="}`))
+			switch {
+			case err != nil:
+				errs[i] = err
+			case status != 200 || body["version"] != float64(1):
+				errs[i] = fmt.Errorf("create %s: status %d body %v, want 200 with version 1", ids[i], status, body)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	status, body := c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes: status %d, want 200", status)
+	}
+	notes, ok := body["notes"].([]any)
+	if !ok {
+		t.Fatalf("notes: %v, want an array", body["notes"])
+	}
+	if len(notes) != puts {
+		t.Fatalf("changes holds %d notes, want %d", len(notes), puts)
+	}
+	seen := map[string]bool{}
+	for _, note := range notes {
+		n, ok := note.(map[string]any)
+		if !ok {
+			t.Fatalf("row %v, want an object", note)
+		}
+		id, ok := n["id"].(string)
+		if !ok {
+			t.Fatalf("row id: %v, want a string", n["id"])
+		}
+		seen[id] = true
+	}
+	for _, id := range ids {
+		if !seen[id] {
+			t.Errorf("note %s is missing from the changes feed: %v", id, notes)
+		}
 	}
 }
