@@ -342,9 +342,26 @@ struct AppModelTests {
         _ = try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2")
     }
 
+    /// A typo in the form's current password refuses the typed password
+    /// alone: the session's verified one is still the right one, so Lock and
+    /// the locked notes go on without asking for it again.
+    @Test
+    func aWrongTypedCurrentPasswordKeepsTheSessionsVerifiedPassword() async throws {
+        defer { keychain.delete() }
+        let model = try await launched()
+        try #require(model.hasVerifiedPassword)
+
+        #expect(await model.changePassword(current: "not it", new: "pw2") == false)
+        #expect(model.changeFailure == Message.wrongPassword)
+        #expect(
+            model.hasVerifiedPassword,
+            "a typo in Change Password's current field dropped the session's verified password, which is still right")
+        #expect(try await keyringVersion() == 1, "a wrong current password sent the keyring")
+    }
+
     /// The session's verified password is not the form's source: the typed
     /// current one is checked, and a wrong one is the typed password's own
-    /// sentence, which drops the cache.
+    /// sentence.
     @Test
     func aChangeStandsOnTheTypedCurrentPasswordNeverTheSessionsCachedOne() async throws {
         defer { keychain.delete() }
@@ -353,7 +370,6 @@ struct AppModelTests {
 
         #expect(await model.changePassword(current: "not it", new: "pw2") == false)
         #expect(model.changeFailure == Message.wrongPassword)
-        #expect(!model.hasVerifiedPassword)
         #expect(try await keyringVersion() == 1, "a wrong current password sent the keyring")
 
         #expect(await model.changePassword(current: "pw", new: "pw2"))

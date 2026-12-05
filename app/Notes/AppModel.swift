@@ -317,8 +317,9 @@ final class AppModel {
     var showsPreview = false
     /// The lock sheet: present while it is up.
     ///
-    /// Opened only when the session holds no verified password; otherwise
-    /// pressLock seals straight away.
+    /// Opened when the session holds no verified password, and by a Lock
+    /// press whose session password the keyring refused; otherwise pressLock
+    /// seals straight away.
     var lockSheet: LockSheet?
     private(set) var lockPress: LockPress?
     /// The unlock screen's prompt: which of its causes put the screen up.
@@ -687,7 +688,9 @@ final class AppModel {
                 try NotesCrypto.changePassword(keyring.blob, currentPassword: current, newPassword: new)
             }
         } catch {
-            changeFailure = failing(LockedDecisions.keyringFailure(error, failed: .couldNotChangePassword))
+            // The typed password was refused, not the session's: a typo
+            // here leaves the verified one standing.
+            changeFailure = LockedDecisions.keyringFailure(error, failed: .couldNotChangePassword)
             return false
         }
         // Locked notes are sealed under the password itself, not the master
@@ -1051,8 +1054,8 @@ final class AppModel {
         case .sealed, .gone:
             lockSheet = nil
         case .failed(let message):
-            // The sheet may have been cancelled meanwhile: a failure lands
-            // only on the sheet still up for this note.
+            // The stale-key teardown may have closed the sheet meanwhile:
+            // a failure lands only on the sheet still up for this note.
             if lockSheet?.noteID == noteID {
                 lockSheet?.working = false
                 lockSheet?.failure = message

@@ -47,8 +47,8 @@ struct ContentView: View {
             .navigationTitle("Notes")
             .safeAreaInset(edge: .bottom) {
                 Group {
-                    // One row, whatever it says. The words go to the
-                    // newest need — a sync failure, then a refusal of a
+                    // One row, whatever it says. The words are the first
+                    // that stands — a sync failure, then a refusal of a
                     // create, delete or undo (they happen at the list, with
                     // no detail pane to say so), then the undo offer's own
                     // sentence — but only the words: the Undo button stands
@@ -415,9 +415,9 @@ private struct LockedNoteDetailView: View {
 
 /// Seals one note under the typed password.
 ///
-/// The sheet only opens when the
-/// session holds no verified password — pressLock seals straight away
-/// when it does — and the password is verified against the keyring before
+/// The sheet opens when the session holds no verified password, or when
+/// the keyring refused the session's — pressLock seals straight away
+/// otherwise — and the password is verified against the keyring before
 /// anything seals, so a typo can never produce a note nobody can open.
 private struct LockNoteSheet: View {
     let model: AppModel
