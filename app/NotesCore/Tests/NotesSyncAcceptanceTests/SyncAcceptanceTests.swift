@@ -740,6 +740,39 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.row(id: id)?.deleted == true)
 }
 
+/// A delete made while the upload of the note's own edit is in flight stays
+/// deleted.
+///
+/// The push's answer is refused by the guard, and the tombstone takes the
+/// version the server applied, so its next push is a delete the server
+/// accepts. On the old base it would meet this device's own upload as
+/// another device's edit, and an edit wins over a delete: the note came back.
+@Test func aDeleteDuringTheUploadOfItsOwnEditStillDeletes() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    try store.setText(id: id, text: "v2", now: 2)
+    await fake.setEditDuringPut { _ in
+        do {
+            try store.deleteNote(id: id, now: 3)
+        } catch {
+            Issue.record("the delete during the upload failed: \(error)")
+        }
+    }
+
+    #expect(await sync.syncNow() == .idle)
+    await fake.setEditDuringPut(nil)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id) == nil)
+    #expect(await fake.row(id: id)?.deleted == true)
+}
+
 /// A lock made while the note's own upload is in flight is still uploaded: the push's answer does not mark the
 /// sealed row clean, and the server ends by holding the blob, not the text.
 @Test func aLockDuringItsOwnUploadIsStillUploaded() async throws {

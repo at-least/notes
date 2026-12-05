@@ -410,14 +410,19 @@ public final class LocalStore: Sendable {
     /// One push answer under the row's guard.
     ///
     /// Nothing is written when an editor write moved the revision between the
-    /// read and this write — the note's next push resolves it, as an edit. A
-    /// rebase and its copy are one transaction: both land or neither.
+    /// read and this write — the note's next push resolves it, as an edit —
+    /// with one exception: a delete made during the note's own upload left a
+    /// tombstone that descends from what the server took, so it stands on
+    /// that version. Still on the old one, its next push would meet the
+    /// device's own upload as another device's edit, and the table gives an
+    /// edit the win over a delete: the note would come back. A rebase and
+    /// its copy are one transaction: both land or neither.
     func writePushAnswer(_ write: PushWrite, for note: Note) throws {
         try locked {
             try transaction {
                 switch write {
                 case .clean(let base):
-                    try self.update(
+                    let cleaned = try self.update(
                         "UPDATE notes SET base_version = ?, dirty = 0 WHERE id = ? AND revision = ?",
                         bind: {
                             bindInt(in: $0, at: 1, value: base)
@@ -425,6 +430,16 @@ public final class LocalStore: Sendable {
                             bindInt(in: $0, at: 3, value: note.revision)
                         }
                     )
+                    if cleaned == 0 {
+                        try self.update(
+                            "UPDATE notes SET base_version = ? WHERE id = ? AND deleted = 1 AND base_version = ?",
+                            bind: {
+                                bindInt(in: $0, at: 1, value: base)
+                                bindText(in: $0, at: 2, value: note.id)
+                                bindInt(in: $0, at: 3, value: note.base)
+                            }
+                        )
+                    }
                 case .rebase(let base):
                     try self.update(
                         "UPDATE notes SET base_version = ? WHERE id = ? AND revision = ?",

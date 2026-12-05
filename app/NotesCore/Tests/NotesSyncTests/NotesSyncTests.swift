@@ -1064,6 +1064,31 @@ private func utc() throws -> TimeZone {
     #expect(!caught.isDirty)
 }
 
+/// A push answer the guard refuses still stands a tombstone on the version
+/// the server applied: the delete descends from the content just uploaded,
+/// and on the old base its next push would meet that upload as another
+/// device's edit.
+@Test func aRefusedAnswerStandsATombstoneOnTheUploadedVersion() throws {
+    let store = try LocalStore(path: tempStoreURL("cas-tombstone"))
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: id)))
+    try store.setText(id: id, text: "v2", now: 2)
+    let read = try #require(try store.note(id: id))
+    try store.deleteNote(id: id, now: 3)
+
+    try store.writePushAnswer(.clean(base: 2), for: read)
+    let tombstone = try #require(try store.note(id: id))
+    #expect(tombstone.deleted)
+    #expect(tombstone.base == 2)
+    #expect(tombstone.isDirty)
+
+    // A living row that moved is left alone: its next push resolves it.
+    try store.restoreNote(read)
+    try store.writePushAnswer(.clean(base: 2), for: read)
+    #expect(try store.note(id: id)?.base == 1)
+}
+
 @Test func syncWritesDoNotBumpTheRevisionEditorWritesDo() throws {
     let store = try LocalStore(path: tempStoreURL("revisions"))
     let id = testID()
