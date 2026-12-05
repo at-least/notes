@@ -8,7 +8,10 @@ package main
 // share are in testing_test.go.
 
 import (
+	"bytes"
 	"fmt"
+	"log"
+	"strings"
 	"testing"
 )
 
@@ -114,6 +117,38 @@ func TestStoreFailuresAnswer500(t *testing.T) {
 		status, body := c.do(tt.method, tt.path, tt.body)
 		if status != 500 || len(body) != 1 || body["error"] != tt.want {
 			t.Errorf("%s on a closed store: status %d body %v, want 500 {\"error\": %q}", tt.name, status, body, tt.want)
+		}
+	}
+}
+
+// The 500 body names the operation alone, so the log is the only place the
+// store's cause is heard.
+func TestStoreFailureIsLoggedWithItsCause(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	c := client{t, ts}
+	if err := store.close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	for _, tt := range []struct {
+		method, path string
+		body         map[string]any
+		want         string
+	}{
+		{"GET", "/v1/changes?since=0", nil, "read changes: "},
+		{"PUT", "/v1/notes/" + noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")}, "write note: "},
+		{"PUT", "/v1/notes/" + noteA, map[string]any{"base_version": 1, "deleted": true, "blob": nil}, "write note: "},
+		{"GET", "/v1/keyring", nil, "read keyring: "},
+		{"PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("x")}, "write keyring: "},
+	} {
+		logged.Reset()
+		c.do(tt.method, tt.path, tt.body)
+		const cause = "sql: database is closed"
+		if got := logged.String(); !strings.Contains(got, tt.want) || !strings.Contains(got, cause) {
+			t.Errorf("%s %s on a closed store logged %q, want %q and %q", tt.method, tt.path, got, tt.want, cause)
 		}
 	}
 }
