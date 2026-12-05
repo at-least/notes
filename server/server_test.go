@@ -15,9 +15,9 @@ import (
 func TestRevisionPerWrite(t *testing.T) {
 	ts, store := newTestServer(t, "")
 	c := client{t, ts}
-	putNote(c, noteA, 0, false, blobOf("v1"))
-	putNote(c, noteA, 1, false, blobOf("v2"))
-	putNote(c, noteA, 2, true, nil)
+	putNote(c, noteA, 0, blobOf("v1"))
+	putNote(c, noteA, 1, blobOf("v2"))
+	deleteNote(c, noteA, 2)
 	var count int
 	if err := store.db.QueryRow(`SELECT COUNT(*) FROM revisions WHERE note_id = ?`, noteA).Scan(&count); err != nil {
 		t.Fatalf("count revisions: %v", err)
@@ -63,7 +63,13 @@ func TestConcurrentPutsKeepSeqsUnique(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func(i int) {
 			id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
-			_, body := c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
+			// doRaw, not do: do fails the test, which only the test's own
+			// goroutine may.
+			_, body, err := c.doRaw("PUT", "/v1/notes/"+id, []byte(`{"base_version":0,"deleted":false,"blob":"eA=="}`))
+			if err != nil {
+				errs <- err
+				return
+			}
 			if body["version"] != float64(1) {
 				errs <- fmt.Errorf("create %d: body %v, want version 1", i, body)
 				return

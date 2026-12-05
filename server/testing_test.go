@@ -20,7 +20,7 @@ func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
 	return newStampedTestServer(t, dbPath, func() int64 { return time.Now().UnixMilli() })
 }
 
-// newStampedTestServer is newTestServer with the clock given: each PUT
+// newStampedTestServer is newTestServer with the clock given: each note PUT
 // stamps updated_at with the value now returns.
 func newStampedTestServer(t *testing.T, dbPath string, now func() int64) (*httptest.Server, *store) {
 	t.Helper()
@@ -100,7 +100,12 @@ const (
 	noteB = "0b79ec50-2222-4fbd-8654-4566a6b1a222"
 )
 
-func putNote(c client, id string, base int, deleted bool, blob []byte) (int, map[string]any) {
+func putNote(c client, id string, base int, blob []byte) (int, map[string]any) {
 	c.t.Helper()
-	return c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": base, "deleted": deleted, "blob": blob})
+	return c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": base, "deleted": false, "blob": blob})
+}
+
+func deleteNote(c client, id string, base int) (int, map[string]any) {
+	c.t.Helper()
+	return c.do("PUT", "/v1/notes/"+id, map[string]any{"base_version": base, "deleted": true, "blob": nil})
 }

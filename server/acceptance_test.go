@@ -25,11 +25,11 @@ import (
 func TestUpdateWithMatchingBaseWritesNewVersion(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, _ := putNote(c, noteA, 0, false, blobOf("v1"))
+	status, _ := putNote(c, noteA, 0, blobOf("v1"))
 	if status != 200 {
 		t.Fatalf("create: status %d, want 200", status)
 	}
-	status, body := putNote(c, noteA, 1, false, blobOf("v2"))
+	status, body := putNote(c, noteA, 1, blobOf("v2"))
 	if status != 200 {
 		t.Fatalf("update with the current version as base: status %d, want 200", status)
 	}
@@ -41,9 +41,9 @@ func TestUpdateWithMatchingBaseWritesNewVersion(t *testing.T) {
 func TestStaleBaseConflictsWithCurrentRow(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	putNote(c, noteA, 0, false, blobOf("v1"))
-	putNote(c, noteA, 1, false, blobOf("v2"))
-	status, body := putNote(c, noteA, 1, false, blobOf("v3"))
+	putNote(c, noteA, 0, blobOf("v1"))
+	putNote(c, noteA, 1, blobOf("v2"))
+	status, body := putNote(c, noteA, 1, blobOf("v3"))
 	if status != 409 {
 		t.Fatalf("stale base: status %d, want 409", status)
 	}
@@ -69,8 +69,8 @@ func TestStaleBaseConflictsWithCurrentRow(t *testing.T) {
 func TestRecreateWithBaseZeroConflicts(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	putNote(c, noteA, 0, false, blobOf("v1"))
-	status, body := putNote(c, noteA, 0, false, blobOf("v2"))
+	putNote(c, noteA, 0, blobOf("v1"))
+	status, body := putNote(c, noteA, 0, blobOf("v2"))
 	if status != 409 {
 		t.Fatalf("recreate with base 0: status %d, want 409", status)
 	}
@@ -91,7 +91,7 @@ func TestMissingNoteWithABaseConflictsWithNullCurrent(t *testing.T) {
 		deleted bool
 		blob    []byte
 	}{{false, blobOf("x")}, {true, nil}} {
-		status, body := putNote(c, noteA, 5, tt.deleted, tt.blob)
+		status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 5, "deleted": tt.deleted, "blob": tt.blob})
 		if status != 409 {
 			t.Fatalf("base 5 on a missing note (deleted %v): status %d, want 409", tt.deleted, status)
 		}
@@ -112,8 +112,8 @@ func TestMissingNoteWithABaseConflictsWithNullCurrent(t *testing.T) {
 func TestDeleteMakesBlobNull(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	putNote(c, noteA, 0, false, blobOf("v1"))
-	status, _ := putNote(c, noteA, 1, true, nil)
+	putNote(c, noteA, 0, blobOf("v1"))
+	status, _ := deleteNote(c, noteA, 1)
 	if status != 200 {
 		t.Fatalf("delete: status %d, want 200", status)
 	}
@@ -140,7 +140,7 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 func TestLiveNoteReadsDeletedFalse(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	putNote(c, noteA, 0, false, blobOf("x"))
+	putNote(c, noteA, 0, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
 		t.Fatalf("changes: status %d, want 200", status)
@@ -164,7 +164,7 @@ func TestLiveNoteReadsDeletedFalse(t *testing.T) {
 func TestEmptyBlobWithLiveNoteIs400(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, body := putNote(c, noteA, 0, false, []byte{})
+	status, body := putNote(c, noteA, 0, []byte{})
 	if status != 400 || body["error"] != "blob must not be empty" {
 		t.Fatalf("PUT with an empty blob: status %d body %v, want 400 {\"error\": \"blob must not be empty\"}", status, body)
 	}
@@ -221,7 +221,7 @@ func TestChangesPaging(t *testing.T) {
 	c := client{t, ts}
 	for i := 0; i < 1200; i++ {
 		id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
-		status, _ := putNote(c, id, 0, false, blobOf("x"))
+		status, _ := putNote(c, id, 0, blobOf("x"))
 		if status != 200 {
 			t.Fatalf("create %d: status %d, want 200", i, status)
 		}
@@ -268,8 +268,8 @@ func TestChangesPaging(t *testing.T) {
 func TestPartialPageSaysNoMore(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	putNote(c, noteA, 0, false, blobOf("x"))
-	putNote(c, noteB, 0, false, blobOf("x"))
+	putNote(c, noteA, 0, blobOf("x"))
+	putNote(c, noteB, 0, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
 		t.Fatalf("changes: status %d, want 200", status)
@@ -282,7 +282,7 @@ func TestPartialPageSaysNoMore(t *testing.T) {
 func TestEmptyChangesPageKeepsSince(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	putNote(c, noteA, 0, false, blobOf("x"))
+	putNote(c, noteA, 0, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=50", nil)
 	if status != 200 {
 		t.Fatalf("changes: status %d, want 200", status)
@@ -318,7 +318,7 @@ func TestEmptyChangesPageKeepsSince(t *testing.T) {
 func TestChangesRowsCarryNoSeq(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	putNote(c, noteA, 0, false, blobOf("x"))
+	putNote(c, noteA, 0, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
 		t.Fatalf("changes: status %d, want 200", status)
@@ -743,7 +743,7 @@ func TestJSONContentType(t *testing.T) {
 func TestOneByteBlobRoundTrips(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	status, _ := putNote(c, noteA, 0, false, blobOf("x"))
+	status, _ := putNote(c, noteA, 0, blobOf("x"))
 	if status != 200 {
 		t.Fatalf("create: status %d, want 200", status)
 	}
