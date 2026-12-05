@@ -38,7 +38,7 @@ struct AppModelTests {
         return model
     }
 
-    /// A note with `text`, its id.
+    /// Creates a note with `text` through New Note and returns its id.
     private func noted(_ model: AppModel, _ text: String) throws -> String {
         model.newNote()
         let id = try #require(model.selectedNoteID, "New Note selected nothing")

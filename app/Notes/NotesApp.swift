@@ -7,7 +7,7 @@ import os
     import AppKit
 #endif
 
-/// No setting (PLAN.md, App).
+/// The one deployment's server: a constant, not a setting (PLAN.md, App).
 private let serverURL: URL = {
     guard let url = URL(string: "https://notes.example.com") else {
         preconditionFailure("the server URL literal is a valid URL")
@@ -15,8 +15,8 @@ private let serverURL: URL = {
     return url
 }()
 
-/// The app's container (the app container's Application Support folder is
-/// macOS's ~/Library/Containers/…/Data/Library/Application Support).
+/// The store's folder, in the app container's Application Support folder
+/// (on macOS ~/Library/Containers/…/Data/Library/Application Support).
 private let storeDirectory: URL = {
     guard
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
