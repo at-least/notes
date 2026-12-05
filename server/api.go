@@ -17,8 +17,8 @@ type server struct {
 	store *store
 	epoch string
 	// now stamps each note write and its revision in Unix milliseconds (the
-	// keyring row carries no time); main wires the wall clock, tests stamp
-	// fixed values.
+	// keyring row carries no time); main wires the wall clock, a test may
+	// wire a clock of its own.
 	now func() int64
 }
 
@@ -46,7 +46,6 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
-// badRequest is a client-visible failure the handler writes with writeError.
 type badRequest struct {
 	status  int
 	message string
@@ -108,16 +107,16 @@ func (b putBody) checkBase() *badRequest {
 	return nil
 }
 
-type putNoteReq struct {
+type putNoteRequest struct {
 	putBody
 	Deleted bool `json:"deleted"`
 }
 
-type versionResp struct {
+type versionResponse struct {
 	Version int64 `json:"version"`
 }
 
-type conflictResp struct {
+type conflictResponse struct {
 	Current *noteRow `json:"current"`
 }
 
@@ -127,7 +126,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "id must be a lowercase UUID")
 		return
 	}
-	var req putNoteReq
+	var req putNoteRequest
 	if bad := decodeBody(w, r, &req); bad != nil {
 		writeError(w, bad.status, bad.message)
 		return
@@ -153,10 +152,10 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.conflict {
-		writeJSON(w, http.StatusConflict, conflictResp{Current: res.current})
+		writeJSON(w, http.StatusConflict, conflictResponse{Current: res.current})
 		return
 	}
-	writeJSON(w, http.StatusOK, versionResp{Version: res.version})
+	writeJSON(w, http.StatusOK, versionResponse{Version: res.version})
 }
 
 func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
@@ -199,8 +198,8 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
 			return
 		}
-		writeJSON(w, http.StatusConflict, versionResp{Version: res.current.Version})
+		writeJSON(w, http.StatusConflict, versionResponse{Version: res.current.Version})
 		return
 	}
-	writeJSON(w, http.StatusOK, versionResp{Version: res.version})
+	writeJSON(w, http.StatusOK, versionResponse{Version: res.version})
 }
