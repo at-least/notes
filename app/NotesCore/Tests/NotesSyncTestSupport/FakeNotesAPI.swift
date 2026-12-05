@@ -27,9 +27,11 @@ public actor FakeNotesAPI: NotesAPI {
     private var putNoteIDs: [String] = []
     private var changesSinces: [Int] = []
 
+    public static let clockStart = 1_700_000_000_000
+
     public init(epoch: String = "epoch-1") {
         self.epoch = epoch
-        self.clock = 1_700_000_000_000
+        self.clock = Self.clockStart
     }
 
     public func changes(since: Int) async throws -> ChangesResponse {

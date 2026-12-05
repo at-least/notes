@@ -77,16 +77,16 @@ linters:
       forbid:
         - pattern: ^print$
         - pattern: ^println$
-        # the server runs no outside command
         - pattern: ^exec\.(Command|CommandContext)$
+          msg: the server runs no outside command
         - pattern: ^os\.(Getenv|LookupEnv|Environ)$
           msg: the environment is read in package main alone
         - pattern: ^context\.Background$
           msg: context.Background starts in main
         - pattern: ^flag\.
           msg: the server takes no flags; its one deployment's values are constants in main
-        # compare with == or slices.Equal, maps.Equal
         - pattern: ^reflect\.DeepEqual$
+          msg: compare with == or slices.Equal, maps.Equal
   exclusions:
     rules:
       # package main is the whole module: main.go alone is its entry

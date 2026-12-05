@@ -1,8 +1,6 @@
 import Foundation
 
 #if DEBUG
-    /// NotesApp parses the argument once and hands the values down: nothing below the composition root reads
-    /// ProcessInfo.
     enum UITestHooks {
         private static let tempStoreFlag = "-uitest-temp-store"
 

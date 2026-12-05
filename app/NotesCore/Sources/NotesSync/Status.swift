@@ -31,14 +31,14 @@ enum SyncEnd: Error, Equatable {
         return .cantSync
     }
 
-    /// A 400 or a 413 here is outside the contract: the push handles its own per note.
+    /// The push handles a note's own 400 and 413: one that reaches here is outside the contract.
     static func of(_ error: NotesAPIError) -> SyncEnd {
         switch error {
         case .network:
             return .offline
         case .serverError, .badResponse:
             return .serverProblem
-        default:
+        case .badRequest, .tooLarge:
             return .cantSync
         }
     }
