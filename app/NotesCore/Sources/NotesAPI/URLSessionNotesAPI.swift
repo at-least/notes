@@ -3,8 +3,8 @@ import Foundation
 public struct URLSessionNotesAPI: NotesAPI {
     /// Injected base URL so the end-to-end tests can run plain HTTP against a
     /// lab instance.
-    let baseURL: URL
-    let session: URLSession
+    private let baseURL: URL
+    private let session: URLSession
 
     /// The session the app runs on, made once per process.
     ///
@@ -17,6 +17,12 @@ public struct URLSessionNotesAPI: NotesAPI {
     static let appSession: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 20
+        // Every answer is the server's own: none from a cache, and no
+        // cookie carried from one request to the next.
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
         return URLSession(configuration: configuration)
     }()
 
@@ -89,7 +95,7 @@ public struct URLSessionNotesAPI: NotesAPI {
 
     // MARK: plumbing
 
-    private func get(_ path: String, query: [URLQueryItem]? = nil) async throws -> (status: Int, data: Data) {
+    private func get(_ path: String, query: [URLQueryItem]? = nil) async throws -> (status: Int, body: Data) {
         try await send(URLRequest(url: try url(path: path, query: query)))
     }
 
@@ -102,7 +108,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         return url
     }
 
-    private func send(_ request: URLRequest) async throws -> (status: Int, data: Data) {
+    private func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
         let body: Data
         let response: URLResponse
         do {

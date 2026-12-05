@@ -4,15 +4,13 @@ import Foundation
 public struct NoteRow: Decodable, Sendable, Equatable {
     public let id: String
     public let version: Int
-    public let deleted: Bool
-    public let blob: Data?
+    public let content: NoteContent
     public let updatedAt: Int
 
-    public init(id: String, version: Int, deleted: Bool, blob: Data?, updatedAt: Int) {
+    public init(id: String, version: Int, content: NoteContent, updatedAt: Int) {
         self.id = id
         self.version = version
-        self.deleted = deleted
-        self.blob = blob
+        self.content = content
         self.updatedAt = updatedAt
     }
 
@@ -23,20 +21,24 @@ public struct NoteRow: Decodable, Sendable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         version = try container.decode(Int.self, forKey: .version)
-        deleted = try container.decode(Bool.self, forKey: .deleted)
+        let deleted = try container.decode(Bool.self, forKey: .deleted)
         guard container.contains(.blob) else {
             throw DecodingError.keyNotFound(
                 CodingKeys.blob,
                 .init(codingPath: decoder.codingPath, debugDescription: "blob is missing"))
         }
-        blob = try container.decode(Data?.self, forKey: .blob)
-        updatedAt = try container.decode(Int.self, forKey: .updatedAt)
-        guard deleted == (blob == nil) else {
+        switch (deleted, try container.decode(Data?.self, forKey: .blob)) {
+        case (false, let blob?):
+            content = .live(blob)
+        case (true, nil):
+            content = .deleted
+        default:
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: decoder.codingPath,
                     debugDescription: "deleted is true exactly when blob is null"))
         }
+        updatedAt = try container.decode(Int.self, forKey: .updatedAt)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -69,10 +71,11 @@ public struct KeyringResponse: Decodable, Sendable, Equatable {
     }
 }
 
-/// What a note put writes: a living note's blob, or the delete.
+/// What a note holds on the wire, in a put and in a row: a living note's
+/// blob, or the delete.
 ///
 /// The wire has no separate delete call — deletion rides an upload whose
-/// `blob` is null — so one value carries the decision and the body's
+/// `blob` is null — so one value carries the decision and the wire's
 /// `deleted` flag and `blob` cannot disagree.
 public enum NoteContent: Sendable, Equatable {
     case live(Data)

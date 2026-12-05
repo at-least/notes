@@ -159,7 +159,7 @@ public actor FakeNotesAPI: NotesAPI {
     private func noteRow(_ id: String, _ row: Row) -> NoteRow {
         NoteRow(
             id: id, version: row.version,
-            deleted: row.deleted, blob: row.blob, updatedAt: row.updatedAt
+            content: row.blob.map(NoteContent.live) ?? .deleted, updatedAt: row.updatedAt
         )
     }
 }

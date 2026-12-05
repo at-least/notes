@@ -18,7 +18,7 @@ struct KeyringBlob: Codable {
 
 extension NotesCrypto {
     /// The keyring format this build writes and the only one it reads.
-    static let keyringFormatVersion = 1
+    fileprivate static let keyringFormatVersion = 1
 
     /// Seals the master key under the password and returns the keyring
     /// blob.
