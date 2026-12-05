@@ -410,6 +410,41 @@ final class NotesUITests: XCTestCase {
         wait(for: [rowGone], timeout: 1.5)
     }
 
+    /// The edit's sync trigger waits for the last keystroke: a second after
+    /// the typing ended the server holds nothing, and the note is there
+    /// within the ten seconds every push wait in this file allows.
+    func testAnEditIsPushedAboutTwoSecondsAfterTheLastKeystroke() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
+        let editor = waitForEditor(app)
+        XCTAssertTrue(editor.exists, "editor did not appear")
+        click(editor)
+        editor.typeText("Debounced")
+
+        // The file is read from here, with no automation round trip: the
+        // first sample is a few milliseconds after the last keystroke went
+        // out, and the push that waited nothing lands inside the first few.
+        let quiet: TimeInterval = 1
+        let typingEnded = Date()
+        var pushedAfter: TimeInterval?
+        while Date().timeIntervalSince(typingEnded) < quiet {
+            let notes = try readServerState()?["notes"] as? [String: Any]
+            if let notes, !notes.isEmpty {
+                pushedAfter = Date().timeIntervalSince(typingEnded)
+                break
+            }
+            usleep(50_000)
+        }
+        XCTAssertNil(
+            pushedAfter,
+            "the note reached the server \(pushedAfter.map { String(format: "%.2f", $0) } ?? "") s after the last keystroke: "
+                + "the push did not wait for the typing to end")
+        let pushedNotes = try XCTUnwrap(waitForServerPush(), "the pushed note never reached the fake server")
+        XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
+    }
+
     /// The Undo offer is the delete's only trace, and it must not sit
     /// forever: five seconds after the delete the note is gone for good.
     func testUndoOfferExpiresAfterFiveSeconds() throws {
@@ -519,7 +554,9 @@ final class NotesUITests: XCTestCase {
         wait(for: [bananaGone], timeout: 10)
     }
 
-    func testFailedSyncShowsTheAttentionLine() throws {
+    /// The line is shown, and in the error voice: a sync that stopped is
+    /// red, where a row's own title is not.
+    func testAFailedSyncShowsTheAttentionLineInRed() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
         XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
@@ -529,6 +566,47 @@ final class NotesUITests: XCTestCase {
         XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
         let (relaunched, attention) = try relaunchOntoAFailedSync(app)
         XCTAssertTrue(attention.exists, "the failed sync never showed the attention line\n\(relaunched.debugDescription)")
+        #if os(iOS)
+            let row = relaunched.staticTexts["Plain note"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "the note is not in the list\n\(relaunched.debugDescription)")
+            XCTAssertFalse(
+                speaksInRed(row), "the row's title reads red: the color check cannot tell the voices apart")
+            XCTAssertTrue(
+                speaksInRed(attention),
+                "the failed sync's line is not red: only the error voice says the user must act")
+        #endif
+    }
+
+    /// Whether the element's picture holds a red pixel.
+    ///
+    /// The voice is a color,
+    /// and the screen is the only place it shows: the error voice's red
+    /// (system red, 255/59/48) keeps its channel distances wherever
+    /// antialiasing blends it halfway into either background; the primary
+    /// and secondary grays never do.
+    private func speaksInRed(_ element: XCUIElement) -> Bool {
+        guard let picture = element.screenshot().image.cgImage else { return false }
+        let width = picture.width
+        let height = picture.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard
+                let context = CGContext(
+                    data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return false }
+        for pixel in stride(from: 0, to: pixels.count, by: 4) {
+            let red = Int(pixels[pixel])
+            let green = Int(pixels[pixel + 1])
+            let blue = Int(pixels[pixel + 2])
+            if red >= 200 && green <= 140 && blue <= 140 { return true }
+        }
+        return false
     }
 
     /// Makes a sync fail and keep failing: the pushed row is re-served with
@@ -786,6 +864,18 @@ final class NotesUITests: XCTestCase {
             XCTAssertEqual(
                 settledEditorText(editor, expected: "**hi\n- ### *yo[example.com](url)***"),
                 "**hi\n- ### *yo[example.com](url)***",
+                "the editor does not show the expected text")
+            // The caret sits before the link's closing bracket; the code
+            // markers land there, the caret between them.
+            app.buttons["Markdown Code"].tap()
+            XCTAssertEqual(
+                settledEditorText(editor, expected: "**hi\n- ### *yo[example.com``](url)***"),
+                "**hi\n- ### *yo[example.com``](url)***",
+                "the editor does not show the expected text")
+            editor.typeText("x")
+            XCTAssertEqual(
+                settledEditorText(editor, expected: "**hi\n- ### *yo[example.com`x`](url)***"),
+                "**hi\n- ### *yo[example.com`x`](url)***",
                 "the editor does not show the expected text")
         }
     #endif
@@ -1206,6 +1296,66 @@ final class NotesUITests: XCTestCase {
             "the wrong password was never refused on the unlock screen\n\(relaunched.debugDescription)")
     }
 
+    /// A second device holds no key and meets the server's keyring: the
+    /// unlock screen asks for the password the first device set.
+    ///
+    /// A wrong one
+    /// is refused there, the right one reaches the list with the first
+    /// device's notes, and the relaunch needs no password again: the key was
+    /// saved.
+    func testASecondDeviceUnlocksWithTheFirstOnesPasswordAndKeepsTheKey() throws {
+        let (first, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(first.debugDescription)")
+        XCTAssertTrue(isListShown(first, timeout: 30), "note list did not appear after setup")
+        createNote(first, text: "Shared note")
+        XCTAssertTrue(showList(first), "list did not reappear")
+        let pushedNotes = try XCTUnwrap(waitForServerPush(), "the pushed note never reached the fake server")
+        XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
+        first.terminate()
+
+        // The fake keeps its state per store directory; one server stands
+        // behind both devices, so the second device's directory gets the
+        // first's server state. The directory's name is the Keychain
+        // service's suffix, so it is this test's alone.
+        let secondDirectory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
+            .appendingPathComponent("second-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: try serverStateFileURL, to: secondDirectory.appendingPathComponent("fake-server.json"))
+
+        let second = try launchApp(storeDirectory: secondDirectory)
+        XCTAssertTrue(second.exists, "the second device did not appear")
+        XCTAssertTrue(
+            second.staticTexts["Enter the password you created on your other device."].waitForExistence(timeout: 30),
+            "the second device did not reach the unlock screen\n\(second.debugDescription)")
+        let passwordField = second.secureTextFields["Password"]
+        XCTAssertTrue(passwordField.waitForExistence(timeout: 10), "the unlock screen has no password field")
+        click(passwordField)
+        passwordField.typeText("wrong password")
+        click(second.buttons["Unlock"])
+        let refused = second.staticTexts["That password is incorrect. Try again."]
+        XCTAssertTrue(
+            refused.waitForExistence(timeout: 30),
+            "the wrong password was never refused on the unlock screen\n\(second.debugDescription)")
+        // The refusal cleared the field and took the focus back.
+        click(passwordField)
+        passwordField.typeText(Self.password)
+        click(second.buttons["Unlock"])
+        XCTAssertTrue(
+            second.staticTexts["Shared note"].waitForExistence(timeout: 30),
+            "the right password did not reach the first device's notes\n\(second.debugDescription)")
+
+        second.terminate()
+        let relaunched = try launchApp(storeDirectory: secondDirectory)
+        XCTAssertTrue(relaunched.exists, "the second device did not appear")
+        XCTAssertTrue(
+            relaunched.staticTexts["Shared note"].waitForExistence(timeout: 30),
+            "the relaunch asked for the password again: the unlock saved no key\n\(relaunched.debugDescription)")
+        XCTAssertFalse(
+            relaunched.secureTextFields["Password"].exists,
+            "the relaunch is on the unlock screen\n\(relaunched.debugDescription)")
+    }
+
     /// The stale-key flow deletes the Keychain item, and the relaunch is
     /// what shows it.
     ///
@@ -1501,6 +1651,52 @@ final class NotesUITests: XCTestCase {
         )
     }
 
+    /// The lock sheet's Cancel is disabled while the seal runs: the sheet
+    /// closes by itself when the seal ends, and a Cancel in that window would
+    /// leave a note still locking behind a sheet already gone.
+    func testTheLockSheetsCancelIsDisabledWhileTheSealRuns() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        // A fresh process holds no verified password: the lock goes through
+        // the sheet, whose Cancel is the button under test.
+        app.terminate()
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "the app did not appear")
+        // Every keyring read now takes a while, so the seal stays in flight
+        // long enough to read its sheet.
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the slow read")
+        state["keyringReadDelayMs"] = 8000
+        try writeServerState(state)
+        createNote(fresh, text: "Slow seal")
+        let lock = fresh.buttons["LockToolbar"]
+        XCTAssertTrue(lock.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+        lock.tap()
+        let sheetPassword = fresh.secureTextFields["Password"]
+        XCTAssertTrue(sheetPassword.waitForExistence(timeout: 10), "lock sheet did not appear\n\(fresh.debugDescription)")
+        let cancel = fresh.buttons["Cancel"]
+        XCTAssertTrue(cancel.isEnabled, "the sheet's Cancel is disabled before any seal runs")
+        click(sheetPassword)
+        sheetPassword.typeText(Self.password)
+        click(lockSheetButton(fresh))
+        // Cancel must still be up to count: a sheet that left reads the same
+        // as a disabled button.
+        let disabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == false"), object: cancel)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [disabled], timeout: 10), .completed,
+            "the sheet's Cancel stayed enabled while the seal ran\n\(fresh.debugDescription)")
+        // The seal lands and the sheet leaves by itself.
+        let sheetGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockSheetButton(fresh))
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [sheetGone], timeout: 60), .completed,
+            "the sheet did not leave after the seal\n\(fresh.debugDescription)")
+        XCTAssertTrue(showList(fresh), "list did not reappear")
+        XCTAssertEqual(
+            fresh.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 1,
+            "the note was not sealed\n\(fresh.debugDescription)")
+    }
+
     /// Change Password rewraps every locked note under the new password and
     /// retires the old one: the locked note opens under the new password, and
     /// the old one is refused.
@@ -1578,6 +1774,37 @@ final class NotesUITests: XCTestCase {
             refused.waitForExistence(timeout: 10),
             "the old password still opened the note\n\(second.debugDescription)"
         )
+
+        // The server's keyring is on the new password as well: a seal typed
+        // with the old one is refused there, and the new one seals. (This
+        // process holds no verified password, so the seal asks.)
+        XCTAssertTrue(showList(second), "list did not reappear")
+        createNote(second, text: "Late stash")
+        let lock = second.buttons["LockToolbar"]
+        XCTAssertTrue(lock.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\n\(second.debugDescription)")
+        lock.tap()
+        let sheetPassword = second.secureTextFields["Password"]
+        XCTAssertTrue(sheetPassword.waitForExistence(timeout: 10), "lock sheet did not appear\n\(second.debugDescription)")
+        click(sheetPassword)
+        sheetPassword.typeText(Self.password)
+        click(lockSheetButton(second))
+        XCTAssertTrue(
+            refused.waitForExistence(timeout: 30),
+            "the old password still verifies against the server's keyring: the change left it there\n\(second.debugDescription)"
+        )
+        // The refusal cleared the field and took the focus back: the new
+        // password types straight into it.
+        click(sheetPassword)
+        sheetPassword.typeText("harbor window lamp")
+        click(lockSheetButton(second))
+        let sealed = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockSheetButton(second))
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [sealed], timeout: 60), .completed,
+            "the new password did not seal the note: it was refused too\n\(second.debugDescription)")
+        XCTAssertTrue(showList(second), "list did not reappear")
+        XCTAssertEqual(
+            second.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 2,
+            "the note sealed under the new password is not locked\n\(second.debugDescription)")
     }
 
     /// A keyring that does not parse stops the sync with its own sentence
