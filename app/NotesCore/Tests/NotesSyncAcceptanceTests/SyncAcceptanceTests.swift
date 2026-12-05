@@ -122,6 +122,73 @@ private struct UnreadableKeyError: Error {}
     #expect(row.blob == nil)
 }
 
+/// An empty note left before its first upload is gone outright, and the
+/// next sync has nothing to send for it.
+@Test func discardingAnEmptyNoteNeverUploadedRemovesTheRowAndSendsNothing() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "", now: 1)
+    #expect(try store.discardEmptyNote(id: id, now: 2))
+    #expect(try store.note(id: id) == nil)
+    // Gone already: a second leaving (the launch's sweep) writes nothing and
+    // throws nothing.
+    #expect(try !store.discardEmptyNote(id: id, now: 3))
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.putCalls().isEmpty)
+}
+
+/// An empty note the server already holds is left as a tombstone, and the
+/// next sync pushes the delete: no device keeps a row nobody wrote.
+@Test func discardingAnUploadedEmptyNoteLeavesATombstoneTheNextSyncPushes() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.row(id: id) != nil)
+
+    #expect(try store.discardEmptyNote(id: id, now: 2))
+    #expect(try store.notes().isEmpty)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id) == nil)
+    let row = try #require(await fake.row(id: id))
+    #expect(row.deleted)
+    #expect(row.blob == nil)
+}
+
+@Test func discardingWritesNothingForANoteWithText() throws {
+    let store = try LocalStore(path: tempStoreURL("discard-text"))
+    let id = testID()
+    try store.createNote(id: id, text: "kept", now: 1)
+    #expect(try !store.discardEmptyNote(id: id, now: 2))
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "kept")
+    #expect(note.updatedAt == 1)
+}
+
+@Test func discardingWritesNothingForALockedNote() throws {
+    let store = try LocalStore(path: tempStoreURL("discard-locked"))
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 100)
+    let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+    try lockNote(store, id, blob: blob, now: 200)
+
+    #expect(try !store.discardEmptyNote(id: id, now: 300))
+    let note = try #require(try store.note(id: id))
+    #expect(note.isLocked)
+    #expect(note.blob == blob)
+    #expect(note.updatedAt == 200)
+}
+
 @Test func aDeleteRacingAServerDeleteRemovesTheLocalRow() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -170,8 +237,10 @@ private struct UnreadableKeyError: Error {}
     let id = testID()
     try store.createNote(id: id, text: "stays dirty", now: 1)
 
-    #expect(
-        await sync.syncNow() == .failed("Notes can't read the password record on the server. Sync is paused until it can."))
+    let sentence =
+        "The server's password record is damaged. "
+        + "Notes can't sync, lock, unlock or change a password until it is repaired."
+    #expect(await sync.syncNow() == .failed(sentence))
     #expect(await fake.putCalls().isEmpty)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "stays dirty")
@@ -186,7 +255,7 @@ private struct UnreadableKeyError: Error {}
     try store.createNote(id: id, text: "typed", now: 1)
 
     #expect(
-        await sync.syncNow() == .failed("Notes can't read the key from the Keychain. Sync waits for it."))
+        await sync.syncNow() == .failed("Notes can't read its key in the Keychain. Unlock the device and try again."))
     #expect(await fake.changeCalls().isEmpty)
 }
 

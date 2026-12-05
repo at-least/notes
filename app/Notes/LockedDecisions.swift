@@ -103,15 +103,41 @@ enum LockedDecisions {
         }
     }
 
+    /// Where the password a flow checks came from.
+    enum PasswordSource: Equatable {
+        /// Typed into the form that is checking it: its refusal may be a
+        /// typing mistake.
+        case typed
+        /// The session's verified one, cached when the keyring or a note's
+        /// blob last opened under it.
+        case verified
+    }
+
+    /// What the refusal of a password says.
+    ///
+    /// Nobody typed the session's verified password, so its refusal is never
+    /// a typing mistake: it opened the keyring or a blob a moment ago, and
+    /// the password changed on another device since.
+    static func passwordRefusal(of password: PasswordSource) -> Message {
+        switch password {
+        case .typed:
+            return .wrongPassword
+        case .verified:
+            return .changedElsewhere
+        }
+    }
+
     /// What a failure of the keyring's own check says: the task names its
-    /// sentences for a keyring it cannot read and for anything else; the
-    /// password's refusal is always the same sentence.
-    static func keyringFailure(_ error: any Error, unusable: Message, failed: Message) -> Message {
+    /// sentence for anything but a keyring it cannot read and a password it
+    /// refuses; the refusal's sentence is the password's source's.
+    static func keyringFailure(
+        _ error: any Error, failed: Message, password: PasswordSource = .typed
+    ) -> Message {
         switch error {
         case NotesCrypto.Error.authenticationFailed:
-            return .wrongPassword
+            return passwordRefusal(of: password)
         case NotesCrypto.Error.unsupportedBlobFormat, is DecodingError:
-            return unusable
+            return .keyringUnusable
         default:
             return failed
         }
@@ -131,11 +157,12 @@ enum LockedDecisions {
     ///
     /// The format error is the one the user can act on, so it has its own
     /// sentence and keeps the typing; a wrong password, a moved blob,
-    /// tampering and a failed KDF share the sentence that clears the field.
-    static func openFailure(_ error: any Error) -> Message {
+    /// tampering and a failed KDF share the password's refusal, which clears
+    /// the typed field or names the changed password.
+    static func openFailure(_ error: any Error, password: PasswordSource = .typed) -> Message {
         if error as? NotesCrypto.Error == .unsupportedBlobFormat {
             return .unlockNoteUnreadable
         }
-        return .wrongPassword
+        return passwordRefusal(of: password)
     }
 }
