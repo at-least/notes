@@ -46,6 +46,13 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
+// writeStoreError answers 500 with the operation alone; the cause goes to
+// the log, the only place it is heard.
+func writeStoreError(w http.ResponseWriter, operation string, err error) {
+	log.Printf("%s: %v", operation, err)
+	writeError(w, http.StatusInternalServerError, operation)
+}
+
 type badRequest struct {
 	status  int
 	message string
@@ -80,7 +87,7 @@ func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	notes, err := s.store.changes(since)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "read changes")
+		writeStoreError(w, "read changes", err)
 		return
 	}
 	next := since
@@ -146,9 +153,15 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "blob must not be empty")
 		return
 	}
-	res, err := s.store.putNote(id, req.BaseVersion, req.Deleted, req.Blob, s.now())
+	var res putResult[noteRow]
+	var err error
+	if req.Deleted {
+		res, err = s.store.deleteNote(id, req.BaseVersion, s.now())
+	} else {
+		res, err = s.store.putNote(id, req.BaseVersion, req.Blob, s.now())
+	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "write note")
+		writeStoreError(w, "write note", err)
 		return
 	}
 	if res.conflict {
@@ -161,7 +174,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
 	k, err := s.store.keyring()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "read keyring")
+		writeStoreError(w, "read keyring", err)
 		return
 	}
 	if k == nil {
@@ -187,7 +200,7 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.store.putKeyring(req.BaseVersion, req.Blob)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "write keyring")
+		writeStoreError(w, "write keyring", err)
 		return
 	}
 	if res.conflict {

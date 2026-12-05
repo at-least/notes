@@ -108,13 +108,12 @@ type putResult[T any] struct {
 // in one transaction: a missing row reads as version 0, so base 0 creates
 // the row at version 1 and any other base conflicts without writing. read
 // returns the stored row (nil when missing) with its version, 0 when missing.
-// write writes the resolved version and must not commit: the transaction is
-// over when putWithBase returns.
+// write writes the resolved version.
 func putWithBase[T any](
 	s *store,
 	base int64,
 	read func(rowQuerier) (*T, int64, error),
-	write func(*sql.Tx, int64) error,
+	write func(rowWriter, int64) error,
 ) (putResult[T], error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -148,14 +147,22 @@ func readNote(q rowQuerier, id string) (*noteRow, int64, error) {
 	return n, n.Version, nil
 }
 
-func (s *store) putNote(id string, base int64, deleted bool, blob []byte, now int64) (putResult[noteRow], error) {
+func (s *store) putNote(id string, base int64, blob []byte, now int64) (putResult[noteRow], error) {
+	return s.writeNoteWithBase(id, base, false, blob, now)
+}
+
+func (s *store) deleteNote(id string, base int64, now int64) (putResult[noteRow], error) {
+	return s.writeNoteWithBase(id, base, true, nil, now)
+}
+
+func (s *store) writeNoteWithBase(id string, base int64, deleted bool, blob []byte, now int64) (putResult[noteRow], error) {
 	return putWithBase(s, base,
 		func(q rowQuerier) (*noteRow, int64, error) { return readNote(q, id) },
-		func(tx *sql.Tx, version int64) error { return writeNote(tx, id, version, deleted, now, blob) },
+		func(tx rowWriter, version int64) error { return writeNote(tx, id, version, deleted, blob, now) },
 	)
 }
 
-func writeNote(tx *sql.Tx, id string, version int64, deleted bool, now int64, blob []byte) error {
+func writeNote(tx rowWriter, id string, version int64, deleted bool, blob []byte, now int64) error {
 	var deletedInt int64
 	if deleted {
 		deletedInt = 1
@@ -175,7 +182,7 @@ func writeNote(tx *sql.Tx, id string, version int64, deleted bool, now int64, bl
 	return insertRevision(tx, id, version, deletedInt, blob, now)
 }
 
-func nextSeq(tx *sql.Tx) (int64, error) {
+func nextSeq(tx rowQuerier) (int64, error) {
 	var seq int64
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) + 1 FROM notes`).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("next seq: %w", err)
@@ -183,7 +190,7 @@ func nextSeq(tx *sql.Tx) (int64, error) {
 	return seq, nil
 }
 
-func insertRevision(tx *sql.Tx, id string, version int64, deleted int64, blob []byte, now int64) error {
+func insertRevision(tx rowWriter, id string, version int64, deleted int64, blob []byte, now int64) error {
 	if _, err := tx.Exec(
 		`INSERT INTO revisions (note_id, version, deleted, blob, created_at) VALUES (?, ?, ?, ?, ?)`,
 		id, version, deleted, blob, now,
@@ -233,6 +240,15 @@ var (
 	_ rowQuerier = (*sql.Tx)(nil)
 )
 
+// rowWriter is the part of a transaction a write may use: it cannot commit
+// or roll back.
+type rowWriter interface {
+	rowQuerier
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+var _ rowWriter = (*sql.Tx)(nil)
+
 func readKeyring(q rowQuerier) (*keyringRow, int64, error) {
 	var k keyringRow
 	err := q.QueryRow(`SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &k.Blob)
@@ -252,11 +268,11 @@ func (s *store) keyring() (*keyringRow, error) {
 
 func (s *store) putKeyring(base int64, blob []byte) (putResult[keyringRow], error) {
 	return putWithBase(s, base, readKeyring,
-		func(tx *sql.Tx, version int64) error { return writeKeyring(tx, version, blob) },
+		func(tx rowWriter, version int64) error { return writeKeyring(tx, version, blob) },
 	)
 }
 
-func writeKeyring(tx *sql.Tx, version int64, blob []byte) error {
+func writeKeyring(tx rowWriter, version int64, blob []byte) error {
 	if _, err := tx.Exec(
 		`INSERT INTO keyring (id, version, blob) VALUES (1, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET version = excluded.version, blob = excluded.blob`,
