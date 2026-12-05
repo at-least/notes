@@ -52,7 +52,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
         try NotesCrypto.unlockLockedNote(blob, id: fixtureID, password: "another password 12")
     }
     // The session's key reseals a new text into the same format.
-    let resealed = try NotesCrypto.resealLockedNote("edited", id: fixtureID, blob: blob, key: opened.key)
+    let resealed = try NotesCrypto.sealLockedNote("edited", id: fixtureID, key: opened.key)
     #expect(NotesCrypto.isLockedNote(resealed))
     #expect(try NotesCrypto.unlockLockedNote(resealed, id: fixtureID, password: fixturePassword).text == "edited")
 }

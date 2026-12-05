@@ -169,13 +169,18 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   `"notes/v1/lock-note/" + id`). The master key cannot open a locked note: a device holding the Keychain key is
   still locked out, which is the point. Change Password re-wraps every locked note with the new password: each is an
   open under the current password and a seal under the new one (the seal hands back the key it drew, so an open copy
-  adopts it: 2 + 2N KDFs for N closed locked notes, one fewer per open copy). Resealing an edit reuses the stored wrap
-  header — no KDF per keystroke. An open session copy records the stored blob it is current with; a sync that replaces or removes that blob (another device locked, unlocked or deleted
+  adopts it: 2 + 2N KDFs for N closed locked notes, one fewer per open copy). A note's key carries its wrap header
+  (the blob's bytes before the note box), so sealing an edit under it is one call with no KDF per keystroke. An open session copy records the stored blob it is current with; a sync that replaces or removes that blob (another device locked, unlocked or deleted
   the note) closes the copy, because its key would otherwise seal edits into a blob no password opens.
 - **Locked-blob writes are compare-and-swap on the blob they replace** (`replaceLockedBlobs`): an
-  edit writes against the copy's blob, a change's commit against the blob it read, a seal against a plain row — all in
+  edit writes against the copy's blob, a change's commit against the blob it read — all in
   one transaction when there are several. A pull's write keeps the `revision`, so the blob is what tells a row moved;
   a moved row is never overwritten, and the write returns the ids it took.
+- **The seal of a plain note is one transaction on the text the row holds** (`sealPlainNote`): the lock verifies the
+  password against the keyring and makes the note's key first (the two KDFs, neither needing the text), then the store
+  reads the row and writes its text sealed under that key. A pull or a keystroke that lands while the KDFs run is the
+  text sealed, never overwritten by an older one; a row that is locked, deleted or gone by then takes nothing. A lock
+  still working when a sync finds the device's key stale seals nothing.
 - **Keyring blob** (JSON; opaque to the server):
   `{"format":1, "keyID", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
   `keyID` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
@@ -214,7 +219,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   kept: the typo refused the typed one alone; a keyring that does not parse → "The
   server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired.") →
   replace `wraps.password` with a new 16-byte salt and a new sealed box → re-wrap every locked row
-  the store holds, in memory (nothing sent until every one is re-wrapped) → `PUT /v1/keyring` with the version read →
+  the store holds that opens under the current password, in memory (nothing sent until every one is re-wrapped; a
+  failed KDF or store read ends the change with nothing sent) → `PUT /v1/keyring` with the version read →
   commit the re-wrapped blobs in one transaction.
   On 409: "Your password was changed on another device. Enter that password to continue.", the verified password
   dropped, and nothing else. Other devices are unaffected: they hold the master key. A forgotten password has no path
@@ -227,9 +233,10 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     state a transaction's throw can leave. The commit is kept and the same button retries it with no KDF and no network;
     the form says "Notes changed the password on the server, but couldn't update the locked notes on this device. They
     still open with your old password. Try again."
-  - A locked row that changed or arrived while the change ran is settled after the commit: opened under the current
-    password and sealed under the new one (two KDFs), committed with its own compare-and-swap. One that still does not
-    open is left as it is and named: "Notes changed the password. One locked note that changed while Notes was working
+  - A locked row that changed or arrived while the change ran, and one that did not open under the current password
+    (sealed under a third one, or in a format this build does not read), is settled after the commit: opened under the
+    current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. One that does
+    not open never fails the change: it is left as it is and named: "Notes changed the password. One locked note that changed while Notes was working
     still opens with your old password: the one updated {time}. To move it to the new password, open it with the old
     password and copy its text into a new note." (a count and a list for several).
 - **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the server has
@@ -269,7 +276,9 @@ CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the
 ```
 
 **Editing**: the editor writes to the store on every change (`revision += 1`, `edited_at = now`, dirty), so the
-store always holds what is on screen. The editor's text is the store's: a sync that replaces a
+store always holds what is on screen. A text write lands only on a living plain row (`setText` says whether it did):
+a keystroke on a row that was locked or deleted meanwhile writes nothing, and the list and the detail are read again
+from the store. The editor's text is the store's: a sync that replaces a
 clean open note's text (another device's edit) is followed by the editor, which shows the new text with the caret
 at its end, so the next keystroke never writes the old text over the pulled one; a sync that removes the open
 note closes its editor. An empty note is discarded when it is left (the selection moves off it or clears) and each time the notes

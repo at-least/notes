@@ -259,19 +259,20 @@ import Testing
     // blob is not what it holds (a plain row): neither lands, and neither is
     // an error.
     let (relock, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-    #expect(
-        try store.replaceLockedBlobs([BlobChange(id: id, expected: nil, blob: relock)], now: 4).isEmpty)
+    #expect(try store.sealPlainNote(id: id, now: 4) { _ in relock } == false)
     #expect(
         try store.replaceLockedBlobs([BlobChange(id: other, expected: blob, blob: relock)], now: 5).isEmpty)
     #expect(try store.note(id: other)?.text == "plain")
 
-    // The writes that land: a swap against the blob the row holds, and a
-    // seal of a plain row — both in one call.
+    // The writes that land: two swaps, each against the blob its row
+    // holds, in one call.
+    let (thirdBlob, _) = try makeLockedNoteData("third", id: third, password: "lock password 12")
+    try lockNote(store, third, blob: thirdBlob, now: 3)
     let (rewrapped, _) = try makeLockedNoteData("rewrapped", id: id, password: "lock password 12")
     let (seal, _) = try makeLockedNoteData("third", id: third, password: "lock password 12")
     #expect(
         try store.replaceLockedBlobs(
-            [BlobChange(id: id, expected: blob, blob: rewrapped), BlobChange(id: third, expected: nil, blob: seal)],
+            [BlobChange(id: id, expected: blob, blob: rewrapped), BlobChange(id: third, expected: thirdBlob, blob: seal)],
             now: 6) == [id, third])
     let note = try #require(try store.note(id: id))
     #expect(note.blob == rewrapped)

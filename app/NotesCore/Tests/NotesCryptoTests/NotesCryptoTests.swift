@@ -188,16 +188,46 @@ import Testing
     #expect(!NotesCrypto.isLockedNote(note))
 }
 
-@Test func resealKeepsTheNoteOpenWithoutANewKDF() throws {
+@Test func aKeyMadeWithoutTheTextSealsATextThatOpensUnderThePassword() throws {
     let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
-    let (blob, key) = try NotesCrypto.makeLockedNote(
+    let key = try NotesCrypto.makeLockedNoteKey(id: id, password: "correct horse battery", iterations: 100)
+    let blob = try NotesCrypto.sealLockedNote("私人日記\n今天的天氣", id: id, key: key)
+    #expect(NotesCrypto.isLockedNote(blob))
+    let (text, reopened) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "correct horse battery")
+    #expect(text == "私人日記\n今天的天氣")
+    #expect(reopened == key)
+}
+
+/// The opened note's key carries its wrap, so an edit is sealed with no
+/// password and no KDF, and the password still opens it.
+@Test func anEditSealedUnderAnOpenedNotesKeyOpensUnderTheSamePassword() throws {
+    let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
+    let blob = try NotesCrypto.makeLockedNote(
         "私人日記\n今天的天氣", id: id, password: "correct horse battery", iterations: 100
-    )
-    let resealed = try NotesCrypto.resealLockedNote("私人日記\n下雨了", id: id, blob: blob, key: key)
-    let edited = try NotesCrypto.openLockedNote(resealed, id: id, key: key)
-    #expect(edited == "私人日記\n下雨了")
-    let resealedText = try NotesCrypto.unlockLockedNote(resealed, id: id, password: "correct horse battery").text
-    #expect(resealedText == "私人日記\n下雨了")
+    ).blob
+    let opened = try NotesCrypto.unlockLockedNote(blob, id: id, password: "correct horse battery")
+    let edited = try NotesCrypto.sealLockedNote("私人日記\n下雨了", id: id, key: opened.key)
+    #expect(try NotesCrypto.openLockedNote(edited, id: id, key: opened.key) == "私人日記\n下雨了")
+    #expect(try NotesCrypto.unlockLockedNote(edited, id: id, password: "correct horse battery").text == "私人日記\n下雨了")
+}
+
+/// A key is one note's: its wrap is bound to the id it was made for, so a
+/// blob sealed with it for another note opens as neither.
+@Test func aKeyFromOneNoteSealsNoBlobThatOpensAsAnother() throws {
+    let made = "0b79ec50-4444-4fbd-8654-4566a6b1a444"
+    let other = "0b79ec50-5555-4fbd-8654-4566a6b1a555"
+    let key = try NotesCrypto.makeLockedNoteKey(id: made, password: "open sesame", iterations: 100)
+    let sealedForOther = try NotesCrypto.sealLockedNote("secret", id: other, key: key)
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(sealedForOther, id: other, password: "open sesame")
+    }
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(sealedForOther, id: made, password: "open sesame")
+    }
+    let sealedForItsOwn = try NotesCrypto.sealLockedNote("secret", id: made, key: key)
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(sealedForItsOwn, id: other, password: "open sesame")
+    }
 }
 
 @Test func lockedNoteRefusesAWrongPassword() throws {
@@ -316,18 +346,6 @@ func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throw
     // The note box is a combined AES-GCM box: 12-byte nonce, ciphertext,
     // 16-byte tag.
     #expect(blob.count == noteStart + 12 + text.utf8.count + 16)
-}
-
-@Test func resealRejectsABlobWithUnknownFormatByte() throws {
-    let id = "0b79ec50-aaaa-4fbd-8654-4566a6b1aaaa"
-    let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
-    var foreign = blob
-    foreign[0] = 0x03
-    // A blob that is not a locked note is a format error, not something to
-    // re-encrypt over: reseal reads the wrap header with no other check.
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.resealLockedNote("edited", id: id, blob: foreign, key: key)
-    }
 }
 
 @Test func openLockedNoteRejectsABlobWithUnknownFormatByte() throws {

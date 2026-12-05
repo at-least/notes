@@ -6,10 +6,13 @@ import Foundation
 ///
 /// The master key cannot open a locked note,
 /// so a device holding the Keychain key still cannot read it (the password
-/// is the only way in). The wrap's salt and
-/// iterations stay in the blob's header, the one copy of them.
+/// is the only way in). The key carries the wrap it was made or unwrapped
+/// with, so every blob sealed under it opens under that password.
 public struct LockedNoteKey: Sendable, Equatable {
     let symmetricKey: SymmetricKey
+    /// The blob's bytes before the note box: the format byte, the salt, the
+    /// iteration count and the wrapped key.
+    let header: Data
 }
 
 extension NotesCrypto {
@@ -25,14 +28,36 @@ extension NotesCrypto {
     static let lockedWrapLength = 60
     private static let lockedHeaderLength = 1 + saltLength + lockedIterationsLength + lockedWrapLength
 
-    /// Encrypts a note under its own key and stores that key wrapped by the
-    /// password.
+    /// Draws a note's key and wraps it by the password: a lock's one KDF,
+    /// run before the text is known.
     ///
-    /// Returns the blob and the key, so the caller can keep the
-    /// note open in memory without running the KDF again per edit.
     /// The KDF's work factor is not a choice the caller makes: the
-    /// production path always seals at the OWASP figure, and only tests
+    /// production path always wraps at the OWASP figure, and only tests
     /// reach the `iterations:` overload through `@testable`.
+    public static func makeLockedNoteKey(id: String, password: String) throws -> LockedNoteKey {
+        try makeLockedNoteKey(id: id, password: password, iterations: pbkdf2Iterations)
+    }
+
+    static func makeLockedNoteKey(id: String, password: String, iterations: Int) throws -> LockedNoteKey {
+        let salt = try randomBytes(saltLength)
+        let noteKey = SymmetricKey(size: .bits256)
+        let wrapped = try sealWithPassword(
+            noteKey.withUnsafeBytes(Data.init), password: password,
+            salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
+        )
+        return LockedNoteKey(
+            symmetricKey: noteKey,
+            header: Data([lockedFormatVersion]) + salt + bigEndianUInt32(iterations) + wrapped
+        )
+    }
+
+    /// Encrypts a text under the note's key into its blob: no KDF, so the
+    /// editor can call it on every change.
+    public static func sealLockedNote(_ text: String, id: String, key: LockedNoteKey) throws -> Data {
+        key.header + (try sealBox(Data(text.utf8), key: key.symmetricKey, aad: lockedNoteAAD(id)))
+    }
+
+    /// A key for a new lock and the text sealed under it.
     public static func makeLockedNote(
         _ text: String, id: String, password: String
     ) throws -> (blob: Data, key: LockedNoteKey) {
@@ -42,18 +67,8 @@ extension NotesCrypto {
     static func makeLockedNote(
         _ text: String, id: String, password: String, iterations: Int
     ) throws -> (blob: Data, key: LockedNoteKey) {
-        let salt = try randomBytes(saltLength)
-        let noteKey = SymmetricKey(size: .bits256)
-        let lockedKey = LockedNoteKey(symmetricKey: noteKey)
-        let wrapped = try sealWithPassword(
-            noteKey.withUnsafeBytes(Data.init), password: password,
-            salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
-        )
-        let blob = lockedBlob(
-            salt: salt, iterations: iterations, wrap: wrapped,
-            noteBox: try sealedNoteBox(text, id: id, key: noteKey)
-        )
-        return (blob, lockedKey)
+        let key = try makeLockedNoteKey(id: id, password: password, iterations: iterations)
+        return (try sealLockedNote(text, id: id, key: key), key)
     }
 
     /// Decrypts a locked note with the account password.
@@ -76,22 +91,9 @@ extension NotesCrypto {
                 parsed.wrap, password: password, salt: parsed.salt,
                 iterations: parsed.iterations, aad: lockedWrapAAD(id)
             ))
-        let key = LockedNoteKey(symmetricKey: noteKey)
+        let key = LockedNoteKey(symmetricKey: noteKey, header: Data(blob.prefix(lockedHeaderLength)))
         let text = try openLockedNote(blob, id: id, key: key)
         return (text, key)
-    }
-
-    /// Re-encrypts edited text under the open note's own key, keeping the
-    /// original blob's wrap header: fast, no KDF, so the editor can call it
-    /// on every change.
-    public static func resealLockedNote(
-        _ text: String, id: String, blob: Data, key: LockedNoteKey
-    ) throws -> Data {
-        let parsed = try parseLockedBlob(blob)
-        return lockedBlob(
-            salt: parsed.salt, iterations: parsed.iterations, wrap: parsed.wrap,
-            noteBox: try sealedNoteBox(text, id: id, key: key.symmetricKey)
-        )
     }
 
     /// Opens the note box of a locked blob under a key the session holds.
@@ -117,10 +119,6 @@ extension NotesCrypto {
         withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
     }
 
-    private static func lockedBlob(salt: Data, iterations: Int, wrap: Data, noteBox: Data) -> Data {
-        Data([lockedFormatVersion]) + salt + bigEndianUInt32(iterations) + wrap + noteBox
-    }
-
     static func bigEndianUInt32Value(_ bytes: Data) -> Int {
         bytes.reduce(0) { ($0 << 8) | Int($1) }
     }
@@ -139,10 +137,6 @@ extension NotesCrypto {
             iterations: bigEndianUInt32Value(blob.subdata(in: iterationsStart..<wrapRange.lowerBound)),
             wrap: blob.subdata(in: wrapRange)
         )
-    }
-
-    private static func sealedNoteBox(_ text: String, id: String, key: SymmetricKey) throws -> Data {
-        try sealBox(Data(text.utf8), key: key, aad: lockedNoteAAD(id))
     }
 
     private static func lockedWrapAAD(_ id: String) -> Data {
