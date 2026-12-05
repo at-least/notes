@@ -773,6 +773,32 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.row(id: id)?.deleted == true)
 }
 
+/// A never-uploaded note deleted while its own first upload is in flight stays deleted: the server took the
+/// create, so the device owes it a delete and the same sync's pull does not bring the note back.
+@Test func aNeverUploadedNoteDeletedDuringItsOwnFirstUploadStaysDeleted() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "typed", now: 1)
+    await fake.setEditDuringPut { _ in
+        do {
+            try store.deleteNote(id: id, now: 2)
+        } catch {
+            Issue.record("the delete during the first upload failed: \(error)")
+        }
+    }
+
+    #expect(await sync.syncNow() == .idle)
+    await fake.setEditDuringPut(nil)
+    #expect(try store.notes().map(\.id) == [])
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id) == nil)
+    #expect(await fake.row(id: id)?.deleted == true)
+}
+
 /// A lock made while the note's own upload is in flight is still uploaded: the push's answer does not mark the
 /// sealed row clean, and the server ends by holding the blob, not the text.
 @Test func aLockDuringItsOwnUploadIsStillUploaded() async throws {

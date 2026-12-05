@@ -295,7 +295,8 @@ public final class LocalStore: Sendable {
                 throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
             }
             if note.base == 0 {
-                // Never uploaded: the next sync sends nothing for it.
+                // Never uploaded: the next sync sends nothing for it. An
+                // upload in flight is writePushAnswer's to settle.
                 try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: id) })
             } else {
                 // The tombstone carries no content — a delete on the wire
@@ -415,8 +416,11 @@ public final class LocalStore: Sendable {
     /// tombstone that descends from what the server took, so it stands on
     /// that version. Still on the old one, its next push would meet the
     /// device's own upload as another device's edit, and the table gives an
-    /// edit the win over a delete: the note would come back. A rebase and
-    /// its copy are one transaction: both land or neither.
+    /// edit the win over a delete: the note would come back. A never-uploaded
+    /// note deleted during its first upload left no row at all, and the
+    /// server holds the create: the tombstone is made here, or the same
+    /// sync's pull would bring the note back. A rebase and its copy are one
+    /// transaction: both land or neither.
     func writePushAnswer(_ write: PushWrite, for note: Note) throws {
         try locked {
             try transaction {
@@ -439,6 +443,20 @@ public final class LocalStore: Sendable {
                                 bindInt(in: $0, at: 3, value: note.base)
                             }
                         )
+                        if note.base == 0 {
+                            try self.update(
+                                """
+                                INSERT INTO notes (id, edited_at, base_version, deleted, dirty, revision)
+                                  SELECT ?, ?, ?, 1, 1, 0 WHERE NOT EXISTS (SELECT 1 FROM notes WHERE id = ?)
+                                """,
+                                bind: {
+                                    bindText(in: $0, at: 1, value: note.id)
+                                    bindInt(in: $0, at: 2, value: note.updatedAt)
+                                    bindInt(in: $0, at: 3, value: base)
+                                    bindText(in: $0, at: 4, value: note.id)
+                                }
+                            )
+                        }
                     }
                 case .rebase(let base):
                     try self.update(

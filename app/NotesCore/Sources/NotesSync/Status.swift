@@ -125,8 +125,7 @@ enum SyncMessages {
     static let keyringUnusable =
         "The server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired."
 
-    /// The key could not be read; also the catch-all for an unexpected
-    /// local failure.
+    /// The catch-all for an unexpected local failure.
     static let couldNotSync = "Notes couldn't sync. It will try again."
     /// A server problem or an unreadable response.
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."

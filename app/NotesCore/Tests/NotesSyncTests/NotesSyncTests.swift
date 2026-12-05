@@ -1028,7 +1028,7 @@ private func utc() throws -> TimeZone {
     #expect(title("  spaced  \nsecond") == "spaced")
     #expect(title("") == "New Note")
     #expect(title("\n \n") == "New Note")
-    // A locked note has no text; the list still needs a title.
+    // A locked note has no text: sync's messages still name it.
     #expect(title(nil) == "New Note")
 }
 
