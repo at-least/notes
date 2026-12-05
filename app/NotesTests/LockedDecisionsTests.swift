@@ -1,6 +1,7 @@
 // Unit tests for the locked-note flows' decisions: the lock press's route,
-// the locked detail's layout, the launch's route, what each failure says
-// and which failures refuse the password. Values alone — no api, no store,
+// a swipe's action, the locked detail's layout, the launch's first step,
+// what each failure says, which failures refuse the password and which
+// empties the field it was typed in. Values alone — no api, no store,
 // no keychain, no app launch.
 import CryptoKit
 import Foundation
@@ -42,6 +43,17 @@ struct LockedDecisionsTests {
         #expect(!LockedDecisions.takesLockPress(canLock: false, pressInFlight: false, sheetUp: false))
     }
 
+    // MARK: the swipe
+
+    @Test func aSwipeOnASealedNoteWithNoOpenCopySelectsItForItsUnlockAndNeverDeletes() {
+        #expect(LockedDecisions.swipeAction(isLocked: true, isOpen: false) == .selectForUnlock)
+    }
+
+    @Test func aSwipeOnAPlainNoteOrAnOpenCopyDeletes() {
+        #expect(LockedDecisions.swipeAction(isLocked: false, isOpen: false) == .delete)
+        #expect(LockedDecisions.swipeAction(isLocked: true, isOpen: true) == .delete)
+    }
+
     // MARK: the locked detail
 
     @Test func theJustSealedStateShowsOnlyWhileTheSessionHoldsThePassword() {
@@ -53,33 +65,33 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: false) == .prompt)
     }
 
-    // MARK: the launch's route
+    // MARK: the launch's first step
 
-    @Test func aKeyRoutesStraightToTheNotes() {
-        #expect(LockedDecisions.launchRoute(keychain: .key(key), keyring: nil) == .ready)
-        #expect(LockedDecisions.launchRoute(keychain: .key(key), keyring: .absent) == .ready)
+    @Test func aKeyRoutesStraightToTheNotesWithNoKeyringRead() {
+        #expect(LockedDecisions.keychainRoute(.key(key)) == .ready)
     }
 
-    @Test func noKeyAndAKeyringIsTheUnlockScreenForAFirstDevice() {
-        #expect(
-            LockedDecisions.launchRoute(keychain: .notFound, keyring: .present(keyring))
-                == .unlock(prompt: .unlockFirstDevicePrompt, keyring: keyring))
+    @Test func noKeyAsksTheServerWithTheFirstDevicesPrompt() {
+        #expect(LockedDecisions.keychainRoute(.notFound) == .askServer(prompt: .unlockFirstDevicePrompt))
     }
 
-    @Test func noKeyAndNoKeyringIsSetupAndAFailedReadIsNoConnection() {
-        #expect(LockedDecisions.launchRoute(keychain: .notFound, keyring: .absent) == .setup)
-        #expect(LockedDecisions.launchRoute(keychain: .notFound, keyring: nil) == .noConnection)
+    /// A Keychain read that failed asks the server with its own sentence,
+    /// never the stale-key one.
+    @Test func aKeychainReadThatFailedAsksTheServerWithItsOwnSentence() {
+        #expect(
+            LockedDecisions.keychainRoute(.failed(errSecInteractionNotAllowed))
+                == .askServer(prompt: .unlockKeychainUnreadable))
     }
 
-    /// A Keychain read that failed reaches the unlock screen with its own
-    /// sentence, never the stale-key one.
-    @Test func aKeychainReadThatFailedIsTheUnlockScreenWithItsOwnSentence() {
-        #expect(
-            LockedDecisions.launchRoute(keychain: .failed(errSecInteractionNotAllowed), keyring: .present(keyring))
-                == .unlock(prompt: .unlockKeychainUnreadable, keyring: keyring))
-        #expect(LockedDecisions.launchRoute(keychain: .failed(errSecInteractionNotAllowed), keyring: .absent) == .setup)
-        #expect(
-            LockedDecisions.launchRoute(keychain: .failed(errSecInteractionNotAllowed), keyring: nil) == .noConnection)
+    /// The server's answer under each prompt the first step hands on.
+    @Test func theServersKeyringRoutesADeviceWithNoKeyUnderTheFirstStepsPrompt() {
+        for prompt: Message in [.unlockFirstDevicePrompt, .unlockKeychainUnreadable] {
+            #expect(
+                LockedDecisions.keyringRoute(keyring: .present(keyring), prompt: prompt)
+                    == .unlock(prompt: prompt, keyring: keyring))
+            #expect(LockedDecisions.keyringRoute(keyring: .absent, prompt: prompt) == .setup)
+            #expect(LockedDecisions.keyringRoute(keyring: nil, prompt: prompt) == .noConnection)
+        }
     }
 
     // MARK: what a failure says
@@ -137,8 +149,21 @@ struct LockedDecisionsTests {
     @Test func anUnknownFormatKeepsTheTypingAndEverythingElseIsThePasswordsSentence() {
         #expect(
             LockedDecisions.openFailure(NotesCrypto.Error.unsupportedBlobFormat, password: .typed) == .unlockNoteUnreadable)
-        #expect(LockedDecisions.openFailure(NotesCrypto.Error.authenticationFailed) == .wrongPassword)
-        #expect(LockedDecisions.openFailure(NotesCrypto.Error.kdfFailed(-1)) == .wrongPassword)
+        #expect(LockedDecisions.openFailure(NotesCrypto.Error.authenticationFailed, password: .typed) == .wrongPassword)
+        #expect(LockedDecisions.openFailure(NotesCrypto.Error.kdfFailed(-1), password: .typed) == .wrongPassword)
+    }
+
+    // MARK: which failure empties the typed field
+
+    @Test func onlyAWrongTypedPasswordEmptiesTheFieldItWasTypedIn() {
+        #expect(Message.wrongPassword.clearsTypedPassword)
+        for kept: Message in [
+            .changedElsewhere, .noConnection, .noConnectionToLock, .noKeyringToLock, .noKeyringToChangePassword,
+            .couldNotLock, .couldNotChangePassword, .couldNotSetUp, .keyringUnusable, .unlockNoteUnreadable,
+            .changeNotFinished, .changedLeftNotes([1]),
+        ] {
+            #expect(!kept.clearsTypedPassword)
+        }
     }
 
     // MARK: which failures refuse the password

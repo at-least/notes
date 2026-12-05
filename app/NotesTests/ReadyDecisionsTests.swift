@@ -1,6 +1,7 @@
 // Unit tests for the ready state's decisions over values: the selection
-// after a delete, and the route of a device with no key by the server's
-// keyring and the unlock screen's standing prompt. No api, no store, no
+// after a delete, the attention line's first source and its voice, and the
+// route of a device with no key by the server's keyring and the unlock
+// screen's standing prompt. No api, no store, no
 // keychain, no app launch.
 import Foundation
 import NotesAPI
@@ -36,6 +37,42 @@ struct ReadyDecisionsTests {
         // A search filtered the list to these two: the neighbor is taken
         // from what was on screen, not from every note.
         #expect(AppModel.selectionAfterDelete(deletedID: "x", in: ["x", "y"], selectedID: "x") == "y")
+    }
+
+    // MARK: the attention line
+
+    @Test func aHealthySyncNoRefusalAndNoOfferShowNoRow() {
+        #expect(AttentionLine.first(status: .idle, listFailure: nil, undoOffered: false) == nil)
+        #expect(AttentionLine.first(status: .needsUnlock, listFailure: nil, undoOffered: false) == nil)
+    }
+
+    @Test func theSyncsSentenceStandsOverARefusalAndTheUndoOffer() {
+        #expect(
+            AttentionLine.first(status: .failed("stopped"), listFailure: .couldNotDelete, undoOffered: true)
+                == .sync("stopped", needsAction: true))
+        #expect(
+            AttentionLine.first(status: .retrying("later"), listFailure: .couldNotDelete, undoOffered: true)
+                == .sync("later", needsAction: false))
+    }
+
+    @Test func aRefusalTheListOwnsStandsOverTheUndoOffer() {
+        #expect(
+            AttentionLine.first(status: .idle, listFailure: .couldNotUndo, undoOffered: true)
+                == .storeFailure(.couldNotUndo))
+        #expect(
+            AttentionLine.first(status: .needsUnlock, listFailure: .couldNotCreate, undoOffered: false)
+                == .storeFailure(.couldNotCreate))
+    }
+
+    @Test func theUndoOfferSaysItsOwnSentenceWhenNothingElseStands() {
+        #expect(AttentionLine.first(status: .idle, listFailure: nil, undoOffered: true) == .undoOffer)
+    }
+
+    @Test func theErrorVoiceIsForASyncThatNeedsActionAndARefusalAlone() {
+        #expect(AttentionLine.sync("stopped", needsAction: true).isError)
+        #expect(AttentionLine.storeFailure(.couldNotRead).isError)
+        #expect(!AttentionLine.sync("later", needsAction: false).isError)
+        #expect(!AttentionLine.undoOffer.isError)
     }
 
     // MARK: the keyring's route

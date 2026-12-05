@@ -214,16 +214,8 @@ private struct MarkdownPreview: View {
             private func makeSymbolButton(
                 _ systemName: String, identifier: String, label: String, action: @escaping () -> Void
             ) -> UIButton {
-                makeBarButton(identifier, label: label, action: action) {
-                    $0.setImage(UIImage(systemName: systemName), for: .normal)
-                }
-            }
-
-            private func makeBarButton(
-                _ identifier: String, label: String, action: @escaping () -> Void, configure: (UIButton) -> Void
-            ) -> UIButton {
                 let button = UIButton(type: .system)
-                configure(button)
+                button.setImage(UIImage(systemName: systemName), for: .normal)
                 button.accessibilityIdentifier = identifier
                 // The identifier is the UI tests' query; VoiceOver reads the
                 // shorter label.

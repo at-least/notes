@@ -47,7 +47,7 @@ struct PasswordPrompt: View {
         // format this reader does not know) say nothing about the password,
         // so the typing stays. The error line above stands either way.
         .onChange(of: error) { _, error in
-            guard error == Message.wrongPassword else { return }
+            guard error?.clearsTypedPassword == true else { return }
             password = ""
             fieldFocused = true
         }

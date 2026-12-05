@@ -204,10 +204,15 @@ private struct AppRootView: View {
         // deactivating, so appBecameActive alone may never fire:
         // recheck on a timer. A recheck leaves the phase on .noConnection
         // while it runs, so the screen stays mounted and the loop ends on
-        // the retry that heals.
+        // the retry that heals, or with the screen: its cancelled sleep
+        // throws.
         .task {
             while case .noConnection = model.phase {
-                try? await Task.sleep(for: .seconds(5))
+                do {
+                    try await Task.sleep(for: .seconds(5))
+                } catch {
+                    return
+                }
                 if case .noConnection = model.phase {
                     await model.retryConnection()
                 }

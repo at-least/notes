@@ -2,6 +2,9 @@ import CryptoKit
 import Foundation
 import NotesSync
 import Security
+import os
+
+private let keychainLog = Logger(subsystem: "com.newlix.notesapp", category: "keychain")
 
 /// What reading the Keychain item gave.
 ///
@@ -81,7 +84,10 @@ struct MasterKeychain: Sendable {
     /// teardown calls this, and that key is stale.
     func delete() {
         let status = SecItemDelete(baseQuery as CFDictionary)
-        assert(status == errSecSuccess || status == errSecItemNotFound, "Keychain delete failed: \(status)")
+        if status != errSecSuccess, status != errSecItemNotFound {
+            // A locked device refuses the delete (errSecInteractionNotAllowed).
+            keychainLog.error("the Keychain item was not deleted: status \(status, privacy: .public)")
+        }
         memory.key = nil
     }
 
