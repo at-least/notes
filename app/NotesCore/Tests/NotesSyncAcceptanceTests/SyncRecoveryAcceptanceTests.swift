@@ -322,12 +322,15 @@ import Testing
 private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     private let inner: NotesAPI
     private let drop: Int
+    /// What the dropped call fails with.
+    private let failure: NotesAPIError
     private let lock = NSLock()
     private var calls = 0
 
-    init(_ inner: NotesAPI, drop: Int) {
+    init(_ inner: NotesAPI, drop: Int, failure: NotesAPIError = .network) {
         self.inner = inner
         self.drop = drop
+        self.failure = failure
     }
 
     func changes(since: Int) async throws -> ChangesResponse {
@@ -335,7 +338,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
             calls += 1
             return calls
         }
-        if callNumber == drop { throw NotesAPIError.network }
+        if callNumber == drop { throw failure }
         return try await inner.changes(since: since)
     }
 
@@ -711,4 +714,186 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(!note.isDirty)
     // Nothing of the device's own text became a conflict copy.
     #expect(try store.notes().map(\.id).sorted() == [first, later].sorted())
+}
+
+/// The copy's line carries the server row's edit time in the device's zone, numeric to the minute: the
+/// user tells one copy from another by it.
+@Test func aConflictCopysLineDatesTheServersEditToTheMinute() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "mine", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+    try store.setText(id: id, text: "mine v2", now: 2)
+    #expect(await sync.syncNow() == .idle)
+
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone.current
+    formatter.dateFormat = "yyyy-MM-dd HH:mm"
+    let serverEditedAt = try #require(await fake.row(id: id)).updatedAt
+    let date = formatter.string(from: Date(timeIntervalSince1970: Double(serverEditedAt) / 1000))
+    let copy = try #require(try store.notes().first { $0.id != id })
+    #expect(copy.text == "Conflicted copy of “mine v2”, \(date)\n\ntheirs")
+}
+
+/// The copy took the server row's edit time, not the local note's: the list places it by when it was edited
+/// there.
+@Test func aConflictCopyTookTheServersEditTime() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "mine", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+    try store.setText(id: id, text: "mine v2", now: 5_000)
+    #expect(await sync.syncNow() == .idle)
+
+    let serverEditedAt = try #require(await fake.row(id: id)).updatedAt
+    let copy = try #require(try store.notes().first { $0.id != id })
+    #expect(copy.updatedAt == serverEditedAt)
+}
+
+/// A note back from a lost delete is dated by the server's edit: it is the server's row now.
+@Test func aNoteBackFromALostDeleteCarriesTheServersEditTime() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "mine", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+    try store.deleteNote(id: id, now: 2)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id)?.updatedAt == (try #require(await fake.row(id: id))).updatedAt)
+}
+
+/// A restored server's older delete does not remove a newer local note: the note rebases onto it, stays dirty,
+/// and the next push un-deletes it there.
+@Test func anOlderRestoredServerDeleteDoesNotRemoveANewerLocalNote() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    let theirs = try NotesCrypto.encryptNote("v2 from elsewhere", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+    #expect(await sync.syncNow() == .idle)
+
+    // The server comes back from a backup taken after the note was deleted at version 1.
+    await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: true, blob: nil)])
+
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "v2 from elsewhere")
+    #expect(note.isDirty)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try #require(try store.note(id: id)).isDirty == false)
+    let row = try #require(await fake.row(id: id))
+    #expect(!row.deleted)
+    let blob = try #require(row.blob)
+    #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "v2 from elsewhere")
+}
+
+/// A resync's last page still counts: a clean note that arrives there is not swept as lost.
+@Test func aResyncKeepsTheNoteArrivingOnItsLastPage() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    await fake.setMaxPageSize(2)
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    var ids: [String] = []
+    for index in 0..<3 {
+        let id = testID()
+        ids.append(id)
+        try store.createNote(id: id, text: "note \(index)", now: index + 1)
+    }
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+
+    let restored = try ids.enumerated().map {
+        (id: $1, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("note \($0)", id: $1, key: key))
+    }
+    // The walk is two pages, and the second holds one row: the last page is not an empty one.
+    await fake.replaceEpoch("epoch-restored", rows: restored)
+
+    #expect(await sync.syncNow() == .idle)
+    let calls = await fake.changeCalls()
+    // Sinces 0, 2: the first walk's two pages. 3: the restore probe. 0, 2: the walk begun afresh, its
+    // second page one row long.
+    #expect(calls == [0, 2, 3, 0, 2])
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+}
+
+/// A second restore during an interrupted resync starts the id list afresh: a note the first walk saw and the
+/// second restore lost is swept, so the next push re-creates it.
+@Test func aSecondRestoreDuringAnInterruptedResyncSweepsWhatTheFirstWalkSaw() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    await fake.setMaxPageSize(1)
+    let (store, _) = try makeClient(fake: fake, key: key)
+    // Calls 1–3 are the first walk; call 4 probes the first restore; call 5 refetches from 0 and commits the
+    // resync's first page; call 6, the one dropped, would have fetched the second.
+    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 6), masterKey: { key })
+
+    let keptID = testID()
+    let lostID = testID()
+    try store.createNote(id: keptID, text: "kept", now: 1)
+    try store.createNote(id: lostID, text: "precious", now: 2)
+    #expect(await sync.syncNow() == .idle)
+
+    // The first restore keeps one note; its walk commits one page, then the network drops.
+    let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
+    await fake.replaceEpoch("epoch-restore-1", rows: [(id: keptID, version: 1, deleted: false, blob: keptBlob)])
+    #expect(await sync.syncNow() == .idle)
+
+    // The second restore, before the walk resumed, keeps the other note alone.
+    let lostBlob = try NotesCrypto.encryptNote("precious", id: lostID, key: key)
+    await fake.replaceEpoch("epoch-restore-2", rows: [(id: lostID, version: 1, deleted: false, blob: lostBlob)])
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try #require(try store.note(id: keptID)).isDirty)
+    #expect(try #require(try store.note(id: lostID)).isDirty == false)
+
+    #expect(await sync.syncNow() == .idle)
+    let row = try #require(await fake.row(id: keptID))
+    #expect(row.version == 1)
+    let blob = try #require(row.blob)
+    #expect(try NotesCrypto.decryptNote(blob, id: keptID, key: key) == "kept")
+    #expect(try store.notes().allSatisfy { !$0.isDirty })
+}
+
+/// A changes page the server refuses ends the sync as one that retries: the contract has no 400 there, so
+/// no note is named, and nothing is lost.
+@Test func aChangesPageTheServerRefusesEndsTheSyncAsOneThatRetries() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, _) = try makeClient(fake: fake, key: key)
+    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 1, failure: .badRequest), masterKey: { key })
+
+    let id = testID()
+    try store.createNote(id: id, text: "typed", now: 1)
+
+    #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
+    #expect(try #require(try store.note(id: id)).isDirty == false)
 }
