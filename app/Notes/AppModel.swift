@@ -1106,7 +1106,7 @@ final class AppModel {
             // meanwhile leaves nothing sealed under a password the record may no longer verify.
             guard holds(number) else { return }
             let sealed = try store.sealPlainNote(id: id, now: nowMs()) { text in
-                try NotesCrypto.sealLockedNote(text, id: id, key: key)
+                try NotesCrypto.sealLockedNote(text, key: key)
             }
             landSeal(sealed ? .sealed : .gone, of: id, with: password, in: number)
         } catch {
@@ -1156,7 +1156,7 @@ final class AppModel {
     private func editOpenCopy(id: String, text: String) -> Bool {
         guard var copy = session?.openCopies[id] else { return false }
         do {
-            let blob = try NotesCrypto.sealLockedNote(text, id: id, key: copy.key)
+            let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
             guard
                 try store.replaceLockedBlobs(
                     [BlobChange(id: id, expected: copy.blob, blob: blob)], now: nowMs()

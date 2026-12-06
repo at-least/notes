@@ -13,6 +13,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
         return URLSession(configuration: configuration)
     }()
 
@@ -26,10 +27,8 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 
     public func changes(since: Int) async throws -> ChangesResponse {
-        let (status, body) = try await get(
-            "v1/changes",
-            query: [URLQueryItem(name: "since", value: String(since))]
-        )
+        let (status, body) = try await send(
+            URLRequest(url: try url(path: "v1/changes", query: [URLQueryItem(name: "since", value: String(since))])))
         guard status == 200 else {
             throw httpError(status)
         }
@@ -53,7 +52,7 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 
     public func getKeyring() async throws -> KeyringState {
-        let (status, body) = try await get("v1/keyring")
+        let (status, body) = try await send(URLRequest(url: try url(path: "v1/keyring")))
         switch status {
         case 200:
             return .present(try decode(KeyringResponse.self, from: body))
@@ -78,10 +77,6 @@ public struct URLSessionNotesAPI: NotesAPI {
         default:
             throw httpError(status)
         }
-    }
-
-    private func get(_ path: String, query: [URLQueryItem]? = nil) async throws -> (status: Int, body: Data) {
-        try await send(URLRequest(url: try url(path: path, query: query)))
     }
 
     private func url(path: String, query: [URLQueryItem]? = nil) throws -> URL {

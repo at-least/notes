@@ -60,14 +60,9 @@ public enum NotesCrypto {
         return SymmetricKey(data: output)
     }
 
-    /// SecRandomCopyBytes reports an OSStatus, so its failure shares the kdfFailed case.
-    static func randomBytes(_ count: Int) throws -> Data {
-        var bytes = [UInt8](repeating: 0, count: count)
-        let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
-        guard status == errSecSuccess else {
-            throw Error.kdfFailed(status)
-        }
-        return Data(bytes)
+    /// A key is how CryptoKit draws random bytes: from the system generator, with no status to fail on.
+    static func freshSalt() -> Data {
+        SymmetricKey(size: .bits128).withUnsafeBytes(Data.init)
     }
 
     static func sealBox(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {

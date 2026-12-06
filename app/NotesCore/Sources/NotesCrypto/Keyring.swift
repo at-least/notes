@@ -29,7 +29,7 @@ extension NotesCrypto {
         try KeyringBlob(
             format: keyringFormatVersion,
             keyID: keyID(for: masterKey),
-            kdf: "pbkdf2-sha256",
+            kdf: KeyringBlob.kdfName,
             iterations: iterations,
             wraps: KeyringBlob.Wraps(
                 password: try wrap(masterKey: masterKey, password: password, iterations: iterations)
@@ -66,7 +66,7 @@ extension NotesCrypto {
     }
 
     private static func wrap(masterKey: SymmetricKey, password: String, iterations: Int) throws -> KeyringBlob.Wrap {
-        let salt = try randomBytes(saltLength)
+        let salt = freshSalt()
         return KeyringBlob.Wrap(
             salt: salt,
             sealed: try sealWithPassword(
@@ -88,6 +88,8 @@ extension NotesCrypto {
 }
 
 extension KeyringBlob {
+    static let kdfName = "pbkdf2-sha256"
+
     fileprivate func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -96,7 +98,7 @@ extension KeyringBlob {
 
     fileprivate init(decoded blob: Data) throws {
         let keyring = try JSONDecoder().decode(KeyringBlob.self, from: blob)
-        guard keyring.format == NotesCrypto.keyringFormatVersion else {
+        guard keyring.format == NotesCrypto.keyringFormatVersion, keyring.kdf == Self.kdfName else {
             throw NotesCrypto.Error.unsupportedBlobFormat
         }
         self = keyring

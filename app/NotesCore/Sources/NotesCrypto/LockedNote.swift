@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 
 public struct LockedNoteKey: Sendable, Equatable {
+    let id: String
     let symmetricKey: SymmetricKey
     let header: Data
 }
@@ -21,20 +22,21 @@ extension NotesCrypto {
     }
 
     static func makeLockedNoteKey(id: String, password: String, iterations: Int) throws -> LockedNoteKey {
-        let salt = try randomBytes(saltLength)
+        let salt = freshSalt()
         let noteKey = SymmetricKey(size: .bits256)
         let wrapped = try sealWithPassword(
             noteKey.withUnsafeBytes(Data.init), password: password,
             salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
         )
         return LockedNoteKey(
+            id: id,
             symmetricKey: noteKey,
             header: Data([lockedFormatVersion]) + salt + bigEndianUInt32(iterations) + wrapped
         )
     }
 
-    public static func sealLockedNote(_ text: String, id: String, key: LockedNoteKey) throws -> Data {
-        key.header + (try sealBox(Data(text.utf8), key: key.symmetricKey, aad: lockedNoteAAD(id)))
+    public static func sealLockedNote(_ text: String, key: LockedNoteKey) throws -> Data {
+        key.header + (try sealBox(Data(text.utf8), key: key.symmetricKey, aad: lockedNoteAAD(key.id)))
     }
 
     public static func makeLockedNote(
@@ -47,7 +49,7 @@ extension NotesCrypto {
         _ text: String, id: String, password: String, iterations: Int
     ) throws -> (blob: Data, key: LockedNoteKey) {
         let key = try makeLockedNoteKey(id: id, password: password, iterations: iterations)
-        return (try sealLockedNote(text, id: id, key: key), key)
+        return (try sealLockedNote(text, key: key), key)
     }
 
     public static func unlockLockedNote(
@@ -59,19 +61,14 @@ extension NotesCrypto {
                 parsed.wrap, password: password, salt: parsed.salt,
                 iterations: parsed.iterations, aad: lockedWrapAAD(id)
             ))
-        let key = LockedNoteKey(symmetricKey: noteKey, header: Data(blob.prefix(lockedHeaderLength)))
-        let text = try openLockedNote(blob, id: id, key: key)
-        return (text, key)
+        let key = LockedNoteKey(id: id, symmetricKey: noteKey, header: Data(blob.prefix(lockedHeaderLength)))
+        return (try openLockedNote(blob, key: key), key)
     }
 
-    static func openLockedNote(
-        _ blob: Data, id: String, key: LockedNoteKey
-    ) throws -> String {
-        guard blob.first == lockedFormatVersion else {
-            throw Error.unsupportedBlobFormat
-        }
-        let body = blob.dropFirst(lockedHeaderLength)
-        return String(decoding: try openBox(body, key: key.symmetricKey, aad: lockedNoteAAD(id)), as: UTF8.self)
+    static func openLockedNote(_ blob: Data, key: LockedNoteKey) throws -> String {
+        let parsed = try parseLockedBlob(blob)
+        return String(
+            decoding: try openBox(parsed.box, key: key.symmetricKey, aad: lockedNoteAAD(key.id)), as: UTF8.self)
     }
 
     public static func isLockedNote(_ blob: Data) -> Bool {
@@ -87,7 +84,7 @@ extension NotesCrypto {
     }
 
     private static func parseLockedBlob(_ blob: Data) throws -> (
-        salt: Data, iterations: Int, wrap: Data
+        salt: Data, iterations: Int, wrap: Data, box: Data
     ) {
         guard blob.first == lockedFormatVersion, blob.count >= lockedHeaderLength else {
             throw Error.unsupportedBlobFormat
@@ -98,7 +95,8 @@ extension NotesCrypto {
         return (
             salt: blob.subdata(in: saltStart..<iterationsStart),
             iterations: bigEndianUInt32Value(blob.subdata(in: iterationsStart..<wrapRange.lowerBound)),
-            wrap: blob.subdata(in: wrapRange)
+            wrap: blob.subdata(in: wrapRange),
+            box: Data(blob.dropFirst(lockedHeaderLength))
         )
     }
 

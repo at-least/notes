@@ -1085,6 +1085,10 @@ private func utc() throws -> TimeZone {
     #expect(!configuration.httpShouldSetCookies)
 }
 
+@Test func theAppsOwnSessionStoresNoCredentials() {
+    #expect(URLSessionNotesAPI.appSession.configuration.urlCredentialStorage == nil)
+}
+
 @Test func aDiscardedEmptyNoteTakesEitherDeleteShape() throws {
     let store = try LocalStore(path: tempStoreURL("discard"))
     let neverUploaded = testID()
