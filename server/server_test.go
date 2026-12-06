@@ -57,7 +57,7 @@ func TestRevisionPerWrite(t *testing.T) {
 func TestEachWriteTakesASeqAboveEveryEarlierOne(t *testing.T) {
 	_, store := newTestServer(t, "")
 	var last int64
-	for i, w := range []struct {
+	for i, write := range []struct {
 		id      string
 		base    int64
 		deleted bool
@@ -71,21 +71,21 @@ func TestEachWriteTakesASeqAboveEveryEarlierOne(t *testing.T) {
 	} {
 		var res putResult[noteRow]
 		var err error
-		if w.deleted {
-			res, err = store.deleteNote(w.id, w.base, 0)
+		if write.deleted {
+			res, err = store.deleteNote(write.id, write.base, 0)
 		} else {
-			res, err = store.putNote(w.id, w.base, blobOf("x"), 0)
+			res, err = store.putNote(write.id, write.base, blobOf("x"), 0)
 		}
 		if err != nil || res.conflict {
-			t.Fatalf("write %d (%s base %d deleted %v) = conflict %v, error %v, want it written", i, w.id, w.base, w.deleted, res.conflict, err)
+			t.Fatalf("write %d (%s base %d deleted %v) = conflict %v, error %v, want it written", i, write.id, write.base, write.deleted, res.conflict, err)
 		}
 		after, err := store.changes(last)
 		if err != nil {
 			t.Fatalf("changes(%d): %v", last, err)
 		}
-		if len(after) != 1 || after[0].ID != w.id || after[0].Version != w.base+1 || after[0].Seq <= last {
+		if len(after) != 1 || after[0].ID != write.id || after[0].Version != write.base+1 || after[0].Seq <= last {
 			t.Fatalf("changes(%d) after write %d (%s base %d deleted %v) = %+v, want that note alone at version %d with a seq over %d",
-				last, i, w.id, w.base, w.deleted, after, w.base+1, last)
+				last, i, write.id, write.base, write.deleted, after, write.base+1, last)
 		}
 		last = after[0].Seq
 	}
@@ -116,7 +116,7 @@ func TestStoreFailuresAnswer500(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 	for _, tt := range []struct {
-		name         string
+		operation    string
 		method, path string
 		body         map[string]any
 		want         string
@@ -128,7 +128,7 @@ func TestStoreFailuresAnswer500(t *testing.T) {
 	} {
 		status, body := c.do(tt.method, tt.path, tt.body)
 		if status != 500 || len(body) != 1 || body["error"] != tt.want {
-			t.Errorf("%s on a closed store: status %d body %v, want 500 {\"error\": %q}", tt.name, status, body, tt.want)
+			t.Errorf("%s on a closed store: status %d body %v, want 500 {\"error\": %q}", tt.operation, status, body, tt.want)
 		}
 	}
 }

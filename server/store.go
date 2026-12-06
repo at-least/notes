@@ -172,9 +172,9 @@ func writeNote(tx rowWriter, id string, version int64, deleted bool, blob []byte
 	return insertRevision(tx, id, version, deletedInt, blob, nowUnixMilli)
 }
 
-func nextSeq(tx rowQuerier) (int64, error) {
+func nextSeq(q rowQuerier) (int64, error) {
 	var seq int64
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) + 1 FROM notes`).Scan(&seq); err != nil {
+	if err := q.QueryRow(`SELECT COALESCE(MAX(seq), 0) + 1 FROM notes`).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("next seq: %w", err)
 	}
 	return seq, nil

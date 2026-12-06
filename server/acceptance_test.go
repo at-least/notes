@@ -878,7 +878,7 @@ func TestConcurrentPutsAllSucceedAndAllComeBack(t *testing.T) {
 func TestStoreFailuresAnswer500(t *testing.T) {
 	c := client{t, newClosedStoreServer(t)}
 	for _, tt := range []struct {
-		request      string
+		operation    string
 		method, path string
 		body         map[string]any
 		want         string
@@ -890,7 +890,7 @@ func TestStoreFailuresAnswer500(t *testing.T) {
 	} {
 		status, body := c.do(tt.method, tt.path, tt.body)
 		if status != 500 || len(body) != 1 || body["error"] != tt.want {
-			t.Errorf("%s on a failed store: status %d body %v, want 500 {\"error\": %q}", tt.request, status, body, tt.want)
+			t.Errorf("%s on a failed store: status %d body %v, want 500 {\"error\": %q}", tt.operation, status, body, tt.want)
 		}
 	}
 }
