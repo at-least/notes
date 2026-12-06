@@ -326,7 +326,8 @@ struct AppModelTests {
         defer { keychain.delete() }
         let path = directory.appendingPathComponent("notes.sqlite")
         let unreadable = Sync(
-            store: try LocalStore(path: path), api: api, masterKey: { throw KeychainReadFailure.keychainUnreadable })
+            store: try LocalStore(path: path), api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+            masterKey: { throw KeychainReadFailure.keychainUnreadable })
         guard case .failed(let keychainSentence) = await unreadable.syncNow() else {
             Issue.record("a Keychain read that fails did not fail the sync")
             return
@@ -336,7 +337,9 @@ struct AppModelTests {
         _ = try await launched()
         try moveServerKeyring(to: Data("AAAA".utf8))
         let keychain = keychain
-        let damaged = Sync(store: try LocalStore(path: path), api: api, masterKey: { try keychain.masterKey() })
+        let damaged = Sync(
+            store: try LocalStore(path: path), api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+            masterKey: { try keychain.masterKey() })
         guard case .failed(let recordSentence) = await damaged.syncNow() else {
             Issue.record("a keyring that does not parse did not fail the sync")
             return

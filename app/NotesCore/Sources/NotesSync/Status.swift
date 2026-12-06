@@ -47,6 +47,24 @@ enum SyncEnd: Error, Equatable {
 struct Refusals: Equatable {
     var tooLargeTitle: String?
     var rejectedTitle: String?
+
+    /// Nil for an error that is no note's own refusal: it ends the sync instead.
+    ///
+    /// Of two refused notes the first one sent is named.
+    func refusing(_ error: NotesAPIError, title: String) -> Refusals? {
+        switch error {
+        case .tooLarge:
+            var refused = self
+            refused.tooLargeTitle = refused.tooLargeTitle ?? title
+            return refused
+        case .badRequest:
+            var refused = self
+            refused.rejectedTitle = refused.rejectedTitle ?? title
+            return refused
+        case .network, .serverError, .badResponse:
+            return nil
+        }
+    }
 }
 
 extension SyncStatus {
@@ -90,6 +108,8 @@ enum SyncMessages {
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
     /// The relative style reads Foundation's own clock: its anchored style describes the anchor relative to the date
     /// (measured 2026-12-02), so it cannot stand in.
+    ///
+    /// The style has no time zone of its own: a day's boundary is the calendar's.
     static func undecryptable(receivedAt: Int, locale: Locale, calendar: Calendar) -> String {
         var style = Date.RelativeFormatStyle(presentation: .named)
         style.locale = locale

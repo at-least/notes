@@ -552,7 +552,10 @@ final class AppModel {
         self.keychain = keychain
         self.idiom = idiom
         store = try Self.makeStore(at: storeDirectory)
-        sync = Sync(store: store, api: api, masterKey: { try keychain.masterKey() })
+        // Autoupdating: a zone or a language changed while the app runs reaches the next sync.
+        sync = Sync(
+            store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+            masterKey: { try keychain.masterKey() })
     }
 
     private static func makeStore(at directory: URL) throws -> LocalStore {

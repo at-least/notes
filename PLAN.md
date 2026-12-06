@@ -335,11 +335,12 @@ Three writes are not guarded by `revision`, and none touches content: an accepte
 `base_version` alone on a row still on the sent base, and inserts the first-upload tombstone where no row is left
 (Push, 200); the resync sweep's conditions (living, clean, `base_version > 0`) are read in the write itself.
 
-`Sync` is an actor; one sync runs at a time. A sync is: keyring check (see Stale key), push, then pull. A call
+`Sync` is an actor; one sync runs at a time. The app gives it the device's locale and calendar, whose time zone
+dates the undecryptable sentence and a conflict copy's line. A sync is: keyring check (see Stale key), push, then pull. A call
 while a sync runs waits for it, and one more sync runs for every caller that arrived meanwhile, each getting its
 status: an edit made during a sync is pushed as soon as that sync ends, not at the next trigger. With no second caller, no second run.
 
-**Push**: the snapshot is the dirty notes' ids, oldest edit first; each row is read again right before its own
+**Push**: the snapshot is the dirty notes' ids, oldest edit first (ties by id); each row is read again right before its own
 request, so a note edited while earlier notes uploaded goes up with its latest text and guard.
 Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `PUT` with `base_version`.
 - 200: `base_version = version`, the note goes clean; if the note is deleted, remove the local row.
@@ -429,7 +430,7 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   device. Restart the device, then try again. Notes that finished syncing are safe on the server.", with a "Try Again"
   that opens the notes afresh; no loop — a store does not heal by itself.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
-  first, in-memory local search, New Note, swipe to delete with a five-second Undo offer — a locked note like any
+  first, ties by id, in-memory local search, New Note, swipe to delete with a five-second Undo offer — a locked note like any
   other, whether the session holds a copy open or not; the Undo restores the row with its blob, uploaded or not, and
   selects it at once when the delete had cleared the selection: a locked one shows its locked state, the prompt or the
   automatic open, with no wait for a sync) and a

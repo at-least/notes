@@ -7,17 +7,22 @@ public actor Sync {
     private let store: LocalStore
     private let api: NotesAPI
     private let masterKey: @Sendable () async throws -> SymmetricKey?
+    private let locale: Locale
+    private let calendar: Calendar
     private var isRunning = false
     private var needsRerun = false
     private var waiters: [CheckedContinuation<SyncStatus, Never>] = []
     private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
 
+    /// The calendar carries the time zone: it dates the undecryptable sentence and a conflict copy's line.
     public init(
-        store: LocalStore, api: NotesAPI,
+        store: LocalStore, api: NotesAPI, locale: Locale, calendar: Calendar,
         masterKey: @escaping @Sendable () async throws -> SymmetricKey?
     ) {
         self.store = store
         self.api = api
+        self.locale = locale
+        self.calendar = calendar
         self.masterKey = masterKey
     }
 
@@ -46,17 +51,13 @@ public actor Sync {
     }
 
     private func run() async -> SyncStatus {
-        let locale = Locale.current
-        let timeZone = TimeZone.current
-        var calendar = Calendar.current
-        calendar.timeZone = timeZone
         var refusals = Refusals()
         let end: SyncEnd?
         do {
             let key = try await readMasterKey()
             guard case .present(let keyring) = try await api.getKeyring() else { throw SyncEnd.needsUnlock }
             if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
-            try await push(key: key, timeZone: timeZone, refusals: &refusals)
+            try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals)
             try await pull(key: key)
             end = nil
         } catch let stop as SyncEnd {
@@ -96,14 +97,8 @@ public actor Sync {
                     newID: UUID().uuidString.lowercased(), timeZone: timeZone)
                 try store.writePushAnswer(write, for: note)
             } catch let error as NotesAPIError {
-                switch error {
-                case .tooLarge:
-                    refusals.tooLargeTitle = refusals.tooLargeTitle ?? note.title
-                case .badRequest:
-                    refusals.rejectedTitle = refusals.rejectedTitle ?? note.title
-                case .network, .serverError, .badResponse:
-                    throw error
-                }
+                guard let refused = refusals.refusing(error, title: note.title) else { throw error }
+                refusals = refused
             }
         }
     }
