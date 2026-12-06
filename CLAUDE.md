@@ -16,7 +16,7 @@ Global CLAUDE.md, "Commits and pushes": a stage commits once its gate passes.
 
 | Part | Machine | Command | Runs |
 |---|---|---|---|
-| `app/` (Swift) | the mini | `scripts/app-gate.sh` | swift-format lint, `swift test` in NotesCore, xcodegen, the macOS build, this checkout's simulator build, the app's unit tests and its UI tests; about 20 min alone |
+| `app/` (Swift) | the mini | `scripts/app-gate.sh` | swift-format lint, `swift test` in NotesCore, xcodegen, the macOS build, this checkout's simulator build, the app's unit tests and its UI tests; about 30 min alone
 | `server/` (Go) | the mini or lab | `scripts/server-gate.sh` | golangci-lint, then the unit suite and the acceptance suite (`-tags acc`), each alone; about 6 s |
 
 - The app gate outlives a 10-minute background shell: `nohup scripts/app-gate.sh > gate.log 2>&1 &`, then read
