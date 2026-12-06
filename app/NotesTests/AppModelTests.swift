@@ -421,7 +421,7 @@ struct AppModelTests {
 
         #expect(await model.changePassword(current: "pw", new: "pw2"))
         #expect(model.changeFailure == nil, "the change ended and the form has something to say")
-        #expect(model.attentionLine == .leftNotes([left.updatedAt]))
+        #expect(model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]))
         guard case .present(let keyring) = try await api.getKeyring() else {
             Issue.record("the server holds no keyring")
             return
@@ -440,7 +440,7 @@ struct AppModelTests {
         defer { keychain.delete() }
         let model = try await launched()
         let left = try await leftByAChange(model)
-        let named = AttentionLine.leftNotes([left.updatedAt])
+        let named = AttentionLine.leftNotes(updatedAt: [left.updatedAt])
         #expect(model.attentionLine == named)
 
         await line.set(.keyringReadsFail)
@@ -469,7 +469,7 @@ struct AppModelTests {
         defer { keychain.delete() }
         let model = try await launched()
         let left = try await leftByAChange(model)
-        let named = AttentionLine.leftNotes([left.updatedAt])
+        let named = AttentionLine.leftNotes(updatedAt: [left.updatedAt])
         #expect(model.attentionLine == named)
 
         model.delete(try #require(model.notes.first { $0.id == left.id }))
@@ -485,7 +485,7 @@ struct AppModelTests {
         let model = try await launched()
         let left = try await leftByAChange(model)
         await model.syncNow()
-        #expect(model.attentionLine == .leftNotes([left.updatedAt]))
+        #expect(model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]))
 
         let editedElsewhere = try NotesCrypto.makeLockedNote(
             "edited elsewhere", id: left.id, password: "another password 12"
@@ -524,7 +524,7 @@ struct AppModelTests {
         let left = try #require(try stored(stubborn))
 
         await model.changePassword(current: "pw", new: "pw2")
-        try #require(model.attentionLine == .leftNotes([left.updatedAt]), "the change left no row to ask about")
+        try #require(model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]), "the change left no row to ask about")
         return (stubborn, left.updatedAt)
     }
 
@@ -569,7 +569,7 @@ struct AppModelTests {
     }
 
     @Test
-    func aChangeStandsOnTheTypedCurrentPasswordNeverTheSessionsCachedOne() async throws {
+    func aChangeStandsOnTheTypedCurrentPasswordNeverTheSessionsOwn() async throws {
         defer { keychain.delete() }
         let model = try await launched()
         try #require(model.hasVerifiedPassword)

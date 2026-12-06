@@ -21,7 +21,7 @@ enum Message: Equatable {
     case changedElsewhere
     case lockedWithAnotherPassword
     case changeNotFinished
-    case changedLeftNotes([Int])
+    case changedLeftNotes(updatedAt: [Int])
     /// Sync says the same sentence (SyncMessages.keychainUnreadable).
     case unlockKeychainUnreadable
     case unlockNoteUnreadable
@@ -65,7 +65,7 @@ enum Message: Equatable {
         case .changeNotFinished:
             return "Notes changed the password on the server, but couldn't update the locked notes on this device. "
                 + "They still open with your old password. Try again."
-        case .changedLeftNotes(let times):
+        case .changedLeftNotes(updatedAt: let times):
             return Self.changedLeftNotes(times)
         case .unlockKeychainUnreadable:
             return "Notes can't read its key in the Keychain. Unlock the device and try again."
@@ -203,11 +203,11 @@ enum StoreFailure: Equatable {
 enum AttentionLine: Equatable {
     case sync(String, needsAction: Bool)
     case storeFailure(Message)
-    case leftNotes([Int])
+    case leftNotes(updatedAt: [Int])
     case undoOffer
 
     static func first(
-        status: SyncStatus, listFailure: Message?, leftNotes: [Int], undoOffered: Bool
+        status: SyncStatus, listFailure: Message?, leftNotesUpdatedAt: [Int], undoOffered: Bool
     ) -> AttentionLine? {
         switch status {
         case .failed(let message):
@@ -220,8 +220,8 @@ enum AttentionLine: Equatable {
         if let listFailure {
             return .storeFailure(listFailure)
         }
-        if !leftNotes.isEmpty {
-            return .leftNotes(leftNotes)
+        if !leftNotesUpdatedAt.isEmpty {
+            return .leftNotes(updatedAt: leftNotesUpdatedAt)
         }
         return undoOffered ? .undoOffer : nil
     }
@@ -343,7 +343,7 @@ final class AppModel {
 
     var attentionLine: AttentionLine? {
         AttentionLine.first(
-            status: status, listFailure: listStoreFailure, leftNotes: leftNotesStillInList.map(\.updatedAt),
+            status: status, listFailure: listStoreFailure, leftNotesUpdatedAt: leftNotesStillInList.map(\.updatedAt),
             undoOffered: undoOffer != nil)
     }
 

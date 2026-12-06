@@ -155,13 +155,13 @@ struct LockedDecisionsTests {
         for kept: Message in [
             .changedElsewhere, .noConnection, .noConnectionToLock, .couldNotLock, .couldNotChangePassword,
             .couldNotSetUp, .keyringUnusable, .unlockNoteUnreadable, .changeNotFinished, .lockedWithAnotherPassword,
-            .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock, .changedLeftNotes([1]),
+            .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock, .changedLeftNotes(updatedAt: [1]),
         ] {
             #expect(!kept.clearsTypedPassword)
         }
     }
 
-    @Test func aRefusedPasswordAndA409DropTheCacheAndNothingElseDoes() {
+    @Test func aRefusedPasswordAndOneChangedOnAnotherDeviceDropTheSessionsPasswordAndNothingElseDoes() {
         #expect(Message.wrongPassword.refusesPassword)
         #expect(Message.changedElsewhere.refusesPassword)
         for kept: Message in [
@@ -173,7 +173,7 @@ struct LockedDecisionsTests {
     }
 
     @Test func theLeftNotesSentenceNamesOneRowByItsUpdatedTime() {
-        let text = Message.changedLeftNotes([1_700_000_000_000]).text
+        let text = Message.changedLeftNotes(updatedAt: [1_700_000_000_000]).text
         #expect(
             text.hasPrefix(
                 "Notes changed the password. One locked note still has the password it was locked with: the one updated "
@@ -186,7 +186,7 @@ struct LockedDecisionsTests {
 
     @Test func theLeftNotesSentenceNamesManyRowsOldestFirst() {
         let older = 1_700_000_000_000
-        let text = Message.changedLeftNotes([older + 60_000, older]).text
+        let text = Message.changedLeftNotes(updatedAt: [older + 60_000, older]).text
         #expect(
             text.hasPrefix(
                 "Notes changed the password. 2 locked notes still have the password they were locked with: the ones updated "

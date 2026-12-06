@@ -227,8 +227,8 @@ private struct AttentionRow: View {
             return message
         case .storeFailure(let failure):
             return failure.text
-        case .leftNotes(let times):
-            return Message.changedLeftNotes(times).text
+        case .leftNotes(updatedAt: let times):
+            return Message.changedLeftNotes(updatedAt: times).text
         case .undoOffer:
             return "Note deleted."
         }
