@@ -4,8 +4,8 @@ public struct URLSessionNotesAPI: NotesAPI {
     private let baseURL: URL
     private let session: URLSession
 
-    /// The 20 s is an idle timeout between packets, not over the whole request: the default 60 s held the editor and
-    /// every form that long on a hung connection.
+    /// The request timeout's 20 s is an idle timeout between packets, not over the whole request: the default 60 s held
+    /// the editor and every form that long on a hung connection.
     static let appSession: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 20
