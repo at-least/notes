@@ -10,9 +10,14 @@ enum LockedDecisions {
         case sealWithVerified(String)
     }
 
-    /// A seal in flight refuses a press on any note: its finish would clear a second press's working state.
-    static func takesLockPress(canLock: Bool, pressInFlight: Bool, sheetUp: Bool) -> Bool {
-        canLock && !pressInFlight && !sheetUp
+    /// One seal runs at a time on any note; a press that failed leaves the button free.
+    static func takesLockPress(canLock: Bool, seal: Seal?) -> Bool {
+        switch seal {
+        case .pressing, .sheet:
+            return false
+        case .refused, nil:
+            return canLock
+        }
     }
 
     static func lockRoute(noteIsOpen: Bool, verifiedPassword: String?) -> LockRoute {
@@ -73,11 +78,6 @@ enum LockedDecisions {
         }
     }
 
-    enum PasswordSource: Equatable {
-        case typed
-        case verified
-    }
-
     enum KeyringCheck: Equatable {
         case opens
         case refuses
@@ -86,23 +86,10 @@ enum LockedDecisions {
         case unknown
     }
 
-    /// The verified password opened the keyring or a blob this session, so a seal's refusal of it means the password
-    /// changed on another device.
-    static func passwordRefusal(of password: PasswordSource) -> Message {
-        switch password {
-        case .typed:
-            return .wrongPassword
-        case .verified:
-            return .changedElsewhere
-        }
-    }
-
-    static func keyringFailure(
-        _ error: any Error, failed: Message, password: PasswordSource = .typed
-    ) -> Message {
+    static func keyringFailure(_ error: any Error, failed: Message) -> Message {
         switch keyringCheck(unwrapFailed: error) {
         case .refuses:
-            return passwordRefusal(of: password)
+            return .wrongPassword
         case .unusable:
             return .keyringUnusable
         case .opens, .unreachable, .unknown:
@@ -110,25 +97,6 @@ enum LockedDecisions {
         }
     }
 
-    static func keyringReadFailure(_ error: any Error, unreachable: Message, failed: Message) -> Message {
-        if error as? NotesAPIError == .network {
-            return unreachable
-        }
-        return failed
-    }
-
-    /// A moved blob, tampering and a failed KDF share the wrong password's sentence; only the format error has a
-    /// repair of its own.
-    static func blobFailure(_ error: any Error) -> Message {
-        if error as? NotesCrypto.Error == .unsupportedBlobFormat {
-            return .unlockNoteUnreadable
-        }
-        return .wrongPassword
-    }
-
-    /// A note's blob refused the password the session holds: the keyring decides which of the two is the odd one.
-    ///
-    /// A read that says nothing (a 500, a bad response, no keyring, a failed KDF) refuses no password.
     static func verifiedOpenFailure(keyring: KeyringCheck) -> Message {
         switch keyring {
         case .opens:
@@ -144,10 +112,6 @@ enum LockedDecisions {
         }
     }
 
-    static func keyringCheck(readFailed error: any Error) -> KeyringCheck {
-        error as? NotesAPIError == .network ? .unreachable : .unknown
-    }
-
     static func keyringCheck(unwrapFailed error: any Error) -> KeyringCheck {
         switch error {
         case NotesCrypto.Error.authenticationFailed:
@@ -157,5 +121,165 @@ enum LockedDecisions {
         default:
             return .unknown
         }
+    }
+
+    /// A request that failed for transport alone leaves the server out of reach; any other failure says nothing about it.
+    static func serverOutOfReach(after error: any Error) -> Bool {
+        error as? NotesAPIError == .network
+    }
+
+    /// A read of the record that failed: the server is out of reach, or the answer said nothing.
+    static func recordAnswer(readFailed error: any Error) -> RecordAnswer {
+        .missing(serverOutOfReach(after: error) ? .unreachable : .sayingNothing)
+    }
+
+    /// A lost PUT's answer is settled by one read: a record that opens under the new password took it, and otherwise
+    /// the sentence is the connection's or the server's, by the PUT's own failure.
+    static func lostPutFailure(putError error: any Error, keyring: KeyringCheck) -> Message? {
+        if keyring == .opens {
+            return nil
+        }
+        return serverOutOfReach(after: error) ? .noConnection : .couldNotChangePassword
+    }
+
+    /// A read of the record that holds none ends the seal.
+    static func sealEnd(_ answer: MissingRecord) -> SealEnd {
+        switch answer {
+        case .none:
+            return .noRecord
+        case .unreachable:
+            return .unreachable
+        case .sayingNothing:
+            return .failed
+        }
+    }
+
+    static func sealEnd(verificationFailed error: any Error) -> SealEnd {
+        switch keyringCheck(unwrapFailed: error) {
+        case .refuses:
+            return .refused
+        case .unusable:
+            return .damaged
+        case .opens, .unreachable, .unknown:
+            return .failed
+        }
+    }
+
+    static func sealLanding(
+        _ end: SealEnd, of noteID: String, password: KeyPassword, selectedID: String?
+    ) -> SealLanding {
+        let failure: Message
+        switch end {
+        case .sealed, .gone, .noRecord:
+            return .ends
+        case .refused:
+            guard case .session = password else {
+                return .sheet(failure: .wrongPassword)
+            }
+            guard selectedID == noteID else {
+                return .press(failure: .changedElsewhere)
+            }
+            return .sheet(failure: .changedElsewhere)
+        case .unreachable:
+            failure = .noConnectionToLock
+        case .damaged:
+            failure = .keyringUnusable
+        case .failed:
+            failure = .couldNotLock
+        }
+        switch password {
+        case .typed:
+            return .sheet(failure: failure)
+        case .session:
+            return .press(failure: failure)
+        }
+    }
+
+    /// Only the record's refusal of the session's own password ends it: a password typed into a form refused the
+    /// typed one alone.
+    static func dropsTheSessionPassword(_ password: KeyPassword, recordRefused: Bool) -> Bool {
+        if case .session = password {
+            return recordRefused
+        }
+        return false
+    }
+
+    /// A note's blob refused a typed password: only a format this build does not read has a repair of its own.
+    static func openEnd(refusedBy error: any Error) -> OpenEnd {
+        error as? NotesCrypto.Error == .unsupportedBlobFormat ? .unreadable : .wrongPassword
+    }
+
+    /// A read of the record that holds none ends the change.
+    static func changeEnd(_ answer: MissingRecord) -> ChangeEnd {
+        switch answer {
+        case .none:
+            return .noRecord
+        case .unreachable:
+            return .failed(.noConnection)
+        case .sayingNothing:
+            return .failed(.couldNotChangePassword)
+        }
+    }
+}
+
+/// The password a seal or an open runs with, and who gave it.
+enum KeyPassword: Equatable {
+    case typed(String)
+    case session(String)
+
+    var text: String {
+        switch self {
+        case .typed(let password), .session(let password):
+            return password
+        }
+    }
+}
+
+/// The server's answer to one read of its password record: the record, or why none came.
+enum RecordAnswer: Equatable {
+    case present(KeyringResponse)
+    case missing(MissingRecord)
+
+    /// As the launch route's read gives it: a read that failed is no answer.
+    var keyring: KeyringState? {
+        switch self {
+        case .present(let keyring):
+            return .present(keyring)
+        case .missing(.none):
+            return .absent
+        case .missing:
+            return nil
+        }
+    }
+}
+
+/// Why a read of the record holds none.
+enum MissingRecord: Equatable {
+    /// Never set up, or wiped.
+    case none
+    case unreachable
+    /// A server error, a malformed answer.
+    case sayingNothing
+}
+
+enum Detail {
+    struct Decision: Equatable {
+        var state: LockedState?
+        var startsOpen: Bool
+    }
+
+    static func decide(
+        lockedRow: String?, hasCopy: Bool, standing: LockedState?, sealedHere: Bool, hasPassword: Bool, opening: Bool
+    ) -> Decision {
+        guard let lockedRow, !hasCopy else { return Decision(state: nil, startsOpen: false) }
+        let state: LockedState
+        if let standing, standing.noteID == lockedRow {
+            state = standing
+        } else {
+            state = LockedState(noteID: lockedRow)
+        }
+        let startsOpen =
+            state.failure == nil && !state.asksForPassword && !state.relocked && hasPassword && !sealedHere && !opening
+        return Decision(state: state, startsOpen: startsOpen)
     }
 }

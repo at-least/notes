@@ -184,9 +184,13 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   password: each is an open under the current password and a seal under the new one, two KDFs (the seal hands back
   the key it drew, so an open copy adopts it and costs the seal's one). A note's key carries its wrap header
   (the blob's bytes before the note box), so sealing an edit under it is one call with no KDF per keystroke. An open
-  session copy records the stored blob it is current with; a sync that replaces or removes that blob (another device
-  locked, unlocked or deleted the note) closes the copy, because its key would otherwise seal edits into a blob no
-  password opens.
+  session copy records the stored blob it is current with, read again after the open's derivation: a pull that moved
+  the row meanwhile leaves no copy, and the session's password tries the new blob once more; a row the store will
+  not give up, as the open begins or again after the derivation, is refused as "Notes couldn't unlock the note.
+  Try again.", and the Unlock under it tries again. A sync that replaces or removes that blob
+  (another device locked, unlocked or deleted the note) closes the copy, because its key would otherwise seal edits
+  into a blob no password opens. A copy closed that way, over a row that moved, or by a keystroke that found the row
+  moved, ends the note's seal here: selected, the note opens by itself again.
 - **Locked-blob writes are compare-and-swap on the blob they replace** (`replaceLockedBlobs`): an
   edit writes against the copy's blob, a change's commit against the blob it read — all in
   one transaction when there are several. A pull's write keeps the `revision`, so the blob is what tells a row moved;
@@ -195,8 +199,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   password against the keyring and makes the note's key first (the two KDFs, neither needing the text), then the store
   reads the row and writes its text sealed under that key. A pull or a keystroke that lands while the KDFs run is the
   text sealed, never overwritten by an older one; a row that is locked, deleted or gone by then takes nothing. A lock
-  still working when a sync finds the device's key stale seals nothing, unless its KDFs end while the teardown is
-  still reading the keyring for the screen to show: the notes screen stands until that read answers.
+  still working when a sync finds the device's key stale seals nothing, whenever its KDFs end: the seal is written
+  only while the session that verified the password still stands, and the notes screen may stand a moment after its
+  session ended.
 - **Keyring blob** (JSON; opaque to the server):
   `{"format":1, "keyID", "kdf":"pbkdf2-sha256", "iterations":600000, "wraps":{"password":{"salt","sealed"}}}`.
   `keyID` is the hex of the first 8 bytes of SHA-256 over `"notes/v1/key-id"` followed by the master key; it lets a
@@ -230,15 +235,15 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   key is the right one (setup made it, or the keyring verified the password), so this process syncs on, and the
   next launch asks for the password again. The stale-key teardown drops the in-memory copy with the item.
 - **Change Password**: the current password, then the new password once — one form shape whatever the session holds:
-  the typed current password is the change's source, never the session's verified one → unwrap the master key with the
-  current one (wrong → "That password is incorrect. Try again.", nothing sent, the session's verified password
-  kept: the typo refused the typed one alone; a keyring that does not parse → "The
+  the typed current password is the change's source, never the session's own → unwrap the master key with the current
+  one (wrong → "That password is incorrect. Try again.", nothing sent, the session's password kept: the typo
+  refused the typed one alone; a keyring that does not parse → "The
   server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired.") →
   replace `wraps.password` with a new 16-byte salt and a new sealed box → re-wrap every locked row
   the store holds that opens under the current password, in memory (nothing sent until every one is re-wrapped; a
   failed KDF or store read ends the change with nothing sent) → `PUT /v1/keyring` with the version read →
   commit the re-wrapped blobs in one transaction.
-  On 409: "Your password was changed on another device. Enter that password to continue.", the verified password
+  On 409: "Your password was changed on another device. Enter that password to continue.", the session's password
   dropped, and nothing else. Other devices are unaffected: they hold the master key. A forgotten password has no path
   back; the keyring can only be replaced by wiping the notes (out of v1).
   - No keyring on the server: the change starts a sync at once and the form closes saying nothing; the sync's stale-key
@@ -249,20 +254,26 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     KDF, that path alone); otherwise nothing landed.
   - A commit that throws leaves the keyring on the new password and this device's locked notes on the old one — the one
     state a transaction's throw can leave. The commit is kept and the same button retries it with no KDF and no network;
-    until it lands, the form is that button and the sentence alone, with no fields: "Notes changed the password on the
-    server, but couldn't update the locked notes on this device. They still open with your old password. Try again."
+    until it lands or the session ends (a stale key, a relaunch), the form is that button and the sentence alone, with
+    no fields: "Notes changed the password on the server, but couldn't update the locked notes on this device. They
+    still open with your old password. Try again."
   - A locked row that changed or arrived while the change ran, and one that did not open under the current password
     (sealed under a third one, or in a format this build does not read), is settled after the commit: opened under the
     current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. One that does
-    not open, or whose row moved again under the settle, never fails the change: it is left as it is and named by one
-    sentence for both kinds: "Notes changed the password. One locked note still has the password it was locked with:
+    not open, whose row moved again under the settle, or whose write the store refuses, never fails the change: it is
+    left as it is and named by one sentence for all three kinds: "Notes changed the password. One locked note still has
+    the password it was locked with:
     the one updated {time}. To move it to the new password, open it with that password and copy its text into a new
     note." (for several: "{n} locked notes still have the password they were locked with: the ones updated {t1},
     {t2}. To move them to the new password, open each with that password and copy its text into a new note."). The
     sentence stands in the attention line (Status), red. A change that leaves notes is finished all the same, and the
     form closes saying nothing.
 - **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the server has
-  no keyring, delete the Keychain item, stop the sync, and show the unlock screen. Local plaintext stays; dirty notes
+  no keyring, delete the Keychain item, stop the sync, and show the unlock screen. The session ends at once, before
+  the screen changes: the password, every open copy, a kept commit, the lock sheet and a Lock press running or failed,
+  the undo offer, and every sentence the notes screen shows but one (the sync's, the store's, the change form's; the
+  left-notes sentence stays, so after the next unlock it still names the rows that are there). The notes screen then
+  stands empty until one more read of the record names the next screen. Local plaintext stays; dirty notes
   upload after unlock. Two causes beside these keep the item and stop the sync with their own sentence in the attention
   line: a Keychain item that cannot be read — "Notes can't read its key in the Keychain. Unlock the device and try
   again." — and a keyring that does not parse — "The server's password record is damaged. Notes can't sync, lock, unlock
@@ -307,12 +318,14 @@ discarded when it is left (the selection moves off it or clears) and each time t
 store's one rule (`discardEmptyNote`): a never-uploaded row is removed, an uploaded one becomes a tombstone, and a
 note with text or a locked one stays. A write the store refuses keeps the typed text on screen and says "Notes
 couldn't save this change. Your next change saves the note." — red, where the user is, no retry button: the next
-change writes the whole text again, and leaving the note drops it (the row too, once it is empty). A read the store
+change writes the whole text again, and leaving the note drops it (the row too, once it is empty); an open locked
+note's refused write is the same: the copy stays open, the typing stays on screen. A read the store
 refuses keeps the list as it was and says "Notes couldn't load your notes. It will try again." The edit's stands
 under the open note; a refused create ("Notes couldn't create a note. Try again."), delete ("Notes couldn't delete
 the note. Try again.") or undo ("Notes couldn't undo the delete. Try again.") says it in the attention line instead,
-where it happened; a refused read stands under the open note, or in the attention line when none is open. Only the
-sync trigger waits 2 s. Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a
+where it happened; a refused read stands under the open note, or in the attention line when none is open. Each ends
+with the next attempt of its own kind that lands (an edit's also when its note is left, an undo's also when its offer
+ends). Only the sync trigger waits 2 s. Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a
 tombstone (`deleted = 1`, no content).
 
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
@@ -391,7 +404,8 @@ restore: set `base_version = 0` and mark it dirty, so the next push re-creates i
 **When**: app launch, app becomes active (on the notes screen alone: the no-connection screen rechecks instead,
 and nothing runs on the unlock and setup screens), at once when a lock or a Change Password finds no keyring on the
 server (App), and 2 s after the last edit — a delete, an
-undo, a discarded empty note, a lock, a relock and an edit to an open locked note included; creating a note is not a
+undo, a discarded empty note, a lock and an edit to an open locked note included; a lock of a note the session holds
+open writes nothing and schedules nothing; creating a note is not a
 trigger, its first edit is. Pull-to-refresh is not offered: it would duplicate the automatic triggers and has no gesture on macOS.
 
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its
@@ -416,7 +430,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   that opens the notes afresh; no loop — a store does not heal by itself.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, in-memory local search, New Note, swipe to delete with a five-second Undo offer — a locked note like any
-  other, whether the session holds a copy open or not; the Undo restores the row with its blob, uploaded or not) and a
+  other, whether the session holds a copy open or not; the Undo restores the row with its blob, uploaded or not, and
+  selects it at once when the delete had cleared the selection: a locked one shows its locked state, the prompt or the
+  automatic open, with no wait for a sync) and a
   plain-text Markdown editor with a Preview toggle. An empty list says "No Notes" on the list's background, not in a
   row. Change Password is one form that closes when a change finishes, with one entry point on iPhone, the list's
   toolbar (a key glyph, "Change Password"; a gear promises a list of settings): the open note's toolbar keeps New Note
@@ -426,27 +442,37 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   bar (File > New Note ⌘N; a Note menu with Lock Note ⌘L). The sync status is the attention line at the bottom of the
   note list (see Status).
 - A locked note shows a lock in the list and a password prompt in the detail; unlocking opens it for this session
-  only, and locking asks for the current account password when the session has not verified it already (the same
-  one the keyring verifies), because a typo there would seal the note with no way back. With the session's
-  verified password, Lock seals straight away — the note reopens under the same password, so the confirm would
-  guard nothing — and the sealed note's detail stays on the locked state (an Unlock press reopens it): the press
-  ending back in the editor would read as nothing happening. That Unlock is a prominent button on iPhone like the
-  forms' submits. An open the session's password starts on its own (a locked note selected from the list) shows no
-  button while it works; when it fails, its sentence stands with this Unlock under it, which tries the open again.
+  only, and locking asks for the current account password when the session holds none (the same one the keyring
+  verifies), because a typo there would seal the note with no way back. With the session's password, Lock seals
+  straight away — the note reopens under the same password, so the confirm would guard nothing — and the sealed
+  note's detail stays on the locked state (an Unlock press reopens it): the press ending back in the editor would
+  read as nothing happening. That Unlock is a prominent button on iPhone like the forms' submits. Left and selected
+  again in the same session, a note this session sealed stays on that look: nothing opens it by itself, a sync or a
+  finished password change included, while the row is the one this device sealed. A pull that replaces it (another
+  device opened the note and locked it again) ends that: the note is no longer one this session sealed, and selected,
+  it opens by itself. An open the session's password starts on its own (a locked note selected from the list) shows
+  no button while it works; when it fails, its sentence stands with this Unlock under it, which tries the open again.
+  Each time a note becomes locked while it is selected, its locked state starts fresh, with no sentence from an
+  earlier spell.
 - One Lock press and one Unlock press at a time: the toolbar's Lock Note, the menu's and the locked detail's Unlock
   are disabled while their flow runs, and the editor takes no typing while a press does. Each form has its own
-  working state and failure line, cleared before each attempt.
+  working state and failure line, cleared before each attempt and when the form closes, so the form opens with no
+  sentence; the kept commit's sentence alone is still there when it opens again. A change whose form is closed while
+  it runs goes on, and its failure is dropped.
 - A lock's keyring read that fails for transport says "Notes can't reach the server to lock this note. Connect to
   your tailnet and try again."; any other answer says "Notes couldn't lock the note. Try again." A keyring that does not
   parse says the keyring sentence (Flows, Stale key). No keyring on the server ends the press and starts a sync
   at once, which routes to setup (Stale key), as a Change Password does. Locking an open copy again writes nothing: the
-  store already holds its latest blob, so the row keeps its last edit's date.
+  store already holds its latest blob, so the row keeps its last edit's date, and the detail keeps the just-sealed look
+  until the note is left; left and selected again, a note this session did not seal opens by itself. A failed press's
+  sentence stands under its note until the selection leaves the note or the session ends; a later Lock press tries
+  again.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password
   is incorrect. Try again." and clear the field; a blob in a format this reader does not know says "Notes can't read
   this note's lock. Update Notes on this device and try again." and keeps the typing. The password a typed open
   succeeds with becomes the session's only while the session holds none: a second password that opens one note is not
-  the account's. The verified-password open keeps the cache on the format error. Refused by the note's blob, it reads
-  the keyring once:
+  the account's. An open with the session's password keeps it on the format error. Refused by the note's blob, it
+  reads the keyring once:
   - the keyring still opens under the session's password: the note is the odd one. "This note wasn't locked with your
     current password. Enter the password it was locked with." The session keeps its password, and the detail stands
     the prompt for that password, a later typo in it included.
@@ -459,7 +485,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
     again.
   A refusal of the session's password by the keyring on a seal is never a typing mistake either: it says the
   changed-on-another-device sentence, and a Lock press refused that way opens the lock sheet with the sentence and its
-  field.
+  field while its note is still selected; with the selection moved, the sentence stands as the press's line for its
+  note. A wrong password typed into the lock sheet refuses the typed one alone: the field is emptied and a password
+  the session already holds stays.
 - The editor's first line and the Preview's start at one top and left edge, in the same body font: neither view
   keeps an inset of its own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
