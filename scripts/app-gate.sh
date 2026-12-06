@@ -55,7 +55,14 @@ echo "== xcodebuild build, simulator $SIM_NAME ($DEVICE_ID)"
 xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" build
 
 echo "== xcodebuild test, simulator $SIM_NAME ($DEVICE_ID)"
-xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" test
+TEST_LOG="$(mktemp -t notes-app-gate)"
+trap 'rm -f "$TEST_LOG"' EXIT
+xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" test | tee "$TEST_LOG"
+# xcodebuild restarts the bundle after a crash, and the restart lines are the only place the crash is named.
+if grep -q 'Restarting after unexpected exit' "$TEST_LOG"; then
+    echo "a test process crashed and xcodebuild restarted it" >&2
+    exit 1
+fi
 
 # macOS UI tests stay out: on macOS 27.2 beta the launch attaches no window scene and the runner crashes (Runner._applyScopingTraits).
 
