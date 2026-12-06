@@ -387,7 +387,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     // Calls 1–3 are the first sync's paged pull; calls 4–6 are the restored
     // walk — the probe, the refetch from zero, and the dropped second page.
-    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 6), masterKey: { key })
+    let sync = Sync(
+        store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { key })
 
     let keptID = testID()
     let lostID = testID()
@@ -425,7 +427,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     // Calls 1–4 are the first walk (page size one: its last page claims more, so it ends on an empty page), 5
     // the probe, 6 the refetch from 0; 7, the one dropped, is the second resync page.
-    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 7), masterKey: { key })
+    let sync = Sync(
+        store: store, api: ChangesDrop(fake, drop: 7), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { key })
 
     let keptID = testID()
     let otherID = testID()
@@ -470,7 +474,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, _) = try makeClient(fake: fake, key: key)
-    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 1), masterKey: { key })
+    let sync = Sync(
+        store: store, api: ChangesDrop(fake, drop: 1), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { key })
 
     let id = testID()
     try store.createNote(id: id, text: "too large", now: 1)
@@ -622,7 +628,13 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
-    let (store, sync) = try makeClient(fake: fake, key: key)
+    // A zone no device is likely in: dated in the device's instead, the line would differ on any machine.
+    let zone = try #require(TimeZone(identifier: "Pacific/Kiritimati"))
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    let store = try LocalStore(path: tempStoreURL("conflict-copy-line"))
+    let sync = Sync(
+        store: store, api: fake, locale: .autoupdatingCurrent, calendar: calendar, masterKey: { key })
 
     let id = testID()
     try store.createNote(id: id, text: "mine", now: 1)
@@ -634,7 +646,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone.current
+    formatter.timeZone = zone
     formatter.dateFormat = "yyyy-MM-dd HH:mm"
     let serverEditedAt = try #require(await fake.row(id: id)).updatedAt
     let date = formatter.string(from: Date(timeIntervalSince1970: Double(serverEditedAt) / 1000))
@@ -741,7 +753,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     // Calls 1–3 are the first walk; call 4 probes the first restore; call 5 refetches from 0 and commits the
     // resync's first page; call 6, the one dropped, would have fetched the second.
-    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 6), masterKey: { key })
+    let sync = Sync(
+        store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { key })
 
     let keptID = testID()
     let lostID = testID()
@@ -773,7 +787,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, _) = try makeClient(fake: fake, key: key)
-    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 1, failure: .badRequest), masterKey: { key })
+    let sync = Sync(
+        store: store, api: ChangesDrop(fake, drop: 1, failure: .badRequest), locale: .autoupdatingCurrent,
+        calendar: .autoupdatingCurrent, masterKey: { key })
 
     let id = testID()
     try store.createNote(id: id, text: "typed", now: 1)
@@ -805,7 +821,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     // Calls 1–3 are the first walk; call 4 probes the restore; call 5 refetches from 0 and commits the resync's
     // first page; call 6, the one dropped, would have fetched the second.
-    let sync = Sync(store: store, api: ChangesDrop(fake, drop: 6), masterKey: { key })
+    let sync = Sync(
+        store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { key })
 
     let keptID = testID()
     let lostID = testID()

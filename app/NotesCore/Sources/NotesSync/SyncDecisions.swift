@@ -18,8 +18,8 @@ struct ConflictCopy: Equatable {
 }
 
 enum RowWrite: Equatable {
-    case insert(id: String, text: String?, blob: Data?, base: Int, updatedAt: Int)
-    case replace(id: String, revision: Int, text: String?, blob: Data?, base: Int, updatedAt: Int)
+    case insert(id: String, content: PulledContent, base: Int, updatedAt: Int)
+    case replace(id: String, revision: Int, content: PulledContent, base: Int, updatedAt: Int)
     case rebase(id: String, revision: Int, base: Int)
     case remove(id: String, revision: Int)
 }
@@ -131,7 +131,7 @@ enum SyncDecisions {
             let existing = local[row.id]
             // A clean note on a living row's version is this device's own upload come back, so its `updatedAt` stands; a
             // deleted row at the same version is still a delete.
-            if let existing, existing.dirty || (row.content != .deleted && row.version == existing.base) { continue }
+            if let existing, existing.isDirty || (row.content != .deleted && row.version == existing.base) { continue }
             let write: RowWrite
             switch (row.content, existing) {
             case (.deleted, nil):
@@ -147,12 +147,10 @@ enum SyncDecisions {
                     row.version < existing.base
                     ? .rebase(id: row.id, revision: existing.revision, base: row.version)
                     : .replace(
-                        id: row.id, revision: existing.revision, text: content.text, blob: content.blob,
-                        base: row.version, updatedAt: row.updatedAt)
+                        id: row.id, revision: existing.revision, content: content, base: row.version, updatedAt: row.updatedAt)
             case (.live(let blob), nil):
-                let content = try content(of: blob, row: row, key: key)
                 write = .insert(
-                    id: row.id, text: content.text, blob: content.blob, base: row.version, updatedAt: row.updatedAt)
+                    id: row.id, content: try content(of: blob, row: row, key: key), base: row.version, updatedAt: row.updatedAt)
             }
             writes.append(write)
             local[row.id] = applying(write, over: existing)
@@ -162,23 +160,27 @@ enum SyncDecisions {
 
     private static func applying(_ write: RowWrite, over existing: Note?) -> Note? {
         switch write {
-        case .insert(let id, let text, let blob, let base, let updatedAt):
-            return Note(
-                id: id, text: text, updatedAt: updatedAt, blob: blob, deleted: false, base: base, dirty: false,
-                revision: 0)
-        case .replace(let id, let revision, let text, let blob, let base, let updatedAt):
-            return Note(
-                id: id, text: text, updatedAt: updatedAt, blob: blob, deleted: false, base: base, dirty: false,
-                revision: revision)
+        case .insert(let id, let content, let base, let updatedAt):
+            return note(id: id, content: content, base: base, updatedAt: updatedAt, revision: 0)
+        case .replace(let id, let revision, let content, let base, let updatedAt):
+            return note(id: id, content: content, base: base, updatedAt: updatedAt, revision: revision)
         case .rebase(let id, let revision, let base):
             return existing.map {
                 Note(
                     id: id, text: $0.text, updatedAt: $0.updatedAt, blob: $0.blob, deleted: $0.deleted,
-                    base: base, dirty: true, revision: revision)
+                    base: base, isDirty: true, revision: revision)
             }
         case .remove:
             return nil
         }
+    }
+
+    private static func note(
+        id: String, content: PulledContent, base: Int, updatedAt: Int, revision: Int
+    ) -> Note {
+        Note(
+            id: id, text: content.text, updatedAt: updatedAt, blob: content.blob, deleted: false, base: base,
+            isDirty: false, revision: revision)
     }
 
     private static func content(of blob: Data, row: NoteRow, key: SymmetricKey) throws -> PulledContent {
@@ -210,7 +212,8 @@ enum SyncDecisions {
     }
 }
 
-private enum PulledContent {
+/// A living row as the store keeps it: a locked note's blob, or the text a plain one decrypts to.
+enum PulledContent: Equatable {
     case text(String)
     case lockedBlob(Data)
 

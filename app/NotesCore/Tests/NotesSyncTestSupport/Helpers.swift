@@ -31,9 +31,13 @@ public func makeLockedNoteData(
     try NotesCrypto.makeLockedNote(text, id: id, password: password, iterations: 100)
 }
 
+/// The client's settings are fixed ones, so no sentence it makes depends on the machine's.
 public func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalStore, sync: Sync) {
     let store = try LocalStore(path: tempStoreURL("unit"))
-    let sync = Sync(store: store, api: fake, masterKey: { key })
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let sync = Sync(
+        store: store, api: fake, locale: Locale(identifier: "en_US"), calendar: calendar, masterKey: { key })
     return (store, sync)
 }
 

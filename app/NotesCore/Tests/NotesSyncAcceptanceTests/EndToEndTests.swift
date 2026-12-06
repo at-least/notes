@@ -68,7 +68,9 @@ func twoDevicesSyncThroughLabServer() async throws {
 
     func makeDevice() throws -> (store: LocalStore, sync: Sync) {
         let store = try LocalStore(path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))
-        return (store, Sync(store: store, api: api, masterKey: { key }))
+        let sync = Sync(
+            store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, masterKey: { key })
+        return (store, sync)
     }
     let deviceA = try makeDevice()
     let deviceB = try makeDevice()

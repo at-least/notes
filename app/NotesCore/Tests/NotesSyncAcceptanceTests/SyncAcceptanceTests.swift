@@ -64,7 +64,9 @@ private struct KeyReaderFailure: Error {}
     let path = tempStoreURL("resume-point-advance")
 
     let first = try LocalStore(path: path)
-    let firstSync = Sync(store: first, api: fake, masterKey: { key })
+    let firstSync = Sync(
+        store: first, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { key })
     for index in 0..<3 {
         let id = testID()
         await fake.overwriteRow(
@@ -74,7 +76,9 @@ private struct KeyReaderFailure: Error {}
     #expect(await fake.changeCalls() == [0, 2])
 
     let reopened = try LocalStore(path: path)
-    let reopenedSync = Sync(store: reopened, api: fake, masterKey: { key })
+    let reopenedSync = Sync(
+        store: reopened, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { key })
     #expect(await reopenedSync.syncNow() == .idle)
     #expect(await fake.changeCalls() == [0, 2, 3])
     #expect(try reopened.notes().count == 3)
@@ -231,7 +235,9 @@ private struct KeyReaderFailure: Error {}
 @Test func aKeychainReadThatFailsStopsTheSyncWithItsOwnMessage() async throws {
     let fake = FakeNotesAPI(epoch: "epoch-1")
     let store = try LocalStore(path: tempStoreURL("keychain-unreadable"))
-    let sync = Sync(store: store, api: fake, masterKey: { throw KeychainReadFailure.keychainUnreadable })
+    let sync = Sync(
+        store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { throw KeychainReadFailure.keychainUnreadable })
     let id = testID()
     try store.createNote(id: id, text: "typed", now: 1)
 
@@ -383,18 +389,36 @@ private struct KeyReaderFailure: Error {}
     #expect(try store.notes().map(\.id) == [b, a])
 }
 
+@Test func notesThatShareAnEditTimeListAndUploadByTheirId() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    try store.createNote(id: "zebra", text: "zebra", now: 1)
+    try store.createNote(id: "apple", text: "apple", now: 1)
+
+    // Created zebra first, so an order by insertion would give it first in both.
+    #expect(try store.notes().map(\.id) == ["apple", "zebra"])
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.putCalls() == ["apple", "zebra"])
+}
+
 @Test func syncWithoutAUsableKeyStopsBeforeAnyRequest() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
 
     let lockedStore = try LocalStore(path: tempStoreURL("locked"))
-    let locked = Sync(store: lockedStore, api: fake, masterKey: { nil })
+    let locked = Sync(
+        store: lockedStore, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { nil })
     #expect(await locked.syncNow() == .needsUnlock)
     #expect(await fake.changeCalls().isEmpty)
 
     let noKeyring = FakeNotesAPI(epoch: "epoch-1")
     let freshStore = try LocalStore(path: tempStoreURL("fresh-server"))
-    let fresh = Sync(store: freshStore, api: noKeyring, masterKey: { key })
+    let fresh = Sync(
+        store: freshStore, api: noKeyring, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { key })
     #expect(await fresh.syncNow() == .needsUnlock)
     #expect(await noKeyring.changeCalls().isEmpty)
 }
@@ -402,7 +426,9 @@ private struct KeyReaderFailure: Error {}
 @Test func aKeyReadersFailureThatIsNotTheKeychainsIsRetried() async throws {
     let fake = FakeNotesAPI(epoch: "epoch-1")
     let store = try LocalStore(path: tempStoreURL("key-error"))
-    let sync = Sync(store: store, api: fake, masterKey: { throw KeyReaderFailure() })
+    let sync = Sync(
+        store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        masterKey: { throw KeyReaderFailure() })
 
     #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
     #expect(await fake.changeCalls().isEmpty)

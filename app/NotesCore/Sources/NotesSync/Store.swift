@@ -114,7 +114,7 @@ public final class LocalStore: Sendable {
     public func notes() throws -> [Note] {
         try database.withLock { db in
             try db.rows(
-                "SELECT \(Self.noteColumns) FROM notes WHERE deleted = 0 ORDER BY edited_at DESC",
+                "SELECT \(Self.noteColumns) FROM notes WHERE deleted = 0 ORDER BY edited_at DESC, id",
                 read: Self.readNote
             )
         }
@@ -161,6 +161,7 @@ public final class LocalStore: Sendable {
         }
     }
 
+    /// The `seal` runs under the store's lock with its write transaction open: it must not touch the store.
     public func sealPlainNote(id: String, now: Int, seal: (String) throws -> Data) throws -> Bool {
         try database.withLock { db in
             try db.transaction {
@@ -254,7 +255,7 @@ public final class LocalStore: Sendable {
     func dirtyNoteIDs() throws -> [String] {
         try database.withLock { db in
             try db.rows(
-                "SELECT id FROM notes WHERE dirty = 1 ORDER BY edited_at",
+                "SELECT id FROM notes WHERE dirty = 1 ORDER BY edited_at, id",
                 read: { columnText(from: $0, at: 0) }
             )
         }
@@ -394,26 +395,26 @@ public final class LocalStore: Sendable {
             try db.transaction {
                 for write in writes {
                     switch write {
-                    case .insert(let id, let text, let blob, let base, let updatedAt):
+                    case .insert(let id, let content, let base, let updatedAt):
                         try db.update(
                             "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, ?, ?, 0, 0, 0)",
                             bind: {
                                 bindText(in: $0, at: 1, value: id)
-                                bindText(in: $0, at: 2, value: text)
-                                bindBlob(in: $0, at: 3, value: blob)
+                                bindText(in: $0, at: 2, value: content.text)
+                                bindBlob(in: $0, at: 3, value: content.blob)
                                 bindInt(in: $0, at: 4, value: updatedAt)
                                 bindInt(in: $0, at: 5, value: base)
                             }
                         )
-                    case .replace(let id, let revision, let text, let blob, let base, let updatedAt):
+                    case .replace(let id, let revision, let content, let base, let updatedAt):
                         try db.update(
                             """
                             UPDATE notes SET text = ?, blob = ?, deleted = 0, dirty = 0,
                               base_version = ?, edited_at = ? WHERE id = ? AND revision = ?
                             """,
                             bind: {
-                                bindText(in: $0, at: 1, value: text)
-                                bindBlob(in: $0, at: 2, value: blob)
+                                bindText(in: $0, at: 1, value: content.text)
+                                bindBlob(in: $0, at: 2, value: content.blob)
                                 bindInt(in: $0, at: 3, value: base)
                                 bindInt(in: $0, at: 4, value: updatedAt)
                                 bindText(in: $0, at: 5, value: id)
@@ -470,7 +471,7 @@ public final class LocalStore: Sendable {
             blob: columnBlobOrNil(from: stmt, at: 2),
             deleted: columnInt(from: stmt, at: 5) == 1,
             base: columnInt(from: stmt, at: 4),
-            dirty: columnInt(from: stmt, at: 6) == 1,
+            isDirty: columnInt(from: stmt, at: 6) == 1,
             revision: columnInt(from: stmt, at: 7)
         )
     }

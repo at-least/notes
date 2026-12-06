@@ -190,7 +190,8 @@ import Testing
     let path = tempStoreURL("resume-point")
 
     let firstStore = try LocalStore(path: path)
-    let firstSync = Sync(store: firstStore, api: fake, masterKey: { key })
+    let firstSync = Sync(
+        store: firstStore, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, masterKey: { key })
     for index in 0..<3 {
         let id = testID()
         await fake.overwriteRow(
@@ -204,7 +205,8 @@ import Testing
     let lateID = testID()
     await fake.overwriteRow(
         id: lateID, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("late", id: lateID, key: key))
-    let lateSync = Sync(store: reopened, api: fake, masterKey: { key })
+    let lateSync = Sync(
+        store: reopened, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, masterKey: { key })
     #expect(await lateSync.syncNow() == .idle)
     // A full page reports more=true, hence the extra last call.
     let calls = await fake.changeCalls()
@@ -255,7 +257,11 @@ import Testing
     let otherKey = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
-    let (store, sync) = try makeClient(fake: fake, key: key)
+    let locale = Locale(identifier: "en_US")
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try utc()
+    let store = try LocalStore(path: tempStoreURL("unit"))
+    let sync = Sync(store: store, api: fake, locale: locale, calendar: calendar, masterKey: { key })
 
     let id = testID()
     await fake.overwriteRow(
@@ -264,7 +270,7 @@ import Testing
     let firstTick = FakeNotesAPI.clockStart + 1
     #expect(
         await sync.syncNow()
-            == .failed(SyncMessages.undecryptable(receivedAt: firstTick, locale: .current, calendar: .current)))
+            == .failed(SyncMessages.undecryptable(receivedAt: firstTick, locale: locale, calendar: calendar)))
     #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, pending: false))
     #expect(await fake.changeCalls() == [0])
 }
@@ -636,7 +642,7 @@ private func makeNote(
     id: String = "server-id", text: String? = "local", blob: Data? = nil, deleted: Bool = false,
     base: Int = 2, dirty: Bool = true, revision: Int = 7
 ) -> Note {
-    Note(id: id, text: text, updatedAt: 100, blob: blob, deleted: deleted, base: base, dirty: dirty, revision: revision)
+    Note(id: id, text: text, updatedAt: 100, blob: blob, deleted: deleted, base: base, isDirty: dirty, revision: revision)
 }
 
 private func row(version: Int, content: NoteContent, updatedAt: Int = 55) -> NoteRow {
@@ -722,7 +728,7 @@ private func utc() throws -> TimeZone {
     #expect(try plan([:], [deleted]) == [])
     #expect(
         try plan([:], [living])
-            == [.insert(id: "server-id", text: "server", blob: nil, base: 3, updatedAt: 55)])
+            == [.insert(id: "server-id", content: .text("server"), base: 3, updatedAt: 55)])
 
     #expect(try plan(local(dirty: true, base: 1), [deleted]) == [])
     #expect(try plan(local(dirty: true, base: 1), [living]) == [])
@@ -737,11 +743,11 @@ private func utc() throws -> TimeZone {
     #expect(try plan(local(dirty: false, base: 2), [deleted]) == [.remove(id: "server-id", revision: 7)])
     #expect(
         try plan(local(dirty: false, base: 2), [living])
-            == [.replace(id: "server-id", revision: 7, text: "server", blob: nil, base: 3, updatedAt: 55)])
+            == [.replace(id: "server-id", revision: 7, content: .text("server"), base: 3, updatedAt: 55)])
 
     #expect(
         try plan([:], [row(version: 3, content: .live(Data([2, 5])))])
-            == [.insert(id: "server-id", text: nil, blob: Data([2, 5]), base: 3, updatedAt: 55)])
+            == [.insert(id: "server-id", content: .lockedBlob(Data([2, 5])), base: 3, updatedAt: 55)])
 
     // The unreadable blob holds the own-upload rule ahead of the blob rule.
     #expect(try plan(local(dirty: false, base: 3), [living]) == [])
@@ -762,8 +768,8 @@ private func utc() throws -> TimeZone {
                 row(version: 4, content: .live(serverText)),
             ])
             == [
-                .insert(id: "server-id", text: "server", blob: nil, base: 3, updatedAt: 55),
-                .replace(id: "server-id", revision: 0, text: "server", blob: nil, base: 4, updatedAt: 55),
+                .insert(id: "server-id", content: .text("server"), base: 3, updatedAt: 55),
+                .replace(id: "server-id", revision: 0, content: .text("server"), base: 4, updatedAt: 55),
             ])
     #expect(
         try plan(
@@ -774,7 +780,7 @@ private func utc() throws -> TimeZone {
             ])
             == [
                 .remove(id: "server-id", revision: 7),
-                .insert(id: "server-id", text: "server", blob: nil, base: 4, updatedAt: 55),
+                .insert(id: "server-id", content: .text("server"), base: 4, updatedAt: 55),
             ])
 
     let lockedLocal = makeNote(text: nil, blob: Data([2, 7]), base: 2, dirty: false)
@@ -807,6 +813,23 @@ private func utc() throws -> TimeZone {
     #expect(throws: SyncEnd.cantSync) {
         try SyncDecisions.wireContent(of: makeNote(text: nil, blob: nil), key: key)
     }
+}
+
+@Test func aRefusalKeepsTheFirstTitleOfItsKindAndLeavesTheOtherKindAlone() {
+    let both = Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad")
+
+    #expect(Refusals().refusing(.tooLarge, title: "Big") == Refusals(tooLargeTitle: "Big", rejectedTitle: nil))
+    #expect(Refusals().refusing(.badRequest, title: "Bad") == Refusals(tooLargeTitle: nil, rejectedTitle: "Bad"))
+    #expect(both.refusing(.tooLarge, title: "Later") == both)
+    #expect(both.refusing(.badRequest, title: "Later") == both)
+    #expect(Refusals(rejectedTitle: "Bad").refusing(.tooLarge, title: "Big") == both)
+}
+
+@Test(arguments: [NotesAPIError.network, .serverError(500), .badResponse])
+func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
+    let both = Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad")
+
+    #expect(both.refusing(error, title: "Third") == nil)
 }
 
 @Test func aKeyReadFailureEndsTheSyncByWhatTheReaderThrew() {
@@ -952,7 +975,7 @@ private func utc() throws -> TimeZone {
 
 @Test func aNoteTitlesItselfFromItsFirstNonEmptyLine() {
     func title(_ text: String?) -> String {
-        Note(id: "n", text: text, updatedAt: 0, blob: nil, deleted: false, base: 0, dirty: true, revision: 0).title
+        Note(id: "n", text: text, updatedAt: 0, blob: nil, deleted: false, base: 0, isDirty: true, revision: 0).title
     }
     #expect(title("first\nsecond") == "first")
     #expect(title("\n \nsecond") == "second")
@@ -1024,7 +1047,7 @@ private func utc() throws -> TimeZone {
     #expect(edited.revision == 1)
 
     try store.writePullPage(
-        writes: [.replace(id: id, revision: 1, text: "server", blob: nil, base: 5, updatedAt: 3)],
+        writes: [.replace(id: id, revision: 1, content: .text("server"), base: 5, updatedAt: 3)],
         resume: 1, epoch: "epoch", resync: .none)
     let pulled = try #require(try store.note(id: id))
     #expect(pulled.text == "server")
@@ -1034,7 +1057,7 @@ private func utc() throws -> TimeZone {
     #expect(try store.note(id: id)?.revision == 1)
 
     try store.writePullPage(
-        writes: [.replace(id: id, revision: 99, text: "loser", blob: nil, base: 6, updatedAt: 4)],
+        writes: [.replace(id: id, revision: 99, content: .text("loser"), base: 6, updatedAt: 4)],
         resume: 2, epoch: "epoch", resync: .none)
     #expect(try store.note(id: id)?.text == "server")
 
@@ -1218,8 +1241,8 @@ private func utc() throws -> TimeZone {
     #expect(throws: LocalStoreError.self) {
         try store.writePullPage(
             writes: [
-                .insert(id: other, text: "server", blob: nil, base: 1, updatedAt: 2),
-                .insert(id: colliding, text: "server", blob: nil, base: 1, updatedAt: 2),
+                .insert(id: other, content: .text("server"), base: 1, updatedAt: 2),
+                .insert(id: colliding, content: .text("server"), base: 1, updatedAt: 2),
             ],
             resume: 9, epoch: "epoch-1", resync: .started(ids: [other]))
     }
