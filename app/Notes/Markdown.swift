@@ -112,7 +112,6 @@ enum Markdown {
         var headingLevel: Int
     }
 
-    /// A line the inline parser rejects renders raw: the one `try?` kept by design.
     private static func parse(line: String) -> Parsed {
         var styled =
             (try? AttributedString(
