@@ -859,8 +859,8 @@ private func utc() throws -> TimeZone {
     func status(_ end: SyncEnd?, _ refusals: Refusals = Refusals()) -> SyncStatus {
         SyncStatus(end: end, refusals: refusals, locale: locale, calendar: calendar)
     }
-    let tooLarge = Refusals(tooLarge: "Big", rejected: nil)
-    let both = Refusals(tooLarge: "Big", rejected: "Bad")
+    let tooLarge = Refusals(tooLargeTitle: "Big", rejectedTitle: nil)
+    let both = Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad")
 
     #expect(status(nil) == .idle)
     #expect(status(.offline) == .idle)
@@ -875,10 +875,10 @@ private func utc() throws -> TimeZone {
     #expect(status(.cantSync) == .retrying("Notes couldn't sync. It will try again."))
 
     #expect(status(nil, both) == .failed("“Big” is too large to sync. Shorten it or split it."))
-    #expect(status(nil, Refusals(rejected: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
+    #expect(status(nil, Refusals(rejectedTitle: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
 
     #expect(status(.offline, tooLarge) == .failed("“Big” is too large to sync. Shorten it or split it."))
-    #expect(status(.offline, Refusals(rejected: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
+    #expect(status(.offline, Refusals(rejectedTitle: "Bad")) == .failed("“Bad” couldn't sync. Copy its text into a new note."))
     #expect(status(.keychainUnreadable, tooLarge) == .failed(keychainSentence))
     #expect(status(.serverProblem, tooLarge) == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
     #expect(status(.cantSync, tooLarge) == .retrying("Notes couldn't sync. It will try again."))
