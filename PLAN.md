@@ -70,7 +70,6 @@ server/                 Go module `notes/server`
   acceptance_test.go    the contract's tests (build tag `acc`, HTTP only)
   server_test.go        the store's unit tests
   testing_test.go       fixtures both suites share
-  testing_acc_test.go   fixtures the acceptance suite alone needs
 scripts/deploy.sh       run on lab: build ~/go/bin/notes, restart notes.service
 scripts/server-gate.sh  run on the mini or lab
 scripts/app-gate.sh     run on the mini
@@ -128,7 +127,8 @@ CREATE TABLE keyring (
 ```
 
 Open with `journal_mode=WAL`, `busy_timeout=5000`, and one `*sql.DB` with `SetMaxOpenConns(1)`: writes are
-serialized, so `max(seq)+1` cannot race.
+serialized, so `max(seq)+1` cannot race. A commit SQLite refuses answers 500 and is rolled back, so the next write
+succeeds.
 
 ### Endpoints
 
@@ -512,8 +512,7 @@ Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6
 
 1. **Server** (`server/`). Schema, handlers, `main.go`. The contract's tests are `server/acceptance_test.go`
    (build tag `acc`), one per rule of the contract above; the store's unit tests are `server/server_test.go`; the
-   fixtures are `server/testing_test.go` (both suites) and `server/testing_acc_test.go` (the acceptance suite
-   alone). Gate: `scripts/server-gate.sh`.
+   fixtures are in `server/testing_test.go`, which both suites build. Gate: `scripts/server-gate.sh`.
 2. **Deploy**. `scripts/deploy.sh` on lab builds `~/go/bin/notes` and restarts `notes.service`, a unit in dotfiles
    `nixos/lab/services.nix` copying ferry's (`User = newlix`); a `notes.example.com` block in dotfiles
    `config/caddy/Caddyfile` copies ferry's. The database's backups are the NAS's hourly zrepl pull of lab's

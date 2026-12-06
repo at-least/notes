@@ -32,8 +32,7 @@ Global CLAUDE.md, "Commits and pushes": a stage commits once its gate passes.
   - Swift: `app/NotesCore/Tests/NotesSyncAcceptanceTests/`; the gate rejects `@testable` and `import SQLite3`
     there. Alone: `cd app/NotesCore && swift test --filter NotesSyncAcceptanceTests`.
   - Go: `server/acceptance_test.go` (build tag `acc`, HTTP only; the gate rejects `openStore` and `store.` in
-    it). Fixtures live in `server/testing_test.go` (both suites) and in `server/testing_acc_test.go`
-    (acceptance alone).
+    it). Fixtures live in `server/testing_test.go`, which both suites build.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never `notes.example.com` or the user's master key.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -27,6 +28,12 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /v1/keyring", s.handleGetKeyring)
 	mux.HandleFunc("PUT /v1/keyring", s.handlePutKeyring)
 	return mux
+}
+
+// writeContext is a write's request context with the client's leaving left out: the write is never cancelled half way,
+// but committed or rolled back whole.
+func writeContext(r *http.Request) context.Context {
+	return context.WithoutCancel(r.Context())
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -80,7 +87,7 @@ func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "since must be a non-negative integer")
 		return
 	}
-	notes, err := s.store.changes(since)
+	notes, err := s.store.changes(r.Context(), since)
 	if err != nil {
 		writeStoreError(w, "read changes", err)
 		return
@@ -141,7 +148,6 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "blob must be null exactly when deleted is true")
 		return
 	}
-	// The driver scans an empty stored blob back as nil, the same as NULL; scanNote relies on none being stored.
 	if !req.Deleted && len(req.Blob) == 0 {
 		writeError(w, http.StatusBadRequest, "blob must not be empty")
 		return
@@ -149,9 +155,9 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 	var res putResult[noteRow]
 	var err error
 	if req.Deleted {
-		res, err = s.store.deleteNote(id, req.BaseVersion, s.nowUnixMilli())
+		res, err = s.store.deleteNote(writeContext(r), id, req.BaseVersion, s.nowUnixMilli())
 	} else {
-		res, err = s.store.putNote(id, req.BaseVersion, req.Blob, s.nowUnixMilli())
+		res, err = s.store.putNote(writeContext(r), id, req.BaseVersion, req.Blob, s.nowUnixMilli())
 	}
 	if err != nil {
 		writeStoreError(w, "write note", err)
@@ -165,7 +171,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
-	k, err := s.store.keyring()
+	k, err := s.store.keyring(r.Context())
 	if err != nil {
 		writeStoreError(w, "read keyring", err)
 		return
@@ -191,7 +197,7 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "blob is required")
 		return
 	}
-	res, err := s.store.putKeyring(req.BaseVersion, req.Blob)
+	res, err := s.store.putKeyring(writeContext(r), req.BaseVersion, req.Blob)
 	if err != nil {
 		writeStoreError(w, "write keyring", err)
 		return
