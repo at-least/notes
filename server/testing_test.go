@@ -26,7 +26,7 @@ func newStampedTestServer(t *testing.T, dbPath string, nowUnixMilli func() int64
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() {
-		if closeErr := store.close(); closeErr != nil {
+		if closeErr := store.db.Close(); closeErr != nil {
 			t.Errorf("close store: %v", closeErr)
 		}
 	})
@@ -36,6 +36,32 @@ func newStampedTestServer(t *testing.T, dbPath string, nowUnixMilli func() int64
 	}
 	ts := httptest.NewServer((&server{store: store, epoch: epoch, nowUnixMilli: nowUnixMilli}).routes())
 	t.Cleanup(ts.Close)
+	return ts, store
+}
+
+// newClosedStoreServer answers through a server whose store is closed: no request makes a store fail, so a test of those answers starts from one that has.
+func newClosedStoreServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	ts, store := newTestServer(t, "")
+	if err := store.db.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	return ts
+}
+
+// newServerRefusingCommitsOf answers through a server whose store refuses to commit every insert into table: a TEMP
+// trigger on it breaks a deferred foreign key, which SQLite checks at COMMIT and at nothing before.
+func newServerRefusingCommitsOf(t *testing.T, table string) (*httptest.Server, *store) {
+	t.Helper()
+	ts, store := newTestServer(t, "file:"+filepath.Join(t.TempDir(), "notes.db")+"?_pragma=foreign_keys(1)")
+	for _, q := range []string{
+		`CREATE TEMP TABLE deferred (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES deferred(id) DEFERRABLE INITIALLY DEFERRED)`,
+		"CREATE TEMP TRIGGER refuse_commit AFTER INSERT ON " + table + " BEGIN INSERT INTO deferred VALUES (1, 2); END",
+	} {
+		if _, err := store.db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
 	return ts, store
 }
 

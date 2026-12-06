@@ -65,11 +65,15 @@ linters:
       exclude-functions:
         # cleanup calls: errcheck cannot tell a read's Close from a write's
         - (*database/sql.DB).Close
-        - (*database/sql.Tx).Rollback
         - (*database/sql.Rows).Close
         - (io.Closer).Close
         # a failed write of a reply's body is the client gone, and nobody is left to tell
         - (net/http.ResponseWriter).Write
+        # a write transaction lets its connection go either way: Conn.Close has nothing left to report after a COMMIT
+        # or a ROLLBACK, and Conn.Raw is called for the driver.ErrBadConn it is handed back, which makes database/sql
+        # discard the connection instead of pooling it
+        - (*database/sql.Conn).Close
+        - (*database/sql.Conn).Raw
     exhaustive:
       default-signifies-exhaustive: false
     forbidigo:

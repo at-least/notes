@@ -875,6 +875,27 @@ func TestConcurrentPutsAllSucceedAndAllComeBack(t *testing.T) {
 	}
 }
 
+// A COMMIT SQLite refuses leaves no transaction open: the next write on the same server succeeds.
+func TestARefusedCommitDoesNotRefuseTheNextWrite(t *testing.T) {
+	ts, _ := newServerRefusingCommitsOf(t, "revisions")
+	c := client{t, ts}
+	status, body := putNote(c, noteA, 0, blobOf("x"))
+	if status != 500 || len(body) != 1 || body["error"] != "write note" {
+		t.Fatalf("a put whose commit is refused: status %d body %v, want 500 {\"error\": \"write note\"}", status, body)
+	}
+	status, body = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("k")})
+	if status != 200 || body["version"] != float64(1) {
+		t.Errorf("the keyring's put right after: status %d body %v, want 200 {\"version\": 1}", status, body)
+	}
+	status, body = c.do("GET", "/v1/changes?since=0", nil)
+	if status != 200 {
+		t.Fatalf("changes after the refused put: status %d, want 200", status)
+	}
+	if notes, ok := body["notes"].([]any); !ok || len(notes) != 0 {
+		t.Errorf("changes after the refused put: notes %v, want none: the refused row is not stored", body["notes"])
+	}
+}
+
 func TestStoreFailuresAnswer500(t *testing.T) {
 	c := client{t, newClosedStoreServer(t)}
 	for _, tt := range []struct {

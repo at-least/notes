@@ -4,7 +4,11 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -54,6 +58,18 @@ func TestRevisionPerWrite(t *testing.T) {
 	}
 }
 
+func TestPutNoteRefusesAnEmptyBlob(t *testing.T) {
+	_, store := newTestServer(t, "")
+	for _, blob := range [][]byte{{}, nil} {
+		if _, err := store.putNote(t.Context(), noteA, 0, blob, 0); !errors.Is(err, errEmptyBlob) {
+			t.Errorf("putNote(%s, 0, a blob of %d bytes, 0) error %v, want errEmptyBlob", noteA, len(blob), err)
+		}
+	}
+	if notes, err := store.changes(t.Context(), 0); err != nil || len(notes) != 0 {
+		t.Errorf("changes(0) after a refused put: %+v, %v, want no note and no error", notes, err)
+	}
+}
+
 func TestEachWriteTakesASeqAboveEveryEarlierOne(t *testing.T) {
 	_, store := newTestServer(t, "")
 	var last int64
@@ -72,14 +88,14 @@ func TestEachWriteTakesASeqAboveEveryEarlierOne(t *testing.T) {
 		var res putResult[noteRow]
 		var err error
 		if write.deleted {
-			res, err = store.deleteNote(write.id, write.base, 0)
+			res, err = store.deleteNote(t.Context(), write.id, write.base, 0)
 		} else {
-			res, err = store.putNote(write.id, write.base, blobOf("x"), 0)
+			res, err = store.putNote(t.Context(), write.id, write.base, blobOf("x"), 0)
 		}
 		if err != nil || res.conflict {
 			t.Fatalf("write %d (%s base %d deleted %v) = conflict %v, error %v, want it written", i, write.id, write.base, write.deleted, res.conflict, err)
 		}
-		after, err := store.changes(last)
+		after, err := store.changes(t.Context(), last)
 		if err != nil {
 			t.Fatalf("changes(%d): %v", last, err)
 		}
@@ -110,11 +126,7 @@ func TestStoreOpensWithWalAndBusyTimeout(t *testing.T) {
 }
 
 func TestStoreFailuresAnswer500(t *testing.T) {
-	ts, store := newTestServer(t, "")
-	c := client{t, ts}
-	if err := store.close(); err != nil {
-		t.Fatalf("close store: %v", err)
-	}
+	c := client{t, newClosedStoreServer(t)}
 	for _, tt := range []struct {
 		operation    string
 		method, path string
@@ -133,12 +145,119 @@ func TestStoreFailuresAnswer500(t *testing.T) {
 	}
 }
 
-func TestStoreFailureIsLoggedWithItsCause(t *testing.T) {
-	ts, store := newTestServer(t, "")
-	c := client{t, ts}
-	if err := store.close(); err != nil {
-		t.Fatalf("close store: %v", err)
+// A deferred foreign key is checked at COMMIT, and at nothing before it.
+func TestAFailedCommitIsLoggedWithItsStep(t *testing.T) {
+	ts, _ := newServerRefusingCommitsOf(t, "revisions")
+	var logged bytes.Buffer
+	previousWriter, previousFlags := log.Writer(), log.Flags()
+	log.SetOutput(&logged)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(previousWriter)
+		log.SetFlags(previousFlags)
+	})
+	client{t, ts}.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("x")})
+	if got := logged.String(); !strings.HasPrefix(got, "write note: commit: ") {
+		t.Errorf("a write whose commit fails logged %q, want a line starting %q", got, "write note: commit: ")
 	}
+}
+
+// createNote and createKeyring each write their row from nothing and return its version.
+func createNote(ctx context.Context, store *store) (int64, error) {
+	res, err := store.putNote(ctx, noteA, 0, blobOf("x"), 0)
+	return res.version, err
+}
+
+func createKeyring(ctx context.Context, store *store) (int64, error) {
+	res, err := store.putKeyring(ctx, 0, blobOf("k"))
+	return res.version, err
+}
+
+// A COMMIT SQLite refuses leaves no transaction open: the refused row stays unread and the next write succeeds.
+func TestARefusedCommitRollsBack(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		table          string
+		refuse, follow func(context.Context, *store) (int64, error)
+		// what is stored after both: the refused put's row or the next one's
+		notes, keyring bool
+	}{
+		{"note", "revisions", createNote, createKeyring, false, true},
+		{"keyring", "keyring", createKeyring, createNote, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, store := newServerRefusingCommitsOf(t, tt.table)
+			if _, err := tt.refuse(t.Context(), store); err == nil || !strings.HasPrefix(err.Error(), "commit: ") || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+				t.Errorf("a put whose commit is refused errored %v, want the commit's error, prefixed %q", err, "commit: ")
+			}
+			if version, err := tt.follow(t.Context(), store); err != nil || version != 1 {
+				t.Errorf("the put after the refused one: version %d, error %v, want version 1 and no error", version, err)
+			}
+			notes, err := store.changes(t.Context(), 0)
+			if err != nil || (len(notes) == 1) != tt.notes || len(notes) > 1 {
+				t.Errorf("changes(0) after the refused put and the next one: %+v, %v, want a note %v", notes, err, tt.notes)
+			}
+			if k, err := store.keyring(t.Context()); err != nil || (k != nil) != tt.keyring {
+				t.Errorf("keyring after the refused put and the next one: %+v, %v, want it present %v", k, err, tt.keyring)
+			}
+		})
+	}
+}
+
+// RAISE(ROLLBACK) has ended the transaction before the store's own ROLLBACK runs, which SQLite then refuses: the
+// connection is discarded, and with it the TEMP trigger that connection alone held, so the next put goes through.
+func TestARefusedRollbackDiscardsTheConnection(t *testing.T) {
+	_, store := newTestServer(t, "")
+	const message = "rolled back by the trigger"
+	if _, err := store.db.Exec(`CREATE TEMP TRIGGER roll_back BEFORE INSERT ON revisions BEGIN SELECT RAISE(ROLLBACK, '` + message + `'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	if _, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err == nil || !strings.Contains(err.Error(), message) {
+		t.Errorf("a put a trigger rolls back errored %v, want the trigger's %q", err, message)
+	}
+	if res, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err != nil || res.version != 1 {
+		t.Errorf("the put after it: version %d, error %v, want version 1 and no error: the discarded connection's trigger is gone", res.version, err)
+	}
+}
+
+// A write that panics leaves no transaction open either: its connection is discarded and the next put goes through.
+func TestAPanicInAWriteDiscardsTheConnection(t *testing.T) {
+	_, store := newTestServer(t, "")
+	err := func() (err error) {
+		defer func() {
+			if recovered := recover(); recovered != "in the write" {
+				t.Errorf("recovered %v, want the write's panic", recovered)
+			}
+		}()
+		return store.inWriteTransaction(t.Context(), func(rowWriter) error { panic("in the write") })
+	}()
+	if err != nil {
+		t.Errorf("a panicking write returned %v, want its panic on through", err)
+	}
+	if res, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err != nil || res.version != 1 {
+		t.Errorf("the put after a panicking write: version %d, error %v, want version 1 and no error", res.version, err)
+	}
+}
+
+// A client gone before its write is answered does not cancel the write.
+func TestAWriteIsNotCancelledByItsRequest(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tt := range []struct{ name, path, body string }{
+		{"note", "/v1/notes/" + noteA, `{"base_version":0,"deleted":false,"blob":"eA=="}`},
+		{"keyring", "/v1/keyring", `{"base_version":0,"blob":"eA=="}`},
+	} {
+		recorder := httptest.NewRecorder()
+		ts.Config.Handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, tt.path, strings.NewReader(tt.body)).WithContext(ctx))
+		if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != `{"version":1}` {
+			t.Errorf("a %s's put whose request is cancelled: status %d body %s, want 200 {\"version\":1}", tt.name, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestStoreFailureIsLoggedWithItsCause(t *testing.T) {
+	c := client{t, newClosedStoreServer(t)}
 	var logged bytes.Buffer
 	previous := log.Writer()
 	log.SetOutput(&logged)
