@@ -262,7 +262,7 @@ private struct KeyReaderFailure: Error {}
     let key = try makeLockedNoteData("", id: id, password: "lock password 12").key
     try store.setText(id: id, text: "typed since", now: 2)
 
-    #expect(try store.sealPlainNote(id: id, now: 3) { try NotesCrypto.sealLockedNote($0, id: id, key: key) })
+    #expect(try store.sealPlainNote(id: id, now: 3) { try NotesCrypto.sealLockedNote($0, key: key) })
     let note = try #require(try store.note(id: id))
     #expect(note.isLocked)
     #expect(note.text == nil)
@@ -291,7 +291,7 @@ private struct KeyReaderFailure: Error {}
         #expect(
             try store.sealPlainNote(id: id, now: 4) { text in
                 Issue.record("the seal was handed \(text) for a row that is no plain note")
-                return try NotesCrypto.sealLockedNote(text, id: id, key: noteKey)
+                return try NotesCrypto.sealLockedNote(text, key: noteKey)
             } == false)
     }
     #expect(try store.note(id: locked)?.blob == blob)

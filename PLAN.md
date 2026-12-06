@@ -182,8 +182,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   `"notes/v1/lock-note/" + id`). The master key cannot open a locked note: a device holding the Keychain key is
   still locked out, which is the point. Change Password re-wraps every locked note that opens under the current
   password: each is an open under the current password and a seal under the new one, two KDFs (the seal hands back
-  the key it drew, so an open copy adopts it and costs the seal's one). A note's key carries its wrap header
-  (the blob's bytes before the note box), so sealing an edit under it is one call with no KDF per keystroke. An open
+  the key it drew, so an open copy adopts it and costs the seal's one). A note's key carries its note's id and its wrap
+  header (the blob's bytes before the note box), so sealing an edit under it is one call with no KDF per keystroke. An open
   session copy records the stored blob it is current with, read again after the open's derivation: a pull that moved
   the row meanwhile leaves no copy, and the session's password tries the new blob once more; a row the store will
   not give up, as the open begins or again after the derivation, is refused as "Notes couldn't unlock the note.
@@ -208,8 +208,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   device tell that its Keychain key is not the current one without trying to decrypt a note.
   Each `sealed` is the combined AES-GCM box of the master key's 32 bytes; salt is 16 random bytes; authenticated
   data `"notes/v1/keyring/password"`. Unwrapping reads `iterations` from the blob,
-  so a later raise needs no format change. Any other `format`, and an `iterations` PBKDF2 cannot take (below 1 or
-  above a UInt32), is refused as `unsupportedBlobFormat` before the KDF runs.
+  so a later raise needs no format change. Any other `format` or `kdf`, and an `iterations` PBKDF2 cannot take (below 1
+  or above a UInt32), is refused as `unsupportedBlobFormat` before the KDF runs.
 - **KDF**: PBKDF2-HMAC-SHA256 via `CCKeyDerivationPBKDF`, 600,000 iterations, 32-byte output. Rejected: Argon2id
   (OWASP's first choice) needs a vendored C library; PBKDF2 at the OWASP figure needs none. No minimum password
   length: the only rule is non-empty, because an empty password
