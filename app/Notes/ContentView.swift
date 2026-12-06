@@ -140,7 +140,7 @@ struct ContentView: View {
                 SettingsSheet(model: model)
             }
         #endif
-        .sheet(item: $model.lockSheet) { sheet in
+        .sheet(item: Binding(get: { model.lockSheet }, set: { if $0 == nil { model.lockSheetDismissed() } })) { sheet in
             LockNoteSheet(model: model, noteID: sheet.noteID)
                 .interactiveDismissDisabled(model.lockSheet?.working == true)
         }

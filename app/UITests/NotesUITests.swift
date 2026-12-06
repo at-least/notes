@@ -1027,7 +1027,9 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
 
+        // This session sealed the note, so selecting it again shows the just-sealed look: Unlock opens it.
         lockedRow.tap()
+        click(fresh.buttons["Unlock"])
         let editor = waitForEditor(fresh)
         XCTAssertTrue(editor.exists, "editor did not appear")
         let value = editor.value as? String ?? ""
@@ -1575,7 +1577,9 @@ final class NotesUITests: XCTestCase {
 
         XCTAssertTrue(showList(changed), "list did not reappear")
         XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row lost the locked state\n\(changed.debugDescription)")
+        // This session sealed the note, so selecting it again shows the just-sealed look: Unlock opens it.
         lockedRow.tap()
+        click(changed.buttons["Unlock"])
         let editor = waitForEditor(changed)
         XCTAssertTrue(
             editor.exists,

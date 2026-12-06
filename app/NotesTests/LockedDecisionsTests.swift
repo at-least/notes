@@ -26,11 +26,12 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.lockRoute(noteIsOpen: false, verifiedPassword: nil) == .sheet)
     }
 
-    @Test func aSealInFlightHoldsTheLockButtonWhateverIsSelected() {
-        #expect(LockedDecisions.takesLockPress(canLock: true, pressInFlight: false, sheetUp: false))
-        #expect(!LockedDecisions.takesLockPress(canLock: true, pressInFlight: true, sheetUp: false))
-        #expect(!LockedDecisions.takesLockPress(canLock: true, pressInFlight: false, sheetUp: true))
-        #expect(!LockedDecisions.takesLockPress(canLock: false, pressInFlight: false, sheetUp: false))
+    @Test func aSealInFlightOrASheetHoldsTheLockButtonWhateverIsSelectedAndAFailedPressDoesNot() {
+        let free = [Seal?.none, .refused("a", .couldNotLock)].map { LockedDecisions.takesLockPress(canLock: true, seal: $0) }
+        #expect(free == [true, true])
+        let held = [Seal.pressing("a"), .sheet("a")].map { LockedDecisions.takesLockPress(canLock: true, seal: $0) }
+        #expect(held == [false, false])
+        #expect(LockedDecisions.takesLockPress(canLock: false, seal: nil) == false)
     }
 
     @Test func theJustSealedStateShowsOnlyWhileTheSessionHoldsThePasswordAndNoOtherIsAskedFor() {
@@ -85,17 +86,51 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.keyringFailure(NotesCrypto.Error.kdfFailed(-1), failed: .couldNotLock) == .couldNotLock)
     }
 
-    @Test func aKeyringRefusalOfTheSessionPasswordOnASealSaysItChangedOnAnotherDevice() {
-        #expect(LockedDecisions.passwordRefusal(of: .typed) == .wrongPassword)
-        #expect(LockedDecisions.passwordRefusal(of: .verified) == .changedElsewhere)
+    let endsSaying: [(SealEnd, Message)] = [
+        (.refused, .wrongPassword), (.unreachable, .noConnectionToLock), (.damaged, .keyringUnusable),
+        (.failed, .couldNotLock),
+    ]
+
+    @Test func aSealEndsOnAReadOfTheRecordThatHoldsNone() {
+        #expect(LockedDecisions.sealEnd(.none) == .noRecord)
+        #expect(LockedDecisions.sealEnd(.unreachable) == .unreachable)
+        #expect(LockedDecisions.sealEnd(.sayingNothing) == .failed)
+        #expect(LockedDecisions.sealEnd(verificationFailed: NotesCrypto.Error.authenticationFailed) == .refused)
+        #expect(LockedDecisions.sealEnd(verificationFailed: NotesCrypto.Error.unsupportedBlobFormat) == .damaged)
+        let missingField = DecodingError.keyNotFound(KeyringKey.format, .init(codingPath: [], debugDescription: ""))
+        #expect(LockedDecisions.sealEnd(verificationFailed: missingField) == .damaged)
+        #expect(LockedDecisions.sealEnd(verificationFailed: NotesCrypto.Error.kdfFailed(-1)) == .failed)
+    }
+
+    @Test func aTypedPasswordsRefusalIsSaidInTheSheetAndTheSessionsOnThePressOrInASheetOverItsNote() {
+        for (end, message) in endsSaying {
+            #expect(
+                LockedDecisions.sealLanding(end, of: "a", password: .typed("typed"), selectedID: "a") == .sheet(failure: message))
+            #expect(
+                LockedDecisions.sealLanding(end, of: "a", password: .typed("typed"), selectedID: "b") == .sheet(failure: message))
+            let said = end == .refused ? Message.changedElsewhere : message
+            #expect(
+                LockedDecisions.sealLanding(end, of: "a", password: .session("session"), selectedID: "a")
+                    == (end == .refused ? .sheet(failure: said) : .press(failure: said)))
+            #expect(
+                LockedDecisions.sealLanding(end, of: "a", password: .session("session"), selectedID: "b")
+                    == .press(failure: said), "no sheet opens over another note")
+        }
+    }
+
+    @Test func aSealThatSealedFoundNothingOrFoundNoRecordEndsWithNoSentence() {
+        for end: SealEnd in [.sealed, .gone, .noRecord] {
+            #expect(LockedDecisions.sealLanding(end, of: "a", password: .typed("typed"), selectedID: "a") == .ends)
+            #expect(LockedDecisions.sealLanding(end, of: "a", password: .session("session"), selectedID: "a") == .ends)
+        }
+    }
+
+    @Test func onlyTheRecordsRefusalOfTheSessionsOwnPasswordDropsIt() {
+        #expect(LockedDecisions.dropsTheSessionPassword(.session("session"), recordRefused: true))
+        #expect(!LockedDecisions.dropsTheSessionPassword(.session("session"), recordRefused: false))
         #expect(
-            LockedDecisions.keyringFailure(
-                NotesCrypto.Error.authenticationFailed, failed: .couldNotLock, password: .verified
-            ) == .changedElsewhere)
-        #expect(
-            LockedDecisions.keyringFailure(
-                NotesCrypto.Error.unsupportedBlobFormat, failed: .couldNotLock, password: .verified
-            ) == .keyringUnusable)
+            !LockedDecisions.dropsTheSessionPassword(.typed("typed"), recordRefused: true),
+            "a wrong typed password refused the typed one alone")
     }
 
     @Test func aBlobRefusingTheSessionPasswordSaysTheNoteIsTheOddOneWhileTheKeyringStillOpens() {
@@ -115,10 +150,10 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.verifiedOpenFailure(keyring: .unreachable) == .noConnection)
     }
 
-    @Test func aKeyringReadThatFailedForTransportAloneSaysTheServerIsOutOfReach() {
-        #expect(LockedDecisions.keyringCheck(readFailed: NotesAPIError.network) == .unreachable)
-        #expect(LockedDecisions.keyringCheck(readFailed: NotesAPIError.serverError(500)) == .unknown)
-        #expect(LockedDecisions.keyringCheck(readFailed: NotesAPIError.badResponse) == .unknown)
+    @Test func aReadThatFailedForTransportAloneLeavesTheRecordUnreachableAndAnyOtherFailureSaysNothing() {
+        #expect(LockedDecisions.recordAnswer(readFailed: NotesAPIError.network) == .missing(.unreachable))
+        #expect(LockedDecisions.recordAnswer(readFailed: NotesAPIError.serverError(500)) == .missing(.sayingNothing))
+        #expect(LockedDecisions.recordAnswer(readFailed: NotesAPIError.badResponse) == .missing(.sayingNothing))
     }
 
     @Test func onlyARefusedKeyringSaysThePasswordIsStaleAndOnlyADamagedOneSaysItIsUnusable() {
@@ -130,24 +165,141 @@ struct LockedDecisionsTests {
         #expect(LockedDecisions.keyringCheck(unwrapFailed: NotesCrypto.Error.kdfFailed(-1)) == .unknown)
     }
 
-    @Test func onlyATransportFailureSaysToConnect() {
-        #expect(
-            LockedDecisions.keyringReadFailure(NotesAPIError.network, unreachable: .noConnectionToLock, failed: .couldNotLock)
-                == .noConnectionToLock)
-        #expect(
-            LockedDecisions.keyringReadFailure(
-                NotesAPIError.serverError(500), unreachable: .noConnectionToLock, failed: .couldNotLock
-            ) == .couldNotLock)
-        #expect(
-            LockedDecisions.keyringReadFailure(
-                NotesAPIError.badResponse, unreachable: .noConnection, failed: .couldNotChangePassword)
-                == .couldNotChangePassword)
+    @Test func aKeyringPutThatFailedForTransportAloneSaysToConnectOnceTheReadSaysNothingLanded() {
+        for putError in [NotesAPIError.network, NotesAPIError.serverError(500), NotesAPIError.badResponse] {
+            #expect(LockedDecisions.lostPutFailure(putError: putError, keyring: .opens) == nil, "the PUT was taken")
+            for keyring: LockedDecisions.KeyringCheck in [.refuses, .unusable, .unreachable, .unknown] {
+                #expect(
+                    LockedDecisions.lostPutFailure(putError: putError, keyring: keyring)
+                        == (putError == .network ? .noConnection : .couldNotChangePassword))
+            }
+        }
     }
 
-    @Test func anUnknownFormatKeepsTheTypingAndEverythingElseIsThePasswordsSentence() {
-        #expect(LockedDecisions.blobFailure(NotesCrypto.Error.unsupportedBlobFormat) == .unlockNoteUnreadable)
-        #expect(LockedDecisions.blobFailure(NotesCrypto.Error.authenticationFailed) == .wrongPassword)
-        #expect(LockedDecisions.blobFailure(NotesCrypto.Error.kdfFailed(-1)) == .wrongPassword)
+    @Test func anUnknownFormatKeepsTheTypingAndEverythingElseRefusesThePassword() {
+        #expect(LockedDecisions.openEnd(refusedBy: NotesCrypto.Error.unsupportedBlobFormat) == .unreadable)
+        #expect(LockedDecisions.openEnd(refusedBy: NotesCrypto.Error.authenticationFailed) == .wrongPassword)
+        #expect(LockedDecisions.openEnd(refusedBy: NotesCrypto.Error.kdfFailed(-1)) == .wrongPassword)
+    }
+
+    @Test func anOpensSentenceFollowsWhoGaveThePasswordAndTheRecordsCheck() {
+        for end: OpenEnd in [.opened, .moved, .gone] {
+            #expect(end.sentence == nil)
+        }
+        #expect(OpenEnd.unreadable.sentence == .unlockNoteUnreadable)
+        #expect(OpenEnd.rowUnreadable.sentence == .couldNotUnlock)
+        #expect(OpenEnd.wrongPassword.sentence == .wrongPassword)
+        for (check, message): (LockedDecisions.KeyringCheck, Message) in [
+            (.opens, .lockedWithAnotherPassword), (.refuses, .changedElsewhere), (.unknown, .couldNotUnlock),
+            (.unusable, .keyringUnusable), (.unreachable, .noConnection),
+        ] {
+            #expect(OpenEnd.refused(check).sentence == message)
+            #expect(OpenEnd.refused(check).asksForAnotherPassword == (check == .opens))
+        }
+    }
+
+    @Test func aChangeEndsOnAReadOfTheRecordThatHoldsNone() {
+        #expect(LockedDecisions.changeEnd(.none) == .noRecord)
+        #expect(LockedDecisions.changeEnd(.unreachable) == .failed(.noConnection))
+        #expect(LockedDecisions.changeEnd(.sayingNothing) == .failed(.couldNotChangePassword))
+    }
+
+    @Test func onlyAFinishedChangeOrOneThatFoundNoRecordClosesTheForm() {
+        let commit = KeptCommit(current: "old", new: "new", notes: [])
+        #expect(ChangeEnd.finished.closesForm && ChangeEnd.noRecord.closesForm)
+        #expect(
+            !(ChangeEnd.commitRefused(commit).closesForm || ChangeEnd.beaten.closesForm
+                || ChangeEnd.failed(.wrongPassword).closesForm))
+    }
+
+    @Test func aFailedChangeIsHeardOnlyByAFormThatStandsAndAKeptCommitOutlivesTheFormsClosing() {
+        let commit = KeptCommit(current: "old", new: "new", notes: [])
+        let running = Change.running(nil)
+        #expect(running.ending(.finished) == nil && running.ending(.noRecord) == nil)
+        #expect(running.ending(.failed(.wrongPassword)) == .failed(.wrongPassword))
+        #expect(running.ending(.beaten) == .failed(.changedElsewhere))
+        #expect(running.ending(.commitRefused(commit)) == .keptCommit(commit))
+        #expect(Change.running(commit).ending(.commitRefused(commit)) == .keptCommit(commit))
+        #expect(Change.running(commit).ending(.finished) == nil)
+
+        #expect(Change.failed(.wrongPassword).heard(formShown: false) == nil)
+        #expect(Change.failed(.wrongPassword).heard(formShown: true) == .failed(.wrongPassword))
+        #expect(Change.keptCommit(commit).heard(formShown: false) == .keptCommit(commit))
+        #expect(Change.running(nil).heard(formShown: false) == Change.running(nil))
+    }
+
+    @Test func theChangeFormReadsOneWorkingStateOneFailureAndOneKeptCommit() {
+        let commit = KeptCommit(current: "old", new: "new", notes: [])
+        #expect(Change.running(nil).keptCommit == nil && Change.running(nil).failure == nil)
+        #expect(Change.running(commit).keptCommit == commit)
+        #expect(Change.running(commit).failure == .changeNotFinished)
+        #expect(Change.keptCommit(commit).keptCommit == commit && Change.keptCommit(commit).failure == .changeNotFinished)
+        #expect(Change.failed(.wrongPassword).keptCommit == nil && Change.failed(.wrongPassword).failure == .wrongPassword)
+    }
+
+    @Test func theDetailOfALockedRowStartsFreshOrKeepsWhatStandsAndTheSessionOpensWhatItDidNotSealOrRelock() {
+        #expect(
+            Detail.decide(lockedRow: nil, hasCopy: false, standing: nil, sealedHere: false, hasPassword: true, opening: false)
+                == Detail.Decision(state: nil, startsOpen: false))
+        let open = Detail.decide(
+            lockedRow: "a", hasCopy: true, standing: nil, sealedHere: false, hasPassword: true, opening: false)
+        #expect(open == Detail.Decision(state: nil, startsOpen: false), "an open copy gets the editor")
+        #expect(
+            Detail.decide(lockedRow: "a", hasCopy: false, standing: nil, sealedHere: false, hasPassword: true, opening: false)
+                == Detail.Decision(state: LockedState(noteID: "a"), startsOpen: true))
+        #expect(
+            Detail.decide(lockedRow: "a", hasCopy: false, standing: nil, sealedHere: false, hasPassword: false, opening: false)
+                == Detail.Decision(state: LockedState(noteID: "a"), startsOpen: false))
+        #expect(
+            Detail.decide(lockedRow: "a", hasCopy: false, standing: nil, sealedHere: true, hasPassword: true, opening: false)
+                == Detail.Decision(state: LockedState(noteID: "a"), startsOpen: false), "sealed here")
+        #expect(
+            Detail.decide(lockedRow: "a", hasCopy: false, standing: nil, sealedHere: false, hasPassword: true, opening: true)
+                == Detail.Decision(state: LockedState(noteID: "a"), startsOpen: false), "already opening")
+        #expect(
+            Detail.decide(
+                lockedRow: "a", hasCopy: false, standing: LockedState(noteID: "a", relocked: true), sealedHere: false,
+                hasPassword: true, opening: false)
+                == Detail.Decision(state: LockedState(noteID: "a", relocked: true), startsOpen: false), "relocked")
+        #expect(
+            Detail.decide(
+                lockedRow: "b", hasCopy: false, standing: LockedState(noteID: "a", relocked: true), sealedHere: false,
+                hasPassword: true, opening: false)
+                == Detail.Decision(state: LockedState(noteID: "b"), startsOpen: true), "the relock's look dies with its selection"
+        )
+    }
+
+    @Test func theLockedStateOfAnEarlierSpellStandsAgainOnlyForTheSameLockedRow() {
+        let earlier = LockedState(noteID: "a", failure: .couldNotUnlock)
+        #expect(
+            Detail.decide(lockedRow: "a", hasCopy: false, standing: earlier, sealedHere: false, hasPassword: true, opening: false)
+                == Detail.Decision(state: earlier, startsOpen: false), "kept with its sentence, and not opened again")
+        #expect(
+            Detail.decide(lockedRow: "b", hasCopy: false, standing: earlier, sealedHere: false, hasPassword: true, opening: false)
+                == Detail.Decision(state: LockedState(noteID: "b"), startsOpen: true), "another row starts fresh")
+        #expect(
+            Detail.decide(
+                lockedRow: "a", hasCopy: false, standing: LockedState(noteID: "a", failure: nil, asksForPassword: true),
+                sealedHere: false, hasPassword: true, opening: false)
+                == Detail.Decision(state: LockedState(noteID: "a", failure: nil, asksForPassword: true), startsOpen: false))
+    }
+
+    @Test func aStoreRefusalsSentenceAndPlaceFollowItsKind() {
+        #expect(StoreRefusal.edit.message == .couldNotEdit && StoreRefusal.create.message == .couldNotCreate)
+        #expect(StoreRefusal.delete.message == .couldNotDelete && StoreRefusal.undo.message == .couldNotUndo)
+        #expect(StoreRefusal.read.message == .couldNotRead)
+        #expect(StoreRefusal.edit.standsUnderNote(selectedID: "a") && StoreRefusal.edit.standsUnderNote(selectedID: nil))
+        #expect(StoreRefusal.read.standsUnderNote(selectedID: "a"))
+        #expect(!StoreRefusal.read.standsUnderNote(selectedID: nil), "with no note open it stands in the attention line")
+        for kind: StoreRefusal in [.create, .delete, .undo] {
+            #expect(!kind.standsUnderNote(selectedID: "a") && !kind.standsUnderNote(selectedID: nil))
+        }
+    }
+
+    @Test func theRecordsAnswerRoutesAsTheLaunchReadsIt() {
+        #expect(RecordAnswer.present(keyring).keyring == .present(keyring))
+        #expect(RecordAnswer.missing(.none).keyring == .absent)
+        #expect(RecordAnswer.missing(.unreachable).keyring == nil && RecordAnswer.missing(.sayingNothing).keyring == nil)
     }
 
     @Test func onlyAWrongTypedPasswordEmptiesTheFieldItWasTypedIn() {
@@ -158,17 +310,6 @@ struct LockedDecisionsTests {
             .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock, .changedLeftNotes(updatedAt: [1]),
         ] {
             #expect(!kept.clearsTypedPassword)
-        }
-    }
-
-    @Test func aRefusedPasswordAndOneChangedOnAnotherDeviceDropTheSessionsPasswordAndNothingElseDoes() {
-        #expect(Message.wrongPassword.refusesPassword)
-        #expect(Message.changedElsewhere.refusesPassword)
-        for kept: Message in [
-            .noConnection, .noConnectionToLock, .couldNotLock, .keyringUnusable, .unlockNoteUnreadable,
-            .changeNotFinished, .lockedWithAnotherPassword, .couldNotUnlock,
-        ] {
-            #expect(!kept.refusesPassword)
         }
     }
 

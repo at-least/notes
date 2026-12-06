@@ -41,6 +41,10 @@ struct ChangePasswordForm: View {
         .padding(24)
         .frame(maxWidth: 400, alignment: .leading)
         .frame(maxWidth: .infinity)
+        // The form says when it stands and when it is gone, wherever it is built: the change's sentence is heard
+        // only by a form that stands to hear it.
+        .onAppear { model.changePasswordFormOpened() }
+        .onDisappear { model.changePasswordFormClosed() }
     }
 
     private func changePassword() {
@@ -48,7 +52,12 @@ struct ChangePasswordForm: View {
         let current = currentPassword
         let new = newPassword
         Task {
-            if await model.changePassword(current: current, new: new) {
+            // The button is the kept commit's retry while one stands: it reads nothing typed.
+            let closed =
+                model.hasPendingCommit
+                ? await model.retryKeptCommit()
+                : await model.changePassword(current: current, new: new)
+            if closed {
                 currentPassword = ""
                 newPassword = ""
                 onSuccess()
