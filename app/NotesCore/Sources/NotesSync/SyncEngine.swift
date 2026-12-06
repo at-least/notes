@@ -9,7 +9,7 @@ public actor Sync {
     private let masterKey: @Sendable () async throws -> SymmetricKey?
     private var isRunning = false
     private var needsRerun = false
-    private var waiting: [CheckedContinuation<SyncStatus, Never>] = []
+    private var waiters: [CheckedContinuation<SyncStatus, Never>] = []
     private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
 
     public init(
@@ -25,14 +25,14 @@ public actor Sync {
     public func syncNow() async -> SyncStatus {
         if isRunning {
             needsRerun = true
-            return await withCheckedContinuation { waiting.append($0) }
+            return await withCheckedContinuation { waiters.append($0) }
         }
         isRunning = true
         defer { isRunning = false }
         let status = await runUntilNoWaiter()
-        let waiters = waiting
-        waiting = []
-        for waiter in waiters { waiter.resume(returning: status) }
+        let toResume = waiters
+        waiters = []
+        for waiter in toResume { waiter.resume(returning: status) }
         return status
     }
 
@@ -98,9 +98,9 @@ public actor Sync {
             } catch let error as NotesAPIError {
                 switch error {
                 case .tooLarge:
-                    refusals.tooLarge = refusals.tooLarge ?? note.title
+                    refusals.tooLargeTitle = refusals.tooLargeTitle ?? note.title
                 case .badRequest:
-                    refusals.rejected = refusals.rejected ?? note.title
+                    refusals.rejectedTitle = refusals.rejectedTitle ?? note.title
                 case .network, .serverError, .badResponse:
                     throw error
                 }

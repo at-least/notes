@@ -45,8 +45,8 @@ enum SyncEnd: Error, Equatable {
 }
 
 struct Refusals: Equatable {
-    var tooLarge: String?
-    var rejected: String?
+    var tooLargeTitle: String?
+    var rejectedTitle: String?
 }
 
 extension SyncStatus {
@@ -68,9 +68,9 @@ extension SyncStatus {
             self = .retrying(SyncMessages.couldNotSync)
         case .offline, nil:
             // Too large wins over rejected: its message tells the user a way out.
-            if let title = refusals.tooLarge {
+            if let title = refusals.tooLargeTitle {
                 self = .failed(SyncMessages.tooLarge(title))
-            } else if let title = refusals.rejected {
+            } else if let title = refusals.rejectedTitle {
                 self = .failed(SyncMessages.rejected(title))
             } else {
                 self = .idle

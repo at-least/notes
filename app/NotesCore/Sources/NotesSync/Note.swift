@@ -9,6 +9,7 @@ public struct Note: Identifiable, Sendable, Equatable {
     public var isLocked: Bool { blob != nil }
     public var isDirty: Bool { dirty }
 
+    /// - Complexity: O(n) in the text's length.
     public var title: String {
         guard let text else { return "New Note" }
         for line in text.split(whereSeparator: \.isNewline) {
