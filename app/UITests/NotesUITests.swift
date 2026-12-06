@@ -1488,6 +1488,54 @@ final class NotesUITests: XCTestCase {
             "the note was not sealed\n\(fresh.debugDescription)")
     }
 
+    #if os(iOS)
+        func testTheLockSheetsSwipeDownIsDisabledWhileTheSealRuns() throws {
+            let (app, setupScreenShown) = try setUpThroughSetupFlow()
+            XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
+            XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+            app.terminate()
+            let fresh = try launchApp()
+            XCTAssertTrue(fresh.exists, "the app did not appear")
+            var state = try XCTUnwrap(readServerState(), "server state unreadable at the slow read")
+            state["keyringReadDelayMs"] = 8000
+            try writeServerState(state)
+            createNote(fresh, text: "Slow seal")
+            let lock = fresh.buttons["LockToolbar"]
+            XCTAssertTrue(
+                lock.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\(fresh.debugDescription)")
+            lock.tap()
+            let sheetPassword = fresh.secureTextFields["Password"]
+            XCTAssertTrue(sheetPassword.waitForExistence(timeout: 10), "lock sheet did not appear\(fresh.debugDescription)")
+            click(sheetPassword)
+            sheetPassword.typeText(Self.password)
+            click(lockSheetButton(fresh))
+            let cancel = fresh.buttons["Cancel"]
+            // The seal's start is read off the sheet's own state, not off a wait after the press.
+            let running = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND enabled == false"), object: cancel)
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [running], timeout: 10), .completed,
+                "the sheet never showed the seal running\(fresh.debugDescription)")
+
+            // The drag starts on the sheet's bar, above the form: a swipe inside the form is the form's own scroll.
+            let onTheBar = cancel.coordinate(withNormalizedOffset: CGVector(dx: 2, dy: 0.5))
+            let below = fresh.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+            onTheBar.press(forDuration: 0.1, thenDragTo: below)
+            // The dismissal animates for about half a second: the sheet is read back once it would have left.
+            sleep(2)
+            XCTAssertTrue(sheetPassword.exists, "the swipe-down closed the sheet while the seal ran\(fresh.debugDescription)")
+            XCTAssertTrue(cancel.exists && !cancel.isEnabled, "the sheet was read back after the seal, not during it")
+            let sheetGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: lockSheetButton(fresh))
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [sheetGone], timeout: 60), .completed,
+                "the sheet did not leave after the seal\(fresh.debugDescription)")
+            XCTAssertTrue(showList(fresh), "list did not reappear")
+            XCTAssertEqual(
+                fresh.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 1,
+                "the note was not sealed\(fresh.debugDescription)")
+        }
+    #endif
+
     func testChangePasswordRewrapsLockedNotesAndRetiresTheOldPassword() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
@@ -1856,8 +1904,9 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lock.waitForExistence(timeout: 10), "Lock did not appear for the second note")
         lock.tap()
 
+        // exists is read too: the button leaves when the seal ends, and gone reads like disabled.
         let disabled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "enabled == false"), object: lock)
+            predicate: NSPredicate(format: "exists == true AND enabled == false"), object: lock)
         XCTAssertEqual(
             XCTWaiter.wait(for: [disabled], timeout: 10), .completed,
             "the Lock button stayed enabled while the press ran\n\(fresh.debugDescription)")
@@ -1875,6 +1924,98 @@ final class NotesUITests: XCTestCase {
         XCTAssertEqual(
             fresh.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 2,
             "the second note did not seal under the session password\n\(fresh.debugDescription)")
+    }
+
+    /// New Note takes a press during a seal, and the note it opens takes no keystroke until the seal ends.
+    func testASealInFlightHoldsTheEditorOfANoteOpenedDuringIt() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+        app.terminate()
+        let fresh = try launchApp()
+        XCTAssertTrue(fresh.exists, "the app did not appear")
+        // The typed password of one seal is the session's: a press on a later note then runs with no sheet.
+        let (_, lockToolbarShown, lockSheetShown, lockSheetButtonShown) = createAndLockNote(fresh, text: "First stash")
+        XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\(fresh.debugDescription)")
+        XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
+
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the slow read")
+        state["keyringReadDelayMs"] = 12000
+        try writeServerState(state)
+        createNote(fresh, text: "Pressed now")
+        let lock = fresh.buttons["LockToolbar"]
+        XCTAssertTrue(lock.waitForExistence(timeout: 10), "Lock did not appear for the note\(fresh.debugDescription)")
+        lock.tap()
+        let pressed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == false"), object: lock)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [pressed], timeout: 10), .completed,
+            "the Lock button stayed enabled while the press ran\(fresh.debugDescription)")
+        XCTAssertFalse(
+            fresh.secureTextFields["Password"].exists,
+            "the press asked for a password: its sheet, not a seal, holds the button\(fresh.debugDescription)")
+        XCTAssertTrue(tapNewNote(fresh), "New Note is nowhere: neither the toolbar nor its overflow")
+
+        let editor = fresh.textViews.firstMatch
+        let held = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == false"), object: editor)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [held], timeout: 5), .completed,
+            "the note opened during the seal takes keystrokes\(fresh.debugDescription)")
+        // A disabled editor reads no value: the enabled one is read first, so the pressed note's must not pass.
+        let released = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                editor.exists && editor.isEnabled && (editor.value as? String ?? "").isEmpty
+            },
+            object: editor)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [released], timeout: 60), .completed,
+            "once the seal ended, no empty note with its editor back was open: New Note opened none, or the editor "
+                + "stayed held\(fresh.debugDescription)")
+        XCTAssertTrue(showList(fresh), "list did not reappear")
+        XCTAssertEqual(
+            fresh.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 2,
+            "the pressed note did not seal\(fresh.debugDescription)")
+    }
+
+    /// The session's password was verified at setup.
+    ///
+    /// No sync runs between the keyring's swap and the press: a note not yet edited schedules none, and a sync
+    /// would take the screen to unlock before the press.
+    func testARefusedLockPressOpensTheSheetAndSaysThePasswordChangedOnAnotherDevice() throws {
+        let (app, setupScreenShown) = try setUpThroughSetupFlow()
+        XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
+        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+
+        var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
+        state["keyringBlob"] = ServerKeyring.anotherKey
+        try writeServerState(state)
+
+        XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
+        XCTAssertTrue(waitForEditor(app).exists, "editor did not appear")
+        let lock = app.buttons["LockToolbar"]
+        XCTAssertTrue(
+            lock.waitForExistence(timeout: 10), "Lock did not appear in the detail toolbar\(app.debugDescription)")
+        lock.tap()
+
+        let sheetPassword = app.secureTextFields["Password"]
+        XCTAssertTrue(
+            sheetPassword.waitForExistence(timeout: 10),
+            "the refused press opened no lock sheet\(app.debugDescription)")
+        let sentence = app.staticTexts[
+            "Your password was changed on another device. Enter that password to continue."
+        ]
+        XCTAssertTrue(
+            sentence.waitForExistence(timeout: 10),
+            "the sheet the refused press opened does not say the password changed on another device"
+                + "\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Cancel"].isEnabled, "the sheet of a refused press can no longer be left")
+        click(app.buttons["Cancel"])
+        XCTAssertTrue(showList(app), "list did not reappear")
+        XCTAssertEqual(
+            app.staticTexts.matching(NSPredicate(format: "label == %@", "Locked Note")).count, 0,
+            "the refused press sealed the note\(app.debugDescription)")
     }
 
     func testAChangeFromThePromptOpensTheSealedNoteAfterwards() throws {
