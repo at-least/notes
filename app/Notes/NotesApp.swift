@@ -26,7 +26,7 @@ private let storeDirectory: URL = {
 @main
 struct NotesApp: App {
     #if DEBUG
-        private static let uiTestHooks = UITestHooks.fromEnvironment()
+        private static let uiTestHooks = UITestHooks.fromLaunchArguments(ProcessInfo.processInfo.arguments)
     #endif
     @State private var model: AppModel?
     @Environment(\.scenePhase) private var scenePhase
@@ -39,10 +39,10 @@ struct NotesApp: App {
     private static func openModel() -> AppModel? {
         #if DEBUG
             let hooks = uiTestHooks
-            let directory = hooks.tempStoreDirectory ?? storeDirectory
-            let keychain = MasterKeychain.app(tempStoreSuffix: hooks.keychainServiceSuffix)
+            let directory = hooks?.tempStoreDirectory ?? storeDirectory
+            let keychain = MasterKeychain.app(tempStoreSuffix: hooks?.keychainServiceSuffix)
             let api: NotesAPI
-            if let tempStore = hooks.tempStoreDirectory {
+            if let tempStore = hooks?.tempStoreDirectory {
                 api = FakeServerAPI(directory: tempStore, masterKey: { try keychain.masterKey() })
             } else {
                 api = URLSessionNotesAPI(baseURL: serverURL)
@@ -53,7 +53,9 @@ struct NotesApp: App {
             let api = URLSessionNotesAPI(baseURL: serverURL)
         #endif
         do {
-            return try AppModel(api: api, storeDirectory: directory, keychain: keychain)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let store = try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))
+            return AppModel(api: api, store: store, keychain: keychain)
         } catch {
             Logger(subsystem: "com.newlix.notesapp", category: "store")
                 .error("the local store did not open: \(String(describing: error), privacy: .public)")
@@ -96,7 +98,7 @@ struct NotesApp: App {
         Group {
             if let model {
                 #if DEBUG
-                    AppRootView(model: model, isUITestLaunch: Self.uiTestHooks.usesFakeAPI)
+                    AppRootView(model: model, isUITestLaunch: Self.uiTestHooks != nil)
                 #else
                     AppRootView(model: model, isUITestLaunch: false)
                 #endif

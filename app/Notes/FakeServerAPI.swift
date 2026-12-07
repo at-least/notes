@@ -8,7 +8,7 @@ import NotesCrypto
         /// Matches the server's fixed changes page size.
         private let changesLimit = 500
 
-        private struct Row: Codable {
+        struct Row: Codable {
             var version: Int
             var seq: Int
             var deleted: Bool
@@ -94,7 +94,9 @@ import NotesCrypto
             guard !state.edits.isEmpty else { return }
             guard let key = try masterKey() else { throw NotesAPIError.badResponse }
             for (id, text) in state.edits {
-                guard var row = state.notes[id] else { continue }
+                guard var row = state.notes[id] else {
+                    preconditionFailure("the edit scripted for \(id) names no row the server holds")
+                }
                 row.blob = try NotesCrypto.encryptNote(text, id: id, key: key)
                 row.version += 1
                 state.nextSeq += 1
@@ -146,15 +148,13 @@ import NotesCrypto
 
         func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
             reloadIfRewritten()
-            var waitedMs = 0
             // The actor stays free while the PUT waits: a sync's pull lands
             // through it, which is the point of the hold.
             if state.holdKeyringPut {
                 try Data().write(to: holdMarkerURL, options: .atomic)
             }
-            while state.holdKeyringPut, waitedMs < 60_000 {
+            while state.holdKeyringPut {
                 try? await Task.sleep(for: .milliseconds(100))
-                waitedMs += 100
                 reloadIfRewritten()
             }
             do {
@@ -173,6 +173,37 @@ import NotesCrypto
             state.keyringBlob = blob
             try save()
             return .applied(version: state.keyringVersion)
+        }
+
+        /// Another device's change of the password record: the next sync finds this device's key stale under it.
+        func replaceKeyring(with blob: Data) throws {
+            state.keyringVersion += 1
+            state.keyringBlob = blob
+            try save()
+        }
+
+        /// A server that lost its record: the next read of it leads to setup.
+        func removeKeyring() throws {
+            state.keyringBlob = nil
+            try save()
+        }
+
+        /// Another device's edit of a row, stamped with the time that device gave it: the next pull brings it.
+        func replaceRow(_ id: String, with blob: Data, updatedAt: Int) throws {
+            guard var row = state.notes[id] else {
+                preconditionFailure("no row \(id) stands on the server to replace")
+            }
+            row.blob = blob
+            row.version += 1
+            state.nextSeq += 1
+            row.seq = state.nextSeq
+            row.updatedAt = updatedAt
+            state.notes[id] = row
+            try save()
+        }
+
+        func row(_ id: String) -> Row? {
+            state.notes[id]
         }
 
         private func noteRow(id: String, row: Row) -> NoteRow {

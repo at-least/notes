@@ -66,7 +66,7 @@ struct ChangePasswordForm: View {
     }
 }
 
-struct SettingsSheet: View {
+struct ChangePasswordSheet: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
 

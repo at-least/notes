@@ -5,7 +5,7 @@ struct ContentView: View {
     let model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #if os(iOS)
-        @State private var showsSettings = false
+        @State private var showsChangePassword = false
     #endif
 
     var body: some View {
@@ -47,7 +47,7 @@ struct ContentView: View {
                 .toolbar { appToolbar }
                 // Not in the bottom bar: with a bottom-bar item present the search field leaves the accessibility
                 // tree (iOS 27.2 simulator, measured 2026-11-28).
-                .toolbar { settingsToolbarItem }
+                .toolbar { changePasswordToolbarItem }
             #endif
         } detail: {
             if let note = model.selectedNote {
@@ -58,7 +58,7 @@ struct ContentView: View {
                         NoteEditorView(
                             note: note,
                             showsPreview: model.showsPreview,
-                            wantsAutofocus: model.pendingAutofocusID == note.id,
+                            focusesOnAppear: model.pendingAutofocusID == note.id,
                             text: Binding(
                                 get: { model.editorText(for: note) },
                                 set: { text in
@@ -136,8 +136,8 @@ struct ContentView: View {
             .toolbar { appToolbar }
         #endif
         #if os(iOS)
-            .sheet(isPresented: $showsSettings) {
-                SettingsSheet(model: model)
+            .sheet(isPresented: $showsChangePassword) {
+                ChangePasswordSheet(model: model)
             }
         #endif
         .sheet(item: Binding(get: { model.lockSheet }, set: { if $0 == nil { model.lockSheetDismissed() } })) { sheet in
@@ -176,16 +176,16 @@ struct ContentView: View {
 
     #if os(iOS)
         @ToolbarContentBuilder
-        private var settingsToolbarItem: some ToolbarContent {
+        private var changePasswordToolbarItem: some ToolbarContent {
             ToolbarItem(placement: .primaryAction) {
-                settingsButton
+                changePasswordButton
             }
         }
 
         // A key, not a gear: a gear promises a list of settings, and this opens one form.
-        private var settingsButton: some View {
+        private var changePasswordButton: some View {
             Button {
-                showsSettings = true
+                showsChangePassword = true
             } label: {
                 Label("Change Password", systemImage: "key")
             }
@@ -353,8 +353,8 @@ private struct LockedNoteDetailView: View {
         .disabled(detail?.working ?? false)
     }
 
-    private var layout: LockedDecisions.LockedDetailLayout {
-        LockedDecisions.lockedDetailLayout(
+    private var layout: Decisions.LockedDetailLayout {
+        Decisions.lockedDetailLayout(
             justSealed: detail?.justSealed ?? false, hasVerifiedPassword: model.hasVerifiedPassword,
             asksForPassword: detail?.asksForPassword ?? false)
     }
