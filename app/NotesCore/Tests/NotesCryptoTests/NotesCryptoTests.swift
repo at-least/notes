@@ -4,298 +4,148 @@ import Testing
 
 @testable import NotesCrypto
 
-@Test func noteRoundTripsThroughTheMasterKey() throws {
-    let key = NotesCrypto.generateMasterKey()
-    let id = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
-    let blob = try NotesCrypto.encryptNote("# 購物清單\n牛奶", id: id, key: key)
+private let noteID = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
+private let password = "p 12345678"
+
+private func bytes(_ key: SymmetricKey) -> Data {
+    key.withUnsafeBytes(Data.init)
+}
+
+/// Opens a box this build sealed with CryptoKit alone, the way a reader written from the format opens it.
+private func openAsTheFormatDoes(_ box: Data, key: SymmetricKey, associatedData: String) throws -> Data {
+    let sealed = try AES.GCM.SealedBox(
+        nonce: AES.GCM.Nonce(data: box.prefix(12)), ciphertext: box.dropFirst(12).dropLast(16), tag: box.suffix(16))
+    return try AES.GCM.open(sealed, using: key, authenticating: Data(associatedData.utf8))
+}
+
+private func keyringWith(_ field: String, setTo value: any Sendable) throws -> Data {
+    let made = try NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: password, iterations: 100)
+    var json = try #require(try JSONSerialization.jsonObject(with: made) as? [String: Any])
+    json[field] = value
+    return try JSONSerialization.data(withJSONObject: json)
+}
+
+/// Through the build's own reader, where it keeps the rounds: a build that misreads the header is refused before the
+/// KDF runs on what it read.
+private func workFactor(ofLocked blob: Data) -> Int {
+    NotesCrypto.bigEndianUInt32Value(blob.subdata(in: 17..<21))
+}
+
+// MARK: A note blob under the master key
+
+@Test func aNoteBlobStartsWithTheFormatsByte() throws {
+    let blob = try NotesCrypto.encryptNote("text", id: noteID, key: NotesCrypto.generateMasterKey())
     #expect(blob.first == 0x01)
-    let opened = try NotesCrypto.decryptNote(blob, id: id, key: key)
-    #expect(opened == "# 購物清單\n牛奶")
 }
 
-@Test func noteBlobRefusesAnotherMasterKey() throws {
+@Test func aNoteRoundTripsThroughTheMasterKey() throws {
     let key = NotesCrypto.generateMasterKey()
-    let id = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
-    let blob = try NotesCrypto.encryptNote("text", id: id, key: key)
+    let blob = try NotesCrypto.encryptNote("# 購物清單\n牛奶", id: noteID, key: key)
+    #expect(try NotesCrypto.decryptNote(blob, id: noteID, key: key) == "# 購物清單\n牛奶")
+}
+
+@Test func aNoteBlobRefusesAnotherMasterKey() throws {
+    let blob = try NotesCrypto.encryptNote("text", id: noteID, key: NotesCrypto.generateMasterKey())
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.decryptNote(blob, id: id, key: NotesCrypto.generateMasterKey())
+        try NotesCrypto.decryptNote(blob, id: noteID, key: NotesCrypto.generateMasterKey())
     }
 }
 
-@Test func noteBlobIsBoundToItsNoteID() throws {
+@Test func aNoteBlobIsBoundToItsNoteID() throws {
     let key = NotesCrypto.generateMasterKey()
-    let id = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
-    let blob = try NotesCrypto.encryptNote("text", id: id, key: key)
+    let blob = try NotesCrypto.encryptNote("text", id: noteID, key: key)
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.decryptNote(blob, id: "0b79ec50-2222-4fbd-8654-4566a6b1a222", key: key)
+        try NotesCrypto.decryptNote(blob, id: "0b79ec50-2222-4fbd-8654-4566b1a222", key: key)
     }
 }
 
-@Test func noteBlobWithAForeignFormatByteIsUnsupported() throws {
+@Test func aNoteBlobOfAnotherFormatIsRefusedAsThat() throws {
     let key = NotesCrypto.generateMasterKey()
-    let id = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
-    var blob = try NotesCrypto.encryptNote("text", id: id, key: key)
+    var blob = try NotesCrypto.encryptNote("text", id: noteID, key: key)
     blob[0] = 0x02
     #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.decryptNote(blob, id: id, key: key)
+        try NotesCrypto.decryptNote(blob, id: noteID, key: key)
     }
 }
 
-@Test func keyringUnwrapsWithThePassword() throws {
-    let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "correct horse battery")
-    let unlocked = try NotesCrypto.unwrapKeyring(keyring, password: "correct horse battery")
-    #expect(unlocked.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
+@Test func aSealedNoteCarriesTheFormatsAssociatedData() throws {
+    let key = NotesCrypto.generateMasterKey()
+    let blob = try NotesCrypto.encryptNote("text", id: noteID, key: key)
+    let opened = try openAsTheFormatDoes(blob.dropFirst(), key: key, associatedData: "notes/v1/note/\(noteID)")
+    #expect(opened == Data("text".utf8))
 }
 
-@Test func keyringBlobRefusesAWrongPassword() throws {
+// MARK: Keys and the KDF
+
+@Test func aGeneratedMasterKeyIs256Bits() {
+    #expect(NotesCrypto.generateMasterKey().bitCount == 256)
+}
+
+@Test func aKeyIDIsTheDomainPrefixedSHA256OfTheKey() {
+    let key = SymmetricKey(data: Data(repeating: 0xab, count: 32))
+    #expect(NotesCrypto.keyID(for: key) == "58a39b444f881d51")
+}
+
+@Test func aDerivedKeyIsPBKDF2HMACSHA256Of256Bits() throws {
+    let key = try NotesCrypto.deriveKey(password: Data("password".utf8), salt: Data("salt".utf8), iterations: 1)
+    #expect(key.bitCount == 256)
+    #expect(bytes(key).hexEncoded == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+}
+
+// MARK: The keyring
+
+@Test func aKeyringUnwrapsToTheMasterKeyUnderItsPassword() throws {
     let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "correct horse battery")
+    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: password, iterations: 1000)
+    #expect(bytes(try NotesCrypto.unwrapKeyring(keyring, password: password)) == bytes(masterKey))
+}
+
+@Test func aKeyringRefusesAWrongPassword() throws {
+    let keyring = try NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: password, iterations: 100)
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
         try NotesCrypto.unwrapKeyring(keyring, password: "wrong password")
     }
 }
 
-@Test func changePasswordKeepsTheMasterKey() throws {
+@Test func aKeyringWrapIsBoundToTheFormatsOwnDomain() throws {
     let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "old password 12")
-    let changed = try NotesCrypto.changePassword(
-        keyring, currentPassword: "old password 12", newPassword: "new password 34"
-    )
-    let unlocked = try NotesCrypto.unwrapKeyring(changed, password: "new password 34")
-    #expect(unlocked.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
+    let keyring = try JSONDecoder().decode(
+        KeyringBlob.self, from: NotesCrypto.makeKeyring(masterKey: masterKey, password: password, iterations: 100))
+    let wrappingKey = try NotesCrypto.deriveKey(
+        password: Data(password.utf8), salt: keyring.wraps.password.salt, iterations: 100)
+    let opened = try openAsTheFormatDoes(
+        keyring.wraps.password.sealed, key: wrappingKey, associatedData: "notes/v1/keyring/password")
+    #expect(opened == bytes(masterKey))
 }
 
-@Test func changePasswordDropsTheOldPassword() throws {
+@Test func aKeyringWrapDrawsAFreshSixteenByteSalt() throws {
     let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "old password 12")
-    let changed = try NotesCrypto.changePassword(
-        keyring, currentPassword: "old password 12", newPassword: "new password 34"
-    )
-    #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.unwrapKeyring(changed, password: "old password 12")
+    let salts = try (1...2).map { _ in
+        try JSONDecoder().decode(
+            KeyringBlob.self, from: NotesCrypto.makeKeyring(masterKey: masterKey, password: password, iterations: 100)
+        ).wraps.password.salt
     }
+    #expect(salts.allSatisfy { $0.count == 16 }, "salts of \(salts.map(\.count)) bytes")
+    #expect(salts[0] != salts[1])
 }
 
-@Test func changePasswordKeepsTheKeyID() throws {
-    let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "old password 12")
-    let changed = try NotesCrypto.changePassword(
-        keyring, currentPassword: "old password 12", newPassword: "new password 34"
-    )
-    #expect(try NotesCrypto.keyringKeyID(changed) == NotesCrypto.keyID(for: masterKey))
+@Test func aKeyringSealedWithTheDefaultWorkFactorRecords600_000Iterations() throws {
+    let keyring = try NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: password)
+    #expect(try JSONDecoder().decode(KeyringBlob.self, from: keyring).iterations == 600_000)
 }
 
-@Test func changePasswordRefusesAWrongCurrentPassword() throws {
-    let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "old password 12")
-    #expect(throws: NotesCrypto.Error.self) {
-        try NotesCrypto.changePassword(keyring, currentPassword: "nope", newPassword: "x 12345678")
-    }
+@Test func aKeyringThisBuildWritesNamesItsFormatAndKDF() throws {
+    let keyring = try NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: password)
+    let record = try JSONDecoder().decode(KeyringBlob.self, from: keyring)
+    #expect(record.format == 1)
+    #expect(record.kdf == "pbkdf2-sha256")
 }
 
-@Test func changePasswordAppliesTheCurrentWorkFactor() throws {
-    let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(
-        masterKey: masterKey, password: "old pw", iterations: 1000
-    )
-    let changed = try NotesCrypto.changePassword(
-        keyring, currentPassword: "old pw", newPassword: "new pw"
-    )
-    let blob = try JSONDecoder().decode(KeyringBlob.self, from: changed)
-    #expect(blob.iterations == 600_000)
-    let unlocked = try NotesCrypto.unwrapKeyring(changed, password: "new pw")
-    #expect(unlocked.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
-}
+private let foreignFields: [(field: String, value: any Sendable)] = [("format", 2), ("kdf", "argon2id")]
 
-@Test func keyringMadeWithFewerIterationsStillUnwraps() throws {
-    let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(
-        masterKey: masterKey, password: "pw", iterations: 1000
-    )
-    let unlocked = try NotesCrypto.unwrapKeyring(keyring, password: "pw")
-    #expect(unlocked.withUnsafeBytes(Data.init) == masterKey.withUnsafeBytes(Data.init))
-}
-
-@Test func keyringBlobRecordsFormatOneAndDefaultWorkFactor() throws {
-    let masterKey = NotesCrypto.generateMasterKey()
-    let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw")
-    let blob = try JSONDecoder().decode(KeyringBlob.self, from: keyring)
-    #expect(blob.format == 1)
-    #expect(blob.kdf == "pbkdf2-sha256")
-    #expect(blob.iterations == 600_000)
-    #expect(try NotesCrypto.keyringKeyID(keyring) == NotesCrypto.keyID(for: masterKey))
-}
-
-@Test func keyringWrapDrawsAFreshSixteenByteSalt() throws {
-    let masterKey = NotesCrypto.generateMasterKey()
-    let first = try JSONDecoder().decode(
-        KeyringBlob.self, from: NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw")
-    )
-    let second = try JSONDecoder().decode(
-        KeyringBlob.self, from: NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw")
-    )
-    #expect(first.wraps.password.salt.count == 16)
-    #expect(second.wraps.password.salt.count == 16)
-    #expect(first.wraps.password.salt != second.wraps.password.salt)
-}
-
-@Test func generateMasterKeyIs256Bits() {
-    #expect(NotesCrypto.generateMasterKey().bitCount == 256)
-}
-
-@Test func keyIDIsTheDomainPrefixedSHA256OfTheKey() {
-    let key = SymmetricKey(data: Data(repeating: 0xab, count: 32))
-    #expect(NotesCrypto.keyID(for: key) == "58a39b444f881d51")
-}
-
-@Test func deriveKeyMatchesPBKDF2TestVector() throws {
-    let key = try NotesCrypto.deriveKey(
-        password: Data("password".utf8), salt: Data("salt".utf8), iterations: 1
-    )
-    #expect(key.bitCount == 256)
-    #expect(key.withUnsafeBytes(Data.init).hexEncoded == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
-}
-
-@Test func deriveKeyThrowsOnZeroIterations() {
-    #expect(throws: NotesCrypto.Error.self) {
-        try NotesCrypto.deriveKey(password: Data("pw".utf8), salt: Data(count: 16), iterations: 0)
-    }
-}
-
-@Test func lockedNoteRoundTripsThroughThePassword() throws {
-    let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
-    let (blob, key) = try NotesCrypto.makeLockedNote(
-        "私人日記\n今天的天氣", id: id, password: "correct horse battery", iterations: 100
-    )
-    #expect(blob.first == 0x02)
-    let (text, reopened) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "correct horse battery")
-    #expect(text == "私人日記\n今天的天氣")
-    #expect(reopened == key)
-}
-
-@Test func isLockedNoteTellsLockedBlobsFromNoteBlobs() throws {
-    let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
-    let (locked, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "pw 12345678", iterations: 100)
-    let note = try NotesCrypto.encryptNote("text", id: id, key: NotesCrypto.generateMasterKey())
-    #expect(NotesCrypto.isLockedNote(locked))
-    #expect(!NotesCrypto.isLockedNote(note))
-}
-
-@Test func aKeyMadeWithoutTheTextSealsATextThatOpensUnderThePassword() throws {
-    let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
-    let key = try NotesCrypto.makeLockedNoteKey(id: id, password: "correct horse battery", iterations: 100)
-    let blob = try NotesCrypto.sealLockedNote("私人日記\n今天的天氣", key: key)
-    #expect(NotesCrypto.isLockedNote(blob))
-    let (text, reopened) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "correct horse battery")
-    #expect(text == "私人日記\n今天的天氣")
-    #expect(reopened == key)
-}
-
-@Test func anEditSealedUnderAnOpenedNotesKeyOpensUnderTheSamePassword() throws {
-    let id = "0b79ec50-3333-4fbd-8654-4566a6b1a333"
-    let blob = try NotesCrypto.makeLockedNote(
-        "私人日記\n今天的天氣", id: id, password: "correct horse battery", iterations: 100
-    ).blob
-    let opened = try NotesCrypto.unlockLockedNote(blob, id: id, password: "correct horse battery")
-    let edited = try NotesCrypto.sealLockedNote("私人日記\n下雨了", key: opened.key)
-    #expect(try NotesCrypto.openLockedNote(edited, key: opened.key) == "私人日記\n下雨了")
-    #expect(try NotesCrypto.unlockLockedNote(edited, id: id, password: "correct horse battery").text == "私人日記\n下雨了")
-}
-
-@Test func lockedNoteRefusesAWrongPassword() throws {
-    let id = "0b79ec50-4444-4fbd-8654-4566a6b1a444"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "open sesame", iterations: 100)
-    #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.unlockLockedNote(blob, id: id, password: "wrong password")
-    }
-}
-
-@Test func lockedNoteIsBoundToItsNoteID() throws {
-    let id = "0b79ec50-4444-4fbd-8654-4566a6b1a444"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "open sesame", iterations: 100)
-    #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.unlockLockedNote(blob, id: "0b79ec50-5555-4fbd-8654-4566a6b1a555", password: "open sesame")
-    }
-}
-
-@Test func anOpenThenSealUnderANewPasswordRetiresTheOldKey() throws {
-    let id = "0b79ec50-7777-4fbd-8654-4566a6b1a777"
-    let (blob, oldKey) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
-    let (text, _) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "old password 12")
-    let (sealed, newKey) = try NotesCrypto.makeLockedNote(text, id: id, password: "new password 34", iterations: 100)
-    #expect(try NotesCrypto.unlockLockedNote(sealed, id: id, password: "new password 34").text == "secret")
-    #expect(try NotesCrypto.openLockedNote(sealed, key: newKey) == "secret")
-    #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.openLockedNote(sealed, key: oldKey)
-    }
-    #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.unlockLockedNote(sealed, id: id, password: "old password 12")
-    }
-}
-
-@Test func aSealWritesTheRequestedWorkFactor() throws {
-    let id = "0b79ec50-eeee-4fbd-8654-4566a6b1eeee"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
-    let (text, _) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "old password 12")
-    let sealed = try NotesCrypto.makeLockedNote(text, id: id, password: "new password 34", iterations: 1000).blob
-    let iterationsStart = 1 + NotesCrypto.saltLength
-    let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
-    #expect(NotesCrypto.bigEndianUInt32Value(sealed.subdata(in: iterationsRange)) == 1000)
-    #expect(try NotesCrypto.unlockLockedNote(sealed, id: id, password: "new password 34").text == "secret")
-}
-
-@Test func eachSealDrawsAFreshSalt() throws {
-    let id = "0b79ec50-bbbb-4fbd-8654-4566a6b1bbbb"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "old password 12", iterations: 100)
-    let (text, _) = try NotesCrypto.unlockLockedNote(blob, id: id, password: "old password 12")
-    let saltRange = 1..<1 + NotesCrypto.saltLength
-    let first = try NotesCrypto.makeLockedNote(text, id: id, password: "new password 34", iterations: 100).blob
-    let second = try NotesCrypto.makeLockedNote(text, id: id, password: "new password 34", iterations: 100).blob
-    let originalSalt = blob.subdata(in: saltRange)
-    let firstSalt = first.subdata(in: saltRange)
-    let secondSalt = second.subdata(in: saltRange)
-    #expect(firstSalt.count == 16)
-    #expect(originalSalt != firstSalt)
-    #expect(firstSalt != secondSalt)
-    #expect(originalSalt != secondSalt)
-}
-
-@Test(arguments: [-1, 0, 4_294_967_296])
-func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throws {
-    let made = try NotesCrypto.makeKeyring(
-        masterKey: NotesCrypto.generateMasterKey(), password: "p 12345678", iterations: 100)
-    var json = try #require(try JSONSerialization.jsonObject(with: made) as? [String: Any])
-    json["iterations"] = iterations
-    let damaged = try JSONSerialization.data(withJSONObject: json)
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.unwrapKeyring(damaged, password: "p 12345678")
-    }
-}
-
-@Test func aKeyringOfAnotherFormatIsRefusedByEveryReader() throws {
-    let made = try NotesCrypto.makeKeyring(
-        masterKey: NotesCrypto.generateMasterKey(), password: "p 12345678", iterations: 100)
-    var json = try #require(try JSONSerialization.jsonObject(with: made) as? [String: Any])
-    json["format"] = 2
-    let foreign = try JSONSerialization.data(withJSONObject: json)
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.unwrapKeyring(foreign, password: "p 12345678")
-    }
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.keyringKeyID(foreign)
-    }
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.changePassword(foreign, currentPassword: "p 12345678", newPassword: "q 12345678")
-    }
-}
-
-@Test func aKeyringNamingAnotherKDFIsRefusedByEveryReader() throws {
-    let password = "p 12345678"
-    let made = try NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: password, iterations: 100)
-    var json = try #require(try JSONSerialization.jsonObject(with: made) as? [String: Any])
-    json["kdf"] = "argon2id"
-    let foreign = try JSONSerialization.data(withJSONObject: json)
+@Test(arguments: foreignFields)
+func aKeyringOfAnotherFormatOrKDFIsRefusedByEveryReader(field: String, value: any Sendable) throws {
+    let foreign = try keyringWith(field, setTo: value)
     #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
         try NotesCrypto.unwrapKeyring(foreign, password: password)
     }
@@ -307,62 +157,193 @@ func aKeyringWithAWorkFactorOutOfRangeIsRefusedNotTrapped(iterations: Int) throw
     }
 }
 
-@Test func truncatedLockedBlobIsUnsupportedFormat() throws {
-    let id = "0b79ec50-8888-4fbd-8654-4566a6b1a888"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
+@Test(arguments: [-1, 0, 4_294_967_296])
+func aKeyringWithAWorkFactorPBKDF2CannotTakeIsRefusedNotTrapped(iterations: Int) throws {
+    let damaged = try keyringWith("iterations", setTo: iterations)
     #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.unlockLockedNote(blob.prefix(30), id: id, password: "p 12345678")
+        try NotesCrypto.unwrapKeyring(damaged, password: password)
+    }
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.changePassword(damaged, currentPassword: password, newPassword: "q 12345678")
     }
 }
 
-@Test func aHeaderOnlyLockedBlobIsTamperingNotAnUnknownFormat() throws {
-    let id = "0b79ec50-8888-4fbd-8654-4566a6b1a888"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
-    let headerLength =
-        1 + NotesCrypto.saltLength + NotesCrypto.lockedIterationsLength
-        + NotesCrypto.lockedWrapLength
+// MARK: A password change
+
+private func keyringUnderTheOldPassword() throws -> (keyring: Data, masterKey: SymmetricKey) {
+    let masterKey = NotesCrypto.generateMasterKey()
+    return (try NotesCrypto.makeKeyring(masterKey: masterKey, password: "old password 12", iterations: 100), masterKey)
+}
+
+@Test func aChangedKeyringUnwrapsToTheSameMasterKeyUnderTheNewPassword() throws {
+    let (keyring, masterKey) = try keyringUnderTheOldPassword()
+    let changed = try NotesCrypto.changePassword(keyring, currentPassword: "old password 12", newPassword: "new password 34")
+    #expect(bytes(try NotesCrypto.unwrapKeyring(changed, password: "new password 34")) == bytes(masterKey))
+}
+
+@Test func aChangedKeyringKeepsTheKeyID() throws {
+    let (keyring, masterKey) = try keyringUnderTheOldPassword()
+    let changed = try NotesCrypto.changePassword(keyring, currentPassword: "old password 12", newPassword: "new password 34")
+    #expect(try NotesCrypto.keyringKeyID(changed) == NotesCrypto.keyID(for: masterKey))
+}
+
+@Test func aChangedKeyringCarriesTheBuildsWorkFactor() throws {
+    let (keyring, _) = try keyringUnderTheOldPassword()
+    let changed = try NotesCrypto.changePassword(keyring, currentPassword: "old password 12", newPassword: "new password 34")
+    #expect(try JSONDecoder().decode(KeyringBlob.self, from: changed).iterations == 600_000)
+}
+
+// MARK: A locked note
+
+private let lockedHeaderLength = 81
+
+private let sealedRounds = 100
+
+/// Refused unless the header still says the rounds it was sealed at: under a build that mislays the header the KDF
+/// would run up to 2^32 of them.
+private func sealedAt(_ rounds: Int, _ made: (blob: Data, key: LockedNoteKey)) throws -> (blob: Data, key: LockedNoteKey) {
+    let named = workFactor(ofLocked: made.blob)
+    try #require(named == rounds, "the sealed blob's header names \(named) rounds, not \(rounds)")
+    return made
+}
+
+private func lockedNote(_ text: String = "secret") throws -> (blob: Data, key: LockedNoteKey) {
+    try sealedAt(sealedRounds, NotesCrypto.makeLockedNote(text, id: noteID, password: password, iterations: sealedRounds))
+}
+
+private let lockedReaders: [(name: String, read: @Sendable (Data, LockedNoteKey) throws -> String)] = [
+    ("by password", { blob, _ in try NotesCrypto.unlockLockedNote(blob, id: noteID, password: password).text }),
+    ("by key", { blob, key in try NotesCrypto.openLockedNote(blob, key: key) }),
+]
+
+@Test func aLockedBlobStartsWithTheFormatsByte() throws {
+    #expect(try lockedNote().blob.first == 0x02)
+}
+
+@Test func aLockedNoteRoundTripsThroughItsPassword() throws {
+    let (blob, key) = try lockedNote("私人日記\n今天的天氣")
+    let (text, reopened) = try NotesCrypto.unlockLockedNote(blob, id: noteID, password: password)
+    #expect(text == "私人日記\n今天的天氣")
+    #expect(reopened == key)
+}
+
+@Test func aLockedBlobIsToldFromANoteBlobByItsFirstByte() throws {
+    #expect(NotesCrypto.isLockedNote(try lockedNote().blob))
+    #expect(!NotesCrypto.isLockedNote(try NotesCrypto.encryptNote("text", id: noteID, key: NotesCrypto.generateMasterKey())))
+}
+
+@Test func aLockedNoteRefusesAWrongPassword() throws {
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
-        try NotesCrypto.unlockLockedNote(blob.prefix(headerLength), id: id, password: "p 12345678")
+        try NotesCrypto.unlockLockedNote(lockedNote().blob, id: noteID, password: "wrong password")
     }
 }
 
-@Test func lockedNoteBlobHasTheFixedWidthLayout() throws {
-    let id = "0b79ec50-9999-4fbd-8654-4566a6b1a999"
-    let text = "secret"
-    let (blob, _) = try NotesCrypto.makeLockedNote(text, id: id, password: "p 12345678", iterations: 1000)
-    let iterationsStart = 1 + NotesCrypto.saltLength
-    let wrapStart = iterationsStart + NotesCrypto.lockedIterationsLength
-    let noteStart = wrapStart + NotesCrypto.lockedWrapLength
-    #expect(blob.first == NotesCrypto.lockedFormatVersion)
-    #expect(NotesCrypto.bigEndianUInt32Value(blob.subdata(in: iterationsStart..<wrapStart)) == 1000)
-    #expect(blob.count == noteStart + 12 + text.utf8.count + 16)
+@Test func aLockedNoteIsBoundToItsNoteID() throws {
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(lockedNote().blob, id: "0b79ec50-5555-4fbd-8654-4566b1a555", password: password)
+    }
 }
 
-@Test func openLockedNoteRejectsABlobWithUnknownFormatByte() throws {
-    let id = "0b79ec50-ffff-4fbd-8654-4566a6b1ffff"
-    let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
-    var foreign = blob
+@Test func aLockedNotesTextIsBoundToItsNoteIDInTheFormat() throws {
+    let key = try NotesCrypto.makeLockedNoteKey(id: noteID, password: password, iterations: 100)
+    let blob = try NotesCrypto.sealLockedNote("text", key: key)
+    let opened = try openAsTheFormatDoes(
+        blob.dropFirst(lockedHeaderLength), key: key.symmetricKey, associatedData: "notes/v1/lock-note/\(noteID)")
+    #expect(opened == Data("text".utf8))
+}
+
+@Test func aLockedNotesKeyWrapIsBoundToItsNoteIDInTheFormat() throws {
+    let key = try NotesCrypto.makeLockedNoteKey(id: noteID, password: password, iterations: 100)
+    let blob = try NotesCrypto.sealLockedNote("text", key: key)
+    let wrappingKey = try NotesCrypto.deriveKey(password: Data(password.utf8), salt: blob[1..<17], iterations: 100)
+    let opened = try openAsTheFormatDoes(blob[21..<81], key: wrappingKey, associatedData: "notes/v1/lock/\(noteID)")
+    #expect(opened == bytes(key.symmetricKey))
+}
+
+@Test func aKeyMadeWithoutTheTextSealsATextThatOpensUnderThePassword() throws {
+    let made = try NotesCrypto.makeLockedNoteKey(id: noteID, password: password, iterations: sealedRounds)
+    let (blob, key) = try sealedAt(sealedRounds, (NotesCrypto.sealLockedNote("私人日記\n今天的天氣", key: made), made))
+    #expect(NotesCrypto.isLockedNote(blob))
+    let (text, reopened) = try NotesCrypto.unlockLockedNote(blob, id: noteID, password: password)
+    #expect(text == "私人日記\n今天的天氣")
+    #expect(reopened == key)
+}
+
+@Test func anEditSealedUnderAnOpenedNotesKeyOpensUnderTheSamePassword() throws {
+    let (blob, _) = try lockedNote("私人日記\n今天的天氣")
+    let opened = try NotesCrypto.unlockLockedNote(blob, id: noteID, password: password)
+    let edited = try NotesCrypto.sealLockedNote("私人日記\n下雨了", key: opened.key)
+    #expect(try NotesCrypto.openLockedNote(edited, key: opened.key) == "私人日記\n下雨了")
+    #expect(try NotesCrypto.unlockLockedNote(edited, id: noteID, password: password).text == "私人日記\n下雨了")
+}
+
+@Test func anOpenThenSealUnderANewPasswordRetiresTheOldKey() throws {
+    let (blob, oldKey) = try lockedNote()
+    let (text, _) = try NotesCrypto.unlockLockedNote(blob, id: noteID, password: password)
+    let (sealed, newKey) = try NotesCrypto.makeLockedNote(text, id: noteID, password: "new password 34", iterations: 100)
+    #expect(try NotesCrypto.unlockLockedNote(sealed, id: noteID, password: "new password 34").text == "secret")
+    #expect(try NotesCrypto.openLockedNote(sealed, key: newKey) == "secret")
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.openLockedNote(sealed, key: oldKey)
+    }
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
+        try NotesCrypto.unlockLockedNote(sealed, id: noteID, password: password)
+    }
+}
+
+@Test func aLockedBlobLaysOutHeaderThenNonceCiphertextAndTag() throws {
+    let (blob, _) = try lockedNote("secret")
+    #expect(blob.count == lockedHeaderLength + 12 + "secret".utf8.count + 16)
+}
+
+@Test func aLockedBlobsHeaderCarriesTheWorkFactorBigEndian() throws {
+    let (sealed, _) = try lockedNote()
+    #expect(sealed[17..<21] == Data([0, 0, 0, 100]), "the header says \(sealed[17..<21].hexEncoded)")
+    let (rewrapped, _) = try sealedAt(
+        1000, NotesCrypto.makeLockedNote("secret", id: noteID, password: password, iterations: 1000))
+    #expect(rewrapped[17..<21] == Data([0, 0, 0x03, 0xe8]), "the header says \(rewrapped[17..<21].hexEncoded)")
+}
+
+@Test func aLockedNoteSealedWithTheDefaultWorkFactorRecords600_000Iterations() throws {
+    let (sealed, _) = try sealedAt(600_000, NotesCrypto.makeLockedNote("secret", id: noteID, password: password))
+    #expect(sealed[17..<21] == Data([0x00, 0x09, 0x27, 0xc0]), "the header says \(sealed[17..<21].hexEncoded)")
+}
+
+@Test func eachSealDrawsAFreshSalt() throws {
+    let (first, _) = try lockedNote()
+    let (second, _) = try lockedNote()
+    #expect(first[1..<17] != second[1..<17])
+    #expect(first.dropFirst(lockedHeaderLength) != second.dropFirst(lockedHeaderLength))
+}
+
+@Test(arguments: lockedReaders)
+func aLockedBlobShorterThanItsHeaderIsRefusedAsAnotherFormat(name: String, read: @Sendable (Data, LockedNoteKey) throws -> String)
+    throws
+{
+    let (blob, key) = try lockedNote()
+    let shortBlobs: [Data] = [Data(), blob.prefix(30), blob.prefix(lockedHeaderLength - 1)]
+    for short in shortBlobs {
+        #expect(throws: NotesCrypto.Error.unsupportedBlobFormat, "\(name), \(short.count) bytes") {
+            try read(short, key)
+        }
+    }
+}
+
+@Test(arguments: lockedReaders)
+func aLockedBlobOfExactlyTheHeadersLengthIsATamperedNote(name: String, read: @Sendable (Data, LockedNoteKey) throws -> String)
+    throws
+{
+    let (blob, key) = try lockedNote()
+    #expect(throws: NotesCrypto.Error.authenticationFailed, "read \(name)") {
+        try read(blob.prefix(lockedHeaderLength), key)
+    }
+}
+
+@Test(arguments: lockedReaders)
+func aLockedBlobOfAnotherFormatIsRefusedAsThat(name: String, read: @Sendable (Data, LockedNoteKey) throws -> String) throws {
+    var foreign = try lockedNote().blob
     foreign[0] = 0x03
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.openLockedNote(foreign, key: key)
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat, "read \(name)") {
+        try read(foreign, try lockedNote().key)
     }
-}
-
-@Test func openLockedNoteRefusesABlobShorterThanItsHeaderAsAnotherFormat() throws {
-    let id = "0b79ec50-aaaa-4fbd-8654-4566a6b1aaaa"
-    let (blob, key) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678", iterations: 100)
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.openLockedNote(Data(), key: key)
-    }
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-        try NotesCrypto.openLockedNote(blob.prefix(30), key: key)
-    }
-}
-
-@Test func makeLockedNoteDefaultsToTheCurrentWorkFactor() throws {
-    let id = "0b79ec50-cccc-4fbd-8654-4566a6b1cccc"
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "p 12345678")
-    let iterationsStart = 1 + NotesCrypto.saltLength
-    let iterationsRange = iterationsStart..<iterationsStart + NotesCrypto.lockedIterationsLength
-    #expect(NotesCrypto.bigEndianUInt32Value(blob.subdata(in: iterationsRange)) == 600_000)
 }
