@@ -1,30 +1,22 @@
 import Foundation
 
 #if DEBUG
-    enum UITestHooks {
+    /// What a UI test's launch hands the app: a store of its own, served by the fake server in this process.
+    struct UITestHooks: Sendable {
         private static let tempStoreFlag = "-uitest-temp-store"
 
-        struct Hooks: Sendable {
-            let tempStoreDirectory: URL?
+        let tempStoreDirectory: URL
 
-            var usesFakeAPI: Bool { tempStoreDirectory != nil }
-
-            var keychainServiceSuffix: String? {
-                tempStoreDirectory.map { "." + $0.lastPathComponent }
-            }
+        var keychainServiceSuffix: String {
+            "." + tempStoreDirectory.lastPathComponent
         }
 
-        static func fromEnvironment() -> Hooks {
-            let arguments = ProcessInfo.processInfo.arguments
-            let tempStoreDirectory: URL?
-            if let index = arguments.firstIndex(of: tempStoreFlag),
-                arguments.indices.contains(index + 1)
-            {
-                tempStoreDirectory = URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
-            } else {
-                tempStoreDirectory = nil
+        /// Nil for a launch that names no store of its own.
+        static func fromLaunchArguments(_ arguments: [String]) -> UITestHooks? {
+            guard let index = arguments.firstIndex(of: tempStoreFlag), arguments.indices.contains(index + 1) else {
+                return nil
             }
-            return Hooks(tempStoreDirectory: tempStoreDirectory)
+            return UITestHooks(tempStoreDirectory: URL(fileURLWithPath: arguments[index + 1], isDirectory: true))
         }
     }
 #endif

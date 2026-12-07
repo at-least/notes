@@ -4,7 +4,7 @@ import SwiftUI
 struct NoteEditorView: View {
     let note: Note
     let showsPreview: Bool
-    let wantsAutofocus: Bool
+    let focusesOnAppear: Bool
     let text: Binding<String>
     @FocusState private var isTextFocused: Bool
 
@@ -28,7 +28,7 @@ struct NoteEditorView: View {
         #if os(iOS)
             MarkdownEditor(
                 text: text, isFocused: $isTextFocused,
-                wantsFocus: wantsAutofocus || isBrandNew
+                focusesOnAppear: focusesOnAppear || isBrandNew
             )
             .padding(16)
         #else
@@ -43,7 +43,7 @@ struct NoteEditorView: View {
                 .frame(maxWidth: .infinity)
                 .padding(16)
                 .onAppear {
-                    if wantsAutofocus || isBrandNew {
+                    if focusesOnAppear || isBrandNew {
                         isTextFocused = true
                     }
                 }
@@ -89,7 +89,7 @@ private struct MarkdownPreview: View {
         var isFocused: FocusState<Bool>.Binding
         /// Waits for the window: becomeFirstResponder on a view outside a window fails silently (iPhone SE: the
         /// keyboard never came up after New Note), and a FocusState write from onAppear races the window join.
-        var wantsFocus: Bool
+        var focusesOnAppear: Bool
 
         func makeUIView(context: Context) -> UITextView {
             let textView = FocusTextView()
@@ -101,7 +101,7 @@ private struct MarkdownPreview: View {
             textView.textContainer.lineFragmentPadding = 0
             textView.inputAccessoryView = context.coordinator.makeToolbar()
             context.coordinator.textView = textView
-            if wantsFocus {
+            if focusesOnAppear {
                 context.coordinator.autofocusPending = true
             }
             textView.onWindowArrival = { [weak coordinator = context.coordinator] in

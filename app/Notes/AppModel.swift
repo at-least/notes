@@ -125,11 +125,6 @@ enum Phase {
     case ready
 }
 
-enum SetupConflictRecovery: Equatable {
-    case unlockWithTypedPassword(KeyringResponse)
-    case recheckServer
-}
-
 enum OpenOutcome: Equatable {
     case opened
     case gone
@@ -137,7 +132,7 @@ enum OpenOutcome: Equatable {
 }
 
 /// How an open began: with the blob its derivation reads, or at the end it came to at once.
-enum OpenStart {
+private enum OpenStart {
     case deriving(Data)
     case ended(OpenOutcome)
 }
@@ -202,9 +197,16 @@ struct LeftNote: Equatable {
     let updatedAt: Int
 }
 
-struct Unsaved: Equatable {
+private struct Unsaved: Equatable {
     let noteID: String
     let text: String
+}
+
+/// What a save of the editor's text ended in. `.rowMoved`: nothing was written, because the row is no longer the one
+/// the editor shows, and the list was read again.
+private enum EditWrite {
+    case written
+    case rowMoved
 }
 
 /// Which attempt the store refused; its sentence and its place follow from the kind.
@@ -389,7 +391,7 @@ enum OpenEnd: Equatable {
     /// A typed password the blob refused. No record is read for a typed one.
     case wrongPassword
     /// The session's password is no typo: the record says whether the note or the password is the odd one.
-    case refused(LockedDecisions.KeyringCheck)
+    case refused(Decisions.KeyringCheck)
 
     var sentence: Message? {
         switch self {
@@ -402,7 +404,7 @@ enum OpenEnd: Equatable {
         case .wrongPassword:
             return .wrongPassword
         case .refused(let keyring):
-            return LockedDecisions.verifiedOpenFailure(keyring: keyring)
+            return Decisions.verifiedOpenFailure(keyring: keyring)
         }
     }
 
@@ -411,7 +413,7 @@ enum OpenEnd: Equatable {
     }
 }
 
-struct Session {
+private struct Session {
     /// What every run that awaits shows again before it writes: a result of an ended session is dropped.
     let number: UInt
     /// Memory only, never the Keychain: a device that holds only the Keychain key stays locked out.
@@ -545,22 +547,15 @@ final class AppModel {
     private var undoTimer: Task<Void, Never>?
     private var debouncedSync: Task<Void, Never>?
 
-    init(
-        api: NotesAPI, storeDirectory: URL, keychain: MasterKeychain, idiom: Idiom = Idiom.current
-    ) throws {
+    init(api: NotesAPI, store: LocalStore, keychain: MasterKeychain, idiom: Idiom = Idiom.current) {
         self.api = api
         self.keychain = keychain
         self.idiom = idiom
-        store = try Self.makeStore(at: storeDirectory)
+        self.store = store
         // Autoupdating: a zone or a language changed while the app runs reaches the next sync.
         sync = Sync(
             store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
             masterKey: { try keychain.masterKey() })
-    }
-
-    private static func makeStore(at directory: URL) throws -> LocalStore {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))
     }
 
     var selectedNote: Note? {
@@ -603,7 +598,7 @@ final class AppModel {
     }
 
     var lockNoteEnabled: Bool {
-        LockedDecisions.takesLockPress(canLock: canLockSelectedNote, seal: session?.seal)
+        Decisions.takesLockPress(canLock: canLockSelectedNote, seal: session?.seal)
     }
 
     /// A run's result counts only while the session it began in stands: every awaited step shows this before it
@@ -628,37 +623,31 @@ final class AppModel {
         #endif
     }
 
-    private func routeLaunch() async -> LockedDecisions.LaunchRoute? {
+    private func routeLaunch() async -> Decisions.LaunchRoute? {
         guard case .checking = phase else { return nil }
-        switch LockedDecisions.keychainRoute(keychain.read()) {
+        switch Decisions.keychainRoute(keychain.read()) {
         case .ready:
             beginSession(password: nil)
             return .ready
         case .askServer(let prompt, let failure):
-            return await LockedDecisions.keyringRoute(keyring: readKeyring(), prompt: prompt, failure: failure)
+            let record = await readRecord()
+            return Decisions.keyringRoute(record, prompt: prompt, failure: failure)
         }
     }
 
-    private func readKeyring() async -> KeyringState? {
-        do {
-            return try await api.getKeyring()
-        } catch {
-            return nil
-        }
-    }
-
-    private func keyringRoute() async -> LockedDecisions.LaunchRoute {
-        await LockedDecisions.keyringRoute(keyring: readKeyring(), prompt: unlockPrompt)
+    private func keyringRoute() async -> Decisions.LaunchRoute {
+        let record = await readRecord()
+        return Decisions.keyringRoute(record, prompt: unlockPrompt)
     }
 
     /// The route was decided before the hold: a teardown in that second must not have the launch's decision land
     /// over it.
-    private func enter(_ route: LockedDecisions.LaunchRoute) async {
+    private func enter(_ route: Decisions.LaunchRoute) async {
         guard case .checking = phase else { return }
         await show(route)
     }
 
-    private func show(_ route: LockedDecisions.LaunchRoute) async {
+    private func show(_ route: Decisions.LaunchRoute) async {
         switch route {
         case .ready:
             phase = .ready
@@ -696,7 +685,8 @@ final class AppModel {
                 keychain.save(key)
                 await enterReady(password: password)
             case .conflict:
-                switch Self.setupConflictRecovery(existingKeyring: try? await api.getKeyring()) {
+                let record = await readRecord()
+                switch Decisions.setupConflictRecovery(after: record) {
                 case .unlockWithTypedPassword(let existing):
                     await show(.unlock(prompt: unlockPrompt, keyring: existing))
                     await unlock(with: password)
@@ -705,15 +695,8 @@ final class AppModel {
                 }
             }
         } catch {
-            actionError = LockedDecisions.serverOutOfReach(after: error) ? .noConnection : .couldNotSetUp
+            actionError = Decisions.serverOutOfReach(after: error) ? .noConnection : .couldNotSetUp
         }
-    }
-
-    static func setupConflictRecovery(existingKeyring: KeyringState?) -> SetupConflictRecovery {
-        if case .present(let existing) = existingKeyring {
-            return .unlockWithTypedPassword(existing)
-        }
-        return .recheckServer
     }
 
     func unlock(with password: String) async {
@@ -728,7 +711,7 @@ final class AppModel {
             keychain.save(masterKey)
             await enterReady(password: password)
         } catch {
-            actionError = LockedDecisions.keyringFailure(error, failed: .wrongPassword)
+            actionError = Decisions.keyringFailure(error, failed: .wrongPassword)
         }
     }
 
@@ -757,12 +740,12 @@ final class AppModel {
                 return .missing(.none)
             }
         } catch {
-            return LockedDecisions.recordAnswer(readFailed: error)
+            return Decisions.recordAnswer(readFailed: error)
         }
     }
 
     /// Whether the record on the server opens under a password, and otherwise what is wrong with it.
-    private func checkRecord(under password: String) async -> LockedDecisions.KeyringCheck {
+    private func checkRecord(under password: String) async -> Decisions.KeyringCheck {
         let record = await readRecord()
         guard case .present(let keyring) = record else {
             return record == .missing(.unreachable) ? .unreachable : .unknown
@@ -771,7 +754,7 @@ final class AppModel {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password) }
             return .opens
         } catch {
-            return LockedDecisions.keyringCheck(unwrapFailed: error)
+            return Decisions.keyringCheck(unwrapFailed: error)
         }
     }
 
@@ -798,7 +781,7 @@ final class AppModel {
         case .present(let fetched):
             keyring = fetched
         case .missing(let answer):
-            return landChange(LockedDecisions.changeEnd(answer), in: number)
+            return landChange(Decisions.changeEnd(answer), in: number)
         }
         let updated: Data
         do {
@@ -807,7 +790,7 @@ final class AppModel {
                 try NotesCrypto.changePassword(keyring.blob, currentPassword: current, newPassword: new)
             }
         } catch {
-            return landChange(.failed(LockedDecisions.keyringFailure(error, failed: .couldNotChangePassword)), in: number)
+            return landChange(.failed(Decisions.keyringFailure(error, failed: .couldNotChangePassword)), in: number)
         }
         guard holds(number) else { return false }
         let rewrapped: [RewrappedNote]
@@ -827,7 +810,7 @@ final class AppModel {
             // A lost response may follow a PUT that landed: a keyring that opens under the new password took it.
             let check = await checkRecord(under: new)
             guard holds(number) else { return false }
-            if let message = LockedDecisions.lostPutFailure(putError: error, keyring: check) {
+            if let message = Decisions.lostPutFailure(putError: error, keyring: check) {
                 return landChange(.failed(message), in: number)
             }
             return await commit(kept, in: number)
@@ -1055,7 +1038,7 @@ final class AppModel {
 
     func pressLock() {
         guard let note = selectedNote, lockNoteEnabled, var standing = session else { return }
-        switch LockedDecisions.lockRoute(noteIsOpen: isOpen(note.id), verifiedPassword: standing.password) {
+        switch Decisions.lockRoute(noteIsOpen: isOpen(note.id), verifiedPassword: standing.password) {
         case .relock:
             // Nothing is written: every keystroke was already sealed into the store's blob.
             standing.openCopies[note.id] = nil
@@ -1096,12 +1079,12 @@ final class AppModel {
         case .present(let fetched):
             keyring = fetched
         case .missing(let answer):
-            return landSeal(LockedDecisions.sealEnd(answer), of: id, with: password, in: number)
+            return landSeal(Decisions.sealEnd(answer), of: id, with: password, in: number)
         }
         do {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password.text) }
         } catch {
-            return landSeal(LockedDecisions.sealEnd(verificationFailed: error), of: id, with: password, in: number)
+            return landSeal(Decisions.sealEnd(verificationFailed: error), of: id, with: password, in: number)
         }
         do {
             let key = try await runCrypto { try NotesCrypto.makeLockedNoteKey(id: id, password: password.text) }
@@ -1119,7 +1102,7 @@ final class AppModel {
 
     private func landSeal(_ end: SealEnd, of id: String, with password: KeyPassword, in number: UInt) {
         guard holds(number) else { return }
-        if LockedDecisions.dropsTheSessionPassword(password, recordRefused: end == .refused) {
+        if Decisions.dropsTheSessionPassword(password, recordRefused: end == .refused) {
             session?.password = nil
         }
         if case .sealed = end {
@@ -1132,7 +1115,7 @@ final class AppModel {
         if case .noRecord = end {
             syncAtOnce()
         }
-        switch LockedDecisions.sealLanding(end, of: id, password: password, selectedID: selectedNoteID) {
+        switch Decisions.sealLanding(end, of: id, password: password, selectedID: selectedNoteID) {
         case .ends:
             session?.seal = nil
         case .sheet(let failure):
@@ -1143,22 +1126,26 @@ final class AppModel {
     }
 
     func saveEdit(id: String, to text: String) {
-        let wrote: Bool
-        if session?.openCopies[id] != nil {
-            wrote = editOpenCopy(id: id, text: text)
-        } else {
-            wrote = editPlainNote(id: id, text: text)
+        let ended: EditWrite
+        do {
+            ended = try write(id: id, to: text)
+        } catch {
+            recordRefusal(.edit)
+            session?.unsaved = Unsaved(noteID: id, text: text)
+            return
         }
-        if wrote {
-            reloadNotes()
-            scheduleSync()
-        }
+        // A row that moved writes nothing: what a refused write left on screen and its sentence stand until one lands.
+        guard ended == .written else { return }
+        session?.unsaved = nil
+        endRefusal(of: .edit)
+        reloadNotes()
+        scheduleSync()
     }
 
-    /// Written against the copy's blob, never the store's: a pull may have just written that one under another key.
-    private func editOpenCopy(id: String, text: String) -> Bool {
-        guard var copy = session?.openCopies[id] else { return false }
-        do {
+    private func write(id: String, to text: String) throws -> EditWrite {
+        if let copy = session?.openCopies[id] {
+            // Written against the copy's blob, never the store's: a pull may have just written that one under another
+            // key.
             let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
             guard
                 try store.replaceLockedBlobs(
@@ -1168,37 +1155,18 @@ final class AppModel {
                 // The row moved under the copy: its key would seal edits into the other device's blob.
                 session?.openCopies[id] = nil
                 reloadNotes()
-                return false
+                return .rowMoved
             }
-            copy.text = text
-            copy.blob = blob
-            session?.openCopies[id] = copy
+            session?.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
             sealedHereFollows(blob, of: id)
-        } catch {
-            recordRefusal(.edit)
-            session?.unsaved = Unsaved(noteID: id, text: text)
-            return false
+            return .written
         }
-        session?.unsaved = nil
-        endRefusal(of: .edit)
-        return true
-    }
-
-    private func editPlainNote(id: String, text: String) -> Bool {
-        do {
-            guard try store.note(id: id) != nil, try store.setText(id: id, text: text, now: nowMs()) else {
-                // Locked or deleted meanwhile: the list and the detail are read again from the store.
-                reloadNotes()
-                return false
-            }
-        } catch {
-            recordRefusal(.edit)
-            session?.unsaved = Unsaved(noteID: id, text: text)
-            return false
+        guard try store.note(id: id) != nil, try store.setText(id: id, text: text, now: nowMs()) else {
+            // Locked or deleted meanwhile: the list and the detail are read again from the store.
+            reloadNotes()
+            return .rowMoved
         }
-        session?.unsaved = nil
-        endRefusal(of: .edit)
-        return true
+        return .written
     }
 
     func editorText(for note: Note) -> String {
@@ -1219,15 +1187,15 @@ final class AppModel {
     /// The selected note's locked state, set up after every change of the selection and every read of the list.
     private func setUpDetail() {
         let lockedRow = selectedNote.flatMap { $0.isLocked ? $0.id : nil }
-        let decision = Detail.decide(
+        let setup = Decisions.detailSetup(
             lockedRow: lockedRow,
             hasCopy: lockedRow.map { isOpen($0) } ?? false,
             standing: session?.locked,
             sealedHere: lockedRow.map { isSealedHere($0) } ?? false,
             hasPassword: hasVerifiedPassword,
             opening: lockedRow.map { session?.opening.contains($0) ?? false } ?? false)
-        session?.locked = decision.state
-        guard decision.startsOpen, let id = lockedRow, let password = session?.password, let number = session?.number,
+        session?.locked = setup.state
+        guard setup.startsOpen, let id = lockedRow, let password = session?.password, let number = session?.number,
             case .deriving(let blob) = beginOpen(id, with: .session(password), in: number)
         else {
             return
@@ -1298,9 +1266,9 @@ final class AppModel {
         } catch {
             switch password {
             case .typed:
-                return LockedDecisions.openEnd(refusedBy: error)
+                return Decisions.openEnd(refusedBy: error)
             case .session(let sessionPassword):
-                guard case .wrongPassword = LockedDecisions.openEnd(refusedBy: error) else { return .unreadable }
+                guard case .wrongPassword = Decisions.openEnd(refusedBy: error) else { return .unreadable }
                 return .refused(await checkRecord(under: sessionPassword))
             }
         }
@@ -1327,7 +1295,7 @@ final class AppModel {
         if end.asksForAnotherPassword, session?.locked?.noteID == id {
             session?.locked?.asksForPassword = true
         }
-        if LockedDecisions.dropsTheSessionPassword(password, recordRefused: end == .refused(.refuses)) {
+        if Decisions.dropsTheSessionPassword(password, recordRefused: end == .refused(.refuses)) {
             session?.password = nil
         }
         switch end {
@@ -1354,7 +1322,7 @@ final class AppModel {
         let clearedSelection = selectedNoteID == row.id
         let neighbor =
             idiom == .mac
-            ? Self.selectionAfterDelete(deletedID: row.id, in: visibleNotes.map(\.id), selectedID: selectedNoteID)
+            ? Decisions.selectionAfterDelete(deletedID: row.id, in: visibleNotes.map(\.id), selectedID: selectedNoteID)
             : nil
         let stored: Note
         do {
@@ -1375,16 +1343,6 @@ final class AppModel {
             selectedNoteID = neighbor
         }
         scheduleSync()
-    }
-
-    nonisolated static func selectionAfterDelete(
-        deletedID: String, in visible: [String], selectedID: String?
-    ) -> String? {
-        guard selectedID == deletedID else { return nil }
-        let remaining = visible.filter { $0 != deletedID }
-        guard !remaining.isEmpty else { return nil }
-        let index = visible.firstIndex { $0 == deletedID } ?? 0
-        return remaining[min(index, remaining.count - 1)]
     }
 
     private func offerUndo(_ offer: UndoOffer) {
@@ -1469,7 +1427,7 @@ final class AppModel {
         notes = []
         pendingAutofocusID = nil
         let record = await readRecord()
-        await show(LockedDecisions.keyringRoute(keyring: record.keyring, prompt: unlockPrompt))
+        await show(Decisions.keyringRoute(record, prompt: unlockPrompt))
     }
 
     /// A copy whose blob a sync replaced would seal edits under a key the new wrap does not hold: no password would

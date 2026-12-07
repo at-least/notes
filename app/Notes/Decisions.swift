@@ -2,7 +2,8 @@ import Foundation
 import NotesAPI
 import NotesCrypto
 
-enum LockedDecisions {
+/// What the app decides from values alone: nothing is read, nothing is written.
+enum Decisions {
     enum LockRoute: Equatable {
         case relock
         case sheet
@@ -43,6 +44,27 @@ enum LockedDecisions {
         return justSealed ? .justSealed : .opening
     }
 
+    /// The locked state the selected note's detail stands on, and whether the session opens the note by itself.
+    struct DetailSetup: Equatable {
+        var state: LockedState?
+        var startsOpen: Bool
+    }
+
+    static func detailSetup(
+        lockedRow: String?, hasCopy: Bool, standing: LockedState?, sealedHere: Bool, hasPassword: Bool, opening: Bool
+    ) -> DetailSetup {
+        guard let lockedRow, !hasCopy else { return DetailSetup(state: nil, startsOpen: false) }
+        let state: LockedState
+        if let standing, standing.noteID == lockedRow {
+            state = standing
+        } else {
+            state = LockedState(noteID: lockedRow)
+        }
+        let startsOpen =
+            state.failure == nil && !state.asksForPassword && !state.relocked && hasPassword && !sealedHere && !opening
+        return DetailSetup(state: state, startsOpen: startsOpen)
+    }
+
     enum LaunchRoute: Equatable {
         case ready
         /// `failure` stands in the unlock screen's red line until a typed password replaces it.
@@ -67,15 +89,27 @@ enum LockedDecisions {
         }
     }
 
-    static func keyringRoute(keyring: KeyringState?, prompt: Message, failure: Message? = nil) -> LaunchRoute {
-        switch keyring {
+    static func keyringRoute(_ answer: RecordAnswer, prompt: Message, failure: Message? = nil) -> LaunchRoute {
+        switch answer {
         case .present(let keyring):
             return .unlock(prompt: prompt, keyring: keyring, failure: failure)
-        case .absent:
+        case .missing(.none):
             return .setup
-        case nil:
+        case .missing:
             return .noConnection
         }
+    }
+
+    enum SetupConflictRecovery: Equatable {
+        case unlockWithTypedPassword(KeyringResponse)
+        case recheckServer
+    }
+
+    static func setupConflictRecovery(after answer: RecordAnswer) -> SetupConflictRecovery {
+        if case .present(let existing) = answer {
+            return .unlockWithTypedPassword(existing)
+        }
+        return .recheckServer
     }
 
     enum KeyringCheck: Equatable {
@@ -220,6 +254,14 @@ enum LockedDecisions {
             return .failed(.couldNotChangePassword)
         }
     }
+
+    static func selectionAfterDelete(deletedID: String, in visible: [String], selectedID: String?) -> String? {
+        guard selectedID == deletedID else { return nil }
+        let remaining = visible.filter { $0 != deletedID }
+        guard !remaining.isEmpty else { return nil }
+        let index = visible.firstIndex { $0 == deletedID } ?? 0
+        return remaining[min(index, remaining.count - 1)]
+    }
 }
 
 /// The password a seal or an open runs with, and who gave it.
@@ -239,18 +281,6 @@ enum KeyPassword: Equatable {
 enum RecordAnswer: Equatable {
     case present(KeyringResponse)
     case missing(MissingRecord)
-
-    /// As the launch route's read gives it: a read that failed is no answer.
-    var keyring: KeyringState? {
-        switch self {
-        case .present(let keyring):
-            return .present(keyring)
-        case .missing(.none):
-            return .absent
-        case .missing:
-            return nil
-        }
-    }
 }
 
 /// Why a read of the record holds none.
@@ -260,26 +290,4 @@ enum MissingRecord: Equatable {
     case unreachable
     /// A server error, a malformed answer.
     case sayingNothing
-}
-
-enum Detail {
-    struct Decision: Equatable {
-        var state: LockedState?
-        var startsOpen: Bool
-    }
-
-    static func decide(
-        lockedRow: String?, hasCopy: Bool, standing: LockedState?, sealedHere: Bool, hasPassword: Bool, opening: Bool
-    ) -> Decision {
-        guard let lockedRow, !hasCopy else { return Decision(state: nil, startsOpen: false) }
-        let state: LockedState
-        if let standing, standing.noteID == lockedRow {
-            state = standing
-        } else {
-            state = LockedState(noteID: lockedRow)
-        }
-        let startsOpen =
-            state.failure == nil && !state.asksForPassword && !state.relocked && hasPassword && !sealedHere && !opening
-        return Decision(state: state, startsOpen: startsOpen)
-    }
 }

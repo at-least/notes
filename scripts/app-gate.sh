@@ -13,8 +13,8 @@ if grep -rnE '@testable|import SQLite3' app/NotesCore/Tests/NotesSyncAcceptanceT
     exit 1
 fi
 
-if grep -rn 'ProcessInfo' app/Notes --include='*.swift' | grep -v '^app/Notes/UITestHooks.swift:'; then
-    echo "the launch arguments are read in UITestHooks alone and handed down" >&2
+if grep -rn 'ProcessInfo' app/Notes --include='*.swift' | grep -v '^app/Notes/NotesApp.swift:'; then
+    echo "the launch arguments are read in NotesApp alone and handed down" >&2
     exit 1
 fi
 
