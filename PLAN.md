@@ -528,7 +528,9 @@ Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
    `NotesCore/Tests/NotesSyncAcceptanceTests`, unit tests in `NotesCore/Tests/NotesSyncTests`. End-to-end test
    (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
-   the server on lab over ssh and runs two `Sync` instances with separate stores against it.
+   the server's test binary on lab over ssh, starts `TestServeForTheRehearsal` of it (`server/rehearsal_test.go`,
+   build tag `rehearsal`: a port the system picks, a database in its own directory) and runs two `Sync` instances
+   with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each checkout's own simulator device, `notes-<checkout folder>`, made by the gate and passed by id.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`.
