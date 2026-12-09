@@ -12,37 +12,33 @@ import (
 	"time"
 )
 
-func newTestServer(t *testing.T, dbPath string) (*httptest.Server, *store) {
+func newTestServer(t *testing.T, dbPath string) *httptest.Server {
 	t.Helper()
-	store := newTestStore(t, dbPath)
-	return newTestServerOver(t, store), store
+	return newTestServerOver(t, newTestStore(t, dbPath), time.Now().UnixMilli, io.Discard)
 }
 
-func newStampedTestServer(t *testing.T, dbPath string, nowUnixMilli func() int64) (*httptest.Server, *store) {
+func newStampedTestServer(t *testing.T, nowUnixMilli func() int64) *httptest.Server {
 	t.Helper()
-	store := newTestStore(t, dbPath)
-	ts := httptest.NewServer(newTestRoutes(t, store, nowUnixMilli))
-	t.Cleanup(ts.Close)
-	return ts, store
+	return newTestServerOver(t, newTestStore(t, ""), nowUnixMilli, io.Discard)
 }
 
-func newTestServerOver(t *testing.T, store *store) *httptest.Server {
+// newTestServerOver serves store; every line the server logs goes to logged.
+func newTestServerOver(t *testing.T, store *store, nowUnixMilli func() int64, logged io.Writer) *httptest.Server {
 	t.Helper()
-	ts := httptest.NewServer(newTestRoutes(t, store, time.Now().UnixMilli))
+	ts := httptest.NewServer(newTestRoutes(store, nowUnixMilli, logged))
 	t.Cleanup(ts.Close)
 	return ts
 }
 
 // No request makes a store fail, so a test of those answers starts from one that has.
-func newClosedStoreServer(t *testing.T) *httptest.Server {
+func newClosedStoreServer(t *testing.T, logged io.Writer) *httptest.Server {
 	t.Helper()
-	return newTestServerOver(t, newClosedStore(t))
+	return newTestServerOver(t, newClosedStore(t), time.Now().UnixMilli, logged)
 }
 
-func newServerRefusingCommitsOf(t *testing.T, table string) (*httptest.Server, *store) {
+func newServerRefusingCommitsOf(t *testing.T, table string) *httptest.Server {
 	t.Helper()
-	store := newStoreRefusingCommitsOf(t, table)
-	return newTestServerOver(t, store), store
+	return newTestServerOver(t, newStoreRefusingCommitsOf(t, table), time.Now().UnixMilli, io.Discard)
 }
 
 type client struct {

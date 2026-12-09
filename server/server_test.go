@@ -7,7 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -82,6 +82,18 @@ func TestPutNoteRefusesAnEmptyBlob(t *testing.T) {
 	}
 	if notes, err := store.changes(t.Context(), 0); err != nil || len(notes) != 0 {
 		t.Errorf("changes(0) after a refused put: %+v, %v, want no note and no error", notes, err)
+	}
+}
+
+func TestPutKeyringRefusesAnEmptyBlob(t *testing.T) {
+	store := newTestStore(t, "")
+	for _, blob := range [][]byte{{}, nil} {
+		if _, err := store.putKeyring(t.Context(), 0, blob); !errors.Is(err, errEmptyBlob) {
+			t.Errorf("putKeyring(0, a blob of %d bytes) error %v, want the empty-blob refusal", len(blob), err)
+		}
+	}
+	if k, err := store.keyring(t.Context()); err != nil || k != nil {
+		t.Errorf("keyring after a refused put: %+v, %v, want none and no error", k, err)
 	}
 }
 
@@ -162,15 +174,8 @@ func TestAStoreFailureIsLoggedWithItsStep(t *testing.T) {
 		{"the keyring's row is refused", "PUT", "/v1/keyring", keyring, refusingInsertsInto("keyring"), "write keyring: write keyring: "},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			handler := newTestRoutes(t, tt.open(t), time.Now().UnixMilli)
 			var logged bytes.Buffer
-			previousWriter, previousFlags := log.Writer(), log.Flags()
-			log.SetOutput(&logged)
-			log.SetFlags(0)
-			t.Cleanup(func() {
-				log.SetOutput(previousWriter)
-				log.SetFlags(previousFlags)
-			})
+			handler := newTestRoutes(tt.open(t), time.Now().UnixMilli, &logged)
 			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body)))
 			if got := logged.String(); !strings.HasPrefix(got, tt.wantStart) {
 				t.Errorf("%s %s where %s logged %q, want a line starting %q", tt.method, tt.path, tt.name, got, tt.wantStart)
@@ -282,7 +287,7 @@ func TestAWriteWaitsForAnotherWritersLockAtItsBegin(t *testing.T) {
 }
 
 func TestAWriteIsNotCancelledByItsRequest(t *testing.T) {
-	handler := newTestRoutes(t, newTestStore(t, ""), time.Now().UnixMilli)
+	handler := newTestRoutes(newTestStore(t, ""), time.Now().UnixMilli, io.Discard)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, tt := range []struct{ name, path, body string }{
@@ -298,28 +303,21 @@ func TestAWriteIsNotCancelledByItsRequest(t *testing.T) {
 }
 
 func TestEachRequestIsLoggedWithItsStatusAndARefusalsReason(t *testing.T) {
-	epoch, err := newEpoch()
-	if err != nil {
-		t.Fatalf("make epoch: %v", err)
-	}
 	var logged bytes.Buffer
-	handler := (&server{
-		store:        newTestStore(t, ""),
-		epoch:        epoch,
-		nowUnixMilli: time.Now().UnixMilli,
-		requests:     log.New(&logged, "", 0),
-	}).routes()
+	handler := newTestRoutes(newTestStore(t, ""), time.Now().UnixMilli, &logged)
 	const blob = "c2VjcmV0"
 	for _, tt := range []struct {
-		name, body string
-		want       *regexp.Regexp
+		name, method, path, body string
+		want                     *regexp.Regexp
 	}{
-		{"a write", `{"base_version":0,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 200 \d+ms from 192\.0\.2\.1:1234\n$`)},
-		{"a stale write", `{"base_version":5,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 409 \d+ms from 192\.0\.2\.1:1234: base_version 5, stored 1\n$`)},
-		{"a refused write", `{"base_version":-1,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 400 \d+ms from 192\.0\.2\.1:1234: base_version must be >= 0\n$`)},
+		{"a write", http.MethodPut, "/v1/notes/" + noteA, `{"base_version":0,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 200 \d+ms from 192\.0\.2\.1:1234\n$`)},
+		{"a stale write", http.MethodPut, "/v1/notes/" + noteA, `{"base_version":5,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 409 \d+ms from 192\.0\.2\.1:1234: base_version 5, stored 1\n$`)},
+		{"a refused write", http.MethodPut, "/v1/notes/" + noteA, `{"base_version":-1,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 400 \d+ms from 192\.0\.2\.1:1234: base_version must be >= 0\n$`)},
+		{"an unknown path", http.MethodGet, "/v1/nothing", "", regexp.MustCompile(`^GET /v1/nothing 404 \d+ms from 192\.0\.2\.1:1234\n$`)},
+		{"an unknown method", http.MethodPost, "/v1/keyring", "", regexp.MustCompile(`^POST /v1/keyring 405 \d+ms from 192\.0\.2\.1:1234\n$`)},
 	} {
 		logged.Reset()
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/v1/notes/"+noteA, strings.NewReader(tt.body)))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body)))
 		if got := logged.String(); !tt.want.MatchString(got) || strings.Contains(got, blob) {
 			t.Errorf("%s logged %q, want a line matching %q and no blob", tt.name, got, tt.want)
 		}
@@ -327,10 +325,11 @@ func TestEachRequestIsLoggedWithItsStatusAndARefusalsReason(t *testing.T) {
 }
 
 func TestJSONIsNotHTMLEscaped(t *testing.T) {
+	handler := newTestRoutes(newTestStore(t, ""), time.Now().UnixMilli, io.Discard)
 	recorder := httptest.NewRecorder()
-	writeJSON(recorder, http.StatusBadRequest, map[string]string{"error": "a < b & c > d"})
-	if got, want := recorder.Body.String(), `{"error":"a < b & c > d"}`+"\n"; got != want {
-		t.Errorf("writeJSON of a message holding <, & and > wrote %q, want %q", got, want)
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/v1/keyring", strings.NewReader(`{"base_version":-1,"blob":"eA=="}`)))
+	if got, want := recorder.Body.String(), `{"error":"base_version must be >= 0"}`+"\n"; got != want {
+		t.Errorf("a refusal whose message holds > wrote %q, want %q", got, want)
 	}
 }
 
