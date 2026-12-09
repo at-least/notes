@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"regexp"
 	"strconv"
+	"time"
 )
 
 const maxBodyBytes = 4 << 20
@@ -18,6 +20,7 @@ type server struct {
 	store        *store
 	epoch        string
 	nowUnixMilli func() int64
+	requests     *log.Logger
 }
 
 func (s *server) routes() http.Handler {
@@ -27,7 +30,44 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PUT /v1/notes/{id}", s.handlePutNote)
 	mux.HandleFunc("GET /v1/keyring", s.handleGetKeyring)
 	mux.HandleFunc("PUT /v1/keyring", s.handlePutKeyring)
-	return mux
+	return s.logRequests(mux)
+}
+
+// requestRecord carries a reply's status and, for a refusal, the reason the client was sent, to the request's log line.
+type requestRecord struct {
+	http.ResponseWriter
+	status int
+	reason string
+}
+
+func (rec *requestRecord) WriteHeader(status int) {
+	rec.status = status
+	rec.ResponseWriter.WriteHeader(status)
+}
+
+// logRequests writes one line per request. It never logs a body: bodies hold blobs.
+func (s *server) logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &requestRecord{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		// caddy is the only client of the loopback listener, so RemoteAddr is caddy's; it sends the client's in X-Forwarded-For.
+		from := r.Header.Get("X-Forwarded-For")
+		if from == "" {
+			from = r.RemoteAddr
+		}
+		line := fmt.Sprintf("%s %s %d %dms from %s", r.Method, r.URL.Path, rec.status, time.Since(start).Milliseconds(), from)
+		if rec.status >= http.StatusBadRequest {
+			line += ": " + rec.reason
+		}
+		s.requests.Print(line)
+	})
+}
+
+func refuse(w http.ResponseWriter, reason string) {
+	if rec, ok := w.(*requestRecord); ok {
+		rec.reason = reason
+	}
 }
 
 func writeContext(r *http.Request) context.Context {
@@ -45,6 +85,7 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
+	refuse(w, message)
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
@@ -162,6 +203,11 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.conflict {
+		var stored int64
+		if res.current != nil {
+			stored = res.current.Version
+		}
+		refuse(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, stored))
 		writeJSON(w, http.StatusConflict, conflictResponse{Current: res.current})
 		return
 	}
@@ -205,6 +251,7 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
 			return
 		}
+		refuse(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, res.current.Version))
 		writeJSON(w, http.StatusConflict, versionResponse{Version: res.current.Version})
 		return
 	}

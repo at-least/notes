@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"log"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -29,7 +31,7 @@ func newTestRoutes(t *testing.T, store *store, nowUnixMilli func() int64) http.H
 	if err != nil {
 		t.Fatalf("make epoch: %v", err)
 	}
-	return (&server{store: store, epoch: epoch, nowUnixMilli: nowUnixMilli}).routes()
+	return (&server{store: store, epoch: epoch, nowUnixMilli: nowUnixMilli, requests: log.New(io.Discard, "", 0)}).routes()
 }
 
 func newClosedStore(t *testing.T) *store {

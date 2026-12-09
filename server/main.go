@@ -36,6 +36,7 @@ func serve(listener net.Listener, path string) error {
 		store:        store,
 		epoch:        epoch,
 		nowUnixMilli: func() int64 { return time.Now().UnixMilli() },
+		requests:     log.Default(),
 	}
 	log.Printf("listening on %s", listener.Addr())
 	return http.Serve(listener, server.routes())
