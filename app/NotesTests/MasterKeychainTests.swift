@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import NotesSync
 import Security
 import Testing
 
@@ -11,6 +12,7 @@ struct MasterKeychainTests {
     private let service = "com.newlix.notes.tests." + UUID().uuidString
 
     private let refused: @Sendable ([String: Any]) -> OSStatus = { _ in errSecInteractionNotAllowed }
+    private let refusedRead: @Sendable ([String: Any], inout AnyObject?) -> OSStatus = { _, _ in errSecInteractionNotAllowed }
 
     private var system: MasterKeychain {
         MasterKeychain(service: service, add: MasterKeychain.systemAdd, copy: MasterKeychain.systemCopy)
@@ -22,6 +24,18 @@ struct MasterKeychainTests {
         keychain.save(key)
         #expect(keychain.read() == .key(key))
         #expect(MasterKeychain(service: service, add: refused, copy: MasterKeychain.systemCopy).read() == .notFound)
+    }
+
+    @Test
+    func aRefusedReadIsAFailedOneNotAnEmptyKeychain() {
+        let keychain = MasterKeychain(service: service, add: MasterKeychain.systemAdd, copy: refusedRead)
+        #expect(keychain.read() == .failed(errSecInteractionNotAllowed), "a refused read read as no key")
+    }
+
+    @Test
+    func aRefusedReadOfTheMasterKeySaysSoInsteadOfFindingNoKey() throws {
+        let keychain = MasterKeychain(service: service, add: MasterKeychain.systemAdd, copy: refusedRead)
+        #expect(throws: KeychainReadFailure.keychainUnreadable) { try keychain.masterKey() }
     }
 
     @Test

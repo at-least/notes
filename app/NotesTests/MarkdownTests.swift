@@ -33,6 +33,11 @@ struct MarkdownTests {
         #expect(edited.selection == NSRange(location: 8, length: 5))
     }
 
+    @Test func aLineStartingWithASpaceKeepsItAndIsNoHeading() {
+        #expect(Markdown.plain(line: " indented") == " indented")
+        #expect(!Markdown.render(line: " indented").isHeading)
+    }
+
     @Test func italicAndCodeWrapASelectionTheSameWay() {
         let whole = NSRange(location: 0, length: 2)
         #expect(apply(.italic, "hi", selecting: whole).text == "*hi*")
