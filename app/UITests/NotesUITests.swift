@@ -1027,7 +1027,6 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
 
-        // This session sealed the note, so selecting it again shows the just-sealed look: Unlock opens it.
         lockedRow.tap()
         click(fresh.buttons["Unlock"])
         let editor = waitForEditor(fresh)
@@ -1110,7 +1109,6 @@ final class NotesUITests: XCTestCase {
     }
 
     #if os(iOS)
-        /// UIKit reads the size from the launch argument.
         func testAnAccessibilitySizeKeepsTheUnlockFormsLinesWhenTheRefusalAppears() throws {
             let refused = try unlockScreenRefusingAWrongPassword(
                 contentSize: "UICTContentSizeCategoryAccessibilityXXXL")
@@ -1121,7 +1119,6 @@ final class NotesUITests: XCTestCase {
         }
     #endif
 
-    /// The form is taller than the room over the keyboard at an accessibility size, so the screen scrolls it.
     private func unlockScreenRefusingAWrongPassword(contentSize: String? = nil) throws
         -> (field: XCUIElement, fieldTop: CGFloat, prompt: XCUIElement, promptHeight: CGFloat)
     {
@@ -1163,7 +1160,7 @@ final class NotesUITests: XCTestCase {
         XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
         first.terminate()
 
-        // The directory's name is the Keychain service's suffix: the UUID keeps the second device's item this test's alone.
+        // The UUID in the directory's name keeps the second device's Keychain item this test's alone.
         let secondDirectory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
             .appendingPathComponent("second-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: true)
@@ -1512,7 +1509,6 @@ final class NotesUITests: XCTestCase {
             sheetPassword.typeText(Self.password)
             click(lockSheetButton(fresh))
             let cancel = fresh.buttons["Cancel"]
-            // The seal's start is read off the sheet's own state, not off a wait after the press.
             let running = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "exists == true AND enabled == false"), object: cancel)
             XCTAssertEqual(
@@ -1523,7 +1519,7 @@ final class NotesUITests: XCTestCase {
             let onTheBar = cancel.coordinate(withNormalizedOffset: CGVector(dx: 2, dy: 0.5))
             let below = fresh.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
             onTheBar.press(forDuration: 0.1, thenDragTo: below)
-            // The dismissal animates for about half a second: the sheet is read back once it would have left.
+            // The dismissal animates: the sheet is read back once it would have left.
             sleep(2)
             XCTAssertTrue(sheetPassword.exists, "the swipe-down closed the sheet while the seal ran\(fresh.debugDescription)")
             XCTAssertTrue(cancel.exists && !cancel.isEnabled, "the sheet was read back after the seal, not during it")
@@ -1577,7 +1573,6 @@ final class NotesUITests: XCTestCase {
 
         XCTAssertTrue(showList(changed), "list did not reappear")
         XCTAssertTrue(lockedRow.waitForExistence(timeout: 10), "row lost the locked state\n\(changed.debugDescription)")
-        // This session sealed the note, so selecting it again shows the just-sealed look: Unlock opens it.
         lockedRow.tap()
         click(changed.buttons["Unlock"])
         let editor = waitForEditor(changed)
@@ -1785,7 +1780,6 @@ final class NotesUITests: XCTestCase {
             XCTAssertTrue(isListShown(first, timeout: 30), "note list did not appear after setup")
             first.terminate()
 
-            // One device locks a note under the setup password; its row is read back for the other device's server.
             let locker = try launchApp()
             XCTAssertTrue(locker.exists, "spawned app did not appear")
             let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
@@ -1799,8 +1793,6 @@ final class NotesUITests: XCTestCase {
                 lockerNotes.first { $0.value["deleted"] as? Bool == false }, "the server holds no living note")
             locker.terminate()
 
-            // The directory's name is the Keychain service's suffix, so the second device holds a key of its own. Its
-            // server starts without the locked note, which reaches it after that device changed the password.
             let secondDirectory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
                 .appendingPathComponent("second-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: true)
@@ -1827,8 +1819,7 @@ final class NotesUITests: XCTestCase {
             )
             XCTAssertEqual(XCTWaiter.wait(for: [formGone], timeout: 60), .completed, "the form stayed up")
 
-            // Becoming active is the sync that pulls the note, now locked with a password that is neither the current
-            // one nor the last. The state is read again: the change moved the server's keyring on.
+            // The state is read again: the change moved the server's keyring on.
             secondState = try XCTUnwrap(
                 JSONSerialization.jsonObject(with: Data(contentsOf: secondStateURL)) as? [String: Any],
                 "the second device's server state is unreadable after the change")
@@ -1869,7 +1860,6 @@ final class NotesUITests: XCTestCase {
             let value = editor.value as? String ?? ""
             XCTAssertTrue(value.contains("Secret stash"), "the opened note is not the left one; editor value: \(value)")
 
-            // The password that opened one note did not become the session's: the next lock seals with no sheet.
             XCTAssertTrue(showList(second), "list did not reappear")
             createNote(second, text: "Late stash")
             let lock = second.buttons["LockToolbar"]
@@ -1930,7 +1920,6 @@ final class NotesUITests: XCTestCase {
             "the second note did not seal under the session password\n\(fresh.debugDescription)")
     }
 
-    /// New Note takes a press during a seal, and the note it opens takes no keystroke until the seal ends.
     func testASealInFlightHoldsTheEditorOfANoteOpenedDuringIt() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
@@ -1983,10 +1972,8 @@ final class NotesUITests: XCTestCase {
             "the pressed note did not seal\(fresh.debugDescription)")
     }
 
-    /// The session's password was verified at setup.
-    ///
-    /// No sync runs between the keyring's swap and the press: a note not yet edited schedules none, and a sync
-    /// would take the screen to unlock before the press.
+    /// The session keeps its setup password here: a press with it is what the swap refuses, and a sync would take the
+    /// screen to unlock before the press (a note not yet edited schedules none).
     func testARefusedLockPressOpensTheSheetAndSaysThePasswordChangedOnAnotherDevice() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
@@ -2076,8 +2063,7 @@ final class NotesUITests: XCTestCase {
             XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\(fresh.debugDescription)")
             XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
 
-            // A note locked under another password reaches this device from the server, an hour older than the one
-            // just locked: it is the list's second row.
+            // An hour older than the note just locked, so it is the list's second row.
             var state = try XCTUnwrap(readServerState(), "server state unreadable at the arriving note")
             var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
             let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1

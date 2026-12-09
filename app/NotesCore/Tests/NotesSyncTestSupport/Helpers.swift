@@ -20,7 +20,7 @@ public func makeKeyringData(key: SymmetricKey) throws -> Data {
     )
 }
 
-/// 100 iterations keep the ~1 s PBKDF2 out of the suite.
+/// 100 iterations keep the suite off the default 600,000-round PBKDF2, about 70 ms a call on the mini (2026-12-10).
 public func makeKeyringData(key: SymmetricKey, password: String) throws -> Data {
     try NotesCrypto.makeKeyring(masterKey: key, password: password, iterations: 100)
 }

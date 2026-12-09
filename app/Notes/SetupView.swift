@@ -3,9 +3,7 @@ import SwiftUI
 /// The shape of every password form.
 ///
 /// A plain VStack, not Form: on macOS 27.2 (measured 2026-12-06) a WindowGroup whose content hosts a Form fails to
-/// create its window (reproduced with a two-line swiftc app). Hung from the top, not centred: a failure line that appears must leave
-/// the field where the typing goes back to it. On iOS it scrolls: squeezed into the room left over the keyboard at an
-/// accessibility size, a Text drops lines and moves the field anyway.
+/// create its window (reproduced with a two-line swiftc app).
 struct FormColumn<Content: View>: View {
     @ViewBuilder let content: Content
 

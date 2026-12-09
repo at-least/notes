@@ -235,8 +235,6 @@ func TestARefusedStatementRollsBackTheWrite(t *testing.T) {
 	}
 }
 
-// RAISE(ROLLBACK) has ended the transaction before the store's own ROLLBACK runs, which SQLite then refuses: the
-// connection is discarded, and with it the TEMP trigger that connection alone held, so the next put goes through.
 func TestARefusedRollbackDiscardsTheConnection(t *testing.T) {
 	store := newTestStore(t, "")
 	const message = "rolled back by the trigger"
@@ -251,7 +249,6 @@ func TestARefusedRollbackDiscardsTheConnection(t *testing.T) {
 	}
 }
 
-// A write that panics leaves no transaction open either: its connection is discarded and the next put goes through.
 func TestAPanicInAWriteDiscardsTheConnection(t *testing.T) {
 	store := newTestStore(t, "")
 	err := func() (err error) {
@@ -270,8 +267,6 @@ func TestAPanicInAWriteDiscardsTheConnection(t *testing.T) {
 	}
 }
 
-// A write transaction takes the database's write lock before its first statement, so one another connection holds
-// is waited for at the begin instead of its write failing at once.
 func TestAWriteWaitsForAnotherWritersLockAtItsBegin(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "notes.db")
 	store := newTestStore(t, dbPath)
@@ -293,7 +288,6 @@ func TestAWriteWaitsForAnotherWritersLockAtItsBegin(t *testing.T) {
 	}
 }
 
-// A client gone before its write is answered does not cancel the write.
 func TestAWriteIsNotCancelledByItsRequest(t *testing.T) {
 	handler := newTestRoutes(t, newTestStore(t, ""), time.Now().UnixMilli)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -318,7 +312,6 @@ func TestJSONIsNotHTMLEscaped(t *testing.T) {
 	}
 }
 
-// storeWithoutANotesTable is a store whose notes table is gone, as on a damaged database: no put can read its stored row.
 func storeWithoutANotesTable(t *testing.T) *store {
 	t.Helper()
 	store := newTestStore(t, "")
@@ -328,8 +321,6 @@ func storeWithoutANotesTable(t *testing.T) *store {
 	return store
 }
 
-// newStoreRefusingInsertsInto opens a store whose every insert into table SQLite refuses at the statement, before
-// the transaction's commit.
 func newStoreRefusingInsertsInto(t *testing.T, table string) *store {
 	t.Helper()
 	store := newTestStore(t, "")
@@ -340,7 +331,6 @@ func newStoreRefusingInsertsInto(t *testing.T, table string) *store {
 	return store
 }
 
-// refusingInsertsInto and refusingCommitsOf are the two stores above for a table of broken stores.
 func refusingInsertsInto(table string) func(t *testing.T) *store {
 	return func(t *testing.T) *store {
 		t.Helper()

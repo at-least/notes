@@ -17,11 +17,8 @@ enum SyncEnd: Error, Equatable {
     case serverProblem
     case cantSync
     case needsUnlock
-    /// Not `.needsUnlock`, on which the app deletes the Keychain item: a failed read says nothing about the key.
     case keychainUnreadable
-    /// Not `.needsUnlock` either: the key may be the current one, so the item is kept.
     case keyringUnusable
-    /// The row's arrival time: its title is inside the blob.
     case undecryptable(Int)
 
     static func of(keyReadFailure failure: any Error) -> SyncEnd {
@@ -31,7 +28,6 @@ enum SyncEnd: Error, Equatable {
         return .cantSync
     }
 
-    /// The push handles a note's own 400 and 413: one that reaches here is outside the contract.
     static func of(_ error: NotesAPIError) -> SyncEnd {
         switch error {
         case .network:
@@ -48,9 +44,6 @@ struct Refusals: Equatable {
     var tooLargeTitle: String?
     var rejectedTitle: String?
 
-    /// Nil for an error that is no note's own refusal: it ends the sync instead.
-    ///
-    /// Of two refused notes the first one sent is named.
     func refusing(_ error: NotesAPIError, title: String) -> Refusals? {
         switch error {
         case .tooLarge:
@@ -68,8 +61,6 @@ struct Refusals: Equatable {
 }
 
 extension SyncStatus {
-    /// A refusal outranks offline: the silence of `.idle` is for being offline, not for a note that will not sync until
-    /// the user acts.
     init(end: SyncEnd?, refusals: Refusals, locale: Locale, calendar: Calendar) {
         switch end {
         case .undecryptable(let receivedAt):
@@ -98,9 +89,7 @@ extension SyncStatus {
 }
 
 enum SyncMessages {
-    /// The same sentence as the app's `Message.unlockKeychainUnreadable`.
     static let keychainUnreadable = "Notes can't read its key in the Keychain. Unlock the device and try again."
-    /// The same sentence as the app's `Message.keyringUnusable`.
     static let keyringUnusable =
         "The server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired."
 
@@ -108,8 +97,6 @@ enum SyncMessages {
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
     /// The relative style reads Foundation's own clock: its anchored style describes the anchor relative to the date
     /// (measured 2026-12-02), so it cannot stand in.
-    ///
-    /// The style has no time zone of its own: a day's boundary is the calendar's.
     static func undecryptable(receivedAt: Int, locale: Locale, calendar: Calendar) -> String {
         var style = Date.RelativeFormatStyle(presentation: .named)
         style.locale = locale

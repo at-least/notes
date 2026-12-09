@@ -182,7 +182,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    /// Guarded by the blob, not the revision: a pull's write replaces the row and keeps its revision.
     public func replaceLockedBlobs(_ changes: [BlobChange], now: Int) throws -> [String] {
         for change in changes {
             precondition(
@@ -308,8 +307,6 @@ public final class LocalStore: Sendable {
                         }
                     )
                     if cleaned == 0 {
-                        // A row edited or deleted during its own upload takes the accepted version and stays dirty:
-                        // left on the sent one, its next push meets this upload as another device's edit.
                         try db.update(
                             "UPDATE notes SET base_version = ? WHERE id = ? AND base_version = ?",
                             bind: {
@@ -319,8 +316,6 @@ public final class LocalStore: Sendable {
                             }
                         )
                         if note.base == 0 {
-                            // A never-uploaded note deleted during its first upload left no row and the server
-                            // holds the create: without this tombstone the same sync's pull brings the note back.
                             try db.update(
                                 """
                                 INSERT INTO notes (id, edited_at, base_version, deleted, dirty, revision)
@@ -560,7 +555,6 @@ private struct Connection {
 
     func delete(_ note: Note, now: Int) throws {
         if note.base == 0 {
-            // An upload in flight is writePushAnswer's to settle.
             try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: note.id) })
         } else {
             try update(
@@ -582,8 +576,6 @@ private struct Connection {
         }
     }
 
-    /// Unguarded by revision: the conditions are read at write time, so a note edited since the page's read is dirty
-    /// already and left alone.
     func sweep() throws {
         try update(
             """

@@ -15,7 +15,6 @@ public actor FakeNotesAPI: NotesAPI {
     private var keyringBlob: Data?
     var epoch: String
     private var clock: Int
-    /// The wire has no limit parameter: the paging tests lower this.
     var maxPageSize = 500
     var networkDown = false
     var losesResponseAfterApply = false
@@ -115,7 +114,6 @@ public actor FakeNotesAPI: NotesAPI {
         notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
     }
 
-    /// The keyring and the recorded calls stay, so a test's call counts run on across the restore.
     public func replaceEpoch(_ newEpoch: String, rows: [(id: String, version: Int, deleted: Bool, blob: Data?)]) {
         epoch = newEpoch
         notes = [:]

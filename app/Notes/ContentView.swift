@@ -32,8 +32,6 @@ struct ContentView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 Group {
-                    // Undo follows the offer, not the line: a sync message that stands must not hide a delete's
-                    // five seconds of Undo.
                     if let line = model.attentionLine {
                         AttentionRow(line: line, undoOffered: model.undoOffer != nil) { model.undoDelete() }
                             .padding(.horizontal, 28)
@@ -76,7 +74,6 @@ struct ContentView: View {
                         } else if let failure = model.noteStoreFailure {
                             ActionStatus(error: failure, isWorking: false)
                         } else if horizontalSizeClass == .compact, let line = model.attentionLine {
-                            // A compact width covers the list and its line with the note; a regular width has the list's.
                             AttentionRow(line: line, undoOffered: model.undoOffer != nil) { model.undoDelete() }
                                 .padding(.top, 6)
                                 .accessibilityIdentifier("DetailAttentionLine")
@@ -168,7 +165,6 @@ struct ContentView: View {
         } label: {
             Label("New Note", systemImage: "square.and.pencil")
         }
-        // On macOS the File > New Note command holds the shortcut.
         #if os(iOS)
             .keyboardShortcut("n", modifiers: .command)
         #endif
@@ -182,7 +178,6 @@ struct ContentView: View {
             }
         }
 
-        // A key, not a gear: a gear promises a list of settings, and this opens one form.
         private var changePasswordButton: some View {
             Button {
                 showsChangePassword = true
@@ -204,8 +199,7 @@ private struct AttentionRow: View {
             if undoOffered {
                 Spacer()
                 Button(action: undo) {
-                    // The frame is the target: a footnote's word alone is a tap of about 30 by 15 pt (measured
-                    // 2026-12-06), and the offer stands for five seconds.
+                    // The frame is the target.
                     #if os(iOS)
                         Text("Undo")
                             .frame(width: 44, height: 44, alignment: .trailing)

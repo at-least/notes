@@ -32,8 +32,8 @@ struct NoteEditorView: View {
             )
             .padding(16)
         #else
-            // The body font, and its first line where the Preview's Text puts one: left to itself on this macOS, a
-            // TextEditor shows Helvetica 12 and starts its first line 5 pt in and 1 pt up (measured 2026-12-06).
+            // Left to itself on this macOS (measured 2026-12-06), a TextEditor shows Helvetica 12 and starts its first
+            // line 5 pt in and 1 pt up.
             TextEditor(text: text)
                 .font(.body)
                 .focused($isTextFocused)
@@ -96,7 +96,6 @@ private struct MarkdownPreview: View {
             textView.delegate = context.coordinator
             textView.font = .preferredFont(forTextStyle: .body)
             textView.backgroundColor = nil
-            // The Preview's first line starts at its frame's corner; UIKit's insets would start this one inside it.
             textView.textContainerInset = .zero
             textView.textContainer.lineFragmentPadding = 0
             textView.inputAccessoryView = context.coordinator.makeToolbar()
@@ -117,7 +116,7 @@ private struct MarkdownPreview: View {
                 textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
             }
             // Never resigns here: a resign raced the FocusState write-back and dismissed the keyboard mid-edit
-            // (measured in the UI test).
+            // (measured 2026-11-25).
             if isFocused.wrappedValue, !textView.isFirstResponder {
                 textView.becomeFirstResponder()
             }

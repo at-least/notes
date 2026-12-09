@@ -18,7 +18,6 @@ struct ChangePasswordForm: View {
                 Text("Change Password")
                     .font(.title2.weight(.semibold))
             #endif
-            // The button then retries the kept commit and reads nothing typed: fields would take typing that goes nowhere.
             if !model.hasPendingCommit {
                 NewPasswordFields(
                     password: $newPassword,
@@ -41,8 +40,6 @@ struct ChangePasswordForm: View {
         .padding(24)
         .frame(maxWidth: 400, alignment: .leading)
         .frame(maxWidth: .infinity)
-        // The form says when it stands and when it is gone, wherever it is built: the change's sentence is heard
-        // only by a form that stands to hear it.
         .onAppear { model.changePasswordFormOpened() }
         .onDisappear { model.changePasswordFormClosed() }
     }
@@ -52,7 +49,6 @@ struct ChangePasswordForm: View {
         let current = currentPassword
         let new = newPassword
         Task {
-            // The button is the kept commit's retry while one stands: it reads nothing typed.
             let closed =
                 model.hasPendingCommit
                 ? await model.retryKeptCommit()
@@ -76,7 +72,6 @@ struct ChangePasswordSheet: View {
                 ChangePasswordForm(model: model, onSuccess: { dismiss() })
             }
             .navigationTitle("Change Password")
-            // The form's own button is named the same: a large title would say it twice.
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif

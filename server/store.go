@@ -10,7 +10,6 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// One connection serializes every access: max(seq)+1 inside the write transaction needs no lock.
 type store struct {
 	db *sql.DB
 }
@@ -124,17 +123,13 @@ func putWithBase[T any](
 	return res, nil
 }
 
-// inWriteTransaction runs write inside one transaction on a connection of its own. A *sql.Tx would not do: database/sql
-// marks it done before its COMMIT's result is read, so a COMMIT SQLite refuses hands the connection back to the pool
-// still inside the transaction, and the one connection then refuses every later BEGIN. So every failure here rolls the
-// transaction back, and a connection whose ROLLBACK is refused, or that a panicking write leaves, is discarded rather
-// than returned: database/sql closes a connection whose Raw answers driver.ErrBadConn.
+// A *sql.Tx would not do: database/sql marks it done before its COMMIT's result is read, so a COMMIT SQLite refuses
+// hands the connection back to the pool still inside its transaction, and the one connection then refuses every later BEGIN.
 func (s *store) inWriteTransaction(ctx context.Context, write func(rowWriter) error) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
-	// pooled says conn goes back to the pool with no transaction open.
 	pooled := false
 	defer func() {
 		if pooled {
@@ -241,7 +236,6 @@ func (s *store) changes(ctx context.Context, since int64) ([]noteRow, error) {
 		return nil, fmt.Errorf("query changes: %w", err)
 	}
 	defer rows.Close()
-	// Non-nil so an empty page marshals as [] on the wire, not null.
 	notes := []noteRow{}
 	for rows.Next() {
 		n, err := scanNote(rows)
@@ -270,7 +264,6 @@ var (
 	_ rowQuerier = (*sql.Conn)(nil)
 )
 
-// rowWriter offers a write's statements and no way to end its transaction: that is inWriteTransaction's alone.
 type rowWriter interface {
 	rowQuerier
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)

@@ -11,7 +11,6 @@ private func bytes(_ key: SymmetricKey) -> Data {
     key.withUnsafeBytes(Data.init)
 }
 
-/// Opens a box this build sealed with CryptoKit alone, the way a reader written from the format opens it.
 private func openAsTheFormatDoes(_ box: Data, key: SymmetricKey, associatedData: String) throws -> Data {
     let sealed = try AES.GCM.SealedBox(
         nonce: AES.GCM.Nonce(data: box.prefix(12)), ciphertext: box.dropFirst(12).dropLast(16), tag: box.suffix(16))
@@ -25,13 +24,9 @@ private func keyringWith(_ field: String, setTo value: any Sendable) throws -> D
     return try JSONSerialization.data(withJSONObject: json)
 }
 
-/// Through the build's own reader, where it keeps the rounds: a build that misreads the header is refused before the
-/// KDF runs on what it read.
 private func workFactor(ofLocked blob: Data) -> Int {
     NotesCrypto.bigEndianUInt32Value(blob.subdata(in: 17..<21))
 }
-
-// MARK: A note blob under the master key
 
 @Test func aNoteBlobStartsWithTheFormatsByte() throws {
     let blob = try NotesCrypto.encryptNote("text", id: noteID, key: NotesCrypto.generateMasterKey())
@@ -75,8 +70,6 @@ private func workFactor(ofLocked blob: Data) -> Int {
     #expect(opened == Data("text".utf8))
 }
 
-// MARK: Keys and the KDF
-
 @Test func aGeneratedMasterKeyIs256Bits() {
     #expect(NotesCrypto.generateMasterKey().bitCount == 256)
 }
@@ -91,8 +84,6 @@ private func workFactor(ofLocked blob: Data) -> Int {
     #expect(key.bitCount == 256)
     #expect(bytes(key).hexEncoded == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
 }
-
-// MARK: The keyring
 
 @Test func aKeyringUnwrapsToTheMasterKeyUnderItsPassword() throws {
     let masterKey = NotesCrypto.generateMasterKey()
@@ -168,8 +159,6 @@ func aKeyringWithAWorkFactorPBKDF2CannotTakeIsRefusedNotTrapped(iterations: Int)
     }
 }
 
-// MARK: A password change
-
 private func keyringUnderTheOldPassword() throws -> (keyring: Data, masterKey: SymmetricKey) {
     let masterKey = NotesCrypto.generateMasterKey()
     return (try NotesCrypto.makeKeyring(masterKey: masterKey, password: "old password 12", iterations: 100), masterKey)
@@ -192,8 +181,6 @@ private func keyringUnderTheOldPassword() throws -> (keyring: Data, masterKey: S
     let changed = try NotesCrypto.changePassword(keyring, currentPassword: "old password 12", newPassword: "new password 34")
     #expect(try JSONDecoder().decode(KeyringBlob.self, from: changed).iterations == 600_000)
 }
-
-// MARK: A locked note
 
 private let lockedHeaderLength = 81
 

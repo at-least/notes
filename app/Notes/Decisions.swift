@@ -11,7 +11,6 @@ enum Decisions {
         case sealWithVerified(String)
     }
 
-    /// One seal runs at a time on any note; a press that failed leaves the button free.
     static func takesLockPress(canLock: Bool, seal: Seal?) -> Bool {
         switch seal {
         case .pressing, .sheet:
@@ -44,7 +43,6 @@ enum Decisions {
         return justSealed ? .justSealed : .opening
     }
 
-    /// The locked state the selected note's detail stands on, and whether the session opens the note by itself.
     struct DetailSetup: Equatable {
         var state: LockedState?
         var startsOpen: Bool
@@ -67,7 +65,6 @@ enum Decisions {
 
     enum LaunchRoute: Equatable {
         case ready
-        /// `failure` stands in the unlock screen's red line until a typed password replaces it.
         case unlock(prompt: Message, keyring: KeyringResponse, failure: Message? = nil)
         case setup
         case noConnection
@@ -162,13 +159,10 @@ enum Decisions {
         error as? NotesAPIError == .network
     }
 
-    /// A read of the record that failed: the server is out of reach, or the answer said nothing.
     static func recordAnswer(readFailed error: any Error) -> RecordAnswer {
         .missing(serverOutOfReach(after: error) ? .unreachable : .sayingNothing)
     }
 
-    /// A lost PUT's answer is settled by one read: a record that opens under the new password took it, and otherwise
-    /// the sentence is the connection's or the server's, by the PUT's own failure.
     static func lostPutFailure(putError error: any Error, keyring: KeyringCheck) -> Message? {
         if keyring == .opens {
             return nil
@@ -176,7 +170,6 @@ enum Decisions {
         return serverOutOfReach(after: error) ? .noConnection : .couldNotChangePassword
     }
 
-    /// A read of the record that holds none ends the seal.
     static func sealEnd(_ answer: MissingRecord) -> SealEnd {
         switch answer {
         case .none:
@@ -229,8 +222,6 @@ enum Decisions {
         }
     }
 
-    /// Only the record's refusal of the session's own password ends it: a password typed into a form refused the
-    /// typed one alone.
     static func dropsTheSessionPassword(_ password: KeyPassword, recordRefused: Bool) -> Bool {
         if case .session = password {
             return recordRefused
@@ -238,12 +229,10 @@ enum Decisions {
         return false
     }
 
-    /// A note's blob refused a typed password: only a format this build does not read has a repair of its own.
     static func openEnd(refusedBy error: any Error) -> OpenEnd {
         error as? NotesCrypto.Error == .unsupportedBlobFormat ? .unreadable : .wrongPassword
     }
 
-    /// A read of the record that holds none ends the change.
     static func changeEnd(_ answer: MissingRecord) -> ChangeEnd {
         switch answer {
         case .none:
@@ -264,7 +253,6 @@ enum Decisions {
     }
 }
 
-/// The password a seal or an open runs with, and who gave it.
 enum KeyPassword: Equatable {
     case typed(String)
     case session(String)
@@ -277,17 +265,13 @@ enum KeyPassword: Equatable {
     }
 }
 
-/// The server's answer to one read of its password record: the record, or why none came.
 enum RecordAnswer: Equatable {
     case present(KeyringResponse)
     case missing(MissingRecord)
 }
 
-/// Why a read of the record holds none.
 enum MissingRecord: Equatable {
-    /// Never set up, or wiped.
     case none
     case unreachable
-    /// A server error, a malformed answer.
     case sayingNothing
 }

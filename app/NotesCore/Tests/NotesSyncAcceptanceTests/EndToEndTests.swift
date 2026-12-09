@@ -22,8 +22,6 @@ func twoDevicesSyncThroughLabServer() async throws {
     try runCommand(
         "/usr/bin/rsync", arguments: ["-a", "--delete", "/Volumes/projects/notes/server/", "lab:\(remote)/"], label: "rsync"
     )
-    // The server takes no address and no path: its test binary's TestServeForTheRehearsal serves a database in its
-    // working directory on a port the system picks, and logs the port.
     try runCommand(
         "/usr/bin/ssh", arguments: ["lab", "cd \(remote) && go test -c -tags rehearsal -o notes-rehearsal ."],
         label: "go test -c"

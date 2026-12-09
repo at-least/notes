@@ -47,7 +47,6 @@ enum WalkPlan: Equatable {
     case apply(ResyncWrite)
 }
 
-/// Read once per pull and carried as a value: the sync is the only writer of these keys.
 struct PullPoint: Equatable, Sendable {
     var resume: Int
     var epoch: String?
@@ -74,8 +73,6 @@ enum SyncDecisions {
         return .live(try NotesCrypto.encryptNote(text, id: note.id, key: key))
     }
 
-    /// The older-row check comes before every shape branch: an older server row, an older delete included, is the
-    /// server having lost newer data.
     static func pushWrite(
         local: Note, outcome: PutNoteOutcome, key: SymmetricKey, newID: String, timeZone: TimeZone
     ) throws -> PushWrite {
@@ -129,8 +126,6 @@ enum SyncDecisions {
         var writes: [RowWrite] = []
         for row in rows {
             let existing = local[row.id]
-            // A clean note on a living row's version is this device's own upload come back, so its `updatedAt` stands; a
-            // deleted row at the same version is still a delete.
             if let existing, existing.isDirty || (row.content != .deleted && row.version == existing.base) { continue }
             let write: RowWrite
             switch (row.content, existing) {
@@ -198,7 +193,6 @@ enum SyncDecisions {
         }
     }
 
-    /// A page dropped for its epoch is never judged stalled: the page from 0 is.
     static func walkPlan(point: PullPoint, since: Int, page: ChangesResponse) -> WalkPlan {
         let flipped = page.epoch != point.epoch
         if flipped && since != 0 { return .refetchFromZero }
@@ -212,7 +206,6 @@ enum SyncDecisions {
     }
 }
 
-/// A living row as the store keeps it: a locked note's blob, or the text a plain one decrypts to.
 enum PulledContent: Equatable {
     case text(String)
     case lockedBlob(Data)

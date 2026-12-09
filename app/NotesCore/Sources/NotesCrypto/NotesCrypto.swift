@@ -35,11 +35,9 @@ public enum NotesCrypto {
         return Data(digest.prefix(8)).hexEncoded
     }
 
-    /// OWASP's minimum for PBKDF2-HMAC-SHA256.
     static let pbkdf2Iterations = 600_000
 
     static func deriveKey(password: Data, salt: Data, iterations: Int) throws -> SymmetricKey {
-        // The count comes from a stored blob, so one PBKDF2 cannot take is a damaged record, not a KDF failure.
         guard let rounds = UInt32(exactly: iterations), rounds > 0 else { throw Error.unsupportedBlobFormat }
         var output = [UInt8](repeating: 0, count: 32)
         let status = password.withUnsafeBytes { passwordBuffer -> Int32 in
@@ -98,7 +96,6 @@ public enum NotesCrypto {
 }
 
 extension Data {
-    /// - Complexity: O(n) in the byte count.
     var hexEncoded: String {
         map { String(format: "%02x", $0) }.joined()
     }

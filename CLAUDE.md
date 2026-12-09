@@ -33,7 +33,7 @@ session and cannot read out of the code.
 
 ## Conventions
 
-- Commit subject `<Area>: <sentence>`, Area one of App, NotesSync, NotesSyncTests, NotesCrypto, NotesAPI,
+- Commit subject `<Area>: <sentence>`, Area one of App, NotesTests, NotesSync, NotesSyncTests, NotesCrypto, NotesAPI,
   NotesCore, UITests, Acceptance, Server, Docs.
 - A comment says why, with a measured number's date. A comment that restates the code or PLAN.md or tells
   the history of a replaced design goes.

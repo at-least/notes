@@ -559,7 +559,6 @@ func TestBodyOver4MiBIs413(t *testing.T) {
 func TestBodyUnder4MiBIsAccepted(t *testing.T) {
 	ts, _ := newTestServer(t, "")
 	c := client{t, ts}
-	// 3,000,000 bytes are 4,000,000 base64 characters, under the 4 MiB body limit.
 	big := blobOf(strings.Repeat("x", 3_000_000))
 	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": big})
 	if status != 200 {
@@ -875,7 +874,6 @@ func TestConcurrentPutsAllSucceedAndAllComeBack(t *testing.T) {
 	}
 }
 
-// A COMMIT SQLite refuses leaves no transaction open: the next write on the same server succeeds.
 func TestARefusedCommitDoesNotRefuseTheNextWrite(t *testing.T) {
 	ts, _ := newServerRefusingCommitsOf(t, "revisions")
 	c := client{t, ts}

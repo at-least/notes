@@ -74,7 +74,6 @@ public enum NoteContent: Sendable, Equatable {
 
 public enum PutNoteOutcome: Sendable, Equatable {
     case applied(version: Int)
-    /// `current` is nil when the server holds no row: a positive base against a restored database.
     case conflict(current: NoteRow?)
 }
 

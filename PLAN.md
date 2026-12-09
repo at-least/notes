@@ -32,6 +32,7 @@ These are settled; do not reopen them in code or in questions.
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
 | lab has Go 1.27.3; notes.service serves 127.0.0.1:8790 | measured 2026-11-26 |
 | A hung connection holds the editor and the forms for at most 20 s (the app's own `URLSession`, idle between packets) | guessed 2026-12-05 |
+| Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 
 ## Architecture
 
@@ -71,6 +72,7 @@ server/                 Go module `notes/server`
   server_test.go        the store's unit tests
   testing_test.go       fixtures both suites share
   testing_acc_test.go   fixtures the acceptance suite alone builds (behind the `acc` tag)
+  rehearsal_test.go     the rehearsal's server alone (build tag `rehearsal`; no gate's `go test` runs it)
 scripts/deploy.sh       run on lab: build ~/go/bin/notes, restart notes.service
 scripts/server-gate.sh  run on the mini or lab
 scripts/app-gate.sh     run on the mini
@@ -128,8 +130,10 @@ CREATE TABLE keyring (
 ```
 
 Open with `journal_mode=WAL`, `busy_timeout=5000`, and one `*sql.DB` with `SetMaxOpenConns(1)`: writes are
-serialized, so `max(seq)+1` cannot race. A commit SQLite refuses answers 500 and is rolled back, so the next write
-succeeds.
+serialized, so `max(seq)+1` cannot race. Each write is one `BEGIN IMMEDIATE` transaction, waiting `busy_timeout` for
+the database's write lock at its begin, and is never cancelled by its client leaving: it is committed or rolled back
+whole. A commit SQLite refuses answers 500 and is rolled back, so the next write succeeds; a connection whose
+rollback is refused, or that a panicking write leaves, is discarded.
 
 ### Endpoints
 
@@ -138,7 +142,7 @@ succeeds.
 A note row in responses is `{"id","version","deleted","blob","updated_at"}`; deleted rows have `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
 anchor, and the client's resume point comes from `next`. The client reads every answer from the server itself: its
-session keeps no response cache and no cookies.
+session keeps no response cache, no cookies and no credentials.
 
 `GET /v1/changes?since=<seq>`: `since` is required, an integer ≥ 0, else 400. There is no `limit` parameter; every
 page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
@@ -162,8 +166,8 @@ a 409: a database restored past the keyring reaches clients as `.needsUnlock` lo
 `PUT /v1/keyring` with a missing or empty `blob` is 400.
 
 Every error the handlers answer (400, 404 before setup, 413, 500) has the body `{"error": "<message>"}`; a 409
-carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause goes
-to the log.
+carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause
+and the step that failed go to the log.
 
 Any other path or method is 404 or 405 from `http.ServeMux` patterns (`"GET /v1/changes"`, …).
 
@@ -174,7 +178,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 ```
 
 - **Note blob**: byte `0x01` (format version) followed by `AES.GCM.SealedBox.combined` (nonce, ciphertext, tag).
-  Plaintext is the note's Markdown text in UTF-8; the title is its first non-empty line, derived in the app.
+  Plaintext is the note's Markdown text in UTF-8; the title is its first non-empty line, `Note.title` in NotesSync.
   Authenticated data: `"notes/v1/note/" + id`, so the server cannot move a blob to another note.
 - **Locked note blob** (a per-note lock, unlocked with the account password — the same single secret, no recovery): byte
   `0x02`, then a 16-byte salt, the iteration count as a big-endian
@@ -288,7 +292,10 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ## Client store and sync (NotesSync: LocalStore, Sync)
 
-System SQLite through `import SQLite3`, in the app container; no third-party dependency.
+System SQLite through `import SQLite3`, in the app container; no third-party dependency. A store file is stamped with
+the format's version (`PRAGMA user_version`) when it is made or rebuilt. A file with no stamp gets the schema when it
+is new and is rebuilt in place when it holds a `notes` table; one stamped by a later build is refused, so the store
+does not open.
 
 ```sql
 CREATE TABLE notes (
@@ -536,8 +543,9 @@ Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`.
    Gate `scripts/app-gate.sh` on the mini: `scripts/swift-format.sh lint app`, `swift test` in `NotesCore`, the
    script's grep refusals, `xcodegen generate`, then `xcodebuild` (never `/usr/bin/xcodebuild`) build on the macOS
-   destination and on the checkout's simulator, and test on it; macOS UI tests stay out of the gate (macOS 27.2 beta
-   XCUITest infrastructure is unreliable — see the script).
+   destination and on the checkout's simulator, and test on it, a run that xcodebuild restarted after a crash failing
+   the gate; macOS UI tests stay out of the gate (macOS 27.2 beta XCUITest infrastructure is unreliable — see the
+   script).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.

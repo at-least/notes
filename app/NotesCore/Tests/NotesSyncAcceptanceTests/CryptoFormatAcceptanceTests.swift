@@ -141,7 +141,6 @@ private func fixtureBytes(_ base64: String) throws -> Data {
     var fields = try #require(
         try JSONSerialization.jsonObject(with: sealed) as? [String: Any], "the keyring is a JSON object")
 
-    // Below 1, and one above what a UInt32 holds.
     for count in [0, -1, 4_294_967_297] {
         fields["iterations"] = count
         let damaged = try JSONSerialization.data(withJSONObject: fields)

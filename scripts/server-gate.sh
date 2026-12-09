@@ -2,8 +2,7 @@
 set -e
 cd "$(dirname "$0")/../server"
 go tool golangci-lint run ./...
-# Refuses a known vulnerability in a function the server reaches (the
-# standard library's or a dependency's); asks vuln.go.dev, so it needs the network.
+# govulncheck asks vuln.go.dev, so the gate needs the network.
 go tool govulncheck ./...
 go test -count=1 ./...
 if grep -nE 'openStore|store\.' acceptance_test.go; then
