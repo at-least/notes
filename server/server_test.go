@@ -20,19 +20,19 @@ import (
 func TestEachWriteStoresItsRevision(t *testing.T) {
 	store := newTestStore(t, "")
 	for _, w := range []struct {
-		base int64
-		blob []byte // nil deletes the note
-		at   int64
+		base      int64
+		blobToPut []byte
+		at        int64
 	}{
 		{0, blobOf("v1"), 1000},
 		{1, blobOf("v2"), 2000},
 		{2, nil, 3000},
 	} {
 		var err error
-		if w.blob == nil {
+		if w.blobToPut == nil {
 			_, err = store.deleteNote(t.Context(), noteA, w.base, w.at)
 		} else {
-			_, err = store.putNote(t.Context(), noteA, w.base, w.blob, w.at)
+			_, err = store.putNote(t.Context(), noteA, w.base, w.blobToPut, w.at)
 		}
 		if err != nil {
 			t.Fatalf("the write of %s at clock %d: %v", noteA, w.at, err)
@@ -143,16 +143,13 @@ func TestAStoreWaitsFiveSecondsForALock(t *testing.T) {
 	}
 }
 
-// A failed request's log line names the operation and the step that failed: the 500 says neither, and a refused
-// commit reads like a refused statement without its step. A row's own step is named after its operation, so a
-// refused note or keyring row names it twice.
 func TestAStoreFailureIsLoggedWithItsStep(t *testing.T) {
 	const note = `{"base_version":0,"deleted":false,"blob":"eA=="}`
 	const keyring = `{"base_version":0,"blob":"eA=="}`
 	for _, tt := range []struct {
 		name, method, path, body string
 		open                     func(t *testing.T) *store
-		want                     string // what the log line starts with
+		wantStart                string
 	}{
 		{"a write cannot begin", "PUT", "/v1/notes/" + noteA, note, newClosedStore, "write note: begin: "},
 		{"the stored note cannot be read", "PUT", "/v1/notes/" + noteA, note, storeWithoutANotesTable, "write note: read note: "},
@@ -174,14 +171,13 @@ func TestAStoreFailureIsLoggedWithItsStep(t *testing.T) {
 				log.SetFlags(previousFlags)
 			})
 			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body)))
-			if got := logged.String(); !strings.HasPrefix(got, tt.want) {
-				t.Errorf("%s %s where %s logged %q, want a line starting %q", tt.method, tt.path, tt.name, got, tt.want)
+			if got := logged.String(); !strings.HasPrefix(got, tt.wantStart) {
+				t.Errorf("%s %s where %s logged %q, want a line starting %q", tt.method, tt.path, tt.name, got, tt.wantStart)
 			}
 		})
 	}
 }
 
-// createNote and createKeyring each write their row from nothing and return its version.
 func createNote(ctx context.Context, store *store) (int64, error) {
 	res, err := store.putNote(ctx, noteA, 0, blobOf("x"), 0)
 	return res.version, err
@@ -192,14 +188,12 @@ func createKeyring(ctx context.Context, store *store) (int64, error) {
 	return res.version, err
 }
 
-// A COMMIT SQLite refuses leaves no transaction open: the refused row stays unread and the next write succeeds.
 func TestARefusedCommitRollsBack(t *testing.T) {
 	for _, tt := range []struct {
-		name           string
-		table          string
-		refuse, follow func(context.Context, *store) (int64, error)
-		// what is stored after both: the refused put's row or the next one's
-		notes, keyring bool
+		name                      string
+		table                     string
+		refuse, follow            func(context.Context, *store) (int64, error)
+		noteStored, keyringStored bool
 	}{
 		{"note", "revisions", createNote, createKeyring, false, true},
 		{"keyring", "keyring", createKeyring, createNote, true, false},
@@ -213,18 +207,16 @@ func TestARefusedCommitRollsBack(t *testing.T) {
 				t.Errorf("the put after the refused one: version %d, error %v, want version 1 and no error", version, err)
 			}
 			notes, err := store.changes(t.Context(), 0)
-			if err != nil || (len(notes) == 1) != tt.notes || len(notes) > 1 {
-				t.Errorf("changes(0) after the refused put and the next one: %+v, %v, want a note %v", notes, err, tt.notes)
+			if err != nil || (len(notes) == 1) != tt.noteStored || len(notes) > 1 {
+				t.Errorf("changes(0) after the refused put and the next one: %+v, %v, want a note %v", notes, err, tt.noteStored)
 			}
-			if k, err := store.keyring(t.Context()); err != nil || (k != nil) != tt.keyring {
-				t.Errorf("keyring after the refused put and the next one: %+v, %v, want it present %v", k, err, tt.keyring)
+			if k, err := store.keyring(t.Context()); err != nil || (k != nil) != tt.keyringStored {
+				t.Errorf("keyring after the refused put and the next one: %+v, %v, want it present %v", k, err, tt.keyringStored)
 			}
 		})
 	}
 }
 
-// A write's note row and its revision row are one transaction: a statement SQLite refuses rolls back the row the
-// write wrote before it.
 func TestARefusedStatementRollsBackTheWrite(t *testing.T) {
 	store := newStoreRefusingInsertsInto(t, "revisions")
 	if _, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err == nil || !strings.HasPrefix(err.Error(), "insert revision: ") {

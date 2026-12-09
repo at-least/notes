@@ -361,8 +361,8 @@ func TestEmptyChangesPageKeepsSince(t *testing.T) {
 	if body["more"] != false {
 		t.Errorf("more: %v, want false", body["more"])
 	}
-	// 5000000000 is past what a 32-bit int holds.
-	status, body = c.do("GET", "/v1/changes?since=5000000000", nil)
+	const sincePast32Bits = 5_000_000_000
+	status, body = c.do("GET", fmt.Sprintf("/v1/changes?since=%d", sincePast32Bits), nil)
 	if status != 200 {
 		t.Fatalf("changes since 5,000,000,000: status %d, want 200", status)
 	}
@@ -370,7 +370,7 @@ func TestEmptyChangesPageKeepsSince(t *testing.T) {
 	if !ok || len(notes) != 0 {
 		t.Errorf("notes past 5,000,000,000: %v, want none", body["notes"])
 	}
-	if body["next"] != float64(5_000_000_000) {
+	if body["next"] != float64(sincePast32Bits) {
 		t.Errorf("next: %v, want 5,000,000,000 (since) on an empty page", body["next"])
 	}
 }

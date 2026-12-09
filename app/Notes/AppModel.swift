@@ -800,27 +800,23 @@ final class AppModel {
         changePasswordFormShown = true
     }
 
-    /// The form's closing takes its sentence; a change still running goes on, since the server was already sent.
     func changePasswordFormClosed() {
         changePasswordFormShown = false
         let heard = session?.change?.heard(formShown: false)
         session?.change = heard
     }
 
-    /// Reads the store, since the list may miss a row a pull stored since it loaded, and rewraps in a task group:
-    /// one note after another would hold the form for every note's derivations.
+    /// Rewraps in a task group: one note after another would hold the form for every note's derivations.
     private func rewrapLockedNotes(current: String, new: String) async throws -> [RewrappedNote] {
         let copies = session?.openCopies ?? [:]
         let locked = try store.notes().filter(\.isLocked)
         return try await withThrowingTaskGroup(of: RewrappedNote?.self) { group in
             for row in locked {
-                // A living locked row holds its blob (the store's CHECK).
                 guard let oldBlob = row.blob else {
-                    preconditionFailure("locked row \(row.id) has no blob")
+                    preconditionFailure("a living locked row holds its blob (the store's CHECK); \(row.id) has none")
                 }
-                // Only a copy current with the row: one a pull moved under
-                // (or an edit moved on) would seal its text over another
-                // device's blob.
+                // Only a copy current with the row: one a pull moved under (or an edit moved on) would seal its text over
+                // another device's blob.
                 let copy = copies[row.id].flatMap { $0.blob == oldBlob ? $0 : nil }
                 group.addTask {
                     if let copy {
@@ -892,15 +888,11 @@ final class AppModel {
         }
     }
 
-    /// Every locked row the commit did not write, one after another.
-    ///
-    /// Nil once the session ended.
     private func settle(_ rows: [Note], written: [String], kept: KeptCommit, in number: UInt) async -> [LeftNote]? {
         var left: [LeftNote] = []
         for row in rows where !written.contains(row.id) {
-            // A living locked row holds its blob (the store's CHECK).
             guard let blob = row.blob else {
-                preconditionFailure("locked row \(row.id) has no blob")
+                preconditionFailure("a living locked row holds its blob (the store's CHECK); \(row.id) has none")
             }
             do {
                 let text = try await runCrypto {

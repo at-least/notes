@@ -152,8 +152,12 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 
 @Test func aChangedKeyringCarriesTheBuildsIterationCount() throws {
     let key = NotesCrypto.generateMasterKey()
-    // Sealed at 100 iterations, so a change that kept the old count would show.
     let sealed = try makeKeyringData(key: key, password: "old password 12")
+    let sealedFields = try #require(
+        try JSONSerialization.jsonObject(with: sealed) as? [String: Any], "the sealed keyring fixture is a JSON object")
+    try #require(
+        (sealedFields["iterations"] as? Int ?? 600_000) < 600_000,
+        "the fixture was sealed at the build's own count, so a change that kept it would pass")
     let changed = try NotesCrypto.changePassword(
         sealed, currentPassword: "old password 12", newPassword: "new password 12")
     let fields = try #require(
