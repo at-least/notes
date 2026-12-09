@@ -20,7 +20,7 @@ type server struct {
 	store        *store
 	epoch        string
 	nowUnixMilli func() int64
-	requests     *log.Logger
+	log          *log.Logger
 }
 
 func (s *server) routes() http.Handler {
@@ -57,10 +57,10 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 			from = r.RemoteAddr
 		}
 		line := fmt.Sprintf("%s %s %d %dms from %s", r.Method, r.URL.Path, rec.status, time.Since(start).Milliseconds(), from)
-		if rec.status >= http.StatusBadRequest {
+		if rec.reason != "" {
 			line += ": " + rec.reason
 		}
-		s.requests.Print(line)
+		s.log.Print(line)
 	})
 }
 
@@ -74,24 +74,24 @@ func writeContext(r *http.Request) context.Context {
 	return context.WithoutCancel(r.Context())
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
+func (s *server) writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(body); err != nil {
-		log.Printf("write response: %v", err)
+		s.log.Printf("write response: %v", err)
 	}
 }
 
-func writeError(w http.ResponseWriter, status int, message string) {
+func (s *server) writeError(w http.ResponseWriter, status int, message string) {
 	refuse(w, message)
-	writeJSON(w, status, map[string]string{"error": message})
+	s.writeJSON(w, status, map[string]string{"error": message})
 }
 
-func writeStoreError(w http.ResponseWriter, operation string, err error) {
-	log.Printf("%s: %v", operation, err)
-	writeError(w, http.StatusInternalServerError, operation)
+func (s *server) writeStoreError(w http.ResponseWriter, operation string, err error) {
+	s.log.Printf("%s: %v", operation, err)
+	s.writeError(w, http.StatusInternalServerError, operation)
 }
 
 type badRequest struct {
@@ -118,24 +118,24 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 	sinceRaw := r.URL.Query().Get("since")
 	if sinceRaw == "" {
-		writeError(w, http.StatusBadRequest, "since is required")
+		s.writeError(w, http.StatusBadRequest, "since is required")
 		return
 	}
 	since, err := strconv.ParseInt(sinceRaw, 10, 64)
 	if err != nil || since < 0 {
-		writeError(w, http.StatusBadRequest, "since must be a non-negative integer")
+		s.writeError(w, http.StatusBadRequest, "since must be a non-negative integer")
 		return
 	}
 	notes, err := s.store.changes(r.Context(), since)
 	if err != nil {
-		writeStoreError(w, "read changes", err)
+		s.writeStoreError(w, "read changes", err)
 		return
 	}
 	next := since
 	if len(notes) > 0 {
 		next = notes[len(notes)-1].Seq
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, http.StatusOK, map[string]any{
 		"epoch": s.epoch,
 		"notes": notes,
 		"next":  next,
@@ -171,24 +171,20 @@ type conflictResponse struct {
 func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !idPattern.MatchString(id) {
-		writeError(w, http.StatusBadRequest, "id must be a lowercase UUID")
+		s.writeError(w, http.StatusBadRequest, "id must be a lowercase UUID")
 		return
 	}
 	var req putNoteRequest
 	if bad := decodeBody(w, r, &req); bad != nil {
-		writeError(w, bad.status, bad.message)
+		s.writeError(w, bad.status, bad.message)
 		return
 	}
 	if bad := req.checkBase(); bad != nil {
-		writeError(w, bad.status, bad.message)
+		s.writeError(w, bad.status, bad.message)
 		return
 	}
 	if (req.Blob == nil) != req.Deleted {
-		writeError(w, http.StatusBadRequest, "blob must be null exactly when deleted is true")
-		return
-	}
-	if !req.Deleted && len(req.Blob) == 0 {
-		writeError(w, http.StatusBadRequest, "blob must not be empty")
+		s.writeError(w, http.StatusBadRequest, "blob must be null exactly when deleted is true")
 		return
 	}
 	var res putResult[noteRow]
@@ -198,8 +194,12 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 	} else {
 		res, err = s.store.putNote(writeContext(r), id, req.BaseVersion, req.Blob, s.nowUnixMilli())
 	}
+	if errors.Is(err, errEmptyBlob) {
+		s.writeError(w, http.StatusBadRequest, "blob must not be empty")
+		return
+	}
 	if err != nil {
-		writeStoreError(w, "write note", err)
+		s.writeStoreError(w, "write note", err)
 		return
 	}
 	if res.conflict {
@@ -208,52 +208,52 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 			stored = res.current.Version
 		}
 		refuse(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, stored))
-		writeJSON(w, http.StatusConflict, conflictResponse{Current: res.current})
+		s.writeJSON(w, http.StatusConflict, conflictResponse{Current: res.current})
 		return
 	}
-	writeJSON(w, http.StatusOK, versionResponse{Version: res.version})
+	s.writeJSON(w, http.StatusOK, versionResponse{Version: res.version})
 }
 
 func (s *server) handleGetKeyring(w http.ResponseWriter, r *http.Request) {
 	k, err := s.store.keyring(r.Context())
 	if err != nil {
-		writeStoreError(w, "read keyring", err)
+		s.writeStoreError(w, "read keyring", err)
 		return
 	}
 	if k == nil {
-		writeError(w, http.StatusNotFound, "keyring not set up")
+		s.writeError(w, http.StatusNotFound, "keyring not set up")
 		return
 	}
-	writeJSON(w, http.StatusOK, k)
+	s.writeJSON(w, http.StatusOK, k)
 }
 
 func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 	var req putBody
 	if bad := decodeBody(w, r, &req); bad != nil {
-		writeError(w, bad.status, bad.message)
+		s.writeError(w, bad.status, bad.message)
 		return
 	}
 	if bad := req.checkBase(); bad != nil {
-		writeError(w, bad.status, bad.message)
-		return
-	}
-	if len(req.Blob) == 0 {
-		writeError(w, http.StatusBadRequest, "blob is required")
+		s.writeError(w, bad.status, bad.message)
 		return
 	}
 	res, err := s.store.putKeyring(writeContext(r), req.BaseVersion, req.Blob)
+	if errors.Is(err, errEmptyBlob) {
+		s.writeError(w, http.StatusBadRequest, "blob is required")
+		return
+	}
 	if err != nil {
-		writeStoreError(w, "write keyring", err)
+		s.writeStoreError(w, "write keyring", err)
 		return
 	}
 	if res.conflict {
 		if res.current == nil {
-			writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
+			s.writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
 			return
 		}
 		refuse(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, res.current.Version))
-		writeJSON(w, http.StatusConflict, versionResponse{Version: res.current.Version})
+		s.writeJSON(w, http.StatusConflict, versionResponse{Version: res.current.Version})
 		return
 	}
-	writeJSON(w, http.StatusOK, versionResponse{Version: res.version})
+	s.writeJSON(w, http.StatusOK, versionResponse{Version: res.version})
 }

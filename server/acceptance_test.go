@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -19,7 +18,7 @@ import (
 )
 
 func TestUpdateWithMatchingBaseWritesNewVersion(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, _ := putNote(c, noteA, 0, blobOf("v1"))
 	if status != 200 {
@@ -35,7 +34,7 @@ func TestUpdateWithMatchingBaseWritesNewVersion(t *testing.T) {
 }
 
 func TestStaleBaseConflictsWithCurrentRow(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("v1"))
 	putNote(c, noteA, 1, blobOf("v2"))
@@ -63,7 +62,7 @@ func TestStaleBaseConflictsWithCurrentRow(t *testing.T) {
 }
 
 func TestRecreateWithBaseZeroConflicts(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("v1"))
 	status, body := putNote(c, noteA, 0, blobOf("v2"))
@@ -77,7 +76,7 @@ func TestRecreateWithBaseZeroConflicts(t *testing.T) {
 }
 
 func TestRecreateOverATombstoneConflictsWithIt(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("v1"))
 	if status, _ := deleteNote(c, noteA, 1); status != 200 {
@@ -97,7 +96,7 @@ func TestRecreateOverATombstoneConflictsWithIt(t *testing.T) {
 }
 
 func TestDeletedNoteComesBackAtItsNextVersion(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("v1"))
 	if status, _ := deleteNote(c, noteA, 1); status != 200 {
@@ -135,7 +134,7 @@ func TestDeletedNoteComesBackAtItsNextVersion(t *testing.T) {
 }
 
 func TestMissingNoteWithABaseConflictsWithNullCurrent(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	for _, tt := range []struct {
 		deleted bool
@@ -160,7 +159,7 @@ func TestMissingNoteWithABaseConflictsWithNullCurrent(t *testing.T) {
 }
 
 func TestDeleteMakesBlobNull(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("v1"))
 	status, _ := deleteNote(c, noteA, 1)
@@ -190,7 +189,7 @@ func TestDeleteMakesBlobNull(t *testing.T) {
 func TestDeleteStampsUpdatedAt(t *testing.T) {
 	var stamp atomic.Int64
 	stamp.Store(1_700_000_000_000)
-	ts, _ := newStampedTestServer(t, "", func() int64 { return stamp.Add(1) })
+	ts := newStampedTestServer(t, func() int64 { return stamp.Add(1) })
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("v1"))
 	if status, _ := deleteNote(c, noteA, 1); status != 200 {
@@ -202,7 +201,7 @@ func TestDeleteStampsUpdatedAt(t *testing.T) {
 }
 
 func TestLiveNoteReadsDeletedFalse(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
@@ -223,7 +222,7 @@ func TestLiveNoteReadsDeletedFalse(t *testing.T) {
 }
 
 func TestEmptyBlobWithLiveNoteIs400(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, body := putNote(c, noteA, 0, []byte{})
 	if status != 400 || body["error"] != "blob must not be empty" {
@@ -232,7 +231,7 @@ func TestEmptyBlobWithLiveNoteIs400(t *testing.T) {
 }
 
 func TestBlobDeletedMismatchIs400(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	for _, req := range []map[string]any{
 		{"base_version": 0, "deleted": false, "blob": nil},
@@ -246,7 +245,7 @@ func TestBlobDeletedMismatchIs400(t *testing.T) {
 }
 
 func TestBadIDsAre400(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	for _, id := range []string{
 		strings.ToUpper(noteA), "0B79EC50" + noteA[8:], "short", noteA[:35], "not-a-uuid",
@@ -260,7 +259,7 @@ func TestBadIDsAre400(t *testing.T) {
 }
 
 func TestChangesRequiresSince(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	for _, tt := range []struct {
 		q    string
@@ -278,7 +277,7 @@ func TestChangesRequiresSince(t *testing.T) {
 }
 
 func TestChangesPaging(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	for i := 0; i < 1200; i++ {
 		id := fmt.Sprintf("0b79ec50-%04x-4fbd-8654-%012x", i, i)
@@ -327,7 +326,7 @@ func TestChangesPaging(t *testing.T) {
 }
 
 func TestPartialPageSaysNoMore(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("x"))
 	putNote(c, noteB, 0, blobOf("x"))
@@ -341,7 +340,7 @@ func TestPartialPageSaysNoMore(t *testing.T) {
 }
 
 func TestEmptyChangesPageKeepsSince(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=50", nil)
@@ -376,7 +375,7 @@ func TestEmptyChangesPageKeepsSince(t *testing.T) {
 }
 
 func TestChangesRowsCarryNoSeq(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	putNote(c, noteA, 0, blobOf("x"))
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
@@ -405,7 +404,7 @@ func TestChangesRowsCarryNoSeq(t *testing.T) {
 }
 
 func TestEpochIsSixteenBytesAsHex(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, body := c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
@@ -427,7 +426,7 @@ func TestEpochIsSixteenBytesAsHex(t *testing.T) {
 
 func TestEpochChangesOnRestart(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "notes.db")
-	ts1, _ := newTestServer(t, dbPath)
+	ts1 := newTestServer(t, dbPath)
 	first := client{t, ts1}
 	_, body := first.do("GET", "/v1/changes?since=0", nil)
 	epoch1, ok := body["epoch"].(string)
@@ -437,7 +436,7 @@ func TestEpochChangesOnRestart(t *testing.T) {
 	if epoch1 == "" {
 		t.Fatalf("epoch %q is empty, want a non-empty epoch", epoch1)
 	}
-	ts2, _ := newTestServer(t, dbPath)
+	ts2 := newTestServer(t, dbPath)
 	second := client{t, ts2}
 	_, body = second.do("GET", "/v1/changes?since=0", nil)
 	epoch2, ok := body["epoch"].(string)
@@ -450,7 +449,7 @@ func TestEpochChangesOnRestart(t *testing.T) {
 }
 
 func TestKeyringMissingIs404(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, body := c.do("GET", "/v1/keyring", nil)
 	if status != 404 || body["error"] != "keyring not set up" {
@@ -459,7 +458,7 @@ func TestKeyringMissingIs404(t *testing.T) {
 }
 
 func TestKeyringMissingWithBaseIs400(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 2, "blob": blobOf("x")})
 	if status != 400 || body["error"] != "base_version must be 0 when no keyring exists" {
@@ -468,7 +467,7 @@ func TestKeyringMissingWithBaseIs400(t *testing.T) {
 }
 
 func TestKeyringCreateReturnsVersionOne(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	if status != 200 {
@@ -480,7 +479,7 @@ func TestKeyringCreateReturnsVersionOne(t *testing.T) {
 }
 
 func TestKeyringRecreateConflictsWithCurrentVersion(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("again")})
@@ -493,7 +492,7 @@ func TestKeyringRecreateConflictsWithCurrentVersion(t *testing.T) {
 }
 
 func TestKeyringStaleBaseConflictsWithCurrentVersion(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 5, "blob": blobOf("x")})
@@ -506,7 +505,7 @@ func TestKeyringStaleBaseConflictsWithCurrentVersion(t *testing.T) {
 }
 
 func TestKeyringGetReturnsCurrentBlob(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 1, "blob": blobOf("rotated")})
@@ -530,7 +529,7 @@ func TestKeyringGetReturnsCurrentBlob(t *testing.T) {
 }
 
 func TestKeyringRequiresBlob(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	for _, tt := range []struct {
 		name string
@@ -547,7 +546,7 @@ func TestKeyringRequiresBlob(t *testing.T) {
 }
 
 func TestBodyOver4MiBIs413(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	huge := blobOf(strings.Repeat("x", 5<<20))
 	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": huge})
@@ -557,7 +556,7 @@ func TestBodyOver4MiBIs413(t *testing.T) {
 }
 
 func TestBodyUnder4MiBIsAccepted(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	big := blobOf(strings.Repeat("x", 3_000_000))
 	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": big})
@@ -579,7 +578,7 @@ func notePutBodyOfSize(size int) string {
 }
 
 func TestBodyCapIs4MiBToTheByte(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, body, err := c.doRaw("PUT", "/v1/notes/"+noteA, []byte(notePutBodyOfSize(4<<20)))
 	if err != nil {
@@ -598,7 +597,7 @@ func TestBodyCapIs4MiBToTheByte(t *testing.T) {
 }
 
 func TestWrongMethodAndPath(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	for _, tt := range []struct{ method, path string }{
 		{"POST", "/v1/notes/" + noteA},
@@ -619,7 +618,7 @@ func TestWrongMethodAndPath(t *testing.T) {
 }
 
 func TestHealthz(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	resp, err := http.Get(ts.URL + "/healthz")
 	if err != nil {
 		t.Fatalf("healthz: %v", err)
@@ -635,7 +634,7 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestNegativeBaseVersionIs400(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, body := c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": -1, "deleted": false, "blob": blobOf("x")})
 	if status != 400 || body["error"] != "base_version must be >= 0" {
@@ -650,7 +649,7 @@ func TestNegativeBaseVersionIs400(t *testing.T) {
 func TestUpdatedAtStampsEachWrite(t *testing.T) {
 	var stamp atomic.Int64
 	stamp.Store(1_700_000_000_000)
-	ts, _ := newStampedTestServer(t, "", func() int64 { return stamp.Add(1) })
+	ts := newStampedTestServer(t, func() int64 { return stamp.Add(1) })
 	c := client{t, ts}
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
 	if got := readUpdatedAt(t, c); got != 1_700_000_000_001 {
@@ -663,7 +662,7 @@ func TestUpdatedAtStampsEachWrite(t *testing.T) {
 }
 
 func TestUpdatedAtIsTheWallClock(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
 	got := readUpdatedAt(t, c)
@@ -698,7 +697,7 @@ func readUpdatedAt(t *testing.T, c client) int64 {
 }
 
 func TestChangesOrderedBySeq(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	c.do("PUT", "/v1/notes/"+noteA, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
 	c.do("PUT", "/v1/notes/"+noteB, map[string]any{"base_version": 0, "deleted": false, "blob": blobOf("v1")})
@@ -732,7 +731,7 @@ func TestChangesOrderedBySeq(t *testing.T) {
 }
 
 func TestBadJSONIs400(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	for _, path := range []string{"/v1/notes/" + noteA, "/v1/keyring"} {
 		req, err := http.NewRequest("PUT", ts.URL+path, strings.NewReader("{oops"))
 		if err != nil {
@@ -758,7 +757,7 @@ func TestBadJSONIs400(t *testing.T) {
 }
 
 func TestJSONContentType(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	for _, tt := range []struct {
 		path   string
 		status int
@@ -785,7 +784,7 @@ func TestJSONContentType(t *testing.T) {
 }
 
 func TestOneByteBlobRoundTrips(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, _ := putNote(c, noteA, 0, blobOf("x"))
 	if status != 200 {
@@ -816,7 +815,7 @@ func TestOneByteBlobRoundTrips(t *testing.T) {
 }
 
 func TestConcurrentPutsAllSucceedAndAllComeBack(t *testing.T) {
-	ts, _ := newTestServer(t, "")
+	ts := newTestServer(t, "")
 	c := client{t, ts}
 	const puts = 16
 	ids := make([]string, puts)
@@ -875,7 +874,7 @@ func TestConcurrentPutsAllSucceedAndAllComeBack(t *testing.T) {
 }
 
 func TestARefusedCommitDoesNotRefuseTheNextWrite(t *testing.T) {
-	ts, _ := newServerRefusingCommitsOf(t, "revisions")
+	ts := newServerRefusingCommitsOf(t, "revisions")
 	c := client{t, ts}
 	status, body := putNote(c, noteA, 0, blobOf("x"))
 	if status != 500 || len(body) != 1 || body["error"] != "write note" {
@@ -895,7 +894,7 @@ func TestARefusedCommitDoesNotRefuseTheNextWrite(t *testing.T) {
 }
 
 func TestStoreFailuresAnswer500(t *testing.T) {
-	c := client{t, newClosedStoreServer(t)}
+	c := client{t, newClosedStoreServer(t, io.Discard)}
 	for _, tt := range []struct {
 		operation    string
 		method, path string
@@ -915,15 +914,8 @@ func TestStoreFailuresAnswer500(t *testing.T) {
 }
 
 func TestStoreFailureIsLoggedWithItsCause(t *testing.T) {
-	c := client{t, newClosedStoreServer(t)}
 	var logged bytes.Buffer
-	previousWriter, previousFlags := log.Writer(), log.Flags()
-	log.SetOutput(&logged)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(previousWriter)
-		log.SetFlags(previousFlags)
-	})
+	c := client{t, newClosedStoreServer(t, &logged)}
 	for _, tt := range []struct {
 		operation    string
 		method, path string
@@ -937,9 +929,10 @@ func TestStoreFailureIsLoggedWithItsCause(t *testing.T) {
 	} {
 		logged.Reset()
 		c.do(tt.method, tt.path, tt.body)
-		got := logged.String()
-		if !strings.HasPrefix(got, tt.operation+": ") || !strings.HasSuffix(got, ": sql: database is closed\n") {
-			t.Errorf("%s %s on a failed store logged %q, want a line \"%s: <what failed>: sql: database is closed\"", tt.method, tt.path, got, tt.operation)
+		// The store's line comes first; the request's own line follows it.
+		got, _, _ := strings.Cut(logged.String(), "\n")
+		if !strings.HasPrefix(got, tt.operation+": ") || !strings.HasSuffix(got, ": sql: database is closed") {
+			t.Errorf("%s %s on a failed store logged %q first, want a line \"%s: <what failed>: sql: database is closed\"", tt.method, tt.path, got, tt.operation)
 		}
 	}
 }

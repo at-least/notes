@@ -28,24 +28,19 @@ func serve(listener net.Listener, path string) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
-	epoch, err := newEpoch()
-	if err != nil {
-		return fmt.Errorf("make epoch: %w", err)
-	}
 	server := &server{
 		store:        store,
-		epoch:        epoch,
+		epoch:        newEpoch(),
 		nowUnixMilli: func() int64 { return time.Now().UnixMilli() },
-		requests:     log.Default(),
+		log:          log.Default(),
 	}
 	log.Printf("listening on %s", listener.Addr())
 	return http.Serve(listener, server.routes())
 }
 
-func newEpoch() (string, error) {
+// newEpoch cannot fail: crypto/rand.Read never returns an error.
+func newEpoch() string {
 	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(raw), nil
+	rand.Read(raw)
+	return hex.EncodeToString(raw)
 }

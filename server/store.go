@@ -166,7 +166,7 @@ func readNote(ctx context.Context, q rowQuerier, id string) (*noteRow, int64, er
 	return n, n.Version, nil
 }
 
-var errEmptyBlob = errors.New("note blob must not be empty")
+var errEmptyBlob = errors.New("blob must not be empty")
 
 func (s *store) putNote(ctx context.Context, id string, base int64, blob []byte, nowUnixMilli int64) (putResult[noteRow], error) {
 	if len(blob) == 0 {
@@ -289,6 +289,9 @@ func (s *store) keyring(ctx context.Context) (*keyringRow, error) {
 }
 
 func (s *store) putKeyring(ctx context.Context, base int64, blob []byte) (putResult[keyringRow], error) {
+	if len(blob) == 0 {
+		return putResult[keyringRow]{}, errEmptyBlob
+	}
 	return putWithBase(ctx, s, base,
 		func(q rowQuerier) (*keyringRow, int64, error) { return readKeyring(ctx, q) },
 		func(w rowWriter, version int64) error { return writeKeyring(ctx, w, version, blob) },
