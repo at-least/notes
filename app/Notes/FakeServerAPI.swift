@@ -5,8 +5,7 @@ import NotesCrypto
 
 #if DEBUG
     actor FakeServerAPI: NotesAPI {
-        /// Matches the server's fixed changes page size.
-        private let changesLimit = 500
+        private let changesPageSize = 500
 
         struct Row: Codable {
             var version: Int
@@ -80,12 +79,12 @@ import NotesCrypto
             let matching = state.notes
                 .filter { $0.value.seq > since }
                 .sorted { $0.value.seq < $1.value.seq }
-            let page = matching.prefix(changesLimit)
+            let page = matching.prefix(changesPageSize)
             return ChangesResponse(
                 epoch: "epoch-ui",
                 notes: page.map { noteRow(id: $0.key, row: $0.value) },
                 next: page.last?.value.seq ?? since,
-                more: page.count == changesLimit
+                more: page.count == changesPageSize
             )
         }
 

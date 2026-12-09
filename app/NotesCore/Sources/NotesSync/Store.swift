@@ -73,20 +73,22 @@ public final class LocalStore: Sendable {
 
     fileprivate static let schema = """
         CREATE TABLE notes (
-          id           TEXT PRIMARY KEY,   -- lowercase UUID, chosen by the caller
-          text         TEXT,               -- plaintext; NULL exactly while locked and on tombstones
-          blob         BLOB,               -- locked-note blob; non-NULL exactly while locked
-          edited_at    INTEGER NOT NULL,   -- unix ms, caller-given at each write, server-given on pull
-          base_version INTEGER NOT NULL,   -- server version this content was based on; 0 = never uploaded
-          deleted      INTEGER NOT NULL,   -- 1 = tombstone awaiting its delete upload
-          dirty        INTEGER NOT NULL,   -- 1 = no accepted upload has caught up with the last edit
-          revision     INTEGER NOT NULL,   -- guard token, bumped by every editor write
+          id           TEXT PRIMARY KEY,
+          text         TEXT,
+          blob         BLOB,
+          edited_at    INTEGER NOT NULL,
+          base_version INTEGER NOT NULL,
+          deleted      INTEGER NOT NULL,
+          dirty        INTEGER NOT NULL,
+          revision     INTEGER NOT NULL,
           CHECK (
             (deleted = 1 AND text IS NULL AND blob IS NULL)
             OR (deleted = 0 AND (text IS NULL) != (blob IS NULL))
           )
         )
         """
+
+    fileprivate static let fileVersion = 1
 
     private let database: LockedConnection
 
@@ -96,10 +98,9 @@ public final class LocalStore: Sendable {
             try db.exec("PRAGMA journal_mode = WAL")
             try db.exec("PRAGMA busy_timeout = 5000")
             switch try db.scalarInt("PRAGMA user_version") {
-            case 1:
-                break  // the current file format
+            case LocalStore.fileVersion:
+                break
             case 0:
-                // 0 is a fresh file or one written before the version stamp.
                 if try db.tableExists("notes") {
                     try db.rebuild()
                 } else {
@@ -508,7 +509,7 @@ private struct Connection {
             CREATE TABLE resync_seen (id TEXT PRIMARY KEY);
             CREATE INDEX notes_list ON notes(deleted, edited_at DESC);
             CREATE INDEX notes_push ON notes(dirty, edited_at);
-            PRAGMA user_version = 1;
+            PRAGMA user_version = \(LocalStore.fileVersion);
             COMMIT;
             """)
     }
@@ -540,7 +541,7 @@ private struct Connection {
             ALTER TABLE notes_new RENAME TO notes;
             CREATE INDEX notes_list ON notes(deleted, edited_at DESC);
             CREATE INDEX notes_push ON notes(dirty, edited_at);
-            PRAGMA user_version = 1;
+            PRAGMA user_version = \(LocalStore.fileVersion);
             COMMIT;
             """)
     }
