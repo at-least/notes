@@ -3,7 +3,9 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"time"
 )
@@ -14,21 +16,30 @@ const (
 )
 
 func main() {
-	store, err := openStore(dbPath)
+	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
-		log.Fatalf("open %s: %v", dbPath, err)
+		log.Fatal(err)
+	}
+	log.Fatal(serve(listener, dbPath))
+}
+
+// serve answers on listener over the database at path until serving fails.
+func serve(listener net.Listener, path string) error {
+	store, err := openStore(path)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", path, err)
 	}
 	epoch, err := newEpoch()
 	if err != nil {
-		log.Fatalf("make epoch: %v", err)
+		return fmt.Errorf("make epoch: %w", err)
 	}
 	server := &server{
 		store:        store,
 		epoch:        epoch,
 		nowUnixMilli: func() int64 { return time.Now().UnixMilli() },
 	}
-	log.Printf("listening on %s", listenAddr)
-	log.Fatal(http.ListenAndServe(listenAddr, server.routes()))
+	log.Printf("listening on %s", listener.Addr())
+	return http.Serve(listener, server.routes())
 }
 
 func newEpoch() (string, error) {

@@ -14,18 +14,6 @@ func twoDevicesSyncThroughLabServer() async throws {
     let log = "/tmp/notes-e2e-\(runID).log"
     var serverPID: String?
 
-    var port = 0
-    for candidate in stride(from: 24_000, to: 25_000, by: 7) {
-        // A port is taken when the probe to it succeeds.
-        if (try? runCommand("/usr/bin/ssh", arguments: ["lab", "exec 3<>/dev/tcp/127.0.0.1/\(candidate)"], label: "port probe"))
-            == nil
-        {
-            port = candidate
-            break
-        }
-    }
-    try #require(port > 0, "no free port found on lab")
-
     defer {
         let kill = serverPID.map { "kill \($0) 2>/dev/null;" } ?? ""
         _ = try? runCommand("/usr/bin/ssh", arguments: ["lab", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
@@ -34,32 +22,39 @@ func twoDevicesSyncThroughLabServer() async throws {
     try runCommand(
         "/usr/bin/rsync", arguments: ["-a", "--delete", "/Volumes/projects/notes/server/", "lab:\(remote)/"], label: "rsync"
     )
-    try runCommand("/usr/bin/ssh", arguments: ["lab", "cd \(remote) && go build -o notes-server ."], label: "go build")
-    // exec, not `cd … && nohup … &`: that backgrounds the whole list, and a bash subshell holds the ssh channel's
-    // stdout, so the ssh client never returns.
+    // The server takes no address and no path: its test binary's TestServeForTheRehearsal serves a database in its
+    // working directory on a port the system picks, and logs the port.
+    try runCommand(
+        "/usr/bin/ssh", arguments: ["lab", "cd \(remote) && go test -c -tags rehearsal -o notes-rehearsal ."],
+        label: "go test -c"
+    )
+    // A subshell that execs, not `cd … && nohup … &`: that backgrounds the whole list, and a bash subshell holds the
+    // ssh channel's stdout, so the ssh client never returns.
     let started = try runCommand(
         "/usr/bin/ssh",
         arguments: [
             "lab",
-            "( exec \(remote)/notes-server -db \(remote)/notes.db -addr 192.0.2.1:\(port) >\(log) 2>&1 </dev/null ) & echo $!",
+            "( cd \(remote) && exec ./notes-rehearsal -test.run '^TestServeForTheRehearsal$' -test.timeout 0"
+                + " >\(log) 2>&1 </dev/null ) & echo $!",
         ],
         label: "start server"
     )
     serverPID = started.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    let baseURL = try #require(URL(string: "http://192.0.2.1:\(port)"))
-    var up = false
+    var port: Int?
     for _ in 0..<30 {
-        if (try? runCommand(
-            "/usr/bin/curl", arguments: ["-fsS", "-m", "2", baseURL.appendingPathComponent("healthz").absoluteString],
-            label: "healthz"
-        )) != nil {
-            up = true
-            break
-        }
+        let listening = try? runCommand(
+            "/usr/bin/ssh", arguments: ["lab", "grep -o 'listening on .*' \(log)"], label: "read the port")
+        port = listening.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":").last ?? "") }
+        if port != nil { break }
         try await Task.sleep(nanoseconds: 1_000_000_000)
     }
-    try #require(up, "the server did not come up on port \(port)")
+    let servedPort = try #require(port, "the server logged no port")
+    let baseURL = try #require(URL(string: "http://192.0.2.1:\(servedPort)"))
+    try runCommand(
+        "/usr/bin/curl", arguments: ["-fsS", "-m", "5", baseURL.appendingPathComponent("healthz").absoluteString],
+        label: "healthz"
+    )
 
     let api = URLSessionNotesAPI(baseURL: baseURL)
     let key = NotesCrypto.generateMasterKey()
