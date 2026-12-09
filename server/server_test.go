@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -292,6 +293,35 @@ func TestAWriteIsNotCancelledByItsRequest(t *testing.T) {
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, tt.path, strings.NewReader(tt.body)).WithContext(ctx))
 		if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != `{"version":1}` {
 			t.Errorf("a %s's put whose request is cancelled: status %d body %s, want 200 {\"version\":1}", tt.name, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestEachRequestIsLoggedWithItsStatusAndARefusalsReason(t *testing.T) {
+	epoch, err := newEpoch()
+	if err != nil {
+		t.Fatalf("make epoch: %v", err)
+	}
+	var logged bytes.Buffer
+	handler := (&server{
+		store:        newTestStore(t, ""),
+		epoch:        epoch,
+		nowUnixMilli: time.Now().UnixMilli,
+		requests:     log.New(&logged, "", 0),
+	}).routes()
+	const blob = "c2VjcmV0"
+	for _, tt := range []struct {
+		name, body string
+		want       *regexp.Regexp
+	}{
+		{"a write", `{"base_version":0,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 200 \d+ms from 192\.0\.2\.1:1234\n$`)},
+		{"a stale write", `{"base_version":5,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 409 \d+ms from 192\.0\.2\.1:1234: base_version 5, stored 1\n$`)},
+		{"a refused write", `{"base_version":-1,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 400 \d+ms from 192\.0\.2\.1:1234: base_version must be >= 0\n$`)},
+	} {
+		logged.Reset()
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/v1/notes/"+noteA, strings.NewReader(tt.body)))
+		if got := logged.String(); !tt.want.MatchString(got) || strings.Contains(got, blob) {
+			t.Errorf("%s logged %q, want a line matching %q and no blob", tt.name, got, tt.want)
 		}
 	}
 }

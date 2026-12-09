@@ -554,6 +554,24 @@ Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.
 
+## Records
+
+What is kept, and the query that reads it:
+
+- Requests: the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
+  ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
+  409, the `base_version` sent and the stored version). No body, blob or key.
+  `ssh lab journalctl -u notes --since -7d`
+- Note writes: every write's row in `revisions`, `created_at` in unix ms.
+  `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
+- The running build: `ssh lab go version -m ~/go/bin/notes` (module versions and `vcs.revision`).
+- App gate runs: `scripts/app-gate.sh` appends a line per step to `~/.cache/notes-gate/runs.tsv` on the machine
+  that ran it, and one at exit: UTC time, short HEAD, `clean` or `dirty`, the checkout's path, the step (at exit,
+  `exit <status> after <last step>`).
+- Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
+  time, full HEAD, `clean` or `dirty`, the `systemctl is-active notes` result.
+  `ssh lab cat .local/state/notes/deploys.tsv`
+
 ## Out of v1
 
 Images and attachments, rendered Markdown lists and fences, master-key rotation, sharing, a web client, Face ID
