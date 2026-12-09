@@ -23,7 +23,6 @@ func main() {
 	log.Fatal(serve(listener, dbPath))
 }
 
-// serve answers on listener over the database at path until serving fails.
 func serve(listener net.Listener, path string) error {
 	store, err := openStore(path)
 	if err != nil {

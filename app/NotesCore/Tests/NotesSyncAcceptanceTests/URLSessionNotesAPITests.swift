@@ -353,7 +353,6 @@ struct URLSessionNotesAPITests {
     }
 
     @Test func aTransportFailureIsANetworkError() async throws {
-        // Port 1 on localhost: nothing listens, the request fails at the transport.
         let api = URLSessionNotesAPI(baseURL: try #require(URL(string: "http://127.0.0.1:1")))
         do {
             let keyring = try await api.getKeyring()

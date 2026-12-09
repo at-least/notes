@@ -14,7 +14,6 @@ public actor Sync {
     private var waiters: [CheckedContinuation<SyncStatus, Never>] = []
     private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
 
-    /// The calendar carries the time zone: it dates the undecryptable sentence and a conflict copy's line.
     public init(
         store: LocalStore, api: NotesAPI, locale: Locale, calendar: Calendar,
         masterKey: @escaping @Sendable () async throws -> SymmetricKey?

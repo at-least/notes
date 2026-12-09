@@ -12,7 +12,7 @@ let package = Package(
     targets: [
         .target(name: "NotesCrypto", swiftSettings: warningsAreErrors),
         .target(name: "NotesAPI", swiftSettings: warningsAreErrors),
-        // One target for the store and the sync: the sync rules read store internals (base, revision, dirty) that must
+        // One target for the store and the sync: the sync rules read store internals (base, revision, isDirty) that must
         // not be public.
         .target(
             name: "NotesSync", dependencies: ["NotesCrypto", "NotesAPI"],

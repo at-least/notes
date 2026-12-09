@@ -2,8 +2,6 @@
 
 package main
 
-// The acceptance suite's own fixtures: those the unit tests share are in testing_test.go.
-
 import (
 	"bytes"
 	"encoding/json"
@@ -28,7 +26,6 @@ func newStampedTestServer(t *testing.T, dbPath string, nowUnixMilli func() int64
 	return ts, store
 }
 
-// newTestServerOver is a server over store and the wall clock, answering over a socket.
 func newTestServerOver(t *testing.T, store *store) *httptest.Server {
 	t.Helper()
 	ts := httptest.NewServer(newTestRoutes(t, store, time.Now().UnixMilli))
@@ -36,14 +33,12 @@ func newTestServerOver(t *testing.T, store *store) *httptest.Server {
 	return ts
 }
 
-// newClosedStoreServer answers through a server whose store is closed: no request makes a store fail, so a test of those answers starts from one that has.
+// No request makes a store fail, so a test of those answers starts from one that has.
 func newClosedStoreServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	return newTestServerOver(t, newClosedStore(t))
 }
 
-// newServerRefusingCommitsOf answers through a server whose store refuses to commit every insert into table: a TEMP
-// trigger on it breaks a deferred foreign key, which SQLite checks at COMMIT and at nothing before.
 func newServerRefusingCommitsOf(t *testing.T, table string) (*httptest.Server, *store) {
 	t.Helper()
 	store := newStoreRefusingCommitsOf(t, table)

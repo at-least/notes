@@ -148,7 +148,6 @@ import Testing
     let id = testID()
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: Data([0x07, 0x01, 0x02, 0x03]))
 
-    // The message's date is the locale's, so only the words at its ends are pinned.
     let first = await sync.syncNow()
     guard case .failed(let firstMessage) = first else {
         Issue.record("the sync did not fail on the undecryptable row: \(first)")
@@ -216,8 +215,6 @@ import Testing
     #expect(row.version == 1)
 }
 
-/// The all-or-nothing of a mid-transaction throw is untested here: no store failure is reachable through the
-/// entry points.
 @Test func aMovedRowTakesNoLockedBlobAndTwoWritesLandTogether() throws {
     let store = try LocalStore(path: tempStoreURL("lock-guards"))
     let id = testID()
@@ -385,8 +382,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
     let (store, _) = try makeClient(fake: fake, key: key)
-    // Calls 1–3 are the first sync's paged pull; calls 4–6 are the restored
-    // walk — the probe, the refetch from zero, and the dropped second page.
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
         masterKey: { key })
@@ -425,8 +420,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
     let (store, _) = try makeClient(fake: fake, key: key)
-    // Calls 1–4 are the first walk (page size one: its last page claims more, so it ends on an empty page), 5
-    // the probe, 6 the refetch from 0; 7, the one dropped, is the second resync page.
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 7), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
         masterKey: { key })
@@ -457,7 +450,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try #require(try store.note(id: lostID)).isDirty)
     #expect(try #require(try store.note(id: otherID)).isDirty == false)
     #expect(try #require(try store.note(id: keptID)).isDirty == false)
-    // The dropped call never reached the fake: the last 1 and 2 are the resumed walk's.
     let calls = await fake.changeCalls()
     #expect(calls == [0, 1, 2, 3, 3, 0, 1, 2])
 
@@ -751,8 +743,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
     let (store, _) = try makeClient(fake: fake, key: key)
-    // Calls 1–3 are the first walk; call 4 probes the first restore; call 5 refetches from 0 and commits the
-    // resync's first page; call 6, the one dropped, would have fetched the second.
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
         masterKey: { key })
@@ -819,8 +809,6 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
     let (store, _) = try makeClient(fake: fake, key: key)
-    // Calls 1–3 are the first walk; call 4 probes the restore; call 5 refetches from 0 and commits the resync's
-    // first page; call 6, the one dropped, would have fetched the second.
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
         masterKey: { key })

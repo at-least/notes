@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// newTestStore opens a store of its own: a new database at dbPath, or one in a directory of the test's own.
 func newTestStore(t *testing.T, dbPath string) *store {
 	t.Helper()
 	if dbPath == "" {
@@ -24,7 +23,6 @@ func newTestStore(t *testing.T, dbPath string) *store {
 	return store
 }
 
-// newTestRoutes is the server's routes over store and its clock, answering in process.
 func newTestRoutes(t *testing.T, store *store, nowUnixMilli func() int64) http.Handler {
 	t.Helper()
 	epoch, err := newEpoch()
@@ -34,7 +32,6 @@ func newTestRoutes(t *testing.T, store *store, nowUnixMilli func() int64) http.H
 	return (&server{store: store, epoch: epoch, nowUnixMilli: nowUnixMilli}).routes()
 }
 
-// newClosedStore is a store no statement can run on.
 func newClosedStore(t *testing.T) *store {
 	t.Helper()
 	store := newTestStore(t, "")
@@ -49,8 +46,6 @@ func closeStore(t *testing.T, store *store) {
 	}
 }
 
-// newStoreRefusingCommitsOf opens a store that refuses to commit every insert into table: a TEMP trigger on it breaks
-// a deferred foreign key, which SQLite checks at COMMIT and at nothing before.
 func newStoreRefusingCommitsOf(t *testing.T, table string) *store {
 	t.Helper()
 	store := newTestStore(t, "file:"+filepath.Join(t.TempDir(), "notes.db")+"?_pragma=foreign_keys(1)")
@@ -65,7 +60,6 @@ func newStoreRefusingCommitsOf(t *testing.T, table string) *store {
 	return store
 }
 
-// json.Marshal base64-encodes []byte, which is the wire format.
 func blobOf(s string) []byte { return []byte(s) }
 
 const (

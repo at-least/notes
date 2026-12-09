@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# xcrun swift-format finds the repo's .swift-format from the working directory.
 set -euo pipefail
 mode=$1
 shift

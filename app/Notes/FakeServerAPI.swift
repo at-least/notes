@@ -25,7 +25,6 @@ import NotesCrypto
 
             var keyringReadDelayMs = 0
             var holdKeyringPut = false
-            /// Sealed under the device's own key: a pulled edit's blob must open here.
             var edits: [String: String] = [:]
         }
 
@@ -160,13 +159,11 @@ import NotesCrypto
             do {
                 try FileManager.default.removeItem(at: holdMarkerURL)
             } catch CocoaError.fileNoSuchFile {
-                // No hold, no marker.
             }
             if state.keyringBlob != nil, state.keyringVersion != baseVersion {
                 return .conflict(currentVersion: state.keyringVersion)
             }
             if state.keyringBlob == nil, baseVersion != 0 {
-                // The server answers 400 for this base: no keyring row exists.
                 throw NotesAPIError.badRequest
             }
             state.keyringVersion = baseVersion + 1
@@ -175,20 +172,17 @@ import NotesCrypto
             return .applied(version: state.keyringVersion)
         }
 
-        /// Another device's change of the password record: the next sync finds this device's key stale under it.
         func replaceKeyring(with blob: Data) throws {
             state.keyringVersion += 1
             state.keyringBlob = blob
             try save()
         }
 
-        /// A server that lost its record: the next read of it leads to setup.
         func removeKeyring() throws {
             state.keyringBlob = nil
             try save()
         }
 
-        /// Another device's edit of a row, stamped with the time that device gave it: the next pull brings it.
         func replaceRow(_ id: String, with blob: Data, updatedAt: Int) throws {
             guard var row = state.notes[id] else {
                 preconditionFailure("no row \(id) stands on the server to replace")

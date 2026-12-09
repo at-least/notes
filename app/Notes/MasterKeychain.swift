@@ -61,8 +61,6 @@ struct MasterKeychain: Sendable {
         }
     }
 
-    /// A refused save keeps the key in memory: the key is the right one, so this process goes on syncing and the
-    /// next launch asks again.
     func save(_ key: SymmetricKey) {
         delete()
         var attributes = baseQuery

@@ -30,8 +30,6 @@ func (s *server) routes() http.Handler {
 	return mux
 }
 
-// writeContext is a write's request context with the client's leaving left out: the write is never cancelled half way,
-// but committed or rolled back whole.
 func writeContext(r *http.Request) context.Context {
 	return context.WithoutCancel(r.Context())
 }
@@ -204,7 +202,6 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.conflict {
 		if res.current == nil {
-			// Not a null-current 409: a database restored past the keyring reaches clients as .needsUnlock long before a change-password can run.
 			writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
 			return
 		}

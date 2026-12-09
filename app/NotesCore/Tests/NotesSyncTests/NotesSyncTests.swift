@@ -8,7 +8,6 @@ import Testing
 @testable import NotesCrypto
 @testable import NotesSync
 
-/// The master key of every sealed row in this file.
 private let key = NotesCrypto.generateMasterKey()
 private let serverID = "server-id"
 private let lockPassword = "lock password 12"
@@ -27,8 +26,6 @@ private func makeNote(
 private func row(version: Int, content: NoteContent, updatedAt: Int = 55) -> NoteRow {
     NoteRow(id: serverID, version: version, content: content, updatedAt: updatedAt)
 }
-
-// MARK: The push's answer to one note
 
 private func push(_ note: Note, gets outcome: PutNoteOutcome) throws -> PushWrite {
     try SyncDecisions.pushWrite(local: note, outcome: outcome, key: key, newID: "copy", timeZone: .gmt)
@@ -117,8 +114,6 @@ private func push(_ note: Note, gets outcome: PutNoteOutcome) throws -> PushWrit
     }
 }
 
-// MARK: What goes up the wire
-
 @Test func aTombstoneGoesUpAsADelete() throws {
     #expect(try SyncDecisions.wireContent(of: makeNote(text: nil, blob: nil, deleted: true), key: key) == .deleted)
 }
@@ -142,8 +137,6 @@ private func push(_ note: Note, gets outcome: PutNoteOutcome) throws -> PushWrit
         try SyncDecisions.wireContent(of: makeNote(text: nil, blob: nil), key: key)
     }
 }
-
-// MARK: The pull's writes for one row
 
 private func clean(_ base: Int, blob: Data? = nil) -> [String: Note] {
     let note = makeNote(text: blob == nil ? "local" : nil, blob: blob, base: base, dirty: false)
@@ -247,8 +240,6 @@ private func pull(_ local: [String: Note], _ rows: NoteRow...) throws -> [RowWri
             == rebase)
 }
 
-// MARK: The walk over the pages
-
 private func page(epoch: String, ids: [String] = ["a"], next: Int = 9, more: Bool) -> ChangesResponse {
     ChangesResponse(
         epoch: epoch,
@@ -295,8 +286,6 @@ private let settled = PullPoint(resume: 5, epoch: "e1", pending: false)
         SyncDecisions.walkPlan(point: afterFirstPage, since: 1, page: page(epoch: "e1", more: false))
             == .apply(.ended(ids: ["a"])))
 }
-
-// MARK: What the sync says of its end
 
 private let english = Locale(identifier: "en_US")
 private var utcCalendar: Calendar {
@@ -398,15 +387,12 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
 }
 
 @Test func theUndecryptableSentenceDatesTheRowsArrivalInMilliseconds() {
-    // 3_153_600_000 ms is 1970-02-05; read as seconds it would be 2070.
     let receivedAt = 3_153_600_000
     #expect(
         SyncMessages.undecryptable(receivedAt: receivedAt, locale: english, calendar: utcCalendar)
             == "A note received " + namedDay(Double(receivedAt) / 1000, locale: english, calendar: utcCalendar)
             + " couldn't be decrypted. Notes stopped syncing.")
 }
-
-// MARK: Refusals, the keyring and the conflict copy
 
 @Test func aRefusalKeepsTheFirstTitleOfItsKindAndLeavesTheOtherKindAlone() {
     let both = Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad")
@@ -459,9 +445,6 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
     #expect(title(nil) == "New Note")
 }
 
-// MARK: A sync against a fake server
-
-/// A client whose fake holds the keyring of this file's key.
 private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync, fake: FakeNotesAPI) {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -580,7 +563,6 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     let lateSync = Sync(
         store: reopened, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, masterKey: { key })
     #expect(await lateSync.syncNow() == .idle)
-    // A full page reports more=true, hence the extra last call.
     #expect(await fake.changeCalls() == [0, 1, 2, 3, Int(resumeAfterFirst), Int(resumeAfterFirst) + 1])
     #expect(try reopened.notes().compactMap(\.text).sorted() == ["late", "note 0", "note 1", "note 2"])
 }
@@ -759,7 +741,6 @@ func aRefusalNamesTheFirstNoteOfItsKind(refusal: NotesAPIError, message: String)
 
 private struct DiskFailure: Error {}
 
-/// An API whose every call fails the way a read of the device's own disk does: with an error that is no server answer.
 private actor FailingAPI: NotesAPI {
     func changes(since: Int) async throws -> ChangesResponse { throw DiskFailure() }
     func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome { throw DiskFailure() }
@@ -773,8 +754,6 @@ private actor FailingAPI: NotesAPI {
 
     #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
 }
-
-// MARK: The store's editor writes
 
 @Test func aNewNoteStartsNeverUploadedAndDirtyAtTheCallersEditTime() throws {
     let store = try LocalStore(path: tempStoreURL("create"))
@@ -942,8 +921,6 @@ private actor FailingAPI: NotesAPI {
     #expect([try store.note(id: withText), try store.note(id: locked), try store.note(id: tombstone)] == before)
 }
 
-// MARK: The store's restore
-
 private func capturedNote(_ store: LocalStore, text: String) throws -> (id: String, captured: Note) {
     let id = testID()
     try store.createNote(id: id, text: text, now: 100)
@@ -993,8 +970,6 @@ private func capturedNote(_ store: LocalStore, text: String) throws -> (id: Stri
     #expect(after.deleted)
     #expect(after.revision == tombstone.revision)
 }
-
-// MARK: The store's sync writes and their revision guard
 
 @Test func aGuardedWriteWithAStaleRevisionWritesNothing() throws {
     let store = try LocalStore(path: tempStoreURL("cas"))
@@ -1137,8 +1112,6 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     try store.writePullPage(writes: [.remove(id: id, revision: edited.revision)], resume: 5, epoch: "epoch", resync: .none)
     #expect(try store.note(id: id) == nil)
 }
-
-// MARK: A page's writes and its walk bookkeeping
 
 @Test func aPulledLockedRowKeepsTheServersBlob() throws {
     let store = try LocalStore(path: tempStoreURL("pulled-locked"))
@@ -1292,8 +1265,6 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     #expect(note.isDirty)
 }
 
-// MARK: The list
-
 @Test func theListIsNewestEditFirst() throws {
     let store = try LocalStore(path: tempStoreURL("list-order"))
     let older = testID()
@@ -1309,8 +1280,6 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     try store.createNote(id: "a", text: "first", now: 1)
     #expect(try store.notes().map(\.id) == ["a", "b"])
 }
-
-// MARK: The file
 
 private func writeLegacyStore(name: String, sql: String) throws -> URL {
     let url = tempStoreURL(name)
@@ -1498,8 +1467,6 @@ private let preLockingNotes = """
     #expect("\(refusal)".contains("version 2 is newer"), "the open threw \(refusal)")
     #expect(try fileUserVersion(url) == 2)
 }
-
-// MARK: The app's own session
 
 @Test func theAppsOwnSessionGivesUpAfterTwentyIdleSeconds() {
     #expect(URLSessionNotesAPI.appSession.configuration.timeoutIntervalForRequest == 20)

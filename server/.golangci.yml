@@ -29,7 +29,6 @@ linters:
       disable: [inline]
       enable: [shadow]
     staticcheck:
-      # staticcheck's own defaults plus ST1003 and ST1016: internal/lintconfig's test holds this list against the installed staticcheck
       checks: ["all", "-QF*", "-SA9003", "-ST1000", "-ST1020", "-ST1021", "-ST1022", "-ST1023"]
     revive:
       rules:
@@ -69,9 +68,7 @@ linters:
         - (io.Closer).Close
         # a failed write of a reply's body is the client gone, and nobody is left to tell
         - (net/http.ResponseWriter).Write
-        # a write transaction lets its connection go either way: Conn.Close has nothing left to report after a COMMIT
-        # or a ROLLBACK, and Conn.Raw is called for the driver.ErrBadConn it is handed back, which makes database/sql
-        # discard the connection instead of pooling it
+        # after a COMMIT or a ROLLBACK, Conn.Close has nothing left to report, and Conn.Raw is called for the driver.ErrBadConn it returns
         - (*database/sql.Conn).Close
         - (*database/sql.Conn).Raw
     exhaustive:

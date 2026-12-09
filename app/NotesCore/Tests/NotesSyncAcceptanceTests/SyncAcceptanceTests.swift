@@ -449,7 +449,6 @@ private actor Arrival {
         await withCheckedContinuation { waiters.append($0) }
     }
 
-    /// No arrival within `seconds` counts as one, so a sync that never reaches the hook fails the test instead of hanging it.
     func giveUp(after seconds: Double) {
         Task {
             try? await Task.sleep(for: .seconds(seconds))
@@ -466,8 +465,7 @@ private struct SecondCallerRun {
     let store: LocalStore
 }
 
-/// A try where the second caller ran after the held sync had ended exercised nothing (the first status is idle)
-/// and is made again.
+/// A try where the second caller ran after the held sync had ended exercised nothing: the first status is idle.
 private func aSecondCallerDuringAHeldSync() async throws -> SecondCallerRun? {
     for _ in 0..<3 {
         let key = NotesCrypto.generateMasterKey()
@@ -665,7 +663,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
-    // A page size of zero makes every page empty, `more` true and `next` equal to the `since` asked for.
     await fake.setMaxPageSize(0)
     let (_, sync) = try makeClient(fake: fake, key: key)
 
