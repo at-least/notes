@@ -314,7 +314,7 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
     let bad = Refusals(tooLargeTitle: nil, rejectedTitle: "Bad")
     let both = Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad")
     let undecryptable = SyncStatus.failed(
-        "A note received " + namedDay(0.055, locale: english, calendar: utcCalendar)
+        "A note last edited " + namedDay(0.055, locale: english, calendar: utcCalendar)
             + " couldn't be decrypted. Notes stopped syncing.")
     return [
         (nil, Refusals(), .idle),
@@ -350,23 +350,54 @@ func theStatusOfASyncIsChosenByItsEndAndItsRefusals(end: SyncEnd?, refusals: Ref
     (.badResponse, .serverProblem),
     (.badRequest, .cantSync),
     (.tooLarge, .cantSync),
+    (.cancelled, .cantSync),
 ])
 func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
     #expect(SyncEnd.of(error) == end)
 }
 
-@Test func aKeychainReadFailureEndsTheSyncAsUnreadableAndAnotherReadFailureAsALocalOne() {
-    struct OtherFailure: Error {}
-    #expect(SyncEnd.of(keyReadFailure: KeychainReadFailure.keychainUnreadable) == .keychainUnreadable)
-    #expect(SyncEnd.of(keyReadFailure: OtherFailure()) == .cantSync)
+@Test func aSyncWhoseCallerIsCancelledRunsToItsEnd() async throws {
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let api = HeldKeyringAPI(fake)
+    let store = try LocalStore(path: tempStoreURL("unit"))
+    let sync = Sync(store: store, api: api, locale: english, calendar: utcCalendar, masterKey: { key })
+    let id = testID()
+    try store.createNote(id: id, text: "typed before the window closed", now: 1)
+
+    let caller = Task { await sync.syncNow() }
+    await api.untilHeld()
+    caller.cancel()
+    await api.release()
+
+    #expect(await caller.value == .idle, "the caller's cancellation ended the sync")
+    #expect(await fake.row(id: id) != nil, "the note did not go up after its caller was cancelled")
+}
+
+@Test func aRebasedNoteIsPushedAgainOnceHoweverOftenTheServerMoves() async throws {
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let store = try LocalStore(path: tempStoreURL("unit"))
+    let sync = Sync(
+        store: store, api: EditsArrivingAPI(fake), locale: english, calendar: utcCalendar, masterKey: { key })
+    let id = testID()
+    try store.createNote(id: id, text: "local", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    try store.setText(id: id, text: "local v2", now: 2)
+
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(note.base == 3, "the note stands on version \(note.base), not on the server's third")
+    #expect(note.isDirty, "the rebase of the second push went up in the same sync")
+    #expect(await fake.putCalls().filter { $0 == id }.count == 3, "the first upload and two pushes after a rebase")
 }
 
 @Test func theUndecryptableSentenceIsWordedInTheLocalesLanguage() {
     let sentence =
-        "A note received " + namedDay(0, locale: english, calendar: utcCalendar)
+        "A note last edited " + namedDay(0, locale: english, calendar: utcCalendar)
         + " couldn't be decrypted. Notes stopped syncing."
-    #expect(SyncMessages.undecryptable(receivedAt: 0, locale: english, calendar: utcCalendar) == sentence)
-    #expect(SyncMessages.undecryptable(receivedAt: 0, locale: Locale(identifier: "fr_FR"), calendar: utcCalendar) != sentence)
+    #expect(SyncMessages.undecryptable(editedAt: 0, locale: english, calendar: utcCalendar) == sentence)
+    #expect(SyncMessages.undecryptable(editedAt: 0, locale: Locale(identifier: "fr_FR"), calendar: utcCalendar) != sentence)
 }
 
 @Test func theUndecryptableSentencesDayIsTheCalendarGiven() throws {
@@ -374,23 +405,23 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
     let current = TimeZone.current.secondsFromGMT()
     far.timeZone = try #require(TimeZone(secondsFromGMT: current > 0 ? -12 * 3600 : 14 * 3600))
     let now = Date().timeIntervalSince1970
-    let arrival = try #require(
+    let edited = try #require(
         (1...96).map { now - Double($0) * 1800 }.first {
             namedDay($0, locale: english, calendar: far) != namedDay($0, locale: english, calendar: .autoupdatingCurrent)
-        }, "no arrival in the last two days falls on different days in the two calendars")
-    let receivedAt = Int(arrival * 1000)
+        }, "no edit time in the last two days falls on different days in the two calendars")
+    let editedAt = Int(edited * 1000)
 
     #expect(
-        SyncMessages.undecryptable(receivedAt: receivedAt, locale: english, calendar: far)
-            == "A note received " + namedDay(arrival, locale: english, calendar: far)
+        SyncMessages.undecryptable(editedAt: editedAt, locale: english, calendar: far)
+            == "A note last edited " + namedDay(edited, locale: english, calendar: far)
             + " couldn't be decrypted. Notes stopped syncing.")
 }
 
-@Test func theUndecryptableSentenceDatesTheRowsArrivalInMilliseconds() {
-    let receivedAt = 3_153_600_000
+@Test func theUndecryptableSentenceDatesTheRowsEditTimeInMilliseconds() {
+    let editedAt = 3_153_600_000
     #expect(
-        SyncMessages.undecryptable(receivedAt: receivedAt, locale: english, calendar: utcCalendar)
-            == "A note received " + namedDay(Double(receivedAt) / 1000, locale: english, calendar: utcCalendar)
+        SyncMessages.undecryptable(editedAt: editedAt, locale: english, calendar: utcCalendar)
+            == "A note last edited " + namedDay(Double(editedAt) / 1000, locale: english, calendar: utcCalendar)
             + " couldn't be decrypted. Notes stopped syncing.")
 }
 
@@ -404,7 +435,7 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
     #expect(Refusals(rejectedTitle: "Bad").refusing(.tooLarge, title: "Big") == both)
 }
 
-@Test(arguments: [NotesAPIError.network, .serverError(500), .badResponse])
+@Test(arguments: [NotesAPIError.network, .serverError(500), .badResponse, .cancelled])
 func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
     #expect(Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad").refusing(error, title: "Third") == nil)
 }
@@ -470,16 +501,15 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     #expect(await sync.syncNow() == .idle)
     let original = try #require(try store.note(id: id))
     #expect(original.text == "local text")
-    #expect(original.base == 2)
-    #expect(original.isDirty)
+    #expect(original.base == 3)
+    #expect(!original.isDirty)
     let copy = try #require(try store.notes().first { $0.id != id })
     #expect(copy.id == copy.id.lowercased())
     #expect(copy.text == "Conflicted copy of “local text”, 2023-11-15 07:13\n\nserver text")
-    #expect(copy.base == 0)
-    #expect(copy.isDirty)
+    #expect(copy.base == 1)
+    #expect(!copy.isDirty)
     #expect(copy.updatedAt == currentUpdatedAt)
 
-    #expect(await sync.syncNow() == .idle)
     #expect(try NotesCrypto.decryptNote(try #require(await fake.row(id: id)?.blob), id: id, key: key) == "local text")
     let copyID = copy.id
     #expect(
@@ -516,10 +546,9 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "local text")
-    #expect(note.base == 2)
-    #expect(note.isDirty)
+    #expect(note.base == 3)
+    #expect(!note.isDirty)
 
-    #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(!row.deleted)
     #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "local text")
@@ -604,7 +633,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
         await sync.syncNow()
             == .failed(
                 SyncMessages.undecryptable(
-                    receivedAt: FakeNotesAPI.clockStart + 1, locale: Locale(identifier: "en_US"), calendar: utcCalendar)))
+                    editedAt: FakeNotesAPI.clockStart + 1, locale: Locale(identifier: "en_US"), calendar: utcCalendar)))
     #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, pending: false))
     #expect(await fake.changeCalls() == [0])
 }
@@ -746,6 +775,73 @@ private actor FailingAPI: NotesAPI {
     func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome { throw DiskFailure() }
     func getKeyring() async throws -> KeyringState { throw DiskFailure() }
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome { throw DiskFailure() }
+}
+
+/// The first keyring read waits for release(), then answers as a request whose task is cancelled would.
+private actor HeldKeyringAPI: NotesAPI {
+    let fake: FakeNotesAPI
+    private var held: CheckedContinuation<Void, Never>?
+    private var heldSeen: CheckedContinuation<Void, Never>?
+    private var reads = 0
+
+    init(_ fake: FakeNotesAPI) {
+        self.fake = fake
+    }
+
+    func untilHeld() async {
+        if held != nil { return }
+        await withCheckedContinuation { heldSeen = $0 }
+    }
+
+    func release() {
+        held?.resume()
+    }
+
+    func getKeyring() async throws -> KeyringState {
+        reads += 1
+        if reads == 1 {
+            await withCheckedContinuation {
+                held = $0
+                heldSeen?.resume()
+            }
+            if Task.isCancelled { throw NotesAPIError.cancelled }
+        }
+        return try await fake.getKeyring()
+    }
+
+    func changes(since: Int) async throws -> ChangesResponse { try await fake.changes(since: since) }
+    func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
+        try await fake.putNote(id: id, baseVersion: baseVersion, content: content)
+    }
+    func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+        try await fake.putKeyring(baseVersion: baseVersion, blob: blob)
+    }
+}
+
+/// Another device's edit lands right before each upload of a note the server already holds.
+private actor EditsArrivingAPI: NotesAPI {
+    let fake: FakeNotesAPI
+    private var arrived = 0
+
+    init(_ fake: FakeNotesAPI) {
+        self.fake = fake
+    }
+
+    func changes(since: Int) async throws -> ChangesResponse { try await fake.changes(since: since) }
+    func getKeyring() async throws -> KeyringState { try await fake.getKeyring() }
+    func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+        try await fake.putKeyring(baseVersion: baseVersion, blob: blob)
+    }
+
+    func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
+        if let row = await fake.row(id: id) {
+            arrived += 1
+            let text = arrived % 2 == 0 ? "server one" : "server two"
+            await fake.overwriteRow(
+                id: id, version: row.version + 1, deleted: false, blob: try NotesCrypto.encryptNote(text, id: id, key: key))
+        }
+        return try await fake.putNote(id: id, baseVersion: baseVersion, content: content)
+    }
 }
 
 @Test func aLocalFailureEndsTheSyncRetrying() async throws {

@@ -214,7 +214,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   Each `sealed` is the combined AES-GCM box of the master key's 32 bytes; salt is 16 random bytes; authenticated
   data `"notes/v1/keyring/password"`. Unwrapping reads `iterations` from the blob,
   so a later raise needs no format change. Any other `format` or `kdf`, and an `iterations` PBKDF2 cannot take (below 1
-  or above a UInt32), is refused as `unsupportedBlobFormat` before the KDF runs.
+  or above a UInt32), and a blob that does not decode, is refused as `unsupportedBlobFormat` before the KDF runs.
 - **KDF**: PBKDF2-HMAC-SHA256 via `CCKeyDerivationPBKDF`, 600,000 iterations, 32-byte output. Rejected: Argon2id
   (OWASP's first choice) needs a vendored C library; PBKDF2 at the OWASP figure needs none. No minimum password
   length: the only rule is non-empty, because an empty password
@@ -357,8 +357,8 @@ Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `
   conflict copy of its own earlier text, or a delete lost to it). A never-uploaded note deleted during its first
   upload left no row: the answer makes the tombstone on `version`, or the same sync's pull would bring the note back.
 - 409, `current` is null, or `current.version < base_version` (the server database was restored): set
-  `base_version` to `current.version` (0 when null); the note stays dirty and goes up on the next sync. This check
-  comes before every other 409 rule.
+  `base_version` to `current.version` (0 when null); the note stays dirty and the same sync pushes it again, once.
+  This check comes before every other 409 rule.
 - 409, `current` holds exactly what was sent (the same text for a living note, the same stored blob for a locked
   one): the earlier attempt was accepted and its response lost. Treat it as 200 with `current.version`.
 - Other 409: resolve by this table, then continue with the next note.
@@ -370,24 +370,28 @@ Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `
   a note: the too-large or rejected message is shown even when the pull then goes offline, since that note will not
   sync until the user acts. 5xx or a bad response: end it with "Notes couldn't sync. The
   server had a problem. It will try again.".
-- Anything else that ends a sync — the store failing on this device, a key reader's failure that is not the
-  Keychain's, a 400 or 413 outside a note's own upload — ends it with "Notes couldn't sync. It will try again."
-  (secondary: the next sync tries the same again).
-- A blob that fails to decrypt ends the sync with "A note received <relative date> couldn't be decrypted. Notes
-  stopped syncing." — the title is unreadable, so the row is named by when it arrived, and the retry
-  meets the same row, so no retry is promised; nothing past that row is
+- Anything else that ends a sync — the store failing on this device, a 400 or 413 outside a note's own upload — ends
+  it with "Notes couldn't sync. It will try again." (secondary: the next sync tries the same again). The key reader
+  throws the Keychain's failure alone (a typed throw), which ends it with its own sentence above.
+- A sync, once started, runs to its end in a task of its own: a caller's cancellation (a closed window, a keystroke
+  that restarts the debounce) neither stops it nor takes the answer from the callers waiting on it.
+- A blob that fails to decrypt ends the sync with "A note last edited <relative date> couldn't be decrypted. Notes
+  stopped syncing." — the title is unreadable, so the row is named by its edit time, the time the list
+  gives it once the row is pulled, and the retry meets the same row, so no retry is promised; nothing past that row is
   written, and the resume point never passes it.
 
 | Local | Server (`current`) | Result |
 |---|---|---|
 | edited | edited | The original note keeps the local text: `base_version = current.version`, stays dirty. A new note (new id, base 0, dirty, `edited_at` = current's) holds the server text under the line `Conflicted copy of “<local title>”, <yyyy-MM-dd HH:mm>` (device-local time to the minute), separated from it by a blank line. |
-| edited | deleted | Local text wins: `base_version = current.version`, stays dirty; next push undeletes it. |
+| edited | deleted | Local text wins: `base_version = current.version`, stays dirty; the same sync pushes it again, which undeletes it. |
 | deleted | edited | Server text wins: take it, not deleted, not dirty. |
 | deleted | deleted | Remove the local row. |
 
-The table never produces a loop: the conflict copy is a new note with base 0, which the server accepts. A locked
-note holds no plaintext, so the copy rule is impossible for it: when a locked dirty note's server row moved, the
-note rebases onto `current.version` and stays dirty, and both versions survive in the server's revisions table
+The table never produces a loop: the conflict copy is a new note with base 0, which the server accepts, and a row
+the table leaves dirty, the copy with it, is pushed again in the same sync, once (a rebase in that push waits for
+the next sync). A locked note holds no plaintext, so the copy rule is impossible for it: when a locked dirty note's
+server row moved, the note rebases onto `current.version` and is pushed again the same way, and both versions
+survive in the server's revisions table
 (equal stored blobs still mean a lost 200, treated as accepted).
 
 **Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then

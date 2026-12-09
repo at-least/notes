@@ -23,7 +23,8 @@ struct AppModelTests {
     init() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let keychain = keychain
-        api = FakeServerAPI(directory: directory, masterKey: { try keychain.masterKey() })
+        api = FakeServerAPI(
+            directory: directory, masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
         line = Line(to: api)
         storePath = directory.appendingPathComponent("notes.sqlite")
         otherConnection = try LocalStore(path: storePath)
@@ -297,7 +298,7 @@ struct AppModelTests {
         defer { keychain.delete() }
         let unreadable = Sync(
             store: otherConnection, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
-            masterKey: { throw KeychainReadFailure.keychainUnreadable })
+            masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in throw KeychainReadFailure.keychainUnreadable })
         guard case .failed(let keychainSentence) = await unreadable.syncNow() else {
             throw DidNot("a Keychain read that fails did not fail the sync")
         }
@@ -308,7 +309,7 @@ struct AppModelTests {
         let keychain = keychain
         let damaged = Sync(
             store: otherConnection, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
-            masterKey: { try keychain.masterKey() })
+            masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
         guard case .failed(let recordSentence) = await damaged.syncNow() else {
             throw DidNot("a keyring that does not parse did not fail the sync")
         }
@@ -2591,7 +2592,7 @@ struct AppModelTests {
     }
 
     @Test
-    func anUndoSyncsOnceItIsRestored() async throws {
+    func anUndoIsPushedWithoutAFurtherKeystroke() async throws {
         defer { keychain.delete() }
         let model = try await launched()
         let id = UUID().uuidString.lowercased()
@@ -2601,11 +2602,7 @@ struct AppModelTests {
         try await waitUntil("the delete's push") { await api.row(id)?.deleted == true }
 
         model.undoDelete()
-        // Nothing on the model says a sync ran, so the undo's two seconds are waited out.
-        try await Task.sleep(for: .milliseconds(2_500))
-        #expect(try #require(try stored(id)).isDirty, "the undo's sync sent the restored row up at once")
-        await model.syncNow()
-        #expect(await api.row(id)?.deleted == false, "the next sync left the server's delete standing")
+        try await waitUntil("the undo's push") { await api.row(id)?.deleted == false }
     }
 
     @Test

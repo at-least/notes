@@ -153,7 +153,7 @@ import Testing
         Issue.record("the sync did not fail on the undecryptable row: \(first)")
         return
     }
-    #expect(firstMessage.hasPrefix("A note received "))
+    #expect(firstMessage.hasPrefix("A note last edited "))
     #expect(firstMessage.hasSuffix("Notes stopped syncing."))
     #expect(try store.notes().isEmpty)
     #expect(await fake.changeCalls() == [0])
@@ -163,7 +163,7 @@ import Testing
         Issue.record("the retried sync did not fail on the undecryptable row: \(retried)")
         return
     }
-    #expect(retriedMessage.hasPrefix("A note received "))
+    #expect(retriedMessage.hasPrefix("A note last edited "))
     #expect(retriedMessage.hasSuffix("Notes stopped syncing."))
     #expect(await fake.changeCalls() == [0, 0])
 }
@@ -184,7 +184,7 @@ import Testing
         Issue.record("the sync did not fail on the blob moved between notes: \(status)")
         return
     }
-    #expect(message.hasPrefix("A note received "))
+    #expect(message.hasPrefix("A note last edited "))
     #expect(message.hasSuffix("Notes stopped syncing."))
     #expect(try store.notes().isEmpty)
     #expect(await fake.putCalls().isEmpty)
@@ -337,10 +337,10 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.blob == resealed)
-    #expect(note.isDirty)
+    #expect(!note.isDirty)
     #expect(try store.notes().count == 1)
-    #expect(await fake.row(id: id)?.version == 2)
-    #expect(await fake.row(id: id)?.blob == moved)
+    #expect(await fake.row(id: id)?.version == 3)
+    #expect(await fake.row(id: id)?.blob == resealed)
 
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
@@ -401,10 +401,8 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
     try store.setText(id: lostID, text: "edited offline", now: 3)
     #expect(await sync.syncNow() == .idle)
-    #expect(try #require(try store.note(id: lostID)).isDirty)
     #expect(try #require(try store.note(id: lostID)).text == "edited offline")
 
-    #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: lostID))
     #expect(row.version == 1)
     let blob = try #require(row.blob)
@@ -657,10 +655,10 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+    let serverEditedAt = try #require(await fake.row(id: id)).updatedAt
     try store.setText(id: id, text: "mine v2", now: 5_000)
     #expect(await sync.syncNow() == .idle)
 
-    let serverEditedAt = try #require(await fake.row(id: id)).updatedAt
     let copy = try #require(try store.notes().first { $0.id != id })
     #expect(copy.updatedAt == serverEditedAt)
 }

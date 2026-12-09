@@ -147,7 +147,7 @@ enum Decisions {
         switch error {
         case NotesCrypto.Error.authenticationFailed:
             return .refuses
-        case NotesCrypto.Error.unsupportedBlobFormat, is DecodingError:
+        case NotesCrypto.Error.unsupportedBlobFormat:
             return .unusable
         default:
             return .unknown

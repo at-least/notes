@@ -21,20 +21,13 @@ enum SyncEnd: Error, Equatable {
     case keyringUnusable
     case undecryptable(Int)
 
-    static func of(keyReadFailure failure: any Error) -> SyncEnd {
-        if case KeychainReadFailure.keychainUnreadable = failure {
-            return .keychainUnreadable
-        }
-        return .cantSync
-    }
-
     static func of(_ error: NotesAPIError) -> SyncEnd {
         switch error {
         case .network:
             return .offline
         case .serverError, .badResponse:
             return .serverProblem
-        case .badRequest, .tooLarge:
+        case .badRequest, .tooLarge, .cancelled:
             return .cantSync
         }
     }
@@ -54,7 +47,7 @@ struct Refusals: Equatable {
             var refused = self
             refused.rejectedTitle = refused.rejectedTitle ?? title
             return refused
-        case .network, .serverError, .badResponse:
+        case .network, .serverError, .badResponse, .cancelled:
             return nil
         }
     }
@@ -63,8 +56,8 @@ struct Refusals: Equatable {
 extension SyncStatus {
     init(end: SyncEnd?, refusals: Refusals, locale: Locale, calendar: Calendar) {
         switch end {
-        case .undecryptable(let receivedAt):
-            self = .failed(SyncMessages.undecryptable(receivedAt: receivedAt, locale: locale, calendar: calendar))
+        case .undecryptable(let editedAt):
+            self = .failed(SyncMessages.undecryptable(editedAt: editedAt, locale: locale, calendar: calendar))
         case .needsUnlock:
             self = .needsUnlock
         case .keychainUnreadable:
@@ -97,12 +90,12 @@ enum SyncMessages {
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
     /// The relative style reads Foundation's own clock: its anchored style describes the anchor relative to the date
     /// (measured 2026-12-02), so it cannot stand in.
-    static func undecryptable(receivedAt: Int, locale: Locale, calendar: Calendar) -> String {
+    static func undecryptable(editedAt: Int, locale: Locale, calendar: Calendar) -> String {
         var style = Date.RelativeFormatStyle(presentation: .named)
         style.locale = locale
         style.calendar = calendar
-        let date = Date(timeIntervalSince1970: Double(receivedAt) / 1000).formatted(style)
-        return "A note received " + date + " couldn't be decrypted. Notes stopped syncing."
+        let date = Date(timeIntervalSince1970: Double(editedAt) / 1000).formatted(style)
+        return "A note last edited " + date + " couldn't be decrypted. Notes stopped syncing."
     }
 
     static func tooLarge(_ title: String) -> String {

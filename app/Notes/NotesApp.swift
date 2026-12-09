@@ -1,3 +1,4 @@
+import CryptoKit
 import NotesAPI
 import NotesSync
 import SwiftUI
@@ -43,7 +44,9 @@ struct NotesApp: App {
             let keychain = MasterKeychain.app(tempStoreSuffix: hooks?.keychainServiceSuffix)
             let api: NotesAPI
             if let tempStore = hooks?.tempStoreDirectory {
-                api = FakeServerAPI(directory: tempStore, masterKey: { try keychain.masterKey() })
+                api = FakeServerAPI(
+                    directory: tempStore,
+                    masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
             } else {
                 api = URLSessionNotesAPI(baseURL: serverURL)
             }

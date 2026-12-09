@@ -97,7 +97,12 @@ extension KeyringBlob {
     }
 
     fileprivate init(decoded blob: Data) throws {
-        let keyring = try JSONDecoder().decode(KeyringBlob.self, from: blob)
+        let keyring: KeyringBlob
+        do {
+            keyring = try JSONDecoder().decode(KeyringBlob.self, from: blob)
+        } catch {
+            throw NotesCrypto.Error.unsupportedBlobFormat
+        }
         guard keyring.format == NotesCrypto.keyringFormatVersion, keyring.kdf == Self.kdfName else {
             throw NotesCrypto.Error.unsupportedBlobFormat
         }

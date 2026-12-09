@@ -8,10 +8,6 @@ import Testing
 
 @testable import Notes_iOS
 
-private enum KeyringKey: CodingKey {
-    case format
-}
-
 @Suite
 struct DecisionsTests {
     private let key = SymmetricKey(data: Data((0..<32).map(UInt8.init)))
@@ -88,8 +84,6 @@ struct DecisionsTests {
         #expect(
             Decisions.keyringFailure(NotesCrypto.Error.unsupportedBlobFormat, failed: .couldNotLock) == .keyringUnusable
         )
-        let missingField = DecodingError.keyNotFound(KeyringKey.format, .init(codingPath: [], debugDescription: ""))
-        #expect(Decisions.keyringFailure(missingField, failed: .couldNotChangePassword) == .keyringUnusable)
         #expect(Decisions.keyringFailure(NotesCrypto.Error.kdfFailed(-1), failed: .couldNotLock) == .couldNotLock)
     }
 
@@ -104,8 +98,6 @@ struct DecisionsTests {
         #expect(Decisions.sealEnd(.sayingNothing) == .failed)
         #expect(Decisions.sealEnd(verificationFailed: NotesCrypto.Error.authenticationFailed) == .refused)
         #expect(Decisions.sealEnd(verificationFailed: NotesCrypto.Error.unsupportedBlobFormat) == .damaged)
-        let missingField = DecodingError.keyNotFound(KeyringKey.format, .init(codingPath: [], debugDescription: ""))
-        #expect(Decisions.sealEnd(verificationFailed: missingField) == .damaged)
         #expect(Decisions.sealEnd(verificationFailed: NotesCrypto.Error.kdfFailed(-1)) == .failed)
     }
 
@@ -150,8 +142,6 @@ struct DecisionsTests {
         #expect(Decisions.keyringCheck(unwrapFailed: NotesCrypto.Error.authenticationFailed) == .refuses)
         #expect(
             Decisions.keyringCheck(unwrapFailed: NotesCrypto.Error.unsupportedBlobFormat) == .unusable)
-        let missingField = DecodingError.keyNotFound(KeyringKey.format, .init(codingPath: [], debugDescription: ""))
-        #expect(Decisions.keyringCheck(unwrapFailed: missingField) == .unusable)
         #expect(Decisions.keyringCheck(unwrapFailed: NotesCrypto.Error.kdfFailed(-1)) == .unknown)
     }
 

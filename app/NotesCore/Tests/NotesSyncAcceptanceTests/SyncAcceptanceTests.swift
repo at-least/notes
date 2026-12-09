@@ -5,8 +5,6 @@ import NotesSync
 import NotesSyncTestSupport
 import Testing
 
-private struct KeyReaderFailure: Error {}
-
 @Test func offlineEditsQueueAndUploadInOneSync() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
@@ -237,7 +235,7 @@ private struct KeyReaderFailure: Error {}
     let store = try LocalStore(path: tempStoreURL("keychain-unreadable"))
     let sync = Sync(
         store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
-        masterKey: { throw KeychainReadFailure.keychainUnreadable })
+        masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in throw KeychainReadFailure.keychainUnreadable })
     let id = testID()
     try store.createNote(id: id, text: "typed", now: 1)
 
@@ -423,17 +421,6 @@ private struct KeyReaderFailure: Error {}
     #expect(await noKeyring.changeCalls().isEmpty)
 }
 
-@Test func aKeyReadersFailureThatIsNotTheKeychainsIsRetried() async throws {
-    let fake = FakeNotesAPI(epoch: "epoch-1")
-    let store = try LocalStore(path: tempStoreURL("key-error"))
-    let sync = Sync(
-        store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
-        masterKey: { throw KeyReaderFailure() })
-
-    #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
-    #expect(await fake.changeCalls().isEmpty)
-}
-
 private actor Arrival {
     private var arrived = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -460,7 +447,7 @@ private actor Arrival {
 private struct SecondCallerRun {
     let held: String
     let late: String
-    let statuses: (SyncStatus, SyncStatus)
+    let statuses: (SyncStatus?, SyncStatus?)
     let fake: FakeNotesAPI
     let store: LocalStore
 }

@@ -93,6 +93,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         do {
             (body, response) = try await session.data(for: request)
         } catch let error as URLError {
+            if error.code == .cancelled { throw NotesAPIError.cancelled }
             throw Self.connectionLostCodes.contains(error.code) ? NotesAPIError.network : NotesAPIError.badResponse
         } catch {
             throw NotesAPIError.badResponse
@@ -103,7 +104,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         return (http.statusCode, body)
     }
 
-    /// Every other code reads as badResponse: a cancelled task above all is not the network being down.
+    /// Every other code reads as badResponse: none of them is the network being down.
     private static let connectionLostCodes: Set<URLError.Code> = [
         .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
         .notConnectedToInternet, .networkConnectionLost, .secureConnectionFailed,
