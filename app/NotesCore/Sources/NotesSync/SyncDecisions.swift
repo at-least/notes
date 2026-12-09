@@ -64,7 +64,8 @@ struct PullPoint: Equatable, Sendable {
 enum SyncDecisions {
     static func keyringCheck(blob: Data, key: SymmetricKey) -> SyncEnd? {
         do {
-            return try NotesCrypto.keyringKeyID(blob) == NotesCrypto.keyID(for: key) ? nil : .needsUnlock
+            let matches = try NotesCrypto.keyringKeyID(blob) == NotesCrypto.keyID(for: key)
+            return matches ? nil : .needsUnlock(.keyringOfAnotherKey)
         } catch {
             return .keyringUnusable
         }
@@ -197,7 +198,7 @@ enum SyncDecisions {
         do {
             return try NotesCrypto.decryptNote(blob, id: row.id, key: key)
         } catch {
-            throw SyncEnd.undecryptable(row.updatedAt)
+            throw SyncEnd.undecryptable(id: row.id, version: row.version, editedAt: row.updatedAt)
         }
     }
 

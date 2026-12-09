@@ -16,10 +16,10 @@ enum SyncEnd: Error, Equatable {
     case offline
     case serverProblem
     case cantSync
-    case needsUnlock
+    case needsUnlock(UnlockCause)
     case keychainUnreadable
     case keyringUnusable
-    case undecryptable(Int)
+    case undecryptable(id: String, version: Int, editedAt: Int)
 
     static func of(_ error: NotesAPIError) -> SyncEnd {
         switch error {
@@ -31,6 +31,12 @@ enum SyncEnd: Error, Equatable {
             return .cantSync
         }
     }
+}
+
+enum UnlockCause: Equatable {
+    case noKeyOnDevice
+    case noKeyringOnServer
+    case keyringOfAnotherKey
 }
 
 struct Refusals: Equatable {
@@ -56,7 +62,7 @@ struct Refusals: Equatable {
 extension SyncStatus {
     init(end: SyncEnd?, refusals: Refusals, locale: Locale, calendar: Calendar) {
         switch end {
-        case .undecryptable(let editedAt):
+        case .undecryptable(_, _, let editedAt):
             self = .failed(SyncMessages.undecryptable(editedAt: editedAt, locale: locale, calendar: calendar))
         case .needsUnlock:
             self = .needsUnlock

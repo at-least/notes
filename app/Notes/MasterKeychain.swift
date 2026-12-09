@@ -57,6 +57,7 @@ struct MasterKeychain: Sendable {
             }
             return .notFound
         default:
+            keychainLog.error("the Keychain item was not read: status \(status, privacy: .public)")
             return .failed(status)
         }
     }
@@ -66,7 +67,9 @@ struct MasterKeychain: Sendable {
         var attributes = baseQuery
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         attributes[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
-        if add(attributes) != errSecSuccess {
+        let status = add(attributes)
+        if status != errSecSuccess {
+            keychainLog.error("the Keychain item was not added, the key is kept in memory: status \(status, privacy: .public)")
             memory.key = key
         }
     }
