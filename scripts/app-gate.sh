@@ -2,12 +2,34 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-echo "== swift-format lint"
+RUNS="$HOME/.cache/notes-gate/runs.tsv"
+mkdir -p "$(dirname "$RUNS")"
+LAST_STEP=start
+TEST_LOG=""
+record() {
+    local tree=clean
+    if [ -n "$(git status --porcelain)" ]; then tree=dirty; fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(git rev-parse --short HEAD)" "$tree" "$PWD" "$1" >> "$RUNS"
+}
+step() {
+    echo "== $1"
+    LAST_STEP="$1"
+    record "$1"
+}
+finish() {
+    local status=$?
+    record "exit $status after $LAST_STEP"
+    if [ -n "$TEST_LOG" ]; then rm -f "$TEST_LOG"; fi
+}
+trap finish EXIT
+
+step "swift-format lint"
 scripts/swift-format.sh lint app
 
-echo "== swift test (NotesCore)"
+step "swift test (NotesCore)"
 ( cd app/NotesCore && swift test )
 
+step "grep refusals"
 if grep -rnE '@testable|import SQLite3' app/NotesCore/Tests/NotesSyncAcceptanceTests/; then
     echo "NotesSyncAcceptanceTests reaches past the entry points" >&2
     exit 1
@@ -28,7 +50,7 @@ if grep -rnIE --exclude-dir=Notes.xcodeproj --exclude-dir=.build '[(]user 20|[(]
     exit 1
 fi
 
-echo "== xcodegen generate"
+step "xcodegen generate"
 ( cd app && xcodegen generate )
 
 # ~/bin/xcodebuild is the wrapper that runs one macOS UI test run at a time.
@@ -36,7 +58,7 @@ if [ "$(command -v xcodebuild)" != "$HOME/bin/xcodebuild" ]; then
     export PATH="$HOME/bin:$PATH"
 fi
 
-echo "== xcodebuild build, macOS"
+step "xcodebuild build, macOS"
 xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination 'platform=macOS' build
 
 # Named for the checkout's folder: two checkouts on one device killed each other's UI test runner.
@@ -51,12 +73,11 @@ fi
 # A connected hardware keyboard hides the software keyboard, and the markdown toolbar sits on it.
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 
-echo "== xcodebuild build, simulator $SIM_NAME ($DEVICE_ID)"
+step "xcodebuild build, simulator $SIM_NAME ($DEVICE_ID)"
 xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" build
 
-echo "== xcodebuild test, simulator $SIM_NAME ($DEVICE_ID)"
+step "xcodebuild test, simulator $SIM_NAME ($DEVICE_ID)"
 TEST_LOG="$(mktemp -t notes-app-gate)"
-trap 'rm -f "$TEST_LOG"' EXIT
 xcodebuild -project app/Notes.xcodeproj -scheme Notes-iOS -destination "id=$DEVICE_ID" test | tee "$TEST_LOG"
 # xcodebuild restarts the bundle after a crash, and the restart lines are the only place the crash is named.
 if grep -q 'Restarting after unexpected exit' "$TEST_LOG"; then

@@ -108,7 +108,7 @@ private func push(_ note: Note, gets outcome: PutNoteOutcome) throws -> PushWrit
     let unreadable = try sealed("server", under: NotesCrypto.generateMasterKey())
     let anotherNotes = try sealed("server", id: "another-id")
     for blob in [unreadable, anotherNotes] {
-        #expect(throws: SyncEnd.undecryptable(55)) {
+        #expect(throws: SyncEnd.undecryptable(id: serverID, version: 2, editedAt: 55)) {
             try push(makeNote(), gets: .conflict(current: row(version: 2, content: .live(blob))))
         }
     }
@@ -203,7 +203,7 @@ private func pull(_ local: [String: Note], _ rows: NoteRow...) throws -> [RowWri
     let unreadable = try sealed("server", under: NotesCrypto.generateMasterKey())
     let anotherNotes = try sealed("server", id: "another-id")
     for blob in [unreadable, anotherNotes] {
-        #expect(throws: SyncEnd.undecryptable(55)) {
+        #expect(throws: SyncEnd.undecryptable(id: serverID, version: 3, editedAt: 55)) {
             try pull([:], row(version: 3, content: .live(blob)))
         }
     }
@@ -324,8 +324,8 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
         (nil, both, tooLarge),
         (.offline, big, tooLarge),
         (.offline, bad, rejected),
-        (.needsUnlock, Refusals(), .needsUnlock),
-        (.needsUnlock, big, .needsUnlock),
+        (.needsUnlock(.noKeyOnDevice), Refusals(), .needsUnlock),
+        (.needsUnlock(.keyringOfAnotherKey), big, .needsUnlock),
         (.keychainUnreadable, Refusals(), .failed(keychain)),
         (.keychainUnreadable, big, .failed(keychain)),
         (.keyringUnusable, Refusals(), .failed(keyring)),
@@ -334,8 +334,8 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
         (.serverProblem, big, .retrying(server)),
         (.cantSync, Refusals(), .retrying(couldNot)),
         (.cantSync, big, .retrying(couldNot)),
-        (.undecryptable(55), Refusals(), undecryptable),
-        (.undecryptable(55), big, undecryptable),
+        (.undecryptable(id: serverID, version: 3, editedAt: 55), Refusals(), undecryptable),
+        (.undecryptable(id: serverID, version: 3, editedAt: 55), big, undecryptable),
     ]
 }
 
@@ -438,6 +438,12 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
 @Test(arguments: [NotesAPIError.network, .serverError(500), .badResponse, .cancelled])
 func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
     #expect(Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad").refusing(error, title: "Third") == nil)
+}
+
+@Test func aKeyringOfAnotherKeyNeedsUnlockAndOneOfThisKeyPasses() throws {
+    let other = try makeKeyringData(key: NotesCrypto.generateMasterKey())
+    #expect(SyncDecisions.keyringCheck(blob: other, key: key) == .needsUnlock(.keyringOfAnotherKey))
+    #expect(SyncDecisions.keyringCheck(blob: try makeKeyringData(key: key), key: key) == nil)
 }
 
 @Test func anUnreadableKeyringIsKeyringUnusableNotNeedsUnlock() throws {

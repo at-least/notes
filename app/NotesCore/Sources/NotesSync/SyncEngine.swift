@@ -56,24 +56,36 @@ public actor Sync {
 
     /// The status, and whether the push left a note dirty on the server's version: it goes up in the same sync, once.
     private func run() async -> (SyncStatus, leftDirty: Bool) {
+        let started = ContinuousClock.now
         var refusals = Refusals()
+        var counts = RunCounts()
         var leftDirty = false
         let end: SyncEnd?
+        var failure: (any Error)?
         do {
             let key = try await readMasterKey()
-            guard case .present(let keyring) = try await api.getKeyring() else { throw SyncEnd.needsUnlock }
+            guard case .present(let keyring) = try await api.getKeyring() else {
+                throw SyncEnd.needsUnlock(.noKeyringOnServer)
+            }
             if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
-            leftDirty = try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals)
-            try await pull(key: key)
+            leftDirty = try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals, counts: &counts)
+            try await pull(key: key, counts: &counts)
             end = nil
         } catch let stop as SyncEnd {
             end = stop
         } catch let error as NotesAPIError {
+            failure = error
             end = .of(error)
         } catch {
-            logger.error("sync ended on a local failure: \(String(describing: error), privacy: .public)")
+            failure = error
             end = .cantSync
         }
+        let ended = end.map { String(describing: $0) } ?? "ok"
+        let cause = failure.map { " on \(String(describing: $0))" } ?? ""
+        let ms = (ContinuousClock.now - started) / .milliseconds(1)
+        logger.log(
+            "sync ended \(ended, privacy: .public)\(cause, privacy: .public) after \(Int(ms), privacy: .public) ms, \(counts.pushed, privacy: .public) pushed, \(counts.pulled, privacy: .public) pulled"
+        )
         return (SyncStatus(end: end, refusals: refusals, locale: locale, calendar: calendar), leftDirty && end == nil)
     }
 
@@ -84,12 +96,14 @@ public actor Sync {
         } catch {
             throw .keychainUnreadable
         }
-        guard let key else { throw .needsUnlock }
+        guard let key else { throw .needsUnlock(.noKeyOnDevice) }
         return key
     }
 
     /// Whether a note the push answered is still dirty.
-    private func push(key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals) async throws -> Bool {
+    private func push(
+        key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals, counts: inout RunCounts
+    ) async throws -> Bool {
         var leftDirty = false
         for id in try store.dirtyNoteIDs() {
             guard let note = try store.note(id: id) else { continue }
@@ -100,16 +114,24 @@ public actor Sync {
                     local: note, outcome: outcome, key: key,
                     newID: UUID().uuidString.lowercased(), timeZone: timeZone)
                 try store.writePushAnswer(write, for: note)
+                counts.pushed += 1
+                if case .rebaseWithCopy(let base, let copy) = write {
+                    logger.log(
+                        "note \(note.id, privacy: .public) met server version \(base, privacy: .public): conflict copy \(copy.id, privacy: .public) written"
+                    )
+                }
                 if write.leavesTheNoteDirty { leftDirty = true }
             } catch let error as NotesAPIError {
                 guard let refused = refusals.refusing(error, title: note.title) else { throw error }
+                logger.log(
+                    "note \(note.id, privacy: .public) refused by the server: \(String(describing: error), privacy: .public)")
                 refusals = refused
             }
         }
         return leftDirty
     }
 
-    private func pull(key: SymmetricKey) async throws {
+    private func pull(key: SymmetricKey, counts: inout RunCounts) async throws {
         var point = try store.pullPoint()
         var since = point.resume
         while true {
@@ -127,9 +149,15 @@ public actor Sync {
             let local = try store.notes(ids: page.notes.map(\.id))
             let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
             try store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
+            counts.pulled += page.notes.count
             point = PullPoint(resume: page.next, epoch: page.epoch, pending: resync.walkContinues)
             since = page.next
             if !page.more { return }
         }
     }
+}
+
+private struct RunCounts {
+    var pushed = 0
+    var pulled = 0
 }

@@ -560,7 +560,8 @@ What is kept, and the query that reads it:
 
 - Requests: the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
-  409, the `base_version` sent and the stored version). No body, blob or key.
+  409, the `base_version` sent and the stored version; a 404 or 405 `http.ServeMux` answers has none). A store
+  failure's cause is its own line before it, in the same journal. No body, blob or key.
   `ssh lab journalctl -u notes --since -7d`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
   `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
@@ -571,6 +572,14 @@ What is kept, and the query that reads it:
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
   time, full HEAD, `clean` or `dirty`, the `systemctl is-active notes` result.
   `ssh lab cat .local/state/notes/deploys.tsv`
+- Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
+  run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id
+  and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy written.
+  `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
+  did not open, a lost session. `store`: each store refusal with its SQLite error. `keychain`: a failed read or add
+  with its OSStatus. No password, key, note text, title or blob.
+  `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
+  device connected).
 
 ## Out of v1
 

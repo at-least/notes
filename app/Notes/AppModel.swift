@@ -7,6 +7,12 @@ import Observation
 import os
 
 private let storeLog = Logger(subsystem: "com.newlix.notesapp", category: "store")
+private let sessionLog = Logger(subsystem: "com.newlix.notesapp", category: "session")
+
+/// The failure a catch turns into a sentence or a silent end.
+private func logFailure(_ error: any Error, in function: String = #function) {
+    sessionLog.error("\(function, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+}
 
 enum Message: Equatable {
     case noConnection
@@ -663,6 +669,7 @@ final class AppModel {
                 }
             }
         } catch {
+            logFailure(error)
             actionError = Decisions.serverOutOfReach(after: error) ? .noConnection : .couldNotSetUp
         }
     }
@@ -679,6 +686,7 @@ final class AppModel {
             keychain.save(masterKey)
             await enterReady(password: password)
         } catch {
+            logFailure(error)
             actionError = Decisions.keyringFailure(error, failed: .wrongPassword)
         }
     }
@@ -707,6 +715,7 @@ final class AppModel {
                 return .missing(.none)
             }
         } catch {
+            logFailure(error)
             return Decisions.recordAnswer(readFailed: error)
         }
     }
@@ -720,6 +729,7 @@ final class AppModel {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password) }
             return .opens
         } catch {
+            logFailure(error)
             return Decisions.keyringCheck(unwrapFailed: error)
         }
     }
@@ -753,6 +763,7 @@ final class AppModel {
                 try NotesCrypto.changePassword(keyring.blob, currentPassword: current, newPassword: new)
             }
         } catch {
+            logFailure(error)
             return landChange(.failed(Decisions.keyringFailure(error, failed: .couldNotChangePassword)), in: number)
         }
         guard holds(number) else { return false }
@@ -760,6 +771,7 @@ final class AppModel {
         do {
             rewrapped = try await rewrapLockedNotes(current: current, new: new)
         } catch {
+            logFailure(error)
             return landChange(.failed(.couldNotChangePassword), in: number)
         }
         guard holds(number) else { return false }
@@ -768,6 +780,7 @@ final class AppModel {
         do {
             put = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
         } catch {
+            logFailure(error)
             let check = await checkRecord(under: new)
             guard holds(number) else { return false }
             if let message = Decisions.lostPutFailure(putError: error, keyring: check) {
@@ -859,6 +872,7 @@ final class AppModel {
             written = try store.replaceLockedBlobs(
                 kept.notes.map { BlobChange(id: $0.id, expected: $0.oldBlob, blob: $0.newBlob) }, now: nowMs())
         } catch {
+            storeLog.error("commit's rewrapped blobs were refused: \(String(describing: error), privacy: .public)")
             return landChange(.commitRefused(kept), in: number)
         }
         for note in kept.notes where written.contains(note.id) {
@@ -933,7 +947,7 @@ final class AppModel {
         do {
             try store.createNote(id: id, text: "", now: nowMs())
         } catch {
-            recordRefusal(.create)
+            recordRefusal(.create, error)
             return
         }
         endRefusal(of: .create)
@@ -942,7 +956,10 @@ final class AppModel {
         pendingAutofocusID = id
     }
 
-    private func recordRefusal(_ attempt: StoreRefusal) {
+    private func recordRefusal(_ attempt: StoreRefusal, _ error: any Error) {
+        storeLog.error(
+            "the store refused the \(String(describing: attempt), privacy: .public): \(String(describing: error), privacy: .public)"
+        )
         session?.storeRefusal = attempt
     }
 
@@ -959,7 +976,7 @@ final class AppModel {
                 scheduleSync()
             }
         } catch {
-            recordRefusal(.delete)
+            recordRefusal(.delete, error)
         }
     }
 
@@ -1028,6 +1045,7 @@ final class AppModel {
         do {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password.text) }
         } catch {
+            logFailure(error)
             return landSeal(Decisions.sealEnd(verificationFailed: error), of: id, with: password, in: number)
         }
         do {
@@ -1038,6 +1056,7 @@ final class AppModel {
             }
             landSeal(sealed ? .sealed : .gone, of: id, with: password, in: number)
         } catch {
+            logFailure(error)
             landSeal(.failed, of: id, with: password, in: number)
         }
     }
@@ -1071,7 +1090,7 @@ final class AppModel {
         do {
             ended = try write(id: id, to: text)
         } catch {
-            recordRefusal(.edit)
+            recordRefusal(.edit, error)
             session?.unsaved = Unsaved(noteID: id, text: text)
             return
         }
@@ -1173,6 +1192,7 @@ final class AppModel {
             }
             return .ended(landOpen(.gone, of: id, with: password))
         } catch {
+            logFailure(error)
             return .ended(landOpen(.rowUnreadable, of: id, with: password))
         }
     }
@@ -1194,6 +1214,7 @@ final class AppModel {
         do {
             opened = try await runCrypto { try NotesCrypto.unlockLockedNote(blob, id: id, password: password.text) }
         } catch {
+            logFailure(error)
             switch password {
             case .typed:
                 return Decisions.openEnd(refusedBy: error)
@@ -1207,6 +1228,7 @@ final class AppModel {
         do {
             stored = try lockedBlob(of: id) ?? Data()
         } catch {
+            logFailure(error)
             return .rowUnreadable
         }
         guard stored == blob else { return .moved }
@@ -1221,6 +1243,9 @@ final class AppModel {
 
     private func landOpen(_ end: OpenEnd, of id: String, with password: KeyPassword) -> OpenOutcome {
         session?.opening.remove(id)
+        if end != .opened {
+            sessionLog.log("the open of note \(id, privacy: .public) ended \(String(describing: end), privacy: .public)")
+        }
         if end.asksForAnotherPassword, session?.locked?.noteID == id {
             session?.locked?.asksForPassword = true
         }
@@ -1261,7 +1286,7 @@ final class AppModel {
             stored = note
             try store.deleteNote(id: row.id, now: nowMs())
         } catch {
-            recordRefusal(.delete)
+            recordRefusal(.delete, error)
             return
         }
         endRefusal(of: .delete)
@@ -1295,7 +1320,7 @@ final class AppModel {
         do {
             try store.restoreNote(offer.note)
         } catch {
-            recordRefusal(.undo)
+            recordRefusal(.undo, error)
             return
         }
         endUndoOffer()
@@ -1346,6 +1371,7 @@ final class AppModel {
     }
 
     private func loseSession() async {
+        sessionLog.log("the session ended: the sync answered needsUnlock")
         session = nil
         unlockPrompt = .changedElsewhere
         keychain.delete()
@@ -1379,7 +1405,7 @@ final class AppModel {
         do {
             notes = try store.notes()
         } catch {
-            recordRefusal(.read)
+            recordRefusal(.read, error)
             return
         }
         endRefusal(of: .read)
