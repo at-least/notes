@@ -329,12 +329,22 @@ struct URLSessionNotesAPITests {
     }
 
     @Test func aTransportCodeOutsideTheConnectionLostSetIsABadResponse() async throws {
-        StubURLProtocol.failure = URLError(.cancelled)
+        StubURLProtocol.failure = URLError(.badServerResponse)
         do {
             let keyring = try await Self.makeStubbedAPI().getKeyring()
             Issue.record("expected a bad response, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
+        }
+    }
+
+    @Test func aCancelledRequestIsNoBadResponse() async throws {
+        StubURLProtocol.failure = URLError(.cancelled)
+        do {
+            let keyring = try await Self.makeStubbedAPI().getKeyring()
+            Issue.record("expected a cancelled request, got \(keyring)")
+        } catch let error as NotesAPIError {
+            #expect(error == .cancelled)
         }
     }
 

@@ -104,10 +104,10 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 
     keyringFields["format"] = nil
     let formatMissing = try JSONSerialization.data(withJSONObject: keyringFields)
-    #expect(throws: DecodingError.self) {
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
         try NotesCrypto.unwrapKeyring(formatMissing, password: fixturePassword)
     }
-    #expect(throws: DecodingError.self) {
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
         try NotesCrypto.keyringKeyID(formatMissing)
     }
 }

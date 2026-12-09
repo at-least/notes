@@ -9,6 +9,14 @@ enum PushWrite: Equatable {
     case remove
     case resurrect(text: String, base: Int, updatedAt: Int)
     case rebaseWithCopy(base: Int, copy: ConflictCopy)
+
+    /// The note stands on the server's version now and is still dirty: its text has not gone up.
+    var leavesTheNoteDirty: Bool {
+        switch self {
+        case .rebase, .rebaseWithCopy, .resurrect: return true
+        case .clean, .remove: return false
+        }
+    }
 }
 
 struct ConflictCopy: Equatable {

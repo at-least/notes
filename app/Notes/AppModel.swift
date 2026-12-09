@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
@@ -524,7 +525,7 @@ final class AppModel {
         // Autoupdating: a zone or a language changed while the app runs reaches the next sync.
         sync = Sync(
             store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
-            masterKey: { try keychain.masterKey() })
+            masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
     }
 
     var selectedNote: Note? {

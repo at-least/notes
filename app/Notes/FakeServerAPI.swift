@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import NotesSync
 
 #if DEBUG
     actor FakeServerAPI: NotesAPI {
@@ -30,10 +31,10 @@ import NotesCrypto
         private var state = State()
         private let fileURL: URL
         private let holdMarkerURL: URL
-        private let masterKey: @Sendable () throws -> SymmetricKey?
+        private let masterKey: @Sendable () throws(KeychainReadFailure) -> SymmetricKey?
         private var fileData: Data?
 
-        init(directory: URL, masterKey: @escaping @Sendable () throws -> SymmetricKey?) {
+        init(directory: URL, masterKey: @escaping @Sendable () throws(KeychainReadFailure) -> SymmetricKey?) {
             fileURL = directory.appendingPathComponent("fake-server.json")
             holdMarkerURL = directory.appendingPathComponent("fake-server-keyring-put-held")
             self.masterKey = masterKey

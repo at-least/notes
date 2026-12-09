@@ -80,7 +80,7 @@ struct MasterKeychain: Sendable {
         memory.key = nil
     }
 
-    func masterKey() throws -> SymmetricKey? {
+    func masterKey() throws(KeychainReadFailure) -> SymmetricKey? {
         switch read() {
         case .key(let key):
             return key

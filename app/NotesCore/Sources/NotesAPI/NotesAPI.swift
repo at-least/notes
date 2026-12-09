@@ -93,6 +93,8 @@ public enum NotesAPIError: Error, Sendable, Equatable {
     case network
     case serverError(Int)
     case badResponse
+    /// The caller's task was cancelled before the server answered: nothing is known about the server.
+    case cancelled
 }
 
 public protocol NotesAPI: Sendable {
