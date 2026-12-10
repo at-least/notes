@@ -138,6 +138,13 @@ enum Phase {
     case ready
 }
 
+/// A New Note press's ask that the editor of its note take the focus; each press is a new number, so an editor
+/// already showing that note tells a press from the one before it.
+struct FocusRequest: Equatable {
+    let noteID: String
+    let number: UInt
+}
+
 enum OpenOutcome: Equatable {
     case opened
     case gone
@@ -385,11 +392,11 @@ enum OpenEnd: Equatable {
 
     var sentence: Message? {
         switch self {
-        case .opened, .moved, .gone:
+        case .opened, .gone:
             return nil
         case .unreadable:
             return .unlockNoteUnreadable
-        case .rowUnreadable:
+        case .rowUnreadable, .moved:
             return .couldNotUnlock
         case .wrongPassword:
             return .wrongPassword
@@ -452,7 +459,8 @@ final class AppModel {
     var searchQuery = ""
     var showsPreview = false
     private(set) var unlockPrompt: Message = .unlockFirstDevicePrompt
-    private(set) var pendingAutofocusID: String?
+    private(set) var focusRequest: FocusRequest?
+    private var focusRequestsMade: UInt = 0
     private var session: Session?
     private(set) var isWorking = false
     private(set) var actionError: Message?
@@ -965,11 +973,18 @@ final class AppModel {
         return left
     }
 
+    /// A note is written only inside a session: one written before it begins is discarded by the session's start,
+    /// leaving a selection that names no row.
+    var isNewNoteEnabled: Bool {
+        session != nil
+    }
+
     func openNewNote() {
+        guard isNewNoteEnabled else { return }
         searchQuery = ""
         showsPreview = false
         if let open = selectedNote, open.text == "" {
-            pendingAutofocusID = open.id
+            requestFocus(of: open.id)
             return
         }
         let id = UUID().uuidString.lowercased()
@@ -982,7 +997,12 @@ final class AppModel {
         endRefusal(of: .create)
         reloadNotes()
         selectedNoteID = id
-        pendingAutofocusID = id
+        requestFocus(of: id)
+    }
+
+    private func requestFocus(of id: String) {
+        focusRequestsMade += 1
+        focusRequest = FocusRequest(noteID: id, number: focusRequestsMade)
     }
 
     private func recordRefusal(_ attempt: StoreRefusal, _ error: any Error) {
@@ -1016,7 +1036,7 @@ final class AppModel {
     }
 
     private func selectionChanged(from left: String?) {
-        pendingAutofocusID = nil
+        focusRequest = nil
         showsPreview = false
         if let left, session?.unsaved?.noteID == left {
             session?.unsaved = nil
@@ -1233,7 +1253,9 @@ final class AppModel {
     }
 
     private func finishOpen(_ id: String, from blob: Data, with password: KeyPassword, in number: UInt) async -> OpenOutcome {
-        guard let found = await openEnd(of: id, from: blob, with: password, in: number), holds(number) else { return .gone }
+        guard let found = await openBlob(blob, of: id, with: password, in: number, followsAMove: true), holds(number) else {
+            return .gone
+        }
         let end: OpenEnd
         switch found {
         case .ended(let ended):
@@ -1274,15 +1296,11 @@ final class AppModel {
         }
     }
 
-    private func openEnd(of id: String, from blob: Data, with password: KeyPassword, in number: UInt) async -> BlobOpen? {
-        let first = await openBlob(blob, of: id, with: password, in: number)
-        guard case .ended(.moved) = first, case .session = password, let again = try? lockedBlob(of: id) else {
-            return first
-        }
-        return await openBlob(again, of: id, with: password, in: number)
-    }
-
-    private func openBlob(_ blob: Data, of id: String, with password: KeyPassword, in number: UInt) async -> BlobOpen? {
+    /// A row that moved during the derivation is opened once more from the blob it moved to, read in the step that
+    /// found the move; moved again, the open ends with a sentence and the Unlock under it tries again.
+    private func openBlob(
+        _ blob: Data, of id: String, with password: KeyPassword, in number: UInt, followsAMove: Bool = true
+    ) async -> BlobOpen? {
         let opened: (text: String, key: LockedNoteKey)
         do {
             opened = try await runCrypto { try NotesCrypto.unlockLockedNote(blob, id: id, password: password.text) }
@@ -1298,14 +1316,18 @@ final class AppModel {
             }
         }
         guard holds(number) else { return nil }
-        let stored: Data
+        let stored: Data?
         do {
-            stored = try lockedBlob(of: id) ?? Data()
+            stored = try lockedBlob(of: id)
         } catch {
             logFailure(error)
             return .ended(.rowUnreadable)
         }
-        guard stored == blob else { return .ended(.moved) }
+        guard let stored else { return .ended(.gone) }
+        guard stored == blob else {
+            guard followsAMove else { return .ended(.moved) }
+            return await openBlob(stored, of: id, with: password, in: number, followsAMove: false)
+        }
         let copy = OpenCopy(key: opened.key, text: opened.text, blob: blob)
         if case .typed(let typed) = password, let current = session?.password, current != typed {
             return .underAnotherPassword(copy, sessionPassword: current)
@@ -1388,9 +1410,9 @@ final class AppModel {
                 session?.locked = nil
             }
             return .opened
-        case .moved, .gone:
+        case .gone:
             return .gone
-        case .unreadable, .rowUnreadable, .wrongPassword, .refused, .unconfirmed:
+        case .moved, .unreadable, .rowUnreadable, .wrongPassword, .refused, .unconfirmed:
             if session?.locked?.noteID == id {
                 session?.locked?.failure = end.sentence
             }
@@ -1522,7 +1544,7 @@ final class AppModel {
         debouncedSync?.cancel()
         selectedNoteID = nil
         notes = []
-        pendingAutofocusID = nil
+        focusRequest = nil
         let record = await readRecord()
         await show(Decisions.keyringRoute(record, prompt: unlockPrompt))
     }

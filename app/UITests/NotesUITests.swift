@@ -496,6 +496,42 @@ final class NotesUITests: XCTestCase {
             "an abandoned empty note left a row\(app.debugDescription)")
     }
 
+    #if os(iOS)
+        /// A note another device emptied opens with no focus: it is no new note of this one.
+        func testNewNoteOverTheEmptyOpenNoteFocusesItsEditor() throws {
+            let (app, setupScreenShown) = try setUpThroughSetupFlow()
+            XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
+            XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+            createNote(app, text: "Emptied elsewhere")
+            XCTAssertTrue(showList(app), "list did not reappear")
+            let pushedNotes = try XCTUnwrap(waitForServerPush(), "the pushed note never reached the fake server")
+            XCUIDevice.shared.press(.home)
+            let backgrounded = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in app.state == .runningBackground },
+                object: nil
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
+            var state = try XCTUnwrap(readServerState(), "server state unreadable at the edit")
+            state["edits"] = [try XCTUnwrap(pushedNotes.keys.first, "no note id on the server"): ""]
+            try writeServerState(state)
+            app.activate()
+
+            let row = app.staticTexts["New Note"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "the emptied note's row never arrived\(app.debugDescription)")
+            row.tap()
+            XCTAssertTrue(waitForEditor(app).exists, "the emptied note opened no editor")
+            let keyboardGone = expectation(for: NSPredicate(format: "exists == 0"), evaluatedWith: app.keyboards.firstMatch)
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [keyboardGone], timeout: 10), .completed,
+                "the emptied note opened focused\(app.debugDescription)")
+
+            XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
+            XCTAssertTrue(
+                app.keyboards.firstMatch.waitForExistence(timeout: 10),
+                "New Note over the empty open note left its editor unfocused\(app.debugDescription)")
+        }
+    #endif
+
     func testSearchFiltersNotes() throws {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")

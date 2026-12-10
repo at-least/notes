@@ -78,6 +78,7 @@ struct NotesApp: App {
                             model?.openNewNote()
                         }
                         .keyboardShortcut("n")
+                        .disabled(model?.isNewNoteEnabled != true)
                         Button("Lock Note") {
                             model?.pressLock()
                         }

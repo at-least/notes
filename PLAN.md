@@ -192,7 +192,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   the key it drew, so an open copy adopts it and costs the seal's one). A note's key carries its note's id and its wrap
   header (the blob's bytes before the note box), so sealing an edit under it is one call with no KDF per keystroke. An open
   session copy records the stored blob it is current with, read again after the open's derivation: a pull that moved
-  the row meanwhile leaves no copy, and the session's password tries the new blob once more; a row the store will
+  the row meanwhile leaves no copy, and the open, with the typed password or the session's, tries the new blob once
+  more (a row that moved again says "Notes couldn't unlock the note. Try again."); a row the store will
   not give up, as the open begins or again after the derivation, is refused as "Notes couldn't unlock the note.
   Try again.", and the Unlock under it tries again. A sync that replaces or removes that blob
   (another device locked, unlocked or deleted the note) closes the copy, because its key would otherwise seal edits
@@ -241,7 +242,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 - **Another device**: password → unwrap → Keychain.
 - A Keychain write that fails keeps the key in memory for the process instead of crashing: the
   key is the right one (setup made it, or the keyring verified the password), so this process syncs on, and the
-  next launch asks for the password again. The stale-key teardown drops the in-memory copy with the item.
+  next launch asks for the password again. A read takes that key before any item: a delete the device refused
+  leaves the item of the key the save replaced. The stale-key teardown drops the in-memory copy with the item.
 - **Change Password**: the current password, then the new password once — one form shape whatever the session holds:
   the typed current password is the change's source, never the session's own → unwrap the master key with the current
   one (wrong → "That password is incorrect. Try again.", nothing sent, the session's password kept: the typo
@@ -283,7 +285,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     blob it opened, the copy taking the new blob and key. It is no longer left, and the sentence ends with the last
     one. A keyring that refuses the session's password drops it (the typed one is then adopted as any typed open's
     is); that answer, any other but one that opens, and a seal or write that fails leave the note open on the blob
-    it had; a row that moved meanwhile opens nothing.
+    it had; a row that moved meanwhile opens nothing and says "Notes couldn't unlock the note. Try again."
 - **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the server has
   no keyring, delete the Keychain item, stop the sync, and show the unlock screen. The session ends at once, before
   the screen changes: the password, every open copy, a kept commit, the lock sheet and a Lock press running or failed,
@@ -476,7 +478,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   another screen it says why there is no form: "Notes has no password yet. Create one in the Notes window." on setup,
   "Notes can't reach the server. Connect to your tailnet to change the password." on the no-connection screen, and
   "Unlock Notes in its window to change the password." on every other. macOS starts on the newest note and carries New
-  Note and Lock in the File menu (New Note ⌘N, then Lock Note ⌘L). The sync status is the attention line at the bottom
+  Note and Lock in the File menu (New Note ⌘N, then Lock Note ⌘L); New Note writes a note only inside a session,
+  so the menu's is disabled on the setup and unlock screens. New Note over an empty note already open writes
+  nothing and focuses that note's editor, wherever the focus was. The sync status is the attention line at the bottom
   of the note list (see Status).
 - Every list row is two lines: the title, then the row's relative date (the one the sync's and the left-notes
   sentences use) followed by the note's second line when it has one. A locked row reads "Locked Note" over a
