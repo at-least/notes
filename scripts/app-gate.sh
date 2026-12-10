@@ -24,7 +24,7 @@ finish() {
 trap finish EXIT
 
 step "swift-format lint"
-scripts/swift-format.sh lint app
+scripts/swift-format.sh lint
 
 step "swift test (NotesCore)"
 ( cd app/NotesCore && swift test )

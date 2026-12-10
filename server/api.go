@@ -252,8 +252,8 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		refuse(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, res.current.Version))
-		s.writeJSON(w, http.StatusConflict, versionResponse{Version: res.current.Version})
+		s.writeJSON(w, http.StatusConflict, struct{}{})
 		return
 	}
-	s.writeJSON(w, http.StatusOK, versionResponse{Version: res.version})
+	s.writeJSON(w, http.StatusOK, struct{}{})
 }
