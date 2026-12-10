@@ -4,7 +4,8 @@ public struct URLSessionNotesAPI: NotesAPI {
     private let baseURL: URL
     private let session: URLSession
 
-    /// The default 60 s held the editor and every form that long on a hung connection (measured 2026-12-05).
+    /// The app's session, a request timing out at 20 s: the default 60 s held the editor and every form that long on a
+    /// hung connection (measured 2026-12-05).
     static let appSession: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 20
@@ -104,7 +105,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         return (http.statusCode, body)
     }
 
-    /// Every other code reads as badResponse: none of them is the network being down.
+    /// The codes that mean the network is down; every other code reads as badResponse.
     private static let connectionLostCodes: Set<URLError.Code> = [
         .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
         .notConnectedToInternet, .networkConnectionLost, .secureConnectionFailed,
@@ -129,21 +130,21 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 }
 
-/// The hand-written encode sends `blob` as a literal null, which the server's contract requires: the synthesized
-/// one omits the key.
+/// A note put's body, whose hand-written encode sends `blob` as a literal null, which the server's contract
+/// requires: the synthesized one omits the key.
 private struct PutNoteBody: Encodable {
     let baseVersion: Int
-    let deleted: Bool
+    let isDeleted: Bool
     let blob: Data?
 
     init(baseVersion: Int, content: NoteContent) {
         self.baseVersion = baseVersion
         switch content {
         case .live(let blob):
-            deleted = false
+            isDeleted = false
             self.blob = blob
         case .deleted:
-            deleted = true
+            isDeleted = true
             self.blob = nil
         }
     }
@@ -157,7 +158,7 @@ private struct PutNoteBody: Encodable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(baseVersion, forKey: .baseVersion)
-        try container.encode(deleted, forKey: .deleted)
+        try container.encode(isDeleted, forKey: .deleted)
         try container.encode(blob, forKey: .blob)
     }
 }

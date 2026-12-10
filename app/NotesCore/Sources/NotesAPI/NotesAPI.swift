@@ -82,7 +82,7 @@ public enum KeyringState: Sendable, Equatable {
     case absent
 }
 
-/// The status alone: the next read of the keyring gives its version.
+/// The server's answer to a keyring put, the status alone: the next read of the keyring gives its version.
 public enum PutKeyringOutcome: Sendable, Equatable {
     case applied
     case conflict
