@@ -24,6 +24,8 @@ public actor Sync {
         self.masterKey = masterKey
     }
 
+    /// Runs a sync, or asks the running one to run once more, and returns the status the run ends with.
+    ///
     /// The sync runs in a task of its own: a caller's cancellation (a closed window, a later keystroke) neither stops
     /// it nor takes the answer from the callers waiting on it.
     @discardableResult
@@ -121,7 +123,7 @@ public actor Sync {
                         "note \(note.id, privacy: .public) met server version \(base, privacy: .public): conflict copy \(copy.id, privacy: .public) written"
                     )
                 }
-                if write.leavesTheNoteDirty { leftDirty = true }
+                if write.leavesNoteDirty { leftDirty = true }
             } catch let error as NotesAPIError {
                 guard let refused = refusals.refusing(error, note: RefusedNote(note)) else { throw error }
                 logger.log(
@@ -155,7 +157,7 @@ public actor Sync {
                 writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
             counts.pulled += page.notes.count
             if markedDirty > 0 { leftDirty = true }
-            point = PullPoint(resume: page.next, epoch: page.epoch, pending: resync.walkContinues)
+            point = PullPoint(resume: page.next, epoch: page.epoch, isResyncing: resync.walkContinues)
             since = page.next
             if !page.more { return leftDirty }
         }

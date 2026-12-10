@@ -11,7 +11,7 @@ enum PushWrite: Equatable {
     case rebaseWithCopy(base: Int, copy: ConflictCopy)
 
     /// The note stands on the server's version now and is still dirty: its text has not gone up.
-    var leavesTheNoteDirty: Bool {
+    var leavesNoteDirty: Bool {
         switch self {
         case .rebase, .rebaseWithCopy: return true
         case .clean, .remove, .resurrect: return false
@@ -58,7 +58,7 @@ enum WalkPlan: Equatable {
 struct PullPoint: Equatable, Sendable {
     var resume: Int
     var epoch: String?
-    var pending: Bool
+    var isResyncing: Bool
 }
 
 enum SyncDecisions {
@@ -72,7 +72,7 @@ enum SyncDecisions {
     }
 
     static func wireContent(of note: Note, key: SymmetricKey) throws -> NoteContent {
-        if note.deleted {
+        if note.isDeleted {
             return .deleted
         }
         if let stored = note.blob {
@@ -87,7 +87,7 @@ enum SyncDecisions {
     ) throws -> PushWrite {
         switch outcome {
         case .applied(let version):
-            return local.deleted ? .remove : .clean(base: version)
+            return local.isDeleted ? .remove : .clean(base: version)
         case .conflict(nil):
             return .rebase(base: 0)
         case .conflict(let current?):
@@ -95,7 +95,7 @@ enum SyncDecisions {
                 return .rebase(base: current.version)
             }
             guard case .live(let blob) = current.content else {
-                return local.deleted ? .remove : .rebase(base: current.version)
+                return local.isDeleted ? .remove : .rebase(base: current.version)
             }
             if NotesCrypto.isLockedNote(blob) {
                 return local.blob == blob ? .clean(base: current.version) : .rebase(base: current.version)
@@ -104,7 +104,7 @@ enum SyncDecisions {
                 return .rebase(base: current.version)
             }
             let serverText = try text(of: blob, row: current, key: key)
-            if local.deleted {
+            if local.isDeleted {
                 return .resurrect(text: serverText, base: current.version, updatedAt: current.updatedAt)
             }
             if serverText == local.text {
@@ -171,7 +171,7 @@ enum SyncDecisions {
         case .rebase(let id, let revision, let base):
             return existing.map {
                 Note(
-                    id: id, text: $0.text, updatedAt: $0.updatedAt, blob: $0.blob, deleted: $0.deleted,
+                    id: id, text: $0.text, updatedAt: $0.updatedAt, blob: $0.blob, isDeleted: $0.isDeleted,
                     base: base, isDirty: true, revision: revision)
             }
         case .remove:
@@ -183,7 +183,7 @@ enum SyncDecisions {
         id: String, content: PulledContent, base: Int, updatedAt: Int, revision: Int
     ) -> Note {
         Note(
-            id: id, text: content.text, updatedAt: updatedAt, blob: content.blob, deleted: false, base: base,
+            id: id, text: content.text, updatedAt: updatedAt, blob: content.blob, isDeleted: false, base: base,
             isDirty: false, revision: revision)
     }
 
@@ -210,7 +210,7 @@ enum SyncDecisions {
         if flipped {
             return .apply(page.more ? .started(ids: ids) : .startedAndEnded(ids: ids))
         }
-        guard point.pending else { return .apply(.none) }
+        guard point.isResyncing else { return .apply(.none) }
         return .apply(page.more ? .continued(ids: ids) : .ended(ids: ids))
     }
 }
