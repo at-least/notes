@@ -56,7 +56,7 @@ struct ContentView: View {
                         NoteEditorView(
                             note: note,
                             showsPreview: model.showsPreview,
-                            focusesOnAppear: model.pendingAutofocusID == note.id,
+                            focusRequest: model.focusRequest.flatMap { $0.noteID == note.id ? $0.number : nil },
                             text: Binding(
                                 get: { model.editorText(for: note) },
                                 set: { text in

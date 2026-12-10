@@ -42,7 +42,12 @@ struct MasterKeychain: Sendable {
         self.init(service: "com.newlix.notes" + (tempStoreSuffix ?? ""), add: Self.systemAdd, copy: Self.systemCopy)
     }
 
+    /// A key the last save kept in memory comes first: the save's delete may have been refused, and the item it
+    /// left holds the key that save replaced.
     func read() -> KeychainRead {
+        if let key = memory.key {
+            return .key(key)
+        }
         var query = baseQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -55,9 +60,6 @@ struct MasterKeychain: Sendable {
             }
             return .key(SymmetricKey(data: data))
         case errSecItemNotFound:
-            if let key = memory.key {
-                return .key(key)
-            }
             return .notFound
         default:
             keychainLog.error("the Keychain item was not read: status \(status, privacy: .public)")

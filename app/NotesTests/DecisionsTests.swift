@@ -165,7 +165,7 @@ struct DecisionsTests {
     }
 
     @Test(arguments: [
-        (OpenEnd.opened, nil as Message?), (.moved, nil), (.gone, nil), (.unreadable, .unlockNoteUnreadable),
+        (OpenEnd.opened, nil as Message?), (.moved, .couldNotUnlock), (.gone, nil), (.unreadable, .unlockNoteUnreadable),
         (.rowUnreadable, .couldNotUnlock), (.wrongPassword, .wrongPassword),
         (.unconfirmed(.noConnection), .noConnection),
     ])

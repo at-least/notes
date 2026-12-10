@@ -4,7 +4,8 @@ import SwiftUI
 struct NoteEditorView: View {
     let note: Note
     let showsPreview: Bool
-    let focusesOnAppear: Bool
+    /// The number of the last New Note press that asked this note's editor for the focus.
+    let focusRequest: UInt?
     let text: Binding<String>
     @FocusState private var isTextFocused: Bool
 
@@ -27,8 +28,7 @@ struct NoteEditorView: View {
     private var editor: some View {
         #if os(iOS)
             MarkdownEditor(
-                text: text, isFocused: $isTextFocused,
-                focusesOnAppear: focusesOnAppear || isBrandNew
+                text: text, isFocused: $isTextFocused, focusesOnAppear: isBrandNew, focusRequest: focusRequest
             )
             .padding(16)
         #else
@@ -43,7 +43,13 @@ struct NoteEditorView: View {
                 .frame(maxWidth: .infinity)
                 .padding(16)
                 .onAppear {
-                    if focusesOnAppear || isBrandNew {
+                    if focusRequest != nil || isBrandNew {
+                        isTextFocused = true
+                    }
+                }
+                // A press over the note already shown makes no new editor, so onAppear does not hear it.
+                .onChange(of: focusRequest) {
+                    if focusRequest != nil {
                         isTextFocused = true
                     }
                 }
@@ -90,6 +96,8 @@ private struct MarkdownPreview: View {
         /// Waits for the window: becomeFirstResponder on a view outside a window fails silently (iPhone SE: the
         /// keyboard never came up after New Note), and a FocusState write from onAppear races the window join.
         var focusesOnAppear: Bool
+        /// Read in updateUIView: a press over the note already shown makes no new view.
+        var focusRequest: UInt?
 
         func makeUIView(context: Context) -> UITextView {
             let textView = FocusTextView()
@@ -120,6 +128,13 @@ private struct MarkdownPreview: View {
             if isFocused.wrappedValue, !textView.isFirstResponder {
                 textView.becomeFirstResponder()
             }
+            if focusRequest != context.coordinator.answeredRequest {
+                context.coordinator.answeredRequest = focusRequest
+                if focusRequest != nil {
+                    context.coordinator.isAutofocusPending = true
+                    context.coordinator.requestAutofocus()
+                }
+            }
         }
 
         func makeCoordinator() -> Coordinator {
@@ -130,6 +145,7 @@ private struct MarkdownPreview: View {
             var parent: MarkdownEditor
             weak var textView: UITextView?
             var isAutofocusPending = false
+            var answeredRequest: UInt?
 
             init(_ parent: MarkdownEditor) {
                 self.parent = parent

@@ -38,6 +38,21 @@ struct MasterKeychainTests {
         #expect(throws: KeychainReadFailure.unreadable) { try keychain.masterKey() }
     }
 
+    /// The copy answers with the item a refused delete left: SecItemDelete refuses on a locked device.
+    @Test
+    func aKeyWhoseAddWasRefusedIsReadOverTheItemARefusedDeleteLeft() {
+        let left = SymmetricKey(size: .bits256)
+        let leftData = left.withUnsafeBytes { Data($0) }
+        let keychain = MasterKeychain(
+            service: service, add: { _ in errSecDuplicateItem },
+            copy: { _, result in
+                result = leftData as AnyObject
+                return errSecSuccess
+            })
+        keychain.save(key)
+        #expect(keychain.read() == .key(key), "the read gave the key of the item the save meant to replace")
+    }
+
     @Test
     func theStaleKeyTeardownTakesTheKeptCopyWithTheItem() {
         let keychain = MasterKeychain(service: service, add: refused, copy: MasterKeychain.systemCopy)

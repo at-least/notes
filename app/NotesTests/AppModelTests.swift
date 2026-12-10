@@ -723,15 +723,42 @@ struct AppModelTests {
     }
 
     @Test
-    func aNewNotePressOnTheEmptyNoteThatIsOpenCreatesNothing() async throws {
+    func newNoteOnTheSetupAndUnlockScreensWritesNothingAndTheMacStartsOnAListedNote() async throws {
+        defer { keychain.delete() }
+        let setup = try openModel(keychain: keychain, idiom: .mac)
+        await setup.start()
+        try #require(screen(setup) == "setup")
+        setup.openNewNote()
+        #expect(try storedRows().isEmpty, "New Note on the setup screen wrote a row")
+        await setup.beginSetup(password: "pw")
+        #expect(setup.selectedNoteID == nil, "the setup left a selection with no note behind it")
+        let kept = try noted(setup, "kept")
+
+        keychain.delete()
+        let model = try openModel(keychain: keychain, idiom: .mac)
+        await model.start()
+        try #require(screen(model) == "unlock")
+        #expect(!model.isNewNoteEnabled, "New Note is offered on the unlock screen")
+        model.openNewNote()
+        #expect(try storedRows().map(\.id) == [kept], "New Note on the unlock screen wrote a row")
+        await model.unlock(with: "pw")
+        #expect(model.selectedNoteID == kept, "the unlock selected \(model.selectedNoteID ?? "no note"), not the listed one")
+        #expect(model.isNewNoteEnabled)
+    }
+
+    @Test
+    func aNewNotePressOnTheEmptyNoteThatIsOpenCreatesNothingAndAsksForTheFocusAgain() async throws {
         defer { keychain.delete() }
         let model = try await launched()
         model.openNewNote()
         let id = try #require(model.selectedNoteID, "New Note selected nothing")
+        let first = try #require(model.focusRequest, "New Note asked for no focus")
 
         model.openNewNote()
         #expect(model.selectedNoteID == id)
-        #expect(model.pendingAutofocusID == id)
+        let again = try #require(model.focusRequest, "the second press took the focus request")
+        #expect(again.noteID == id)
+        #expect(again != first, "the second press asked nothing the editor showing the note can tell from the first")
         #expect(try storedRows().count == 1)
     }
 
@@ -1412,6 +1439,27 @@ struct AppModelTests {
         #expect(model.lockedDetail == nil)
         let shown = try #require(model.selectedNote)
         #expect(model.editorText(for: shown) == "moved meanwhile", "the copy was born with the blob read before the derivation")
+    }
+
+    @Test
+    func aTypedUnlockOfARowThatMovedDuringItsDerivationOpensTheNewRow() async throws {
+        defer { keychain.delete() }
+        let id = try noted(try await launched(), "secret")
+        let before = try NotesCrypto.makeLockedNote("sealed elsewhere", id: id, password: "pw").blob
+        try #require(try otherConnection.sealPlainNote(id: id, now: 1) { _ in before })
+        let model = try await relaunched()
+        model.selectedNoteID = id
+        try #require(model.lockedDetail?.isWorking == false, "the detail is no prompt")
+
+        let open = Task { await model.openLockedNote(id: id, password: "pw") }
+        try await waitUntil("the open working") { model.lockedDetail?.isWorking == true }
+        let moved = try NotesCrypto.makeLockedNote("moved meanwhile", id: id, password: "pw").blob
+        try #require(try otherConnection.replaceLockedBlobs([BlobChange(id: id, expected: before, blob: moved)], now: 1) == [id])
+
+        #expect(await open.value == .opened)
+        #expect(model.lockedDetail == nil, "the detail stands with \(model.lockedDetail?.failure?.text ?? "no sentence")")
+        let shown = try #require(model.selectedNote)
+        #expect(model.editorText(for: shown) == "moved meanwhile")
     }
 
     @Test
@@ -2151,10 +2199,10 @@ struct AppModelTests {
         defer { keychain.delete() }
         let model = try await launched()
         let id = try noted(model, "one")
-        #expect(model.pendingAutofocusID == id, "New Note asked for no focus on the note it created")
+        #expect(model.focusRequest?.noteID == id, "New Note asked for no focus on the note it created")
 
         model.selectedNoteID = nil
-        #expect(model.pendingAutofocusID == nil, "the focus request outlived its note's selection")
+        #expect(model.focusRequest == nil, "the focus request outlived its note's selection")
     }
 
     @Test
@@ -2333,10 +2381,10 @@ struct AppModelTests {
         defer { keychain.delete() }
         let model = try await launched()
         let id = try noted(model, "typed")
-        try #require(model.pendingAutofocusID == id, "New Note asked for no focus")
+        try #require(model.focusRequest?.noteID == id, "New Note asked for no focus")
 
         model.selectedNoteID = id
-        #expect(model.pendingAutofocusID == id, "assigning the selection again took the focus request")
+        #expect(model.focusRequest?.noteID == id, "assigning the selection again took the focus request")
     }
 
     @Test
