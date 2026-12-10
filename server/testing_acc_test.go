@@ -5,9 +5,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -41,9 +44,51 @@ func newServerRefusingCommitsOf(t *testing.T, table string) *httptest.Server {
 	return newTestServerOver(t, newStoreRefusingCommitsOf(t, table), time.Now().UnixMilli, io.Discard)
 }
 
+// serveForTest runs serve, main's own entry point, on a loopback port over the database at dbPath, until the test ends.
+func serveForTest(t *testing.T, dbPath string) client {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- serve(listener, dbPath) }()
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close the listener: %v", err)
+		}
+		if err := <-served; !errors.Is(err, net.ErrClosed) {
+			t.Errorf("serve returned %v once its listener closed, want %v", err, net.ErrClosed)
+		}
+	})
+	return client{t, "http://" + listener.Addr().String()}
+}
+
+// logLines hands each line the server logs to the test as it is written, so a test waits for the line instead of
+// racing the handler, which logs a request's line after its answer is sent.
+type logLines chan string
+
+func newLogLines() logLines { return make(logLines, 64) }
+
+func (l logLines) Write(p []byte) (int, error) {
+	l <- string(p)
+	return len(p), nil
+}
+
+func (l logLines) next(t *testing.T) string {
+	t.Helper()
+	select {
+	case line := <-l:
+		return strings.TrimSuffix(line, "\n")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server logged no line in 5 s")
+		return ""
+	}
+}
+
 type client struct {
-	t  *testing.T
-	ts *httptest.Server
+	t   *testing.T
+	url string
 }
 
 func (c client) do(method, path string, body any) (int, map[string]any) {
@@ -63,9 +108,17 @@ func (c client) do(method, path string, body any) (int, map[string]any) {
 }
 
 func (c client) doRaw(method, path string, body []byte) (int, map[string]any, error) {
-	req, err := http.NewRequest(method, c.ts.URL+path, bytes.NewReader(body))
+	return c.doFrom("", method, path, body)
+}
+
+// doFrom sends the request as caddy does for a client at forwardedFor (none when empty).
+func (c client) doFrom(forwardedFor, method, path string, body []byte) (int, map[string]any, error) {
+	req, err := http.NewRequest(method, c.url+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
+	}
+	if forwardedFor != "" {
+		req.Header.Set("X-Forwarded-For", forwardedFor)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
