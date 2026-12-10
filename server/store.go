@@ -14,10 +14,10 @@ type store struct {
 	db *sql.DB
 }
 
-func openStore(path string) (*store, error) {
-	db, err := sql.Open("sqlite", path)
+func openStore(dbPath string) (*store, error) {
+	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		return nil, fmt.Errorf("open: %w", err)
+		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	for _, pragma := range []string{
@@ -72,11 +72,6 @@ const noteColumns = `id, version, seq, deleted, blob, updated_at`
 type rowScanner interface {
 	Scan(...any) error
 }
-
-var (
-	_ rowScanner = (*sql.Row)(nil)
-	_ rowScanner = (*sql.Rows)(nil)
-)
 
 func scanNote(scanner rowScanner) (*noteRow, error) {
 	var n noteRow
@@ -259,17 +254,10 @@ type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-var (
-	_ rowQuerier = (*sql.DB)(nil)
-	_ rowQuerier = (*sql.Conn)(nil)
-)
-
 type rowWriter interface {
 	rowQuerier
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
-
-var _ rowWriter = (*sql.Conn)(nil)
 
 func readKeyring(ctx context.Context, q rowQuerier) (*keyringRow, int64, error) {
 	var k keyringRow

@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	listenAddr = "127.0.0.1:8790"
-	dbPath     = "/srv/db/notes/notes.db"
+	listenAddr     = "127.0.0.1:8790"
+	deployedDBPath = "/srv/db/notes/notes.db"
 )
 
 func main() {
@@ -20,13 +20,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Fatal(serve(listener, dbPath))
+	log.Fatal(serve(listener, deployedDBPath))
 }
 
-func serve(listener net.Listener, path string) error {
-	store, err := openStore(path)
+func serve(listener net.Listener, dbPath string) error {
+	store, err := openStore(dbPath)
 	if err != nil {
-		return fmt.Errorf("open %s: %w", path, err)
+		return fmt.Errorf("open %s: %w", dbPath, err)
 	}
 	server := &server{
 		store:        store,

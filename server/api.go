@@ -64,7 +64,7 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 	})
 }
 
-func refuse(w http.ResponseWriter, reason string) {
+func recordRefusal(w http.ResponseWriter, reason string) {
 	if rec, ok := w.(*requestRecord); ok {
 		rec.reason = reason
 	}
@@ -85,7 +85,7 @@ func (s *server) writeJSON(w http.ResponseWriter, status int, body any) {
 }
 
 func (s *server) writeError(w http.ResponseWriter, status int, message string) {
-	refuse(w, message)
+	recordRefusal(w, message)
 	s.writeJSON(w, status, map[string]string{"error": message})
 }
 
@@ -94,19 +94,19 @@ func (s *server) writeStoreError(w http.ResponseWriter, operation string, err er
 	s.writeError(w, http.StatusInternalServerError, operation)
 }
 
-type badRequest struct {
+type refusal struct {
 	status  int
 	message string
 }
 
-func decodeBody(w http.ResponseWriter, r *http.Request, dst any) *badRequest {
+func decodeBody(w http.ResponseWriter, r *http.Request, dst any) *refusal {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return &badRequest{status: http.StatusRequestEntityTooLarge, message: "body over 4 MiB"}
+			return &refusal{status: http.StatusRequestEntityTooLarge, message: "body over 4 MiB"}
 		}
-		return &badRequest{status: http.StatusBadRequest, message: "bad JSON body"}
+		return &refusal{status: http.StatusBadRequest, message: "bad JSON body"}
 	}
 	return nil
 }
@@ -148,9 +148,9 @@ type putBody struct {
 	Blob        []byte `json:"blob"`
 }
 
-func (b putBody) checkBase() *badRequest {
+func (b putBody) checkBase() *refusal {
 	if b.BaseVersion < 0 {
-		return &badRequest{status: http.StatusBadRequest, message: "base_version must be >= 0"}
+		return &refusal{status: http.StatusBadRequest, message: "base_version must be >= 0"}
 	}
 	return nil
 }
@@ -207,7 +207,7 @@ func (s *server) handlePutNote(w http.ResponseWriter, r *http.Request) {
 		if res.current != nil {
 			stored = res.current.Version
 		}
-		refuse(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, stored))
+		recordRefusal(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, stored))
 		s.writeJSON(w, http.StatusConflict, conflictResponse{Current: res.current})
 		return
 	}
@@ -251,7 +251,7 @@ func (s *server) handlePutKeyring(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusBadRequest, "base_version must be 0 when no keyring exists")
 			return
 		}
-		refuse(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, res.current.Version))
+		recordRefusal(w, fmt.Sprintf("base_version %d, stored %d", req.BaseVersion, res.current.Version))
 		s.writeJSON(w, http.StatusConflict, struct{}{})
 		return
 	}
