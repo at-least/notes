@@ -402,7 +402,7 @@ Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `
 |---|---|---|
 | edited | edited | The original note keeps the local text: `base_version = current.version`, stays dirty. A new note (new id, base 0, dirty, `edited_at` = current's) holds the server text under the line `Conflicted copy of “<local title>”, <yyyy-MM-dd HH:mm>` (device-local time to the minute), separated from it by a blank line. |
 | edited | deleted | Local text wins: `base_version = current.version`, stays dirty; the same sync pushes it again, which undeletes it. |
-| deleted | edited | Server text wins: take it, not deleted, not dirty. |
+| deleted | edited | Server text wins: take it, not deleted, not dirty. A locked server row is taken as its blob. |
 | deleted | deleted | Remove the local row. |
 
 The table never produces a loop: the conflict copy is a new note with base 0, which the server accepts, and a row

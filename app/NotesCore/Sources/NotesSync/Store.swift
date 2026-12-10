@@ -361,18 +361,19 @@ public final class LocalStore: Sendable {
                             bindInt(in: $0, at: 3, value: note.revision)
                         }
                     )
-                case .resurrect(let text, let base, let updatedAt):
+                case .resurrect(let content, let base, let updatedAt):
                     try db.update(
                         """
-                        UPDATE notes SET text = ?, blob = NULL, deleted = 0, dirty = 0,
+                        UPDATE notes SET text = ?, blob = ?, deleted = 0, dirty = 0,
                           base_version = ?, edited_at = ? WHERE id = ? AND revision = ?
                         """,
                         bind: {
-                            bindText(in: $0, at: 1, value: text)
-                            bindInt(in: $0, at: 2, value: base)
-                            bindInt(in: $0, at: 3, value: updatedAt)
-                            bindText(in: $0, at: 4, value: note.id)
-                            bindInt(in: $0, at: 5, value: note.revision)
+                            bindText(in: $0, at: 1, value: content.text)
+                            bindBlob(in: $0, at: 2, value: content.blob)
+                            bindInt(in: $0, at: 3, value: base)
+                            bindInt(in: $0, at: 4, value: updatedAt)
+                            bindText(in: $0, at: 5, value: note.id)
+                            bindInt(in: $0, at: 6, value: note.revision)
                         }
                     )
                 case .remove:
