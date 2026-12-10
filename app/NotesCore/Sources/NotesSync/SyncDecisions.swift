@@ -7,7 +7,7 @@ enum PushWrite: Equatable {
     case clean(base: Int)
     case rebase(base: Int)
     case remove
-    case resurrect(text: String, base: Int, updatedAt: Int)
+    case resurrect(content: PulledContent, base: Int, updatedAt: Int)
     case rebaseWithCopy(base: Int, copy: ConflictCopy)
 
     /// The note stands on the server's version now and is still dirty: its text has not gone up.
@@ -98,6 +98,9 @@ enum SyncDecisions {
                 return local.isDeleted ? .remove : .rebase(base: current.version)
             }
             if NotesCrypto.isLockedNote(blob) {
+                if local.isDeleted {
+                    return .resurrect(content: .lockedBlob(blob), base: current.version, updatedAt: current.updatedAt)
+                }
                 return local.blob == blob ? .clean(base: current.version) : .rebase(base: current.version)
             }
             if local.isLocked {
@@ -105,7 +108,7 @@ enum SyncDecisions {
             }
             let serverText = try text(of: blob, row: current, key: key)
             if local.isDeleted {
-                return .resurrect(text: serverText, base: current.version, updatedAt: current.updatedAt)
+                return .resurrect(content: .text(serverText), base: current.version, updatedAt: current.updatedAt)
             }
             if serverText == local.text {
                 return .clean(base: current.version)

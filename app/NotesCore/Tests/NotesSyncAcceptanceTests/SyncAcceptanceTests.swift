@@ -1243,3 +1243,25 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
     #expect(try #require(try store.note(id: id)).isDirty == false)
     #expect(await fake.changeCalls().count == 2)
 }
+
+@Test func aDeleteMeetingAnotherDevicesLockTakesTheLockedNoteBackInOneRun() async throws {
+    let key = NotesCrypto.makeMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    let (theirs, _) = try makeLockedNoteData("sealed elsewhere", id: id, password: "lock password 12")
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+    try store.deleteNote(id: id, now: 2)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.row(id: id)?.isDeleted == false, "the delete went up over the other device's locked note")
+    #expect(await fake.row(id: id)?.blob == theirs)
+    let note = try #require(try store.note(id: id), "the note the other device locked left this device")
+    #expect(note.blob == theirs)
+    #expect(note.isDirty == false)
+    #expect(await fake.changeCalls().count == 2)
+}

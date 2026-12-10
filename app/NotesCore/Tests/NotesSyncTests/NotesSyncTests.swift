@@ -74,11 +74,12 @@ private func push(_ note: Note, gets outcome: PutNoteOutcome) throws -> PushWrit
             == .rebase(base: 2))
 }
 
-@Test func aPlainNoteAndATombstoneRebaseOnALockedServerRow() throws {
+@Test func aPlainNoteRebasesOnALockedServerRowAndATombstoneTakesIt() throws {
     let locked = row(version: 2, content: .live(Data([2, 9, 9])))
     #expect(try push(makeNote(), gets: .conflict(current: locked)) == .rebase(base: 2), "a plain note")
     #expect(
-        try push(makeNote(text: nil, blob: nil, deleted: true), gets: .conflict(current: locked)) == .rebase(base: 2),
+        try push(makeNote(text: nil, blob: nil, deleted: true), gets: .conflict(current: locked))
+            == .resurrect(content: .lockedBlob(Data([2, 9, 9])), base: 2, updatedAt: 55),
         "a tombstone")
 }
 
@@ -87,7 +88,7 @@ private func push(_ note: Note, gets outcome: PutNoteOutcome) throws -> PushWrit
     #expect(
         try push(
             makeNote(text: nil, blob: nil, deleted: true), gets: .conflict(current: row(version: 2, content: .live(serverText))))
-            == .resurrect(text: "server", base: 2, updatedAt: 55))
+            == .resurrect(content: .text("server"), base: 2, updatedAt: 55))
 }
 
 @Test func theSameTextOnBothSidesIsTheDevicesOwnUpload() throws {
@@ -1146,7 +1147,7 @@ private func capturedNote(_ store: LocalStore, text: String) throws -> (id: Stri
 
     try store.writePushAnswer(.clean(base: 3), for: read)
     try store.writePushAnswer(.rebase(base: 4), for: read)
-    try store.writePushAnswer(.resurrect(text: "server", base: 4, updatedAt: 9), for: read)
+    try store.writePushAnswer(.resurrect(content: .text("server"), base: 4, updatedAt: 9), for: read)
     try store.writePushAnswer(.remove, for: read)
     try store.writePushAnswer(.rebaseWithCopy(base: 4, copy: ConflictCopy(id: "copy", text: "server", updatedAt: 9)), for: read)
     let after = try #require(try store.note(id: id))
@@ -1174,7 +1175,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     try store.deleteNote(id: id, now: 2)
     let tombstone = try #require(try store.note(id: id))
 
-    try store.writePushAnswer(.resurrect(text: "server", base: 4, updatedAt: 9), for: tombstone)
+    try store.writePushAnswer(.resurrect(content: .text("server"), base: 4, updatedAt: 9), for: tombstone)
     let note = try #require(try store.note(id: id))
     #expect(!note.isDeleted)
     #expect(note.text == "server")
