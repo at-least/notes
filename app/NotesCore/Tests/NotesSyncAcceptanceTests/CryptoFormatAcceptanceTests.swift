@@ -58,7 +58,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 }
 
 @Test func unwrapReadsTheWorkFactorFromTheBlob() throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let sealed = try makeKeyringData(key: key, password: "old password 12")
     let keyID = try NotesCrypto.keyringKeyID(sealed)
     #expect(NotesCrypto.keyID(for: key) == keyID)
@@ -68,10 +68,11 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 }
 
 @Test func changePasswordKeepsTheKeyAndDropsTheOldPassword() throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let sealed = try makeKeyringData(key: key, password: "old password 12")
     let keyID = try NotesCrypto.keyringKeyID(sealed)
-    let changed = try NotesCrypto.changePassword(sealed, currentPassword: "old password 12", newPassword: "new password 12")
+    let changed = try NotesCrypto.changePassword(
+        ofKeyring: sealed, currentPassword: "old password 12", newPassword: "new password 12")
     #expect(try NotesCrypto.keyringKeyID(changed) == keyID)
     #expect(
         try NotesCrypto.unwrapKeyring(changed, password: "new password 12").withUnsafeBytes(Data.init)
@@ -80,7 +81,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
         try NotesCrypto.unwrapKeyring(changed, password: "old password 12")
     }
     #expect(throws: NotesCrypto.Error.self) {
-        try NotesCrypto.changePassword(sealed, currentPassword: "wrong password 12", newPassword: "new password 12")
+        try NotesCrypto.changePassword(ofKeyring: sealed, currentPassword: "wrong password 12", newPassword: "new password 12")
     }
 }
 
@@ -113,7 +114,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 }
 
 @Test func aNoteBlobThatStartsWithAnotherFormatsByteIsRefusedAsThat() throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let (locked, _) = try makeLockedNoteData("locked elsewhere", id: fixtureID, password: fixturePassword)
     let sealed = try NotesCrypto.encryptNote("plain", id: fixtureID, key: key)
 
@@ -136,7 +137,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 }
 
 @Test func aKeyringWhoseIterationCountPBKDF2CannotTakeIsRefusedAsAnotherFormat() throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let sealed = try makeKeyringData(key: key, password: "password 12")
     var fields = try #require(
         try JSONSerialization.jsonObject(with: sealed) as? [String: Any], "the keyring is a JSON object")
@@ -151,7 +152,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 }
 
 @Test func aChangedKeyringCarriesTheBuildsIterationCount() throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let sealed = try makeKeyringData(key: key, password: "old password 12")
     let sealedFields = try #require(
         try JSONSerialization.jsonObject(with: sealed) as? [String: Any], "the sealed keyring fixture is a JSON object")
@@ -159,7 +160,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
         (sealedFields["iterations"] as? Int ?? 600_000) < 600_000,
         "the fixture was sealed at the build's own count, so a change that kept it would pass")
     let changed = try NotesCrypto.changePassword(
-        sealed, currentPassword: "old password 12", newPassword: "new password 12")
+        ofKeyring: sealed, currentPassword: "old password 12", newPassword: "new password 12")
     let fields = try #require(
         try JSONSerialization.jsonObject(with: changed) as? [String: Any], "the changed keyring is a JSON object")
 
@@ -169,7 +170,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 }
 
 @Test func aKeyringNamingAnotherKDFIsRefusedAsAnotherFormat() throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     var fields = try #require(
         JSONSerialization.jsonObject(with: try makeKeyringData(key: key, password: "test password 12"))
             as? [String: Any])

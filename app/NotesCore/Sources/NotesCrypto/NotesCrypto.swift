@@ -11,7 +11,7 @@ public enum NotesCrypto {
         case kdfFailed(Int32)
     }
 
-    public static func generateMasterKey() -> SymmetricKey {
+    public static func makeMasterKey() -> SymmetricKey {
         SymmetricKey(size: .bits256)
     }
 

@@ -9,7 +9,7 @@ public enum SyncStatus: Equatable, Sendable {
 }
 
 public enum KeychainReadFailure: Error {
-    case keychainUnreadable
+    case unreadable
 }
 
 enum SyncEnd: Error, Equatable {
@@ -21,14 +21,14 @@ enum SyncEnd: Error, Equatable {
     case keyringUnusable
     case undecryptable(id: String, version: Int, editedAt: Int)
 
-    static func of(_ error: NotesAPIError) -> SyncEnd {
+    init(_ error: NotesAPIError) {
         switch error {
         case .network:
-            return .offline
+            self = .offline
         case .serverError, .badResponse:
-            return .serverProblem
+            self = .serverProblem
         case .badRequest, .tooLarge, .cancelled:
-            return .cantSync
+            self = .cantSync
         }
     }
 }

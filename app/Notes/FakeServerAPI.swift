@@ -11,9 +11,14 @@ import NotesSync
         struct Row: Codable {
             var version: Int
             var seq: Int
-            var deleted: Bool
+            var isDeleted: Bool
             var blob: Data?
             var updatedAt: Int
+
+            enum CodingKeys: String, CodingKey {
+                case version, seq, blob, updatedAt
+                case isDeleted = "deleted"
+            }
         }
 
         private struct State: Codable {
@@ -92,7 +97,7 @@ import NotesSync
                 epoch: "epoch-ui",
                 notes: page.map { noteRow(id: $0.key, row: $0.value) },
                 next: next,
-                more: page.count == changesPageSize
+                hasMore: page.count == changesPageSize
             )
         }
 
@@ -124,25 +129,25 @@ import NotesSync
                 return .conflict(current: nil)
             }
             let blob: Data?
-            let deleted: Bool
+            let isDeleted: Bool
             switch content {
             case .live(let data):
                 blob = data
-                deleted = false
+                isDeleted = false
             case .deleted:
                 blob = nil
-                deleted = true
+                isDeleted = true
             }
             let version = (existing?.version ?? 0) + 1
             state.nextSeq += 1
             state.notes[id] = Row(
-                version: version, seq: state.nextSeq, deleted: deleted, blob: blob, updatedAt: nowMs()
+                version: version, seq: state.nextSeq, isDeleted: isDeleted, blob: blob, updatedAt: nowMs()
             )
             try save()
             return .applied(version: version)
         }
 
-        func getKeyring() async throws -> KeyringState {
+        func keyring() async throws -> KeyringState {
             reloadIfRewritten()
             try await waitOutHold(\.holdKeyringRead, marker: readHeldMarkerURL)
             guard let blob = state.keyringBlob else { return .absent }
@@ -171,7 +176,11 @@ import NotesSync
             guard state[keyPath: held] else { return }
             try Data().write(to: marker, options: .atomic)
             while state[keyPath: held] {
-                try? await Task.sleep(for: .milliseconds(100))
+                do {
+                    try await Task.sleep(for: .milliseconds(100))
+                } catch {
+                    throw NotesAPIError.cancelled
+                }
                 reloadIfRewritten()
             }
             do {

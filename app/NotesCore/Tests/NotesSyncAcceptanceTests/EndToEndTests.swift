@@ -55,7 +55,7 @@ func twoDevicesSyncThroughLabServer() async throws {
     )
 
     let api = URLSessionNotesAPI(baseURL: baseURL)
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let keyringData = try makeKeyringData(key: key, password: "e2e password 12")
     #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied)
 

@@ -38,7 +38,7 @@ struct URLSessionNotesAPITests {
         #expect(row.updatedAt == 99)
         #expect(row.content == .live(Data([0, 1, 2])))
         #expect(page.next == 8)
-        #expect(page.more)
+        #expect(page.hasMore)
     }
 
     @Test func changesDecodesAPaddedBase64BlobBackToItsBytes() async throws {
@@ -261,7 +261,7 @@ struct URLSessionNotesAPITests {
         for testCase in cases {
             StubURLProtocol.handler = { _ in (testCase.status, Data(#"{"version":3,"blob":"AAEC"}"#.utf8)) }
             await #expect(throws: testCase.expected, "GET, status \(testCase.status)") {
-                try await Self.makeStubbedAPI().getKeyring()
+                try await Self.makeStubbedAPI().keyring()
             }
             await #expect(throws: testCase.expected, "PUT, status \(testCase.status)") {
                 try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
@@ -280,16 +280,16 @@ struct URLSessionNotesAPITests {
 
     @Test func keyring404MeansNotSetUp() async throws {
         StubURLProtocol.handler = { _ in (404, Data()) }
-        #expect(try await Self.makeStubbedAPI().getKeyring() == .absent)
+        #expect(try await Self.makeStubbedAPI().keyring() == .absent)
     }
 
-    @Test func getKeyringReturnsTheKeyring() async throws {
+    @Test func keyringReturnsTheKeyring() async throws {
         StubURLProtocol.handler = { request in
             #expect(request.url?.path == "/v1/keyring")
             return (200, Data(#"{"version":3,"blob":"AAEC"}"#.utf8))
         }
         #expect(
-            try await Self.makeStubbedAPI().getKeyring()
+            try await Self.makeStubbedAPI().keyring()
                 == .present(KeyringResponse(version: 3, blob: Data([0, 1, 2]))))
     }
 
@@ -322,7 +322,7 @@ struct URLSessionNotesAPITests {
         for code in codes {
             StubURLProtocol.failure = URLError(code)
             do {
-                let keyring = try await Self.makeStubbedAPI().getKeyring()
+                let keyring = try await Self.makeStubbedAPI().keyring()
                 Issue.record("expected a network error for \(code), got \(keyring)")
             } catch let error as NotesAPIError {
                 #expect(error == .network)
@@ -333,7 +333,7 @@ struct URLSessionNotesAPITests {
     @Test func aTransportCodeOutsideTheConnectionLostSetIsABadResponse() async throws {
         StubURLProtocol.failure = URLError(.badServerResponse)
         do {
-            let keyring = try await Self.makeStubbedAPI().getKeyring()
+            let keyring = try await Self.makeStubbedAPI().keyring()
             Issue.record("expected a bad response, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
@@ -343,7 +343,7 @@ struct URLSessionNotesAPITests {
     @Test func aCancelledRequestIsNoBadResponse() async throws {
         StubURLProtocol.failure = URLError(.cancelled)
         do {
-            let keyring = try await Self.makeStubbedAPI().getKeyring()
+            let keyring = try await Self.makeStubbedAPI().keyring()
             Issue.record("expected a cancelled request, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .cancelled)
@@ -357,7 +357,7 @@ struct URLSessionNotesAPITests {
         )
         StubURLProtocol.rawBody = Data(#"{"version":3,"blob":"AAEC"}"#.utf8)
         do {
-            let keyring = try await Self.makeStubbedAPI().getKeyring()
+            let keyring = try await Self.makeStubbedAPI().keyring()
             Issue.record("expected a bad response, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)
@@ -367,7 +367,7 @@ struct URLSessionNotesAPITests {
     @Test func aTransportFailureIsANetworkError() async throws {
         let api = URLSessionNotesAPI(baseURL: try #require(URL(string: "http://127.0.0.1:1")))
         do {
-            let keyring = try await api.getKeyring()
+            let keyring = try await api.keyring()
             Issue.record("expected a network error, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .network)
@@ -377,7 +377,7 @@ struct URLSessionNotesAPITests {
     @Test func aFailureThatIsNotATransportErrorIsABadResponse() async throws {
         StubURLProtocol.failure = NSError(domain: "test", code: 1)
         do {
-            let keyring = try await Self.makeStubbedAPI().getKeyring()
+            let keyring = try await Self.makeStubbedAPI().keyring()
             Issue.record("expected a bad response, got \(keyring)")
         } catch let error as NotesAPIError {
             #expect(error == .badResponse)

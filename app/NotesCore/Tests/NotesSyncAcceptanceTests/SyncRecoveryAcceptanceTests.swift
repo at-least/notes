@@ -7,7 +7,7 @@ import NotesSyncTestSupport
 import Testing
 
 @Test func anEditConflictKeepsBothTextsAndDoesNotLoop() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -38,7 +38,7 @@ import Testing
 }
 
 @Test func aLostResponseAfterTheServerAppliedAcceptsTheSameText() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -61,7 +61,7 @@ import Testing
 }
 
 @Test func aDirtyNoteSurvivesThePullWhileItsPushIsRejected() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -88,7 +88,7 @@ import Testing
 }
 
 @Test func aLocallyNewerNoteWinsOverAnOlderRestoredServerRowInTheSameSync() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -118,7 +118,7 @@ import Testing
 }
 
 @Test func aServerRestoreRecreatesTheNotesItLostInTheSameSync() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -137,7 +137,7 @@ import Testing
 }
 
 @Test func anUndecryptableNoteFailsTheSyncAndHoldsTheResumePoint() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -169,7 +169,7 @@ import Testing
 }
 
 @Test func aBlobMovedBetweenNotesStopsTheSyncAndHoldsTheResumePoint() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -192,7 +192,7 @@ import Testing
 }
 
 @Test func aPulledLockedNoteStoresTheServersBlobVerbatim() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -251,7 +251,7 @@ import Testing
 }
 
 @Test func aRestoreDuringAnInFlightDeleteSurvivesTheAcceptedPush() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -264,7 +264,7 @@ import Testing
 
     await fake.setEditDuringPut { _ in
         do {
-            try store.restoreNote(captured)
+            try store.restore(captured)
         } catch {
             Issue.record("the in-flight restore failed: \(error)")
         }
@@ -275,7 +275,7 @@ import Testing
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
-    #expect(!row.deleted)
+    #expect(!row.isDeleted)
     let blob = try #require(row.blob)
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "keep")
 }
@@ -306,8 +306,8 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
         try await inner.putNote(id: id, baseVersion: baseVersion, content: content)
     }
 
-    func getKeyring() async throws -> KeyringState {
-        try await inner.getKeyring()
+    func keyring() async throws -> KeyringState {
+        try await inner.keyring()
     }
 
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
@@ -316,7 +316,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aLockedDirtyNoteRebasesOntoTheMovedServerRowWithoutACopy() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -350,7 +350,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aTombstoneLosingToAServerEditKeepsTheServerText() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -376,7 +376,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aConflictAgainstNoRowRebasesOntoZeroAndCreates() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
@@ -412,7 +412,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aFullResyncInterruptedMidWalkStillSweepsWhenItResumes() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
@@ -454,7 +454,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aTooLargeNoteIsStillNamedWhenThePullGoesOffline() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, _) = try makeClient(fake: fake, key: key)
@@ -471,7 +471,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aTombstoneSurvivesAnOlderRestoredServerRow() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -488,11 +488,11 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
 @Test func anEditTypedDuringItsOwnUploadLeavesOneNoteAndNoConflictCopy() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -524,7 +524,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func anEditDuringThePullKeepsTheTypedText() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -557,7 +557,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aPulledNoteCarriesTheServersEditTime() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -577,7 +577,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func anEditToALaterNoteDuringAnEarlierUploadGoesUpWithItsLatestText() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -606,7 +606,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aConflictCopysLineDatesTheServersEditToTheMinute() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     // A zone no device is likely in: dated in the device's instead, the line would differ on any machine.
@@ -636,7 +636,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aConflictCopysLineQuotesTheTitleAsTheListShowsIt() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -654,7 +654,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aConflictCopyTookTheServersEditTime() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -673,7 +673,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aNoteBackFromALostDeleteCarriesTheServersEditTime() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -690,7 +690,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func anOlderRestoredServerDeleteDoesNotRemoveANewerLocalNote() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -709,13 +709,13 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(note.text == "v2 from elsewhere")
     #expect(!note.isDirty, "the kept note did not go up in the sync that found the restore")
     let row = try #require(await fake.row(id: id))
-    #expect(!row.deleted)
+    #expect(!row.isDeleted)
     let blob = try #require(row.blob)
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "v2 from elsewhere")
 }
 
 @Test func aResyncKeepsTheNoteArrivingOnItsLastPage() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(2)
@@ -742,7 +742,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aSecondRestoreDuringAnInterruptedResyncSweepsWhatTheFirstWalkSaw() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
@@ -773,7 +773,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aChangesPageTheServerRefusesEndsTheSyncAsOneThatRetries() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, _) = try makeClient(fake: fake, key: key)
@@ -804,7 +804,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aOnePageResyncSweepsWhatAnInterruptedWalkHadSeen() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(1)
@@ -836,7 +836,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aRebaseLeftByARunThatWentOfflineWaitsForTheNextSync() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let store = try LocalStore(path: tempStoreURL("offline-after-rebase"))
@@ -854,7 +854,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: id)).isDirty)
-    #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.isDeleted == true)
 
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: id)).isDirty == false)
@@ -863,7 +863,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aCancelledChangesRequestEndsTheSyncAsOneThatRetries() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let store = try LocalStore(path: tempStoreURL("cancelled-changes"))

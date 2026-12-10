@@ -35,7 +35,7 @@ struct MasterKeychainTests {
     @Test
     func aRefusedReadOfTheMasterKeySaysSoInsteadOfFindingNoKey() throws {
         let keychain = MasterKeychain(service: service, add: MasterKeychain.systemAdd, copy: refusedRead)
-        #expect(throws: KeychainReadFailure.keychainUnreadable) { try keychain.masterKey() }
+        #expect(throws: KeychainReadFailure.unreadable) { try keychain.masterKey() }
     }
 
     @Test

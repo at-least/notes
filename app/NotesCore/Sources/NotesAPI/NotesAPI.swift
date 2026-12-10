@@ -47,13 +47,18 @@ public struct ChangesResponse: Decodable, Sendable {
     public let epoch: String
     public let notes: [NoteRow]
     public let next: Int
-    public let more: Bool
+    public let hasMore: Bool
 
-    public init(epoch: String, notes: [NoteRow], next: Int, more: Bool) {
+    enum CodingKeys: String, CodingKey {
+        case epoch, notes, next
+        case hasMore = "more"
+    }
+
+    public init(epoch: String, notes: [NoteRow], next: Int, hasMore: Bool) {
         self.epoch = epoch
         self.notes = notes
         self.next = next
-        self.more = more
+        self.hasMore = hasMore
     }
 }
 
@@ -101,6 +106,6 @@ public enum NotesAPIError: Error, Sendable, Equatable {
 public protocol NotesAPI: Sendable {
     func changes(since: Int) async throws -> ChangesResponse
     func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome
-    func getKeyring() async throws -> KeyringState
+    func keyring() async throws -> KeyringState
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome
 }

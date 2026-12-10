@@ -27,7 +27,7 @@ private let storeDirectory: URL = {
 @main
 struct NotesApp: App {
     #if DEBUG
-        private static let uiTestHooks = UITestHooks.fromLaunchArguments(ProcessInfo.processInfo.arguments)
+        private static let uiTestHooks = UITestHooks(launchArguments: ProcessInfo.processInfo.arguments)
     #endif
     @State private var model: AppModel?
     @Environment(\.scenePhase) private var scenePhase
@@ -41,7 +41,7 @@ struct NotesApp: App {
         #if DEBUG
             let hooks = uiTestHooks
             let directory = hooks?.tempStoreDirectory ?? storeDirectory
-            let keychain = MasterKeychain.app(tempStoreSuffix: hooks?.keychainServiceSuffix)
+            let keychain = MasterKeychain(tempStoreSuffix: hooks?.keychainServiceSuffix)
             let api: NotesAPI
             if let tempStore = hooks?.tempStoreDirectory {
                 api = FakeServerAPI(
@@ -52,7 +52,7 @@ struct NotesApp: App {
             }
         #else
             let directory = storeDirectory
-            let keychain = MasterKeychain.app(tempStoreSuffix: nil)
+            let keychain = MasterKeychain(tempStoreSuffix: nil)
             let api = URLSessionNotesAPI(baseURL: serverURL)
         #endif
         do {
@@ -75,14 +75,14 @@ struct NotesApp: App {
                 .commands {
                     CommandGroup(replacing: .newItem) {
                         Button("New Note") {
-                            model?.newNote()
+                            model?.openNewNote()
                         }
                         .keyboardShortcut("n")
                         Button("Lock Note") {
                             model?.pressLock()
                         }
                         .keyboardShortcut("l")
-                        .disabled(model?.lockNoteEnabled != true)
+                        .disabled(model?.isLockNoteEnabled != true)
                     }
                     CommandGroup(replacing: .appSettings) {
                         ChangePasswordMenuItem()

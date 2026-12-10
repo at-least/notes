@@ -8,7 +8,7 @@ import Testing
 @testable import NotesCrypto
 @testable import NotesSync
 
-private let key = NotesCrypto.generateMasterKey()
+private let key = NotesCrypto.makeMasterKey()
 private let serverID = "server-id"
 private let lockPassword = "lock password 12"
 
@@ -105,7 +105,7 @@ private func push(_ note: Note, gets outcome: PutNoteOutcome) throws -> PushWrit
 }
 
 @Test func aServerBlobTheKeyCannotOpenEndsThePushAsUndecryptable() throws {
-    let unreadable = try sealed("server", under: NotesCrypto.generateMasterKey())
+    let unreadable = try sealed("server", under: NotesCrypto.makeMasterKey())
     let anotherNotes = try sealed("server", id: "another-id")
     for blob in [unreadable, anotherNotes] {
         #expect(throws: SyncEnd.undecryptable(id: serverID, version: 2, editedAt: 55)) {
@@ -200,7 +200,7 @@ private func pull(_ local: [String: Note], _ rows: NoteRow...) throws -> [RowWri
 }
 
 @Test func aServerBlobTheKeyCannotOpenEndsThePullAsUndecryptable() throws {
-    let unreadable = try sealed("server", under: NotesCrypto.generateMasterKey())
+    let unreadable = try sealed("server", under: NotesCrypto.makeMasterKey())
     let anotherNotes = try sealed("server", id: "another-id")
     for blob in [unreadable, anotherNotes] {
         #expect(throws: SyncEnd.undecryptable(id: serverID, version: 3, editedAt: 55)) {
@@ -244,7 +244,7 @@ private func page(epoch: String, ids: [String] = ["a"], next: Int = 9, more: Boo
     ChangesResponse(
         epoch: epoch,
         notes: ids.map { NoteRow(id: $0, version: 1, content: .live(Data()), updatedAt: 1) },
-        next: next, more: more)
+        next: next, hasMore: more)
 }
 
 private let fresh = PullPoint(resume: 0, epoch: nil, isResyncing: false)
@@ -353,7 +353,7 @@ func theStatusOfASyncIsChosenByItsEndAndItsRefusals(end: SyncEnd?, refusals: Ref
     (.cancelled, .cantSync),
 ])
 func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
-    #expect(SyncEnd.of(error) == end)
+    #expect(SyncEnd(error) == end)
 }
 
 @Test func aSyncWhoseCallerIsCancelledRunsToItsEnd() async throws {
@@ -455,7 +455,7 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 }
 
 @Test func aKeyringOfAnotherKeyNeedsUnlockAndOneOfThisKeyPasses() throws {
-    let other = try makeKeyringData(key: NotesCrypto.generateMasterKey())
+    let other = try makeKeyringData(key: NotesCrypto.makeMasterKey())
     #expect(SyncDecisions.keyringCheck(blob: other, key: key) == .needsUnlock(.keyringOfAnotherKey))
     #expect(SyncDecisions.keyringCheck(blob: try makeKeyringData(key: key), key: key) == nil)
 }
@@ -611,7 +611,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     #expect(!note.isDirty)
 
     let row = try #require(await fake.row(id: id))
-    #expect(!row.deleted)
+    #expect(!row.isDeleted)
     #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "local text")
 }
 
@@ -681,7 +681,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     let (store, sync, fake) = try await makeUnlockedClient()
     let id = testID()
     await fake.overwriteRow(
-        id: id, version: 1, deleted: false, blob: try sealed("opaque", id: id, under: NotesCrypto.generateMasterKey()))
+        id: id, version: 1, deleted: false, blob: try sealed("opaque", id: id, under: NotesCrypto.makeMasterKey()))
 
     #expect(
         await sync.syncNow()
@@ -794,7 +794,7 @@ func aRefusalNamesTheFirstNoteOfItsKind(refusal: NotesAPIError, message: String)
 
 @Test func aKeyringSealedForAnotherKeyEndsTheSyncAsNeedingUnlock() async throws {
     let fake = FakeNotesAPI()
-    await fake.setKeyring(try makeKeyringData(key: NotesCrypto.generateMasterKey()))
+    await fake.setKeyring(try makeKeyringData(key: NotesCrypto.makeMasterKey()))
     let (store, sync) = try NotesSyncTestSupport.makeClient(fake: fake, key: key)
     try store.createNote(id: testID(), text: "kept", now: 1)
 
@@ -827,7 +827,7 @@ private struct DiskFailure: Error {}
 private actor FailingAPI: NotesAPI {
     func changes(since: Int) async throws -> ChangesResponse { throw DiskFailure() }
     func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome { throw DiskFailure() }
-    func getKeyring() async throws -> KeyringState { throw DiskFailure() }
+    func keyring() async throws -> KeyringState { throw DiskFailure() }
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome { throw DiskFailure() }
 }
 
@@ -851,7 +851,7 @@ private actor HeldKeyringAPI: NotesAPI {
         held?.resume()
     }
 
-    func getKeyring() async throws -> KeyringState {
+    func keyring() async throws -> KeyringState {
         reads += 1
         if reads == 1 {
             await withCheckedContinuation {
@@ -860,7 +860,7 @@ private actor HeldKeyringAPI: NotesAPI {
             }
             if Task.isCancelled { throw NotesAPIError.cancelled }
         }
-        return try await fake.getKeyring()
+        return try await fake.keyring()
     }
 
     func changes(since: Int) async throws -> ChangesResponse { try await fake.changes(since: since) }
@@ -882,7 +882,7 @@ private actor EditsArrivingAPI: NotesAPI {
     }
 
     func changes(since: Int) async throws -> ChangesResponse { try await fake.changes(since: since) }
-    func getKeyring() async throws -> KeyringState { try await fake.getKeyring() }
+    func keyring() async throws -> KeyringState { try await fake.keyring() }
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
         try await fake.putKeyring(baseVersion: baseVersion, blob: blob)
     }
@@ -1098,7 +1098,7 @@ private func capturedNote(_ store: LocalStore, text: String) throws -> (id: Stri
     let store = try LocalStore(path: tempStoreURL("restore-tombstone"))
     let (id, captured) = try capturedNote(store, text: "kept")
     try store.deleteNote(id: id, now: 200)
-    try store.restoreNote(captured)
+    try store.restore(captured)
     let restored = try #require(try store.note(id: id))
     #expect(!restored.isDeleted)
     #expect(restored.text == "kept")
@@ -1114,7 +1114,7 @@ private func capturedNote(_ store: LocalStore, text: String) throws -> (id: Stri
     try store.writePushAnswer(.remove, for: try #require(try store.note(id: id)))
     #expect(try store.note(id: id) == nil)
 
-    try store.restoreNote(captured)
+    try store.restore(captured)
     let recreated = try #require(try store.note(id: id))
     #expect(recreated.text == "gone")
     #expect(recreated.isDirty)
@@ -1129,7 +1129,7 @@ private func capturedNote(_ store: LocalStore, text: String) throws -> (id: Stri
     let tombstone = try #require(try store.note(id: id))
 
     let refusal = try #require(throws: LocalStoreError.self) {
-        try store.restoreNote(tombstone)
+        try store.restore(tombstone)
     }
     #expect("\(refusal)".contains("CHECK constraint failed"), "the restore threw \(refusal)")
     let after = try #require(try store.note(id: id))
@@ -1215,7 +1215,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     #expect(tombstone.base == 2)
     #expect(tombstone.isDirty)
 
-    try store.restoreNote(read)
+    try store.restore(read)
     try store.writePushAnswer(.clean(base: 3), for: read)
     let restored = try #require(try store.note(id: id))
     #expect(restored.text == "v2")
@@ -1251,7 +1251,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     try store.deleteNote(id: id, now: 5)
     let tombstone = try #require(try store.note(id: id))
     #expect(tombstone.revision == 3)
-    try store.restoreNote(locked)
+    try store.restore(locked)
     #expect(try store.note(id: id)?.revision == 4)
 }
 

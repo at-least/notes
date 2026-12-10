@@ -7,7 +7,7 @@ import NotesSyncTestSupport
 import Testing
 
 @Test func offlineEditsQueueAndUploadInOneSync() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -35,7 +35,7 @@ import Testing
 }
 
 @Test func pagingWalksEveryPage() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(2)
@@ -56,7 +56,7 @@ import Testing
 }
 
 @Test func aReopenedStoreDoesNotRepullRowsItsResumePointAlreadyCovers() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(2)
@@ -84,7 +84,7 @@ import Testing
 }
 
 @Test func neverUploadedDeletedNoteSendsNothing() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -99,7 +99,7 @@ import Testing
 }
 
 @Test func tombstoneDeleteRemovesRowAfterAcceptedPush() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -112,12 +112,12 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
     let row = try #require(await fake.row(id: id))
-    #expect(row.deleted)
+    #expect(row.isDeleted)
     #expect(row.blob == nil)
 }
 
 @Test func discardingAnEmptyNoteNeverUploadedRemovesTheRowAndSendsNothing() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -133,7 +133,7 @@ import Testing
 }
 
 @Test func discardingAnUploadedEmptyNoteLeavesATombstoneTheNextSyncPushes() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -150,7 +150,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
     let row = try #require(await fake.row(id: id))
-    #expect(row.deleted)
+    #expect(row.isDeleted)
     #expect(row.blob == nil)
 }
 
@@ -179,7 +179,7 @@ import Testing
 }
 
 @Test func aDeleteRacingAServerDeleteRemovesTheLocalRow() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -192,13 +192,13 @@ import Testing
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.isDeleted == true)
     #expect(await fake.row(id: id)?.version == 2)
 }
 
 @Test func changedKeyIDStopsSyncAndAsksToUnlock() async throws {
-    let keychainKey = NotesCrypto.generateMasterKey()
-    let currentKey = NotesCrypto.generateMasterKey()
+    let keychainKey = NotesCrypto.makeMasterKey()
+    let currentKey = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: currentKey))
     let (store, sync) = try makeClient(fake: fake, key: keychainKey)
@@ -214,7 +214,7 @@ import Testing
 }
 
 @Test func anUnreadableKeyringStopsTheSyncWithItsOwnMessage() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(Data("not a keyring".utf8))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -237,7 +237,7 @@ import Testing
     let store = try LocalStore(path: tempStoreURL("keychain-unreadable"))
     let sync = Sync(
         store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
-        masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in throw KeychainReadFailure.keychainUnreadable })
+        masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in throw KeychainReadFailure.unreadable })
     let id = testID()
     try store.createNote(id: id, text: "typed", now: 1)
 
@@ -279,7 +279,7 @@ import Testing
 }
 
 @Test func sealingSealsNothingOnALockedRowATombstoneOrAMissingRow() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -305,11 +305,11 @@ import Testing
     #expect(try store.notes().map(\.id) == [locked])
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: deleted) == nil)
-    #expect(await fake.row(id: deleted)?.deleted == true)
+    #expect(await fake.row(id: deleted)?.isDeleted == true)
 }
 
 @Test func deletingALockedNoteSendsABloblessTombstone() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -323,13 +323,13 @@ import Testing
 
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
-    #expect(row.deleted)
+    #expect(row.isDeleted)
     #expect(row.blob == nil)
     #expect(try store.note(id: id) == nil)
 }
 
 @Test func aLockedBlobTheServerAlreadyHoldsIsAcceptedAfterALostResponse() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -354,7 +354,7 @@ import Testing
 }
 
 @Test func restoreOfALockedNoteKeepsTheLockedPairingAndReuploadsTheBlob() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -366,7 +366,7 @@ import Testing
     try lockNote(store, id, blob: blob, now: 2)
     let captured = try #require(try store.note(id: id))
     try store.deleteNote(id: id, now: 3)
-    try store.restoreNote(captured)
+    try store.restore(captured)
 
     let restored = try #require(try store.note(id: id))
     #expect(restored.isLocked)
@@ -390,7 +390,7 @@ import Testing
 }
 
 @Test func notesThatShareAnEditTimeListAndUploadByTheirId() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -404,7 +404,7 @@ import Testing
 }
 
 @Test func syncWithoutAUsableKeyStopsBeforeAnyRequest() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
 
     let lockedStore = try LocalStore(path: tempStoreURL("locked"))
@@ -457,7 +457,7 @@ private struct SecondCallerRun {
 /// A try where the second caller ran after the held sync had ended exercised nothing: the first status is idle.
 private func aSecondCallerDuringAHeldSync() async throws -> SecondCallerRun? {
     for _ in 0..<3 {
-        let key = NotesCrypto.generateMasterKey()
+        let key = NotesCrypto.makeMasterKey()
         let fake = FakeNotesAPI()
         await fake.setKeyring(try makeKeyringData(key: key))
         let gate = ChangesGate()
@@ -509,7 +509,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func rejectedNoteMarksFailedAndOthersStillUpload() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -539,7 +539,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aTooLargeAndABadRequestNoteNameTheTooLargeOne() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -557,7 +557,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aServerErrorDuringPushReportsTheServerProblem() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -574,7 +574,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func pulledDeleteRemovesTheLocalRow() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -590,7 +590,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func editAfterARebasedPushStaysDirty() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -612,7 +612,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func lockedPushUploadsTheStoredBlobVerbatim() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -632,7 +632,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func theDevicesOwnUploadKeepsItsEditTime() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -649,7 +649,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aPageThatNeverAdvancesEndsTheSyncAsAServerProblem() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     await fake.setMaxPageSize(0)
@@ -685,7 +685,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aNeverUploadedNoteDeletedDuringThePushSendsNothing() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -713,7 +713,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aDeleteDuringItsOwnUploadIsStillUploaded() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -738,11 +738,11 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
 @Test func aDeleteDuringTheUploadOfItsOwnEditStillDeletes() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -763,11 +763,11 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
 @Test func aNeverUploadedNoteDeletedDuringItsOwnFirstUploadStaysDeleted() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -787,11 +787,11 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(try store.notes().map(\.id) == [])
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
 @Test func aNeverUploadedNoteEditedDuringItsFirstUploadThenDeletedIsDeletedOnTheServer() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -811,11 +811,11 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     try store.deleteNote(id: id, now: 3)
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
 @Test func aLockDuringItsOwnUploadIsStillUploaded() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -845,7 +845,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aBlobWriteOnATombstoneLandsNothing() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -860,11 +860,11 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
-    #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
 @Test func anUndoAfterTheDeleteUploadedRecreatesTheNoteAndTheNextSyncUploadsIt() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -877,19 +877,19 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
 
-    try store.restoreNote(captured)
+    try store.restore(captured)
     let restored = try #require(try store.note(id: id))
     #expect(restored.text == "keep")
     #expect(restored.isDirty)
 
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
-    #expect(!row.deleted)
+    #expect(!row.isDeleted)
     #expect(try #require(try store.note(id: id)).isDirty == false)
 }
 
 @Test func ofTwoTooLargeNotesTheFirstSentIsNamed() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -905,7 +905,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func ofTwoRejectedNotesTheFirstSentIsNamed() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -921,7 +921,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aRefusedNoteIsNamedByItsFirstLine() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -934,7 +934,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aRefusedNoteIsNamedByItsFirstLineThatIsNotBlank() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -947,7 +947,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aNetworkErrorOnOneNotesUploadEndsTheSyncThere() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -968,7 +968,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aTextWriteOnATombstoneWritesNothingAndSaysSo() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -985,12 +985,12 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
     let row = try #require(await fake.row(id: id))
-    #expect(row.deleted)
+    #expect(row.isDeleted)
     #expect(row.blob == nil)
 }
 
 @Test func aServerDeleteAtTheNotesOwnVersionStillRemovesTheNote() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -1005,7 +1005,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 }
 
 @Test func aDeleteMadeDuringAFirstUploadKeepsTheEditsPlaceInThePushOrder() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -1030,7 +1030,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.putCalls() == [deleted, other, other, deleted])
     #expect(try store.note(id: deleted) == nil)
-    #expect(await fake.row(id: deleted)?.deleted == true)
+    #expect(await fake.row(id: deleted)?.isDeleted == true)
 }
 
 /// The sentence the app gives a row's edit time, in the client's fixed settings (`makeClient`).
@@ -1048,7 +1048,7 @@ private func lastEdited(_ editedAt: Int) -> String {
     (NotesAPIError.badRequest, " couldn't sync. Copy its text into a new note."),
 ])
 func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String) async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -1063,7 +1063,7 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
 }
 
 @Test func aRefusedNoteIsNamedAsTheListShowsIt() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -1077,7 +1077,7 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
 }
 
 @Test func aCallerCancelledWhileItsSyncRunsLeavesTheSyncRunningToItsEnd() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let arrived = ChangesGate()
@@ -1127,8 +1127,8 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
         return try await inner.putNote(id: id, baseVersion: baseVersion, content: content)
     }
 
-    func getKeyring() async throws -> KeyringState {
-        try await inner.getKeyring()
+    func keyring() async throws -> KeyringState {
+        try await inner.keyring()
     }
 
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
@@ -1137,7 +1137,7 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aNoteLeftDirtyAgainByTheOnceMoreRunWaitsForTheNextSync() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let api = ConflictsFirst(fake, conflicts: 3)
@@ -1152,7 +1152,7 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aRefusedNoteWhoseFirstLineReadsBlankIsNamedByTheLineAsWritten() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -1184,7 +1184,7 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aLockedBlobReplacedDuringItsOwnUploadStaysDirtyAndGoesUpNext() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)
@@ -1226,7 +1226,7 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
 }
 
 @Test func aDeleteMeetingAnotherDevicesEditTakesItsTextInOneRun() async throws {
-    let key = NotesCrypto.generateMasterKey()
+    let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let (store, sync) = try makeClient(fake: fake, key: key)

@@ -66,7 +66,7 @@ public actor Sync {
         var failure: (any Error)?
         do {
             let key = try await readMasterKey()
-            guard case .present(let keyring) = try await api.getKeyring() else {
+            guard case .present(let keyring) = try await api.keyring() else {
                 throw SyncEnd.needsUnlock(.noKeyringOnServer)
             }
             if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
@@ -78,7 +78,7 @@ public actor Sync {
             end = stop
         } catch let error as NotesAPIError {
             failure = error
-            end = .of(error)
+            end = SyncEnd(error)
         } catch {
             failure = error
             end = .cantSync
@@ -159,7 +159,7 @@ public actor Sync {
             if markedDirty > 0 { leftDirty = true }
             point = PullPoint(resume: page.next, epoch: page.epoch, isResyncing: resync.walkContinues)
             since = page.next
-            if !page.more { return leftDirty }
+            if !page.hasMore { return leftDirty }
         }
     }
 }

@@ -51,7 +51,7 @@ public struct URLSessionNotesAPI: NotesAPI {
         }
     }
 
-    public func getKeyring() async throws -> KeyringState {
+    public func keyring() async throws -> KeyringState {
         let (status, body) = try await send(URLRequest(url: try url(path: "v1/keyring")))
         switch status {
         case 200:

@@ -101,7 +101,7 @@ private struct MarkdownPreview: View {
             textView.inputAccessoryView = context.coordinator.makeToolbar()
             context.coordinator.textView = textView
             if focusesOnAppear {
-                context.coordinator.autofocusPending = true
+                context.coordinator.isAutofocusPending = true
             }
             textView.onWindowArrival = { [weak coordinator = context.coordinator] in
                 coordinator?.requestAutofocus()
@@ -129,18 +129,18 @@ private struct MarkdownPreview: View {
         final class Coordinator: NSObject, UITextViewDelegate {
             var parent: MarkdownEditor
             weak var textView: UITextView?
-            var autofocusPending = false
+            var isAutofocusPending = false
 
             init(_ parent: MarkdownEditor) {
                 self.parent = parent
             }
 
             func requestAutofocus() {
-                guard autofocusPending, let textView, textView.window != nil,
+                guard isAutofocusPending, let textView, textView.window != nil,
                     !textView.isFirstResponder
                 else { return }
                 if textView.becomeFirstResponder() {
-                    autofocusPending = false
+                    isAutofocusPending = false
                 }
             }
 

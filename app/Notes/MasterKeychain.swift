@@ -6,6 +6,8 @@ import os
 
 private let keychainLog = Logger(subsystem: "com.newlix.notesapp", category: "keychain")
 
+/// What a Keychain read found.
+///
 /// A failed read says nothing about the key (the device may be locked before first unlock), so it is not
 /// `notFound` and the item stays.
 enum KeychainRead: Equatable {
@@ -35,8 +37,9 @@ struct MasterKeychain: Sendable {
         self.copy = copy
     }
 
-    static func app(tempStoreSuffix: String?) -> MasterKeychain {
-        MasterKeychain(service: "com.newlix.notes" + (tempStoreSuffix ?? ""), add: systemAdd, copy: systemCopy)
+    /// The app's own item, on the system's Keychain calls.
+    init(tempStoreSuffix: String?) {
+        self.init(service: "com.newlix.notes" + (tempStoreSuffix ?? ""), add: Self.systemAdd, copy: Self.systemCopy)
     }
 
     func read() -> KeychainRead {
@@ -90,7 +93,7 @@ struct MasterKeychain: Sendable {
         case .notFound:
             return nil
         case .failed:
-            throw KeychainReadFailure.keychainUnreadable
+            throw KeychainReadFailure.unreadable
         }
     }
 
@@ -104,7 +107,8 @@ struct MasterKeychain: Sendable {
     }
 }
 
-/// Read on the sync's actor and written on the main actor, hence the lock.
+/// The key a refused Keychain add keeps for this run: read on the sync's actor and written on the main actor, hence
+/// the lock.
 private final class MemoryKey: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: SymmetricKey?

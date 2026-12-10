@@ -15,7 +15,7 @@ import os
 struct AppModelTests {
     private let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("notes-model-tests-" + UUID().uuidString, isDirectory: true)
-    private let keychain = MasterKeychain.app(tempStoreSuffix: ".tests." + UUID().uuidString)
+    private let keychain = MasterKeychain(tempStoreSuffix: ".tests." + UUID().uuidString)
     private let api: FakeServerAPI
     private let line: Line
     private let otherConnection: LocalStore
@@ -54,7 +54,7 @@ struct AppModelTests {
 
     /// The caller deletes the Keychain item.
     private func device(_ name: String) throws -> (model: AppModel, keychain: MasterKeychain) {
-        let keychain = MasterKeychain.app(tempStoreSuffix: ".tests." + UUID().uuidString)
+        let keychain = MasterKeychain(tempStoreSuffix: ".tests." + UUID().uuidString)
         return (try openModel(keychain: keychain, in: name), keychain)
     }
 
@@ -79,7 +79,7 @@ struct AppModelTests {
     }
 
     private func noted(_ model: AppModel, _ text: String) throws -> String {
-        model.newNote()
+        model.openNewNote()
         guard let id = model.selectedNoteID else { throw DidNot("New Note selected nothing to type into") }
         model.saveEdit(id: id, to: text)
         return id
@@ -123,7 +123,7 @@ struct AppModelTests {
     }
 
     private func keyringVersion() async throws -> Int? {
-        guard case .present(let keyring) = try await api.getKeyring() else { return nil }
+        guard case .present(let keyring) = try await api.keyring() else { return nil }
         return keyring.version
     }
 
@@ -230,7 +230,7 @@ struct AppModelTests {
         let id = try noted(model, "one")
         try refuseWrites()
 
-        model.newNote()
+        model.openNewNote()
         #expect(model.storeFailure == .create, "the store's refusal lost the attempt it refused")
         #expect(model.attentionLine == .storeFailure(Message.couldNotCreate))
         #expect(model.noteStoreFailure == nil)
@@ -299,7 +299,7 @@ struct AppModelTests {
         defer { keychain.delete() }
         let unreadable = Sync(
             store: otherConnection, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
-            masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in throw KeychainReadFailure.keychainUnreadable })
+            masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in throw KeychainReadFailure.unreadable })
         guard case .failed(let keychainSentence) = await unreadable.syncNow() else {
             throw DidNot("a Keychain read that fails did not fail the sync")
         }
@@ -329,7 +329,7 @@ struct AppModelTests {
 
         model.pressLock()
         #expect(!model.isOpen(id))
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: true))
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true))
         let after = try #require(try stored(id))
         #expect(after.updatedAt == edited.updatedAt, "the relock stamped the row")
         #expect(after.blob == edited.blob, "the relock wrote a blob")
@@ -361,10 +361,10 @@ struct AppModelTests {
         defer { keychain.delete() }
         let model = try await launched()
         let id = try noted(model, "secret")
-        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: "pw"))
+        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
 
         model.pressLock()
-        try #require(model.lockPress?.working == true, "the press started no seal")
+        try #require(model.lockPress?.isWorking == true, "the press started no seal")
         await model.syncNow()
         guard case .unlock = model.phase else { throw DidNot("the stale key did not bring the unlock screen up") }
         #expect(model.lockPress == nil, "the press's working state outlived its session")
@@ -388,7 +388,7 @@ struct AppModelTests {
         #expect(row.text == nil)
         #expect(model.storeFailure == nil)
         #expect(model.selectedNote?.isLocked == true, "the screen still shows the note as plain")
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: false, working: true))
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: false, isWorking: true))
     }
 
     @Test
@@ -407,7 +407,7 @@ struct AppModelTests {
         #expect(await change(model, current: "pw", new: "pw2"))
         #expect(model.changeFailure == nil, "the change ended and the form has something to say")
         #expect(model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]))
-        guard case .present(let keyring) = try await api.getKeyring() else {
+        guard case .present(let keyring) = try await api.keyring() else {
             throw DidNot("the server holds no keyring")
         }
         #expect(keyring.version == 2, "the note that does not open stopped the change")
@@ -626,9 +626,9 @@ struct AppModelTests {
         model.changePasswordFormOpened()
         let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
         try await Task.sleep(for: .milliseconds(600))
-        #expect(model.changeWorking, "the change ended before its PUT")
+        #expect(model.isChangeRunning, "the change ended before its PUT")
         model.changePasswordFormClosed()
-        #expect(model.changeWorking, "the form's closing ended the change")
+        #expect(model.isChangeRunning, "the form's closing ended the change")
 
         #expect(await attempt.value)
         #expect(model.changeFailure == nil, "a finished change left a sentence for a form that is gone")
@@ -654,7 +654,7 @@ struct AppModelTests {
     func anEmptyNoteLeftBeforeItsFirstUploadIsGone() async throws {
         defer { keychain.delete() }
         let model = try await launched()
-        model.newNote()
+        model.openNewNote()
         let id = try #require(model.selectedNoteID, "New Note selected nothing")
 
         model.selectedNoteID = nil
@@ -669,7 +669,7 @@ struct AppModelTests {
     func anEmptyNoteLeftAfterItsUploadBecomesATombstoneTheSyncPushes() async throws {
         defer { keychain.delete() }
         let model = try await launched()
-        model.newNote()
+        model.openNewNote()
         let id = try #require(model.selectedNoteID, "New Note selected nothing")
         model.saveEdit(id: id, to: "typed")
         await model.syncNow()
@@ -707,7 +707,7 @@ struct AppModelTests {
         #expect(await api.row(neverUploaded) == nil, "something was sent for a note that was never uploaded")
 
         let kept = try noted(model, "kept")
-        model.newNote()
+        model.openNewNote()
         let uploaded = try #require(model.selectedNoteID, "New Note selected nothing")
         model.saveEdit(id: uploaded, to: "typed")
         await model.syncNow()
@@ -719,17 +719,17 @@ struct AppModelTests {
         // start returns after the launch's own sync, so the tombstone is already pushed.
         #expect(relaunched.notes.map(\.id) == [kept])
         #expect(try rowCount(uploaded) == 0, "the launch's tombstone was never pushed")
-        #expect(await api.row(uploaded)?.deleted == true, "the launch sent no delete for the uploaded empty note")
+        #expect(await api.row(uploaded)?.isDeleted == true, "the launch sent no delete for the uploaded empty note")
     }
 
     @Test
     func aNewNotePressOnTheEmptyNoteThatIsOpenCreatesNothing() async throws {
         defer { keychain.delete() }
         let model = try await launched()
-        model.newNote()
+        model.openNewNote()
         let id = try #require(model.selectedNoteID, "New Note selected nothing")
 
-        model.newNote()
+        model.openNewNote()
         #expect(model.selectedNoteID == id)
         #expect(model.pendingAutofocusID == id)
         #expect(try storedRows().count == 1)
@@ -756,7 +756,7 @@ struct AppModelTests {
         model.selectedNoteID = nil
         model.selectedNoteID = id
         #expect(
-            model.lockedDetail == LockedDetail(noteID: id, justSealed: false, working: true),
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: false, isWorking: true),
             "selecting it again opened nothing by itself")
     }
 
@@ -1029,7 +1029,7 @@ struct AppModelTests {
         await model.submitLockSheet(password: "pw")
         #expect(model.lockSheet == nil, "the sheet stayed up over the note it sealed")
         #expect(try stored(id)?.isLocked == true)
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: true))
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true))
         #expect(model.hasVerifiedPassword, "the password the keyring verified was not kept for the session")
     }
 
@@ -1042,7 +1042,7 @@ struct AppModelTests {
         model.pressLock()
 
         await model.submitLockSheet(password: "typo")
-        #expect(model.lockSheet == LockSheet(noteID: id, working: false, failure: .wrongPassword))
+        #expect(model.lockSheet == LockSheet(noteID: id, isWorking: false, failure: .wrongPassword))
         #expect(try stored(id)?.isLocked == false, "a typo sealed the note")
 
         await model.submitLockSheet(password: "pw")
@@ -1090,8 +1090,8 @@ struct AppModelTests {
 
         model.pressLock()
         model.selectedNoteID = nil
-        try await waitUntil("the press's end") { model.lockPress?.working != true }
-        #expect(model.lockPress == LockPress(noteID: id, working: false, failure: .changedElsewhere))
+        try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+        #expect(model.lockPress == LockPress(noteID: id, isWorking: false, failure: .changedElsewhere))
         #expect(model.lockSheet == nil, "a sheet opened over a note that is not on screen")
     }
 
@@ -1136,8 +1136,8 @@ struct AppModelTests {
         try await api.replaceKeyring(with: Data("AAAA".utf8))
 
         model.pressLock()
-        try await waitUntil("the press's end") { model.lockPress?.working != true }
-        #expect(model.lockPress == LockPress(noteID: id, working: false, failure: .keyringUnusable))
+        try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+        #expect(model.lockPress == LockPress(noteID: id, isWorking: false, failure: .keyringUnusable))
         #expect(try stored(id)?.isLocked == false, "a lock no keyring verified sealed the note")
         #expect(model.hasVerifiedPassword, "a keyring that does not parse dropped a password it never checked")
     }
@@ -1150,8 +1150,8 @@ struct AppModelTests {
         await line.set(.keyringReadsFail)
 
         model.pressLock()
-        try await waitUntil("the press's end") { model.lockPress?.working != true }
-        #expect(model.lockPress == LockPress(noteID: id, working: false, failure: .noConnectionToLock))
+        try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+        #expect(model.lockPress == LockPress(noteID: id, isWorking: false, failure: .noConnectionToLock))
         #expect(try stored(id)?.isLocked == false, "a lock no keyring verified sealed the note")
         #expect(model.hasVerifiedPassword, "a lost connection dropped a password nothing refused")
     }
@@ -1164,14 +1164,14 @@ struct AppModelTests {
         await line.set(.keyringReadsFail)
 
         model.pressLock()
-        try await waitUntil("the press's end") { model.lockPress?.working != true }
+        try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
         #expect(model.lockPress?.failure == .noConnectionToLock)
 
         model.selectedNoteID = nil
         #expect(model.lockPress == nil, "the refusal line stands on for a note that is not selected")
         model.selectedNoteID = id
         #expect(model.lockPress == nil, "the refusal line stood again on the note it was left with")
-        #expect(model.lockNoteEnabled)
+        #expect(model.isLockNoteEnabled)
     }
 
     @Test
@@ -1182,7 +1182,7 @@ struct AppModelTests {
         let two = try noted(model, "two")
         try refuseWrites()
 
-        model.newNote()
+        model.openNewNote()
         #expect(model.storeFailure == .create)
         model.selectedNoteID = one
         #expect(
@@ -1226,11 +1226,11 @@ struct AppModelTests {
         defer { keychain.delete() }
         let model = try await launched()
         try refuseWrites()
-        model.newNote()
+        model.openNewNote()
         #expect(model.storeFailure == .create)
 
         try allowWrites()
-        model.newNote()
+        model.openNewNote()
         #expect(model.selectedNoteID != nil, "the create did not land")
         #expect(model.storeFailure == nil, "a create that landed left the refused one's sentence standing")
     }
@@ -1260,14 +1260,14 @@ struct AppModelTests {
         model.changePasswordFormOpened()
         try refuseWrites()
         model.selectedNoteID = nil
-        model.newNote()
+        model.openNewNote()
         #expect(model.attentionLine == .storeFailure(Message.couldNotCreate))
         #expect(await change(model, current: "typo", new: "pw2") == false)
         #expect(model.changeFailure == Message.wrongPassword)
         model.selectedNoteID = id
         await line.set(.keyringReadsFail)
         model.pressLock()
-        try await waitUntil("the press's end") { model.lockPress?.working != true }
+        try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
         #expect(model.lockPress?.failure == .noConnectionToLock)
         await line.set(.keyringReadsAnswer500)
         await model.syncNow()
@@ -1277,7 +1277,7 @@ struct AppModelTests {
         #expect(model.attentionLine == .sync(sentence, needsAction: false))
 
         try allowWrites()
-        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: "pw"))
+        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
         await line.set(.none)
         await model.syncNow()
         try await waitUntil("the unlock screen") { screen(model) == "unlock" }
@@ -1320,7 +1320,7 @@ struct AppModelTests {
         #expect(model.changeFailure == Message.wrongPassword)
 
         model.changePasswordFormClosed()
-        #expect(!model.changePasswordFormShown, "a closed form stood to hear the next change")
+        #expect(!model.isChangePasswordFormShown, "a closed form stood to hear the next change")
         model.changePasswordFormOpened()
         #expect(model.changeFailure == nil, "the form opened on the last attempt's sentence")
     }
@@ -1333,7 +1333,7 @@ struct AppModelTests {
         await line.beforeNextKeyringPut { try await Task.sleep(for: .seconds(1)) }
         model.changePasswordFormOpened()
         let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
-        try await waitUntil("the change at its PUT") { model.changeWorking }
+        try await waitUntil("the change at its PUT") { model.isChangeRunning }
         model.changePasswordFormClosed()
         #expect(await attempt.value == false)
 
@@ -1444,7 +1444,7 @@ struct AppModelTests {
         try exec("ALTER TABLE notes RENAME TO aside")
 
         model.selectedNoteID = id
-        let said = LockedDetail(noteID: id, justSealed: false, failure: Message.couldNotUnlock)
+        let said = LockedDetail(noteID: id, isJustSealed: false, failure: Message.couldNotUnlock)
         #expect(model.lockedDetail == said, "a failed read of the row left the detail blank")
         #expect(!model.isOpen(id))
         #expect(model.hasVerifiedPassword, "a failed read of the row refused a password")
@@ -1461,7 +1461,7 @@ struct AppModelTests {
         defer { keychain.delete() }
         let model = try await launched()
         let id = try noted(model, "one")
-        model.newNote()
+        model.openNewNote()
         try refuseWrites()
         model.delete(try #require(model.notes.first { $0.id == id }))
         #expect(model.attentionLine == .storeFailure(Message.couldNotDelete))
@@ -1486,7 +1486,7 @@ struct AppModelTests {
         #expect(model.selectedNoteID == id)
         #expect(model.notes.map(\.id) == [id])
         #expect(
-            model.lockedDetail == LockedDetail(noteID: id, justSealed: true), "the restored row's locked state does not stand")
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true), "the restored row's locked state does not stand")
     }
 
     @Test
@@ -1498,7 +1498,8 @@ struct AppModelTests {
 
         model.selectedNoteID = nil
         model.selectedNoteID = id
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: true), "the note this session sealed opened by itself")
+        #expect(
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true), "the note this session sealed opened by itself")
     }
 
     @Test
@@ -1518,7 +1519,7 @@ struct AppModelTests {
         await model.syncNow()
 
         #expect(
-            model.lockedDetail == LockedDetail(noteID: id, justSealed: false, working: true),
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: false, isWorking: true),
             "a note another device locked again still shows the look of this session's seal")
         try await waitUntil("the open") { model.isOpen(id) }
         #expect(model.lockedDetail == nil)
@@ -1535,11 +1536,11 @@ struct AppModelTests {
         #expect(await model.openLockedNote(id: id) == .opened)
         model.saveEdit(id: id, to: "edited")
         model.pressLock()
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: true))
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true))
 
         model.selectedNoteID = nil
         model.selectedNoteID = id
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: true), "the edit ended the seal here")
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true), "the edit ended the seal here")
     }
 
     @Test
@@ -1556,10 +1557,10 @@ struct AppModelTests {
 
         model.pressLock()
         #expect(!model.isOpen(id))
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: true), "the relock left the note on another look")
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true), "the relock left the note on another look")
         await model.syncNow()
         #expect(!model.isOpen(id), "a sync opened a note the user locked again")
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: true))
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true))
 
         #expect(await model.openLockedNote(id: id) == .opened, "the Unlock press did not open the note locked again")
         #expect(model.lockedDetail == nil)
@@ -1568,10 +1569,11 @@ struct AppModelTests {
 
         model.pressLock()
         #expect(
-            model.lockedDetail == LockedDetail(noteID: id, justSealed: true), "the second relock left the note on another look")
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true), "the second relock left the note on another look")
         model.selectedNoteID = nil
         model.selectedNoteID = id
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: false, working: true), "a relock sealed the note here")
+        #expect(
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: false, isWorking: true), "a relock sealed the note here")
     }
 
     @Test
@@ -1594,7 +1596,7 @@ struct AppModelTests {
         #expect(model.lockSheet == LockSheet(noteID: plain))
 
         await model.submitLockSheet(password: "typo")
-        #expect(model.lockSheet == LockSheet(noteID: plain, working: false, failure: .wrongPassword))
+        #expect(model.lockSheet == LockSheet(noteID: plain, isWorking: false, failure: .wrongPassword))
         #expect(model.hasVerifiedPassword, "a typo in the lock sheet dropped the session's password")
         #expect(try stored(plain)?.isLocked == false)
     }
@@ -1614,7 +1616,7 @@ struct AppModelTests {
 
         await model.syncNow()
         #expect(
-            model.lockedDetail == LockedDetail(noteID: left.id, justSealed: false, working: true),
+            model.lockedDetail == LockedDetail(noteID: left.id, isJustSealed: false, isWorking: true),
             "the earlier spell's sentence stands over the locked state")
         try await waitUntil("the open") { model.isOpen(left.id) }
         #expect(model.lockedDetail == nil, "the locked state stands over the note it opened")
@@ -1633,9 +1635,9 @@ struct AppModelTests {
 
         let submit = Task { await model.submitLockSheet(password: "pw") }
         try await waitUntil("the seal's read of the record") { await line.heldReadCount > 0 }
-        #expect(model.lockSheet?.working == true)
+        #expect(model.lockSheet?.isWorking == true)
         model.lockSheetDismissed()
-        #expect(model.lockSheet?.working == true, "a sheet whose seal runs took a dismissal")
+        #expect(model.lockSheet?.isWorking == true, "a sheet whose seal runs took a dismissal")
 
         await line.releaseHeldRead()
         await submit.value
@@ -1652,7 +1654,7 @@ struct AppModelTests {
 
         func endSession(to password: String) async throws {
             try await api.replaceKeyring(
-                with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: password))
+                with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: password))
             await model.syncNow()
             try await waitUntil("the unlock screen") { screen(model) == "unlock" }
             await model.unlock(with: password)
@@ -1708,7 +1710,7 @@ struct AppModelTests {
         let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
         try await waitUntil("the change at its read") { await line.heldReadCount > 0 }
         try await api.replaceKeyring(
-            with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: "another password 12"))
+            with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "another password 12"))
         await model.syncNow()
         try await waitUntil("the unlock screen") { screen(model) == "unlock" }
         await model.unlock(with: "another password 12")
@@ -1765,17 +1767,17 @@ struct AppModelTests {
     func lockIsOfferedForAPlainNoteAndAnOpenCopyAndNeverForASealedOneOrDuringASeal() async throws {
         defer { keychain.delete() }
         let model = try await launched()
-        #expect(!model.lockNoteEnabled, "Lock is offered with no note selected")
+        #expect(!model.isLockNoteEnabled, "Lock is offered with no note selected")
         let id = try noted(model, "secret")
-        #expect(model.lockNoteEnabled, "Lock is not offered for a plain note")
+        #expect(model.isLockNoteEnabled, "Lock is not offered for a plain note")
 
         model.pressLock()
-        #expect(!model.lockNoteEnabled, "Lock is offered while a seal is in flight")
+        #expect(!model.isLockNoteEnabled, "Lock is offered while a seal is in flight")
         try await waitUntil("the seal") { model.selectedNote?.isLocked == true && model.lockPress == nil }
-        #expect(!model.lockNoteEnabled, "Lock is offered for a sealed note with no copy open")
+        #expect(!model.isLockNoteEnabled, "Lock is offered for a sealed note with no copy open")
 
         #expect(await model.openLockedNote(id: id) == .opened)
-        #expect(model.lockNoteEnabled, "Lock is not offered for an open copy")
+        #expect(model.isLockNoteEnabled, "Lock is not offered for an open copy")
     }
 
     @Test
@@ -1813,7 +1815,7 @@ struct AppModelTests {
         model.saveEdit(id: id, to: "typed over it")
         #expect(!model.isOpen(id), "the copy stayed open over a blob it was not opened from")
         #expect(try stored(id)?.blob == elsewhere, "the edit was written over the other device's blob")
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: false, working: true))
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: false, isWorking: true))
         try await waitUntil("the open of the moved row") { model.isOpen(id) }
         let reopened = try #require(model.selectedNote)
         #expect(model.editorText(for: reopened) == "from elsewhere")
@@ -1858,10 +1860,10 @@ struct AppModelTests {
         let model = try await launched()
         let id = try noted(model, "secret")
         try await locked(model, id: id)
-        try #require(model.lockedDetail == LockedDetail(noteID: id, justSealed: true))
+        try #require(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true))
 
         await model.syncNow()
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: true))
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true))
         #expect(!model.isOpen(id), "a sync opened the note this session just sealed")
     }
 
@@ -1874,7 +1876,7 @@ struct AppModelTests {
 
         #expect(await change(model, current: "pw", new: "pw2"))
         #expect(
-            model.lockedDetail == LockedDetail(noteID: id, justSealed: true), "the change opened the note this session sealed")
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true), "the change opened the note this session sealed")
         #expect(!model.isOpen(id))
     }
 
@@ -1886,10 +1888,10 @@ struct AppModelTests {
         try await locked(first, id: id)
         let model = try await relaunched()
         model.selectedNoteID = id
-        try #require(model.lockedDetail == LockedDetail(noteID: id, justSealed: false))
+        try #require(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: false))
 
         #expect(await model.openLockedNote(id: id, password: "typo") == .failed(.wrongPassword))
-        #expect(model.lockedDetail == LockedDetail(noteID: id, justSealed: false, working: false, failure: .wrongPassword))
+        #expect(model.lockedDetail == LockedDetail(noteID: id, isJustSealed: false, isWorking: false, failure: .wrongPassword))
         #expect(!model.isOpen(id))
         #expect(!model.hasVerifiedPassword, "a refused password was kept for the session")
 
@@ -1916,7 +1918,7 @@ struct AppModelTests {
         model.delete(try #require(model.notes.first(where: { $0.id == deleted })))
         try #require(model.undoOffer != nil)
         try #require(model.isOpen(opened))
-        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: "pw"))
+        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
 
         await model.syncNow()
         try await waitUntil("the unlock screen") { screen(model) == "unlock" }
@@ -1940,7 +1942,7 @@ struct AppModelTests {
         await change(model, current: "pw", new: "pw2")
         try #require(model.hasPendingCommit)
         try allowWrites()
-        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: "pw3"))
+        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw3"))
 
         await model.syncNow()
         try await waitUntil("the unlock screen") { screen(model) == "unlock" }
@@ -2162,7 +2164,7 @@ struct AppModelTests {
         model.searchQuery = "one"
         model.showsPreview = true
 
-        model.newNote()
+        model.openNewNote()
         #expect(model.searchQuery == "", "the search would filter the new note out")
         #expect(!model.showsPreview, "the new note opened in the preview")
     }
@@ -2484,7 +2486,7 @@ struct AppModelTests {
 
         #expect(await change(model, current: "pw", new: "pw2"))
         #expect(
-            model.lockedDetail == LockedDetail(noteID: id, justSealed: true),
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true),
             "a change that moved the note kept the earlier attempt's sentence")
     }
 
@@ -2498,7 +2500,7 @@ struct AppModelTests {
         model.selectedNoteID = nil
         model.selectedNoteID = id
         #expect(
-            model.lockedDetail == LockedDetail(noteID: id, justSealed: true),
+            model.lockedDetail == LockedDetail(noteID: id, isJustSealed: true),
             "the change left the note this session sealed meanwhile to open by itself")
     }
 
@@ -2531,7 +2533,7 @@ struct AppModelTests {
             try #require(try otherConnection.sealPlainNote(id: row, now: 1) { _ in sealed })
         }
         try await api.replaceKeyring(
-            with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: "another password 12"))
+            with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "another password 12"))
 
         await line.releaseHeldPut()
         await model.syncNow()
@@ -2559,14 +2561,14 @@ struct AppModelTests {
         model.selectedNoteID = id
 
         model.selectedNoteID = nil
-        try await waitUntil("the tombstone's push") { await api.row(id)?.deleted == true }
+        try await waitUntil("the tombstone's push") { await api.row(id)?.isDeleted == true }
     }
 
     @Test
     func aDiscardTheStoreRefusedSaysCouldNotDelete() async throws {
         defer { keychain.delete() }
         let model = try await launched()
-        model.newNote()
+        model.openNewNote()
         try refuseWrites()
 
         model.selectedNoteID = nil
@@ -2587,7 +2589,7 @@ struct AppModelTests {
 
         model.pressLock()
         #expect(
-            model.lockSheet == LockSheet(noteID: id, working: true),
+            model.lockSheet == LockSheet(noteID: id, isWorking: true),
             "a second Lock press took the sheet's running seal for idle")
         await line.releaseHeldRead()
         await submit.value
@@ -2603,9 +2605,9 @@ struct AppModelTests {
         try refuseWrites()
 
         model.pressLock()
-        try await waitUntil("the press's end") { model.lockPress?.working != true }
+        try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
         #expect(
-            model.lockPress == LockPress(noteID: id, working: false, failure: .couldNotLock),
+            model.lockPress == LockPress(noteID: id, isWorking: false, failure: .couldNotLock),
             "a seal the store refused said nothing")
         #expect(try stored(id)?.text == "secret")
     }
@@ -2681,7 +2683,7 @@ struct AppModelTests {
         try await locked(first, id: id)
         let model = try await relaunched()
         model.selectedNoteID = id
-        try #require(model.lockedDetail?.justSealed == false, "the new session kept the last one's seal")
+        try #require(model.lockedDetail?.isJustSealed == false, "the new session kept the last one's seal")
 
         #expect(await model.openLockedNote(id: id) == .gone, "an Unlock press with no password ended as a failure")
     }
@@ -2708,7 +2710,7 @@ struct AppModelTests {
         try #require(model.lockedDetail?.failure == .wrongPassword, "the typo left no sentence")
 
         let open = Task { await model.openLockedNote(id: id, password: "pw") }
-        try await waitUntil("the open working") { model.lockedDetail?.working == true }
+        try await waitUntil("the open working") { model.lockedDetail?.isWorking == true }
         #expect(model.lockedDetail?.failure == nil, "the last attempt's sentence stands while the open works")
         #expect(await open.value == .opened)
     }
@@ -2767,7 +2769,7 @@ struct AppModelTests {
         try #require(await api.row(id) != nil, "the note never reached the server")
 
         model.delete(try #require(model.notes.first))
-        try await waitUntil("the delete's push") { await api.row(id)?.deleted == true }
+        try await waitUntil("the delete's push") { await api.row(id)?.isDeleted == true }
     }
 
     @Test
@@ -2778,10 +2780,10 @@ struct AppModelTests {
         try otherConnection.createNote(id: id, text: "secret", now: 1)
         await model.syncNow()
         model.delete(try #require(model.notes.first))
-        try await waitUntil("the delete's push") { await api.row(id)?.deleted == true }
+        try await waitUntil("the delete's push") { await api.row(id)?.isDeleted == true }
 
         model.undoDelete()
-        try await waitUntil("the undo's push") { await api.row(id)?.deleted == false }
+        try await waitUntil("the undo's push") { await api.row(id)?.isDeleted == false }
     }
 
     @Test
@@ -2963,7 +2965,7 @@ struct AppModelTests {
 
     private func endSession(of model: AppModel, unlockedBy password: String) async throws {
         try await api.replaceKeyring(
-            with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: password))
+            with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: password))
         await model.syncNow()
         try await waitUntil("the unlock screen") { screen(model) == "unlock" }
         await model.unlock(with: password)
@@ -3050,7 +3052,7 @@ private actor Line: NotesAPI {
         try await server.putNote(id: id, baseVersion: baseVersion, content: content)
     }
 
-    func getKeyring() async throws -> KeyringState {
+    func keyring() async throws -> KeyringState {
         if readsHeld {
             readsHeld = false
             heldReads += 1
@@ -3064,7 +3066,7 @@ private actor Line: NotesAPI {
         case .none, .keyringPutNeverArrives, .keyringPutAnswerIsLost:
             break
         }
-        return try await server.getKeyring()
+        return try await server.keyring()
     }
 
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {

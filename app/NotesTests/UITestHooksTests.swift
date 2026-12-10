@@ -10,7 +10,7 @@ struct UITestHooksTests {
     @Test
     func theFlagAndAPathGiveTheStoreOfItsOwnAndTheKeychainSuffixOfItsOwn() throws {
         let hooks = try #require(
-            UITestHooks.fromLaunchArguments(plainLaunch + ["-uitest-temp-store", "/tmp/notes-ui-test"]))
+            UITestHooks(launchArguments: plainLaunch + ["-uitest-temp-store", "/tmp/notes-ui-test"]))
 
         #expect(hooks.tempStoreDirectory == URL(fileURLWithPath: "/tmp/notes-ui-test", isDirectory: true))
         #expect(hooks.keychainServiceSuffix == ".notes-ui-test")
@@ -18,11 +18,11 @@ struct UITestHooksTests {
 
     @Test
     func aPlainLaunchNamesNoStore() {
-        #expect(UITestHooks.fromLaunchArguments(plainLaunch) == nil)
+        #expect(UITestHooks(launchArguments: plainLaunch) == nil)
     }
 
     @Test
     func theFlagWithNoPathNamesNoStore() {
-        #expect(UITestHooks.fromLaunchArguments(plainLaunch + ["-uitest-temp-store"]) == nil)
+        #expect(UITestHooks(launchArguments: plainLaunch + ["-uitest-temp-store"]) == nil)
     }
 }

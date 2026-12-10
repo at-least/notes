@@ -8,7 +8,7 @@ struct PasswordPrompt: View {
     let buttonTitle: String
     let action: () -> Void
     @State private var showsPassword = false
-    @FocusState private var fieldFocused: Bool
+    @FocusState private var isFieldFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -20,14 +20,14 @@ struct PasswordPrompt: View {
                     SecureField("Password", text: $password)
                 }
             }
-            .focused($fieldFocused)
+            .focused($isFieldFocused)
             .onSubmit(submit)
             #if os(iOS)
                 .textFieldStyle(.roundedBorder)
             #endif
             .overlay(alignment: .trailing) {
                 PasswordRevealToggle(showsPassword: $showsPassword) {
-                    fieldFocused = true
+                    isFieldFocused = true
                 }
             }
             SubmitButton(title: buttonTitle, isWorking: isWorking, isEnabled: !password.isEmpty, action: submit)
@@ -36,10 +36,10 @@ struct PasswordPrompt: View {
         .onChange(of: error) { _, error in
             guard error?.clearsTypedPassword == true else { return }
             password = ""
-            fieldFocused = true
+            isFieldFocused = true
         }
         .onAppear {
-            fieldFocused = true
+            isFieldFocused = true
         }
     }
 

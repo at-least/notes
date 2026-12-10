@@ -38,10 +38,10 @@ enum Decisions {
     }
 
     static func lockedDetailLayout(
-        justSealed: Bool, hasVerifiedPassword: Bool, asksForPassword: Bool
+        isJustSealed: Bool, hasVerifiedPassword: Bool, asksForPassword: Bool
     ) -> LockedDetailLayout {
         guard hasVerifiedPassword, !asksForPassword else { return .prompt }
-        return justSealed ? .justSealed : .opening
+        return isJustSealed ? .justSealed : .opening
     }
 
     struct DetailSetup: Equatable {
@@ -50,17 +50,17 @@ enum Decisions {
     }
 
     static func detailSetup(
-        lockedRow: String?, hasCopy: Bool, standing: LockedState?, sealedHere: Bool, hasPassword: Bool, opening: Bool
+        lockedNoteID: String?, hasCopy: Bool, standing: LockedState?, isSealedHere: Bool, hasPassword: Bool, isOpening: Bool
     ) -> DetailSetup {
-        guard let lockedRow, !hasCopy else { return DetailSetup(state: nil, startsOpen: false) }
+        guard let lockedNoteID, !hasCopy else { return DetailSetup(state: nil, startsOpen: false) }
         let state: LockedState
-        if let standing, standing.noteID == lockedRow {
+        if let standing, standing.noteID == lockedNoteID {
             state = standing
         } else {
-            state = LockedState(noteID: lockedRow)
+            state = LockedState(noteID: lockedNoteID)
         }
         let startsOpen =
-            state.failure == nil && !state.asksForPassword && !state.relocked && hasPassword && !sealedHere && !opening
+            state.failure == nil && !state.asksForPassword && !state.isRelocked && hasPassword && !isSealedHere && !isOpening
         return DetailSetup(state: state, startsOpen: startsOpen)
     }
 
@@ -225,7 +225,7 @@ enum Decisions {
         }
     }
 
-    static func dropsTheSessionPassword(_ password: KeyPassword, recordRefused: Bool) -> Bool {
+    static func dropsSessionPassword(_ password: KeyPassword, recordRefused: Bool) -> Bool {
         if case .session = password {
             return recordRefused
         }
