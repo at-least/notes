@@ -193,6 +193,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
     #expect(await fake.row(id: id)?.deleted == true)
+    #expect(await fake.row(id: id)?.version == 2)
 }
 
 @Test func changedKeyIDStopsSyncAndAsksToUnlock() async throws {
@@ -736,7 +737,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
-    #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
     #expect(await fake.row(id: id)?.deleted == true)
 }
@@ -761,7 +761,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
     #expect(await sync.syncNow() == .idle)
     await fake.setEditDuringPut(nil)
-    #expect(await sync.syncNow() == .idle)
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
     #expect(await fake.row(id: id)?.deleted == true)
@@ -841,7 +840,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
     await fake.setEditDuringPut(nil)
     #expect(await sync.syncNow() == .idle)
-    #expect(await sync.syncNow() == .idle)
     #expect(await fake.row(id: id)?.blob == blob)
     #expect(try #require(try store.note(id: id)).isDirty == false)
 }
@@ -884,7 +882,6 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(restored.text == "keep")
     #expect(restored.isDirty)
 
-    #expect(await sync.syncNow() == .idle)
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(!row.deleted)
@@ -1058,10 +1055,11 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
 
     let id = testID()
     try store.createNote(id: id, text: "secret plans", now: 1)
-    try lockNote(store, id, blob: try makeLockedNoteData("secret plans", id: id, password: "pw").blob, now: 86_400_000)
+    let (blob, _) = try makeLockedNoteData("secret plans", id: id, password: "pw")
+    try lockNote(store, id, blob: blob, now: FakeNotesAPI.clockStart)
     await fake.setPutError(id: id, error: refusal)
 
-    #expect(await sync.syncNow() == .failed("A locked note last edited " + lastEdited(86_400_000) + rest))
+    #expect(await sync.syncNow() == .failed("A locked note last edited " + lastEdited(FakeNotesAPI.clockStart) + rest))
 }
 
 @Test func aRefusedNoteIsNamedAsTheListShowsIt() async throws {
@@ -1076,4 +1074,172 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
 
     #expect(try #require(try store.note(id: id)).title == "Trip plan")
     #expect(await sync.syncNow() == .failed("“Trip plan” is too large to sync. Shorten it or split it."))
+}
+
+@Test func aCallerCancelledWhileItsSyncRunsLeavesTheSyncRunningToItsEnd() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let arrived = ChangesGate()
+    let gate = ChangesGate()
+    await fake.setChangesWait {
+        await arrived.release()
+        await gate.wait()
+    }
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    let id = testID()
+    try store.createNote(id: id, text: "typed", now: 1)
+
+    let caller = Task { await sync.syncNow() }
+    await arrived.wait()
+    caller.cancel()
+    await gate.release()
+
+    #expect(await caller.value == .idle)
+    #expect(try #require(try store.note(id: id)).isDirty == false)
+    #expect(await fake.changeCalls() == [0])
+}
+
+/// A server that answers every upload's first tries with a conflict naming no row: each answer leaves the note dirty.
+private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
+    private let inner: FakeNotesAPI
+    private let conflicts: Int
+    private let lock = NSLock()
+    private var puts = 0
+
+    init(_ inner: FakeNotesAPI, conflicts: Int) {
+        self.inner = inner
+        self.conflicts = conflicts
+    }
+
+    func putCount() -> Int { lock.withLock { puts } }
+
+    func changes(since: Int) async throws -> ChangesResponse {
+        try await inner.changes(since: since)
+    }
+
+    func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
+        let number = lock.withLock {
+            puts += 1
+            return puts
+        }
+        if number <= conflicts { return .conflict(current: nil) }
+        return try await inner.putNote(id: id, baseVersion: baseVersion, content: content)
+    }
+
+    func getKeyring() async throws -> KeyringState {
+        try await inner.getKeyring()
+    }
+
+    func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+        try await inner.putKeyring(baseVersion: baseVersion, blob: blob)
+    }
+}
+
+@Test func aNoteLeftDirtyAgainByTheOnceMoreRunWaitsForTheNextSync() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let api = ConflictsFirst(fake, conflicts: 3)
+    let store = try LocalStore(path: tempStoreURL("conflicts-first"))
+    let sync = Sync(store: store, api: api, locale: Locale(identifier: "en_US"), calendar: .current, masterKey: { key })
+    let id = testID()
+    try store.createNote(id: id, text: "typed", now: 1)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(api.putCount() == 2)
+    #expect(try #require(try store.note(id: id)).isDirty)
+}
+
+@Test func aRefusedNoteWhoseFirstLineReadsBlankIsNamedByTheLineAsWritten() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "[](https://example.com)\nbody", now: 1)
+    await fake.setPutError(id: id, error: .tooLarge)
+
+    #expect(await sync.syncNow() == .failed("“[](https://example.com)” is too large to sync. Shorten it or split it."))
+}
+
+@Test func aPasswordChangesRewrapKeepsEachLockedNotesEditDateAndPlaceInTheList() throws {
+    let store = try LocalStore(path: tempStoreURL("rewrap"))
+    let older = testID()
+    try store.createNote(id: older, text: "older", now: 1)
+    let (blob, _) = try makeLockedNoteData("older", id: older, password: "old password 12")
+    try lockNote(store, older, blob: blob, now: 2)
+    let newer = testID()
+    try store.createNote(id: newer, text: "newer", now: 3)
+    let (rewrapped, _) = try makeLockedNoteData("older", id: older, password: "new password 12")
+
+    #expect(try store.rewrapLockedBlobs([BlobChange(id: older, expected: blob, blob: rewrapped)]) == [older])
+
+    let note = try #require(try store.note(id: older))
+    #expect(note.blob == rewrapped)
+    #expect(note.updatedAt == 2)
+    #expect(note.isDirty)
+    #expect(try store.notes().map(\.id) == [newer, older])
+}
+
+@Test func aLockedBlobReplacedDuringItsOwnUploadStaysDirtyAndGoesUpNext() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 1)
+    let (first, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+    try lockNote(store, id, blob: first, now: 2)
+    #expect(await sync.syncNow() == .idle)
+    let (second, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
+    try setLockedBlob(store, id, from: first, blob: second, now: 3)
+    let (third, _) = try makeLockedNoteData("secret v3", id: id, password: "lock password 12")
+    await fake.setEditDuringPut { _ in
+        do {
+            try setLockedBlob(store, id, from: second, blob: third, now: 4)
+        } catch {
+            Issue.record("the blob write during the upload failed: \(error)")
+        }
+    }
+
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(note.blob == third)
+    #expect(note.isDirty)
+    #expect(await fake.row(id: id)?.blob == second)
+
+    await fake.setEditDuringPut(nil)
+    #expect(await sync.syncNow() == .idle)
+    #expect(await fake.row(id: id)?.blob == third)
+    #expect(try #require(try store.note(id: id)).isDirty == false)
+}
+
+@Test func sealingAPlainNoteWithABlobThatIsNoLockedNotesStopsTheProcess() async {
+    await #expect(processExitsWith: .failure) {
+        let store = try LocalStore(path: tempStoreURL("seal-precondition"))
+        try store.createNote(id: "plain", text: "plain", now: 1)
+        _ = try store.sealPlainNote(id: "plain", now: 2) { _ in Data([0x01, 0x02, 0x03]) }
+    }
+}
+
+@Test func aDeleteMeetingAnotherDevicesEditTakesItsTextInOneRun() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "v1", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+    try store.deleteNote(id: id, now: 2)
+
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.note(id: id)?.text == "theirs")
+    #expect(try #require(try store.note(id: id)).isDirty == false)
+    #expect(await fake.changeCalls().count == 2)
 }
