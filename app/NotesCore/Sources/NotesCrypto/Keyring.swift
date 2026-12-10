@@ -43,7 +43,7 @@ extension NotesCrypto {
     }
 
     public static func changePassword(
-        _ keyringBlob: Data, currentPassword: String, newPassword: String
+        ofKeyring keyringBlob: Data, currentPassword: String, newPassword: String
     ) throws -> Data {
         let keyring = try KeyringBlob(decoded: keyringBlob)
         let masterKey = try unwrap(

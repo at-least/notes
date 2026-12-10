@@ -24,28 +24,30 @@ struct DecisionsTests {
     }
 
     @Test func aSealInFlightOrASheetHoldsTheLockButtonWhateverIsSelectedAndAFailedPressDoesNot() {
-        let free = [Seal?.none, .refused("a", .couldNotLock)].map { Decisions.takesLockPress(canLock: true, seal: $0) }
+        let free = [Seal?.none, .refused(noteID: "a", failure: .couldNotLock)].map {
+            Decisions.takesLockPress(canLock: true, seal: $0)
+        }
         #expect(free == [true, true])
-        let held = [Seal.pressing("a"), .sheet("a")].map { Decisions.takesLockPress(canLock: true, seal: $0) }
+        let held = [Seal.pressing(noteID: "a"), .sheet(noteID: "a")].map { Decisions.takesLockPress(canLock: true, seal: $0) }
         #expect(held == [false, false])
         #expect(Decisions.takesLockPress(canLock: false, seal: nil) == false)
     }
 
     @Test func theJustSealedStateShowsOnlyWhileTheSessionHoldsThePasswordAndNoOtherIsAskedFor() {
         #expect(
-            Decisions.lockedDetailLayout(justSealed: true, hasVerifiedPassword: true, asksForPassword: false) == .justSealed
+            Decisions.lockedDetailLayout(isJustSealed: true, hasVerifiedPassword: true, asksForPassword: false) == .justSealed
         )
         #expect(
-            Decisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: true, asksForPassword: false) == .opening)
+            Decisions.lockedDetailLayout(isJustSealed: false, hasVerifiedPassword: true, asksForPassword: false) == .opening)
         #expect(
-            Decisions.lockedDetailLayout(justSealed: true, hasVerifiedPassword: false, asksForPassword: false) == .prompt)
+            Decisions.lockedDetailLayout(isJustSealed: true, hasVerifiedPassword: false, asksForPassword: false) == .prompt)
         #expect(
-            Decisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: false, asksForPassword: false) == .prompt)
+            Decisions.lockedDetailLayout(isJustSealed: false, hasVerifiedPassword: false, asksForPassword: false) == .prompt)
     }
 
     @Test func aNoteLockedWithAnotherPasswordAsksForItThoughTheSessionHoldsItsOwn() {
         #expect(
-            Decisions.lockedDetailLayout(justSealed: false, hasVerifiedPassword: true, asksForPassword: true) == .prompt)
+            Decisions.lockedDetailLayout(isJustSealed: false, hasVerifiedPassword: true, asksForPassword: true) == .prompt)
     }
 
     @Test func aKeyRoutesStraightToTheNotesWithNoKeyringRead() {
@@ -125,10 +127,10 @@ struct DecisionsTests {
     }
 
     @Test func onlyTheRecordsRefusalOfTheSessionsOwnPasswordDropsIt() {
-        #expect(Decisions.dropsTheSessionPassword(.session("session"), recordRefused: true))
-        #expect(!Decisions.dropsTheSessionPassword(.session("session"), recordRefused: false))
+        #expect(Decisions.dropsSessionPassword(.session("session"), recordRefused: true))
+        #expect(!Decisions.dropsSessionPassword(.session("session"), recordRefused: false))
         #expect(
-            !Decisions.dropsTheSessionPassword(.typed("typed"), recordRefused: true),
+            !Decisions.dropsSessionPassword(.typed("typed"), recordRefused: true),
             "a wrong typed password refused the typed one alone")
     }
 
@@ -221,36 +223,36 @@ struct DecisionsTests {
     @Test func theDetailOfALockedRowStartsFreshOrKeepsWhatStandsAndTheSessionOpensWhatItDidNotSealOrRelock() {
         #expect(
             Decisions.detailSetup(
-                lockedRow: nil, hasCopy: false, standing: nil, sealedHere: false, hasPassword: true, opening: false)
+                lockedNoteID: nil, hasCopy: false, standing: nil, isSealedHere: false, hasPassword: true, isOpening: false)
                 == Decisions.DetailSetup(state: nil, startsOpen: false))
         let open = Decisions.detailSetup(
-            lockedRow: "a", hasCopy: true, standing: nil, sealedHere: false, hasPassword: true, opening: false)
+            lockedNoteID: "a", hasCopy: true, standing: nil, isSealedHere: false, hasPassword: true, isOpening: false)
         #expect(open == Decisions.DetailSetup(state: nil, startsOpen: false), "an open copy gets the editor")
         #expect(
             Decisions.detailSetup(
-                lockedRow: "a", hasCopy: false, standing: nil, sealedHere: false, hasPassword: true, opening: false)
+                lockedNoteID: "a", hasCopy: false, standing: nil, isSealedHere: false, hasPassword: true, isOpening: false)
                 == Decisions.DetailSetup(state: LockedState(noteID: "a"), startsOpen: true))
         #expect(
             Decisions.detailSetup(
-                lockedRow: "a", hasCopy: false, standing: nil, sealedHere: false, hasPassword: false, opening: false)
+                lockedNoteID: "a", hasCopy: false, standing: nil, isSealedHere: false, hasPassword: false, isOpening: false)
                 == Decisions.DetailSetup(state: LockedState(noteID: "a"), startsOpen: false))
         #expect(
             Decisions.detailSetup(
-                lockedRow: "a", hasCopy: false, standing: nil, sealedHere: true, hasPassword: true, opening: false)
+                lockedNoteID: "a", hasCopy: false, standing: nil, isSealedHere: true, hasPassword: true, isOpening: false)
                 == Decisions.DetailSetup(state: LockedState(noteID: "a"), startsOpen: false), "sealed here")
         #expect(
             Decisions.detailSetup(
-                lockedRow: "a", hasCopy: false, standing: nil, sealedHere: false, hasPassword: true, opening: true)
+                lockedNoteID: "a", hasCopy: false, standing: nil, isSealedHere: false, hasPassword: true, isOpening: true)
                 == Decisions.DetailSetup(state: LockedState(noteID: "a"), startsOpen: false), "already opening")
         #expect(
             Decisions.detailSetup(
-                lockedRow: "a", hasCopy: false, standing: LockedState(noteID: "a", relocked: true), sealedHere: false,
-                hasPassword: true, opening: false)
-                == Decisions.DetailSetup(state: LockedState(noteID: "a", relocked: true), startsOpen: false), "relocked")
+                lockedNoteID: "a", hasCopy: false, standing: LockedState(noteID: "a", isRelocked: true), isSealedHere: false,
+                hasPassword: true, isOpening: false)
+                == Decisions.DetailSetup(state: LockedState(noteID: "a", isRelocked: true), startsOpen: false), "relocked")
         #expect(
             Decisions.detailSetup(
-                lockedRow: "b", hasCopy: false, standing: LockedState(noteID: "a", relocked: true), sealedHere: false,
-                hasPassword: true, opening: false)
+                lockedNoteID: "b", hasCopy: false, standing: LockedState(noteID: "a", isRelocked: true), isSealedHere: false,
+                hasPassword: true, isOpening: false)
                 == Decisions.DetailSetup(state: LockedState(noteID: "b"), startsOpen: true),
             "the relock's look dies with its selection"
         )
@@ -260,16 +262,16 @@ struct DecisionsTests {
         let earlier = LockedState(noteID: "a", failure: .couldNotUnlock)
         #expect(
             Decisions.detailSetup(
-                lockedRow: "a", hasCopy: false, standing: earlier, sealedHere: false, hasPassword: true, opening: false)
+                lockedNoteID: "a", hasCopy: false, standing: earlier, isSealedHere: false, hasPassword: true, isOpening: false)
                 == Decisions.DetailSetup(state: earlier, startsOpen: false), "kept with its sentence, and not opened again")
         #expect(
             Decisions.detailSetup(
-                lockedRow: "b", hasCopy: false, standing: earlier, sealedHere: false, hasPassword: true, opening: false)
+                lockedNoteID: "b", hasCopy: false, standing: earlier, isSealedHere: false, hasPassword: true, isOpening: false)
                 == Decisions.DetailSetup(state: LockedState(noteID: "b"), startsOpen: true), "another row starts fresh")
         #expect(
             Decisions.detailSetup(
-                lockedRow: "a", hasCopy: false, standing: LockedState(noteID: "a", failure: nil, asksForPassword: true),
-                sealedHere: false, hasPassword: true, opening: false)
+                lockedNoteID: "a", hasCopy: false, standing: LockedState(noteID: "a", failure: nil, asksForPassword: true),
+                isSealedHere: false, hasPassword: true, isOpening: false)
                 == Decisions.DetailSetup(state: LockedState(noteID: "a", failure: nil, asksForPassword: true), startsOpen: false))
     }
 
@@ -363,9 +365,9 @@ struct DecisionsTests {
         status: SyncStatus, refusal: Message?, keptCommit: Bool, left: [Int], offered: Bool, expected: AttentionLine?
     ) {
         #expect(
-            AttentionLine.first(
+            AttentionLine(
                 status: status, listFailure: refusal, changeNotFinished: keptCommit, leftNotesUpdatedAt: left,
-                undoOffered: offered) == expected)
+                isUndoOffered: offered) == expected)
     }
 
     @Test func theErrorVoiceIsForASyncThatNeedsActionARefusalAndALeftNotesSentence() {

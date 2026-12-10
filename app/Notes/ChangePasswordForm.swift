@@ -21,7 +21,7 @@ struct ChangePasswordForm: View {
                 currentPassword: $currentPassword
             )
             SubmitButton(
-                title: "Change Password", isWorking: model.changeWorking, isEnabled: inputIsValid, action: changePassword
+                title: "Change Password", isWorking: model.isChangeRunning, isEnabled: inputIsValid, action: changePassword
             )
             .accessibilityIdentifier("ChangePasswordSubmit")
             ActionStatus(error: model.changeFailure)
@@ -34,7 +34,7 @@ struct ChangePasswordForm: View {
     }
 
     private func changePassword() {
-        guard inputIsValid, !model.changeWorking else { return }
+        guard inputIsValid, !model.isChangeRunning else { return }
         let current = currentPassword
         let new = newPassword
         Task {

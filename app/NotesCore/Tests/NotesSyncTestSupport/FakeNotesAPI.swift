@@ -5,7 +5,7 @@ public actor FakeNotesAPI: NotesAPI {
     public struct Row: Sendable {
         public var version: Int
         var seq: Int
-        public var deleted: Bool
+        public var isDeleted: Bool
         public var blob: Data?
         public var updatedAt: Int
     }
@@ -48,7 +48,7 @@ public actor FakeNotesAPI: NotesAPI {
             epoch: epoch,
             notes: page.map { noteRow($0.key, $0.value) },
             next: page.last?.value.seq ?? since,
-            more: page.count == maxPageSize
+            hasMore: page.count == maxPageSize
         )
     }
 
@@ -76,14 +76,14 @@ public actor FakeNotesAPI: NotesAPI {
         }
         let version = (existing?.version ?? 0) + 1
         nextSeq += 1
-        notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
+        notes[id] = Row(version: version, seq: nextSeq, isDeleted: deleted, blob: blob, updatedAt: tick())
         if losesResponseAfterApply {
             throw NotesAPIError.network
         }
         return .applied(version: version)
     }
 
-    public func getKeyring() async throws -> KeyringState {
+    public func keyring() async throws -> KeyringState {
         if networkDown { throw NotesAPIError.network }
         guard let blob = keyringBlob else { return .absent }
         return .present(KeyringResponse(version: keyringVersion, blob: blob))
@@ -113,7 +113,7 @@ public actor FakeNotesAPI: NotesAPI {
 
     public func overwriteRow(id: String, version: Int, deleted: Bool, blob: Data?) {
         nextSeq += 1
-        notes[id] = Row(version: version, seq: nextSeq, deleted: deleted, blob: blob, updatedAt: tick())
+        notes[id] = Row(version: version, seq: nextSeq, isDeleted: deleted, blob: blob, updatedAt: tick())
     }
 
     public func replaceEpoch(_ newEpoch: String, rows: [(id: String, version: Int, deleted: Bool, blob: Data?)]) {

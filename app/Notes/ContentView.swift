@@ -33,7 +33,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 Group {
                     if let line = model.attentionLine {
-                        AttentionRow(line: line, undoOffered: model.undoOffer != nil) { model.undoDelete() }
+                        AttentionRow(line: line, isUndoOffered: model.undoOffer != nil) { model.undoDelete() }
                             .padding(.horizontal, 28)
                             .padding(.vertical, 6)
                     }
@@ -63,18 +63,18 @@ struct ContentView: View {
                                     model.saveEdit(id: note.id, to: text)
                                 })
                         )
-                        .disabled(model.lockPress?.working == true)
+                        .disabled(model.lockPress?.isWorking == true)
                     }
                 }
                 .id(note.id)
                 .safeAreaInset(edge: .bottom) {
                     Group {
                         if let press = model.lockPress, press.noteID == note.id {
-                            ActionStatus(error: press.failure, isWorking: press.working)
+                            ActionStatus(error: press.failure, isWorking: press.isWorking)
                         } else if let failure = model.noteStoreFailure {
                             ActionStatus(error: failure)
                         } else if horizontalSizeClass == .compact, let line = model.attentionLine {
-                            AttentionRow(line: line, undoOffered: model.undoOffer != nil) { model.undoDelete() }
+                            AttentionRow(line: line, isUndoOffered: model.undoOffer != nil) { model.undoDelete() }
                                 .padding(.top, 6)
                                 .accessibilityIdentifier("DetailAttentionLine")
                         }
@@ -112,7 +112,7 @@ struct ContentView: View {
                                 .keyboardShortcut("l", modifiers: .command)
                             #endif
                             .accessibilityIdentifier("LockToolbar")
-                            .disabled(!model.lockNoteEnabled)
+                            .disabled(!model.isLockNoteEnabled)
                         }
                     }
                 }
@@ -139,7 +139,7 @@ struct ContentView: View {
         #endif
         .sheet(item: Binding(get: { model.lockSheet }, set: { if $0 == nil { model.lockSheetDismissed() } })) { sheet in
             LockNoteSheet(model: model, noteID: sheet.noteID)
-                .interactiveDismissDisabled(model.lockSheet?.working == true)
+                .interactiveDismissDisabled(model.lockSheet?.isWorking == true)
         }
     }
 
@@ -161,7 +161,7 @@ struct ContentView: View {
 
     private var newNoteButton: some View {
         Button {
-            model.newNote()
+            model.openNewNote()
         } label: {
             Label("New Note", systemImage: "square.and.pencil")
         }
@@ -190,13 +190,13 @@ struct ContentView: View {
 
 private struct AttentionRow: View {
     let line: AttentionLine
-    let undoOffered: Bool
+    let isUndoOffered: Bool
     let undo: () -> Void
 
     var body: some View {
         HStack {
             Text(words).foregroundStyle(line.isError ? Color.red : Color.secondary)
-            if undoOffered {
+            if isUndoOffered {
                 Spacer()
                 Button(action: undo) {
                     // The frame is the target.
@@ -279,14 +279,14 @@ private struct LockedNoteDetailView: View {
             VStack(alignment: .center, spacing: 16) {
                 Label(Message.lockedNote.text, systemImage: "lock.fill")
                 unlockButton
-                ActionStatus(error: detail?.failure, isWorking: detail?.working ?? false)
+                ActionStatus(error: detail?.failure, isWorking: detail?.isWorking ?? false)
             }
             // Centered, not hung from the top like the forms: a top-hung label and button read as a layout accident.
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         case .opening:
             VStack(spacing: 16) {
-                ActionStatus(error: detail?.failure, isWorking: detail?.working ?? false)
+                ActionStatus(error: detail?.failure, isWorking: detail?.isWorking ?? false)
                 // This state has no field, so without the button a failure would have no way back but another note.
                 if detail?.failure != nil {
                     unlockButton
@@ -300,7 +300,7 @@ private struct LockedNoteDetailView: View {
                     prompt: "This note is locked. Enter your password to read it.",
                     password: $password,
                     error: detail?.failure,
-                    isWorking: detail?.working ?? false,
+                    isWorking: detail?.isWorking ?? false,
                     buttonTitle: "Unlock"
                 ) {
                     Task { await model.openLockedNote(id: note.id, password: password) }
@@ -316,12 +316,12 @@ private struct LockedNoteDetailView: View {
         #if os(iOS)
             .buttonStyle(.borderedProminent)
         #endif
-        .disabled(detail?.working ?? false)
+        .disabled(detail?.isWorking ?? false)
     }
 
     private var layout: Decisions.LockedDetailLayout {
         Decisions.lockedDetailLayout(
-            justSealed: detail?.justSealed ?? false, hasVerifiedPassword: model.hasVerifiedPassword,
+            isJustSealed: detail?.isJustSealed ?? false, hasVerifiedPassword: model.hasVerifiedPassword,
             asksForPassword: detail?.asksForPassword ?? false)
     }
 }
@@ -343,7 +343,7 @@ private struct LockNoteSheet: View {
                     prompt: "Enter your password to lock this note. You'll need the same password to unlock it again.",
                     password: $password,
                     error: sheet?.failure,
-                    isWorking: sheet?.working ?? false,
+                    isWorking: sheet?.isWorking ?? false,
                     buttonTitle: "Lock"
                 ) {
                     Task { await model.submitLockSheet(password: password) }
@@ -353,7 +353,7 @@ private struct LockNoteSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     // A Cancel while the seal runs would leave a note still locking behind a sheet already gone.
                     Button("Cancel") { dismiss() }
-                        .disabled(sheet?.working ?? false)
+                        .disabled(sheet?.isWorking ?? false)
                 }
             }
         }

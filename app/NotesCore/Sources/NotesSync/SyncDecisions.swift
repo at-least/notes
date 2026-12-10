@@ -205,13 +205,13 @@ enum SyncDecisions {
     static func walkPlan(point: PullPoint, since: Int, page: ChangesResponse) -> WalkPlan {
         let flipped = page.epoch != point.epoch
         if flipped && since != 0 { return .refetchFromZero }
-        if page.more && page.next == since { return .stalled }
+        if page.hasMore && page.next == since { return .stalled }
         let ids = page.notes.map(\.id)
         if flipped {
-            return .apply(page.more ? .started(ids: ids) : .startedAndEnded(ids: ids))
+            return .apply(page.hasMore ? .started(ids: ids) : .startedAndEnded(ids: ids))
         }
         guard point.isResyncing else { return .apply(.none) }
-        return .apply(page.more ? .continued(ids: ids) : .ended(ids: ids))
+        return .apply(page.hasMore ? .continued(ids: ids) : .ended(ids: ids))
     }
 }
 

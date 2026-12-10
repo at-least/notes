@@ -251,7 +251,7 @@ public final class LocalStore: Sendable {
         }
     }
 
-    public func restoreNote(_ note: Note) throws {
+    public func restore(_ note: Note) throws {
         try database.withLock { db in
             try db.update(
                 """
