@@ -13,8 +13,8 @@ enum PushWrite: Equatable {
     /// The note stands on the server's version now and is still dirty: its text has not gone up.
     var leavesTheNoteDirty: Bool {
         switch self {
-        case .rebase, .rebaseWithCopy, .resurrect: return true
-        case .clean, .remove: return false
+        case .rebase, .rebaseWithCopy: return true
+        case .clean, .remove, .resurrect: return false
         }
     }
 }
