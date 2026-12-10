@@ -24,7 +24,7 @@ extension NotesCrypto {
     static func makeLockedNoteKey(id: String, password: String, iterations: Int) throws -> LockedNoteKey {
         let salt = freshSalt()
         let noteKey = SymmetricKey(size: .bits256)
-        let wrapped = try sealWithPassword(
+        let wrapped = try seal(
             noteKey.withUnsafeBytes(Data.init), password: password,
             salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
         )
@@ -36,7 +36,7 @@ extension NotesCrypto {
     }
 
     public static func sealLockedNote(_ text: String, key: LockedNoteKey) throws -> Data {
-        key.header + (try sealBox(Data(text.utf8), key: key.symmetricKey, aad: lockedNoteAAD(key.id)))
+        key.header + (try seal(Data(text.utf8), key: key.symmetricKey, aad: lockedNoteAAD(key.id)))
     }
 
     public static func makeLockedNote(
@@ -57,7 +57,7 @@ extension NotesCrypto {
     ) throws -> (text: String, key: LockedNoteKey) {
         let parsed = try parseLockedBlob(blob)
         let noteKey = SymmetricKey(
-            data: try openWithPassword(
+            data: try open(
                 parsed.wrap, password: password, salt: parsed.salt,
                 iterations: parsed.iterations, aad: lockedWrapAAD(id)
             ))
@@ -68,7 +68,7 @@ extension NotesCrypto {
     static func openLockedNote(_ blob: Data, key: LockedNoteKey) throws -> String {
         let parsed = try parseLockedBlob(blob)
         return String(
-            decoding: try openBox(parsed.box, key: key.symmetricKey, aad: lockedNoteAAD(key.id)), as: UTF8.self)
+            decoding: try open(parsed.box, key: key.symmetricKey, aad: lockedNoteAAD(key.id)), as: UTF8.self)
     }
 
     public static func isLockedNote(_ blob: Data) -> Bool {

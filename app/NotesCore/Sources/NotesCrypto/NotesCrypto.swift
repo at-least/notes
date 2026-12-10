@@ -16,14 +16,14 @@ public enum NotesCrypto {
     }
 
     public static func encryptNote(_ text: String, id: String, key: SymmetricKey) throws -> Data {
-        Data([noteFormatVersion]) + (try sealBox(Data(text.utf8), key: key, aad: noteAAD(id)))
+        Data([noteFormatVersion]) + (try seal(Data(text.utf8), key: key, aad: noteAAD(id)))
     }
 
     public static func decryptNote(_ blob: Data, id: String, key: SymmetricKey) throws -> String {
         guard blob.first == noteFormatVersion else {
             throw Error.unsupportedBlobFormat
         }
-        return String(decoding: try openBox(blob.dropFirst(), key: key, aad: noteAAD(id)), as: UTF8.self)
+        return String(decoding: try open(blob.dropFirst(), key: key, aad: noteAAD(id)), as: UTF8.self)
     }
 
     private static func noteAAD(_ id: String) -> Data {
@@ -58,12 +58,13 @@ public enum NotesCrypto {
         return SymmetricKey(data: output)
     }
 
-    /// A key is how CryptoKit draws random bytes: from the system generator, with no status to fail on.
+    /// Returns 16 random bytes, drawn as a key: that is how CryptoKit reads the system generator, with no status to
+    /// fail on.
     static func freshSalt() -> Data {
         SymmetricKey(size: .bits128).withUnsafeBytes(Data.init)
     }
 
-    static func sealBox(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
+    static func seal(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
         let sealed = try AES.GCM.seal(plain, using: key, authenticating: aad)
         guard let combined = sealed.combined else {
             preconditionFailure("AES.GCM.seal's default 12-byte nonce always has a combined form")
@@ -71,7 +72,7 @@ public enum NotesCrypto {
         return combined
     }
 
-    static func openBox(_ combined: Data, key: SymmetricKey, aad: Data) throws -> Data {
+    static func open(_ combined: Data, key: SymmetricKey, aad: Data) throws -> Data {
         do {
             let box = try AES.GCM.SealedBox(combined: combined)
             return try AES.GCM.open(box, using: key, authenticating: aad)
@@ -80,18 +81,18 @@ public enum NotesCrypto {
         }
     }
 
-    static func sealWithPassword(
+    static func seal(
         _ secret: Data, password: String, salt: Data, iterations: Int, aad: Data
     ) throws -> Data {
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        return try sealBox(secret, key: wrappingKey, aad: aad)
+        return try seal(secret, key: wrappingKey, aad: aad)
     }
 
-    static func openWithPassword(
+    static func open(
         _ sealed: Data, password: String, salt: Data, iterations: Int, aad: Data
     ) throws -> Data {
         let wrappingKey = try deriveKey(password: Data(password.utf8), salt: salt, iterations: iterations)
-        return try openBox(sealed, key: wrappingKey, aad: aad)
+        return try open(sealed, key: wrappingKey, aad: aad)
     }
 }
 

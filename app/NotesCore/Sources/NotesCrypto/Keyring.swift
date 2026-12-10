@@ -69,7 +69,7 @@ extension NotesCrypto {
         let salt = freshSalt()
         return KeyringBlob.Wrap(
             salt: salt,
-            sealed: try sealWithPassword(
+            sealed: try seal(
                 masterKey.withUnsafeBytes(Data.init), password: password,
                 salt: salt, iterations: iterations, aad: wrapAAD
             )
@@ -78,7 +78,7 @@ extension NotesCrypto {
 
     private static func unwrap(_ wrap: KeyringBlob.Wrap, password: String, iterations: Int) throws -> SymmetricKey {
         SymmetricKey(
-            data: try openWithPassword(
+            data: try open(
                 wrap.sealed, password: password, salt: wrap.salt,
                 iterations: iterations, aad: wrapAAD
             ))
