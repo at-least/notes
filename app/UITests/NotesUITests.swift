@@ -222,11 +222,11 @@ final class NotesUITests: XCTestCase {
     }
 
     private func submitChangePassword(_ app: XCUIApplication, current: String, new: String) throws {
-        let settings = app.buttons["Change Password"]
+        let changePasswordButton = app.buttons["Change Password"]
         XCTAssertTrue(
-            settings.waitForExistence(timeout: 10),
+            changePasswordButton.waitForExistence(timeout: 10),
             "Change Password did not appear in the list's toolbar\n\(app.debugDescription)")
-        settings.tap()
+        changePasswordButton.tap()
         let currentField = app.secureTextFields["Current password"]
         XCTAssertTrue(
             currentField.waitForExistence(timeout: 10),
@@ -1548,11 +1548,11 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
         XCTAssertTrue(lockedRow.exists, "row did not show the locked state\(changed.debugDescription)")
 
-        let settings = changed.buttons["Change Password"]
+        let changePasswordButton = changed.buttons["Change Password"]
         XCTAssertTrue(
-            settings.waitForExistence(timeout: 10),
+            changePasswordButton.waitForExistence(timeout: 10),
             "Change Password did not appear in the list's toolbar\n\(changed.debugDescription)")
-        settings.tap()
+        changePasswordButton.tap()
         let currentField = changed.secureTextFields["Current password"]
         XCTAssertTrue(
             currentField.waitForExistence(timeout: 10),
@@ -2045,7 +2045,7 @@ final class NotesUITests: XCTestCase {
             "the sealed note did not open after the change made from its prompt\n\(changed.debugDescription)")
         XCTAssertFalse(
             changed.secureTextFields["Password"].exists,
-            "the note still asked for the password after the change cached it\n\(changed.debugDescription)")
+            "the note still asked for the password after the change made it the session's password\n\(changed.debugDescription)")
         let value = editor.value as? String ?? ""
         XCTAssertTrue(value.contains("Secret stash"), "the opened note is not the sealed one; editor value: \(value)")
     }

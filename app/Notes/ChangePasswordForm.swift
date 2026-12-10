@@ -3,7 +3,7 @@ import SwiftUI
 /// A plain VStack, not Form: FormColumn says why.
 struct ChangePasswordForm: View {
     let model: AppModel
-    let onSuccess: () -> Void
+    let onClose: () -> Void
     @State private var currentPassword = ""
     @State private var newPassword = ""
 
@@ -56,7 +56,7 @@ struct ChangePasswordForm: View {
             if closed {
                 currentPassword = ""
                 newPassword = ""
-                onSuccess()
+                onClose()
             }
         }
     }
@@ -69,7 +69,7 @@ struct ChangePasswordSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                ChangePasswordForm(model: model, onSuccess: { dismiss() })
+                ChangePasswordForm(model: model, onClose: { dismiss() })
             }
             .navigationTitle("Change Password")
             #if os(iOS)

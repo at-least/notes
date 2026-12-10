@@ -86,7 +86,7 @@ import Testing
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "mine v2")
 }
 
-@Test func aLocallyNewerNoteWinsOverAnOlderRestoredServerRow() async throws {
+@Test func aLocallyNewerNoteWinsOverAnOlderRestoredServerRowInTheSameSync() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -106,7 +106,6 @@ import Testing
     await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: false, blob: old)])
 
     #expect(await sync.syncNow() == .idle)
-    #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "v2")
     #expect(!note.isDirty)
@@ -117,7 +116,7 @@ import Testing
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "v2")
 }
 
-@Test func aServerRestoreRecreatesTheNotesItLost() async throws {
+@Test func aServerRestoreRecreatesTheNotesItLostInTheSameSync() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
@@ -129,10 +128,7 @@ import Testing
     await fake.replaceEpoch("epoch-restored", rows: [])
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try #require(try store.note(id: id)).isDirty)
-
-    #expect(await sync.syncNow() == .idle)
-    let row = try #require(await fake.row(id: id))
+    let row = try #require(await fake.row(id: id), "the sync that found the restore did not send the lost note back")
     #expect(row.version == 1)
     let blob = try #require(row.blob)
     #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "precious")
@@ -445,14 +441,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try #require(try store.note(id: keptID)).isDirty == false)
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try #require(try store.note(id: lostID)).isDirty)
-    #expect(try #require(try store.note(id: otherID)).isDirty == false)
-    #expect(try #require(try store.note(id: keptID)).isDirty == false)
     let calls = await fake.changeCalls()
-    #expect(calls == [0, 1, 2, 3, 3, 0, 1, 2])
-
-    #expect(await sync.syncNow() == .idle)
-    let row = try #require(await fake.row(id: lostID))
+    #expect(Array(calls.prefix(8)) == [0, 1, 2, 3, 3, 0, 1, 2], "the interrupted walk did not resume where it stopped")
+    let row = try #require(await fake.row(id: lostID), "the sweep's note did not go up in the sync that swept it")
     #expect(row.version == 1)
     let blob = try #require(row.blob)
     #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "lost")
@@ -698,10 +689,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "v2 from elsewhere")
-    #expect(note.isDirty)
-
-    #expect(await sync.syncNow() == .idle)
-    #expect(try #require(try store.note(id: id)).isDirty == false)
+    #expect(!note.isDirty, "the kept note did not go up in the sync that found the restore")
     let row = try #require(await fake.row(id: id))
     #expect(!row.deleted)
     let blob = try #require(row.blob)
@@ -759,11 +747,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.replaceEpoch("epoch-restore-2", rows: [(id: lostID, version: 1, deleted: false, blob: lostBlob)])
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try #require(try store.note(id: keptID)).isDirty)
-    #expect(try #require(try store.note(id: lostID)).isDirty == false)
-
-    #expect(await sync.syncNow() == .idle)
-    let row = try #require(await fake.row(id: keptID))
+    let row = try #require(await fake.row(id: keptID), "the swept note did not go up in the sync that swept it")
     #expect(row.version == 1)
     let blob = try #require(row.blob)
     #expect(try NotesCrypto.decryptNote(blob, id: keptID, key: key) == "kept")
@@ -828,11 +812,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.replaceEpoch("epoch-restore-2", rows: [(id: lostID, version: 1, deleted: false, blob: lostBlob)])
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try #require(try store.note(id: keptID)).isDirty)
-    #expect(try #require(try store.note(id: lostID)).isDirty == false)
-
-    #expect(await sync.syncNow() == .idle)
-    let row = try #require(await fake.row(id: keptID))
+    let row = try #require(await fake.row(id: keptID), "the swept note did not go up in the sync that swept it")
     #expect(row.version == 1)
     #expect(try store.notes().allSatisfy { !$0.isDirty })
 }

@@ -386,8 +386,11 @@ public final class LocalStore: Sendable {
         }
     }
 
-    func writePullPage(writes: [RowWrite], resume: Int, epoch: String, resync: ResyncWrite) throws {
+    /// The number of notes the page left dirty: rebased over a restored server's older row, or swept at a resync's end.
+    @discardableResult
+    func writePullPage(writes: [RowWrite], resume: Int, epoch: String, resync: ResyncWrite) throws -> Int {
         try database.withLock { db in
+            var markedDirty = 0
             try db.transaction {
                 for write in writes {
                     switch write {
@@ -418,7 +421,7 @@ public final class LocalStore: Sendable {
                             }
                         )
                     case .rebase(let id, let revision, let base):
-                        try db.update(
+                        markedDirty += try db.update(
                             "UPDATE notes SET dirty = 1, base_version = ? WHERE id = ? AND revision = ?",
                             bind: {
                                 bindInt(in: $0, at: 1, value: base)
@@ -447,15 +450,16 @@ public final class LocalStore: Sendable {
                     try db.recordSeen(ids)
                 case .ended(let ids):
                     try db.recordSeen(ids)
-                    try db.sweep()
+                    markedDirty += try db.sweep()
                 case .startedAndEnded(let ids):
                     try db.update("DELETE FROM resync_seen")
                     try db.recordSeen(ids)
-                    try db.sweep()
+                    markedDirty += try db.sweep()
                 }
                 try db.setSyncValue(forKey: Self.resumeKey, value: String(resume))
                 try db.setSyncValue(forKey: Self.epochKey, value: epoch)
             }
+            return markedDirty
         }
     }
 
@@ -577,8 +581,8 @@ private struct Connection {
         }
     }
 
-    func sweep() throws {
-        try update(
+    func sweep() throws -> Int {
+        let swept = try update(
             """
             UPDATE notes SET dirty = 1, base_version = 0
             WHERE deleted = 0 AND base_version > 0 AND dirty = 0
@@ -587,6 +591,7 @@ private struct Connection {
         try update("DELETE FROM resync_seen")
         try update(
             "DELETE FROM sync_state WHERE key = ?", bind: { bindText(in: $0, at: 1, value: LocalStore.resyncKey) })
+        return swept
     }
 
     func setSyncValue(forKey key: String, value: String) throws {

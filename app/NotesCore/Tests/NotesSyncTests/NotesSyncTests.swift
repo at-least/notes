@@ -615,16 +615,9 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     await fake.replaceEpoch("epoch-2", rows: [(newerID, 1, false, try sealed("old text", id: newerID))])
 
     #expect(await sync.syncNow() == .idle)
-    let kept = try #require(try store.note(id: newerID))
-    #expect(kept.text == "v2 text")
-    #expect(kept.isDirty)
-    #expect(kept.base == 1)
-    let recreated = try #require(try store.note(id: lostID))
-    #expect(recreated.isDirty)
-    #expect(recreated.base == 0)
+    #expect(try store.note(id: newerID)?.text == "v2 text")
+    #expect(try store.notes().allSatisfy { !$0.isDirty }, "the sync that found the restore left a note waiting")
     #expect(try store.pullPoint().pending == false)
-
-    #expect(await sync.syncNow() == .idle)
     #expect(try NotesCrypto.decryptNote(try #require(await fake.row(id: newerID)?.blob), id: newerID, key: key) == "v2 text")
     #expect(try NotesCrypto.decryptNote(try #require(await fake.row(id: lostID)?.blob), id: lostID, key: key) == "lost note")
 }

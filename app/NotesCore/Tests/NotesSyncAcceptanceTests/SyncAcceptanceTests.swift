@@ -447,7 +447,7 @@ private actor Arrival {
 private struct SecondCallerRun {
     let held: String
     let late: String
-    let statuses: (SyncStatus?, SyncStatus?)
+    let statuses: (SyncStatus, SyncStatus)
     let fake: FakeNotesAPI
     let store: LocalStore
 }
