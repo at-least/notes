@@ -290,14 +290,14 @@ func TestAWriteIsNotCancelledByItsRequest(t *testing.T) {
 	handler := newTestRoutes(newTestStore(t, ""), time.Now().UnixMilli, io.Discard)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	for _, tt := range []struct{ name, path, body string }{
-		{"note", "/v1/notes/" + noteA, `{"base_version":0,"deleted":false,"blob":"eA=="}`},
-		{"keyring", "/v1/keyring", `{"base_version":0,"blob":"eA=="}`},
+	for _, tt := range []struct{ name, path, body, want string }{
+		{"note", "/v1/notes/" + noteA, `{"base_version":0,"deleted":false,"blob":"eA=="}`, `{"version":1}`},
+		{"keyring", "/v1/keyring", `{"base_version":0,"blob":"eA=="}`, `{}`},
 	} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, tt.path, strings.NewReader(tt.body)).WithContext(ctx))
-		if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != `{"version":1}` {
-			t.Errorf("a %s's put whose request is cancelled: status %d body %s, want 200 {\"version\":1}", tt.name, recorder.Code, recorder.Body.String())
+		if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != tt.want {
+			t.Errorf("a %s's put whose request is cancelled: status %d body %s, want 200 %s", tt.name, recorder.Code, recorder.Body.String(), tt.want)
 		}
 	}
 }

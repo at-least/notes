@@ -466,41 +466,38 @@ func TestKeyringMissingWithBaseIs400(t *testing.T) {
 	}
 }
 
-func TestKeyringCreateReturnsVersionOne(t *testing.T) {
+func TestKeyringCreateAnswersAnEmptyObject(t *testing.T) {
 	ts := newTestServer(t, "")
 	c := client{t, ts}
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
-	if status != 200 {
-		t.Fatalf("create keyring: status %d, want 200", status)
+	if status != 200 || body == nil || len(body) != 0 {
+		t.Fatalf("create keyring: status %d body %v, want 200 {}", status, body)
 	}
-	if body["version"] != float64(1) {
-		t.Fatalf("version: %v, want 1", body["version"])
+	if _, body = c.do("GET", "/v1/keyring", nil); body["version"] != float64(1) {
+		t.Fatalf("version after create: %v, want 1", body["version"])
 	}
 }
 
-func TestKeyringRecreateConflictsWithCurrentVersion(t *testing.T) {
+func TestKeyringRecreateConflictsWithAnEmptyObject(t *testing.T) {
 	ts := newTestServer(t, "")
 	c := client{t, ts}
 	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("again")})
-	if status != 409 {
-		t.Fatalf("recreate: status %d, want 409", status)
-	}
-	if body["version"] != float64(1) {
-		t.Fatalf("conflict version: %v, want 1", body["version"])
+	if status != 409 || body == nil || len(body) != 0 {
+		t.Fatalf("recreate: status %d body %v, want 409 {}", status, body)
 	}
 }
 
-func TestKeyringStaleBaseConflictsWithCurrentVersion(t *testing.T) {
+func TestKeyringStaleBaseConflictsWithAnEmptyObject(t *testing.T) {
 	ts := newTestServer(t, "")
 	c := client{t, ts}
 	c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("wrapped")})
 	status, body := c.do("PUT", "/v1/keyring", map[string]any{"base_version": 5, "blob": blobOf("x")})
-	if status != 409 {
-		t.Fatalf("stale base: status %d, want 409", status)
+	if status != 409 || body == nil || len(body) != 0 {
+		t.Fatalf("stale base: status %d body %v, want 409 {}", status, body)
 	}
-	if body["version"] != float64(1) {
-		t.Fatalf("conflict version: %v, want 1", body["version"])
+	if _, body = c.do("GET", "/v1/keyring", nil); body["version"] != float64(1) {
+		t.Fatalf("version after the stale put: %v, want 1", body["version"])
 	}
 }
 
@@ -881,8 +878,8 @@ func TestARefusedCommitDoesNotRefuseTheNextWrite(t *testing.T) {
 		t.Fatalf("a put whose commit is refused: status %d body %v, want 500 {\"error\": \"write note\"}", status, body)
 	}
 	status, body = c.do("PUT", "/v1/keyring", map[string]any{"base_version": 0, "blob": blobOf("k")})
-	if status != 200 || body["version"] != float64(1) {
-		t.Errorf("the keyring's put right after: status %d body %v, want 200 {\"version\": 1}", status, body)
+	if status != 200 || body == nil || len(body) != 0 {
+		t.Errorf("the keyring's put right after: status %d body %v, want 200 {}", status, body)
 	}
 	status, body = c.do("GET", "/v1/changes?since=0", nil)
 	if status != 200 {
