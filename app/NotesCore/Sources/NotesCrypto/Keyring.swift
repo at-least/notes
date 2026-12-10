@@ -50,9 +50,9 @@ extension NotesCrypto {
             keyring.wraps.password, password: currentPassword, iterations: keyring.iterations
         )
         let updated = KeyringBlob(
-            format: keyring.format,
+            format: NotesCrypto.keyringFormatVersion,
             keyID: keyring.keyID,
-            kdf: keyring.kdf,
+            kdf: KeyringBlob.kdfName,
             iterations: pbkdf2Iterations,
             wraps: KeyringBlob.Wraps(
                 password: try wrap(masterKey: masterKey, password: newPassword, iterations: pbkdf2Iterations)

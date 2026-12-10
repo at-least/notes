@@ -346,7 +346,9 @@ Three writes are not guarded by `revision`, and none touches content: an accepte
 `Sync` is an actor; one sync runs at a time. The app gives it the device's locale and calendar, whose time zone
 dates the undecryptable sentence and a conflict copy's line. A sync is: keyring check (see Stale key), push, then pull. A call
 while a sync runs waits for it, and one more sync runs for every caller that arrived meanwhile, each getting its
-status: an edit made during a sync is pushed as soon as that sync ends, not at the next trigger. With no second caller, no second run.
+status: an edit made during a sync is pushed as soon as that sync ends, not at the next trigger. A run that leaves a note
+dirty on the server's version (the push rebased it, or the pull kept it over a restored server's older row or swept
+it as lost) is followed by one more run, once per sync; the last run's status is the sync's.
 
 **Push**: the snapshot is the dirty notes' ids, oldest edit first (ties by id); each row is read again right before its own
 request, so a note edited while earlier notes uploaded goes up with its latest text and guard.
@@ -412,7 +414,7 @@ per page, saving `resume = next` and `epoch` in it. Per row:
   a 0x01 row decrypts into `text`. Either way `base_version = row.version`, `edited_at = row.updated_at`, on the
   local row or inserted as a new one.
 After a full resync, every clean local note with `base_version > 0` whose id the pull did not return was lost in the
-restore: set `base_version = 0` and mark it dirty, so the next push re-creates it.
+restore: set `base_version = 0` and mark it dirty; the same sync's second run re-creates it.
 
 **When**: app launch, app becomes active (on the notes screen alone: the no-connection screen rechecks instead,
 and nothing runs on the unlock and setup screens), at once when a lock or a Change Password finds no keyring on the

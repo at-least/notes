@@ -200,6 +200,6 @@ private struct SettingsChangePassword: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ChangePasswordForm(model: model, onSuccess: { dismiss() })
+        ChangePasswordForm(model: model, onClose: { dismiss() })
     }
 }

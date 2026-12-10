@@ -54,7 +54,7 @@ public actor Sync {
         }
     }
 
-    /// The status, and whether the push left a note dirty on the server's version: it goes up in the same sync, once.
+    /// The status, and whether the sync left a note dirty on the server's version: it goes up in the same sync, once.
     private func run() async -> (SyncStatus, leftDirty: Bool) {
         let started = ContinuousClock.now
         var refusals = Refusals()
@@ -69,7 +69,8 @@ public actor Sync {
             }
             if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
             leftDirty = try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals, counts: &counts)
-            try await pull(key: key, counts: &counts)
+            let pullLeftDirty = try await pull(key: key, counts: &counts)
+            leftDirty = leftDirty || pullLeftDirty
             end = nil
         } catch let stop as SyncEnd {
             end = stop
@@ -131,7 +132,9 @@ public actor Sync {
         return leftDirty
     }
 
-    private func pull(key: SymmetricKey, counts: inout RunCounts) async throws {
+    /// Whether the pull left a note dirty: a rebase on a restored server, or the sweep at a resync's end.
+    private func pull(key: SymmetricKey, counts: inout RunCounts) async throws -> Bool {
+        var leftDirty = false
         var point = try store.pullPoint()
         var since = point.resume
         while true {
@@ -148,11 +151,13 @@ public actor Sync {
             }
             let local = try store.notes(ids: page.notes.map(\.id))
             let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
-            try store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
+            let markedDirty = try store.writePullPage(
+                writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
             counts.pulled += page.notes.count
+            if markedDirty > 0 { leftDirty = true }
             point = PullPoint(resume: page.next, epoch: page.epoch, pending: resync.walkContinues)
             since = page.next
-            if !page.more { return }
+            if !page.more { return leftDirty }
         }
     }
 }
