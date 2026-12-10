@@ -5,9 +5,12 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1051,5 +1054,30 @@ func TestTwoServersOnOneDatabaseAnswerEveryWrite(t *testing.T) {
 	_, body := servers[0].do("GET", "/v1/changes?since=0", nil)
 	if notes, ok := body["notes"].([]any); !ok || len(notes) != puts {
 		t.Errorf("changes after both servers' writes: %d rows, want %d", len(notes), puts)
+	}
+}
+
+func TestServeClosesItsDatabaseWhenItStops(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "notes.db")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- serve(listener, dbPath) }()
+	if status, _ := putNote(client{t, "http://" + listener.Addr().String()}, noteA, 0, blobOf("v1")); status != 200 {
+		t.Fatalf("create: status %d, want 200", status)
+	}
+	if _, err := os.Stat(dbPath + "-wal"); err != nil {
+		t.Fatalf("the served database kept no -wal file to begin with: %v", err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close the listener: %v", err)
+	}
+	if err := <-served; !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("serve returned %v once its listener closed, want %v", err, net.ErrClosed)
+	}
+	if _, err := os.Stat(dbPath + "-wal"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after serve stopped, %s-wal still exists (stat: %v): the database was left open", filepath.Base(dbPath), err)
 	}
 }

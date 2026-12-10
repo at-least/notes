@@ -28,6 +28,7 @@ func serve(listener net.Listener, dbPath string) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", dbPath, err)
 	}
+	defer store.db.Close()
 	server := &server{
 		store:        store,
 		epoch:        newEpoch(),
