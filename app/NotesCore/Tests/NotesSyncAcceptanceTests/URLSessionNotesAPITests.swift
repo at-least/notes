@@ -293,22 +293,24 @@ struct URLSessionNotesAPITests {
                 == .present(KeyringResponse(version: 3, blob: Data([0, 1, 2]))))
     }
 
-    @Test func putKeyringReturnsTheAppliedVersion() async throws {
+    @Test func putKeyringSendsTheBaseAndTheBlob() async throws {
         StubURLProtocol.handler = { request in
             #expect(request.url?.path == "/v1/keyring")
             let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(request))) as? [String: Any]
             #expect(body?["base_version"] as? Int == 1)
             #expect(body?["blob"] as? String == Data([9]).base64EncodedString())
-            return (200, Data(#"{"version":7}"#.utf8))
+            return (200, Data("{}".utf8))
         }
-        let outcome = try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
-        #expect(outcome == .applied(version: 7))
+        _ = try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
     }
 
-    @Test func putKeyring409CarriesTheCurrentVersion() async throws {
-        StubURLProtocol.handler = { _ in (409, Data(#"{"version":3}"#.utf8)) }
-        let outcome = try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9]))
-        #expect(outcome == .conflict(currentVersion: 3))
+    /// A server built before the answer became `{}` still sends `{"version"}`: the client reads the status alone.
+    @Test(arguments: ["{}", #"{"version":7}"#])
+    func putKeyringIsAppliedOn200AndConflictOn409WhateverTheBody(body: String) async throws {
+        StubURLProtocol.handler = { _ in (200, Data(body.utf8)) }
+        #expect(try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9])) == .applied)
+        StubURLProtocol.handler = { _ in (409, Data(body.utf8)) }
+        #expect(try await Self.makeStubbedAPI().putKeyring(baseVersion: 1, blob: Data([9])) == .conflict)
     }
 
     @Test func connectionLostTransportCodesAreNetworkErrors() async throws {

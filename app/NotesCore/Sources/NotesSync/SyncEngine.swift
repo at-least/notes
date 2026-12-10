@@ -123,7 +123,7 @@ public actor Sync {
                 }
                 if write.leavesTheNoteDirty { leftDirty = true }
             } catch let error as NotesAPIError {
-                guard let refused = refusals.refusing(error, title: note.title) else { throw error }
+                guard let refused = refusals.refusing(error, note: RefusedNote(note)) else { throw error }
                 logger.log(
                     "note \(note.id, privacy: .public) refused by the server: \(String(describing: error), privacy: .public)")
                 refusals = refused

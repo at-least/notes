@@ -104,7 +104,7 @@ final class NotesUITests: XCTestCase {
         if setupScreenShown {
             click(passwordField)
             passwordField.typeText(Self.password)
-            click(app.buttons["Set Password"])
+            click(app.buttons["Create Password"])
         }
         return (app, setupScreenShown)
     }
@@ -696,11 +696,12 @@ final class NotesUITests: XCTestCase {
         let secondRow = app.staticTexts["Second note"]
         XCTAssertTrue(secondRow.waitForExistence(timeout: 10), "second row did not appear\n\(app.debugDescription)")
         secondRow.tap()
-        let renderedSecond = app.staticTexts.containing(
-            NSPredicate(format: "label CONTAINS 'plain second body'")
-        ).firstMatch
-        XCTAssertTrue(renderedSecond.waitForExistence(timeout: 10), "preview did not carry across the note switch")
-        XCTAssertFalse(app.textViews.firstMatch.exists, "the editor replaced the preview after a note switch")
+        let editorAgain = app.textViews.firstMatch
+        XCTAssertTrue(editorAgain.waitForExistence(timeout: 10), "a note chosen from the list opened in the preview")
+        XCTAssertEqual(
+            settledEditorText(editorAgain, expected: "# Second note\n\nplain second body"),
+            "# Second note\n\nplain second body",
+            "the note chosen after a preview does not show its markdown in the editor")
 
         XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
         XCTAssertTrue(
@@ -1096,8 +1097,8 @@ final class NotesUITests: XCTestCase {
             "the app did not return to setup after the server lost its keyring\n\(relaunched.debugDescription)"
         )
         XCTAssertTrue(
-            relaunched.buttons["Set Password"].exists,
-            "the screen is not setup (no Set Password button)\n\(relaunched.debugDescription)"
+            relaunched.buttons["Create Password"].exists,
+            "the screen is not setup (no Create Password button)\n\(relaunched.debugDescription)"
         )
     }
 
@@ -1106,6 +1107,9 @@ final class NotesUITests: XCTestCase {
         XCTAssertEqual(
             refused.field.frame.minY, refused.fieldTop, accuracy: 1,
             "the refusal moved the field the typing goes back to")
+        XCTAssertEqual(
+            refused.button.frame.minY, refused.buttonTop, accuracy: 1,
+            "the refusal moved the button: its sentence stands over it")
     }
 
     #if os(iOS)
@@ -1120,7 +1124,10 @@ final class NotesUITests: XCTestCase {
     #endif
 
     private func unlockScreenRefusingAWrongPassword(contentSize: String? = nil) throws
-        -> (field: XCUIElement, fieldTop: CGFloat, prompt: XCUIElement, promptHeight: CGFloat)
+        -> (
+            field: XCUIElement, fieldTop: CGFloat, prompt: XCUIElement, promptHeight: CGFloat, button: XCUIElement,
+            buttonTop: CGFloat
+        )
     {
         let (app, setupScreenShown) = try setUpThroughSetupFlow()
         XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
@@ -1142,12 +1149,14 @@ final class NotesUITests: XCTestCase {
         click(passwordField)
         passwordField.typeText("wrong password")
         let fieldTop = passwordField.frame.minY
-        click(relaunched.buttons["Unlock"])
+        let button = relaunched.buttons["Unlock"]
+        let buttonTop = button.frame.minY
+        click(button)
         let refused = relaunched.staticTexts["That password is incorrect. Try again."]
         XCTAssertTrue(
             refused.waitForExistence(timeout: 30),
             "the wrong password was never refused on the unlock screen\(relaunched.debugDescription)")
-        return (passwordField, fieldTop, prompt, promptHeight)
+        return (passwordField, fieldTop, prompt, promptHeight, button, buttonTop)
     }
 
     func testASecondDeviceUnlocksWithTheFirstOnesPasswordAndKeepsTheKey() throws {
@@ -2051,7 +2060,7 @@ final class NotesUITests: XCTestCase {
     }
 
     #if os(iOS)
-        func testAFailedOpenOfTheSessionsPasswordOffersItsRetryUnderTheSentence() throws {
+        func testALockedNoteTheSessionsPasswordCannotOpenAsksForItsPasswordAtOnceWithTheKeyringDamaged() throws {
             let (app, setupScreenShown) = try setUpThroughSetupFlow()
             XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
             XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
@@ -2086,40 +2095,31 @@ final class NotesUITests: XCTestCase {
                 XCTWaiter.wait(for: [arrived], timeout: 30), .completed,
                 "the note locked under another password never reached this device\(fresh.debugDescription)")
 
-            // The server's keyring no longer parses, so the refused open can say only what is wrong with it.
+            // The server's keyring no longer parses: opening the note needs none of it.
             var damaged = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
-            let keyring = damaged["keyringBlob"]
             damaged["keyringBlob"] = ServerKeyring.unreadable
             try writeServerState(damaged)
             lockedRows.element(boundBy: 1).tap()
-            let sentence = fresh.staticTexts[
-                "The server's password record is damaged. "
-                    + "Notes can't sync, lock, unlock or change a password until it is repaired."
-            ]
-            XCTAssertTrue(
-                sentence.waitForExistence(timeout: 30),
-                "the refused open never said what is wrong with the keyring\(fresh.debugDescription)")
-            let retry = fresh.buttons["Unlock"]
-            XCTAssertTrue(
-                retry.waitForExistence(timeout: 5),
-                "a failed open of the session's password offers no way to try it again\(fresh.debugDescription)")
-            XCTAssertTrue(retry.isHittable, "the retry is covered\(fresh.debugDescription)")
-            XCTAssertGreaterThanOrEqual(
-                retry.frame.minY, sentence.frame.maxY, "the retry does not stand under the sentence")
-
-            var repaired = damaged
-            repaired["keyringBlob"] = keyring
-            try writeServerState(repaired)
-            retry.tap()
             let asked = fresh.staticTexts[
                 "This note wasn't locked with your current password. Enter the password it was locked with."
             ]
             XCTAssertTrue(
                 asked.waitForExistence(timeout: 30),
-                "the retry under the sentence did not open the note again\(fresh.debugDescription)")
+                "the refused open did not ask for the password the note was locked with\(fresh.debugDescription)")
+            let prompt = fresh.secureTextFields["Password"]
             XCTAssertTrue(
-                fresh.secureTextFields["Password"].waitForExistence(timeout: 5),
-                "the retried open asked for a password and no field took it\(fresh.debugDescription)")
+                prompt.waitForExistence(timeout: 5),
+                "the sentence asked for a password and no field took it\(fresh.debugDescription)")
+            click(prompt)
+            prompt.typeText("fixture password 12")
+            click(fresh.buttons["Unlock"])
+            let editor = fresh.textViews.firstMatch
+            XCTAssertTrue(
+                editor.waitForExistence(timeout: 30),
+                "the password the note was locked with did not open it with the keyring damaged\(fresh.debugDescription)")
+            let value = editor.value as? String ?? ""
+            XCTAssertTrue(
+                value.contains("locked fixture text"), "the opened note is not the arriving one; editor value: \(value)")
         }
     #endif
 }

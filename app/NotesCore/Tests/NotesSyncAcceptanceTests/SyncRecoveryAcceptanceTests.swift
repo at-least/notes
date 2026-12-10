@@ -635,6 +635,24 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(copy.text == "Conflicted copy of “mine v2”, \(date)\n\ntheirs")
 }
 
+@Test func aConflictCopysLineQuotesTheTitleAsTheListShowsIt() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "mine", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    await fake.overwriteRow(
+        id: id, version: 2, deleted: false, blob: try NotesCrypto.encryptNote("theirs", id: id, key: key))
+    try store.setText(id: id, text: "## Trip **plan** with [maps](https://example.com)", now: 2)
+    #expect(await sync.syncNow() == .idle)
+
+    let copy = try #require(try store.notes().first { $0.id != id })
+    #expect(try #require(copy.text).hasPrefix("Conflicted copy of “Trip plan with maps”, "))
+}
+
 @Test func aConflictCopyTookTheServersEditTime() async throws {
     let key = NotesCrypto.generateMasterKey()
     let fake = FakeNotesAPI()

@@ -8,34 +8,23 @@ struct ChangePasswordForm: View {
     @State private var newPassword = ""
 
     private var inputIsValid: Bool {
-        model.hasPendingCommit || (!currentPassword.isEmpty && !newPassword.isEmpty)
+        !currentPassword.isEmpty && !newPassword.isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // macOS's Settings window has no title of its own, so the heading is the pane's name there.
-            #if os(macOS)
-                Text("Change Password")
-                    .font(.title2.weight(.semibold))
-            #endif
-            if !model.hasPendingCommit {
-                NewPasswordFields(
-                    password: $newPassword,
-                    passwordLabel: "New password",
-                    onSubmit: changePassword,
-                    error: model.changeFailure,
-                    currentPassword: $currentPassword
-                )
-            }
-            ActionStatus(error: model.changeFailure, isWorking: model.changeWorking)
-            Button("Change Password") {
-                changePassword()
-            }
+            NewPasswordFields(
+                password: $newPassword,
+                passwordLabel: "New password",
+                onSubmit: changePassword,
+                error: model.changeFailure,
+                currentPassword: $currentPassword
+            )
+            SubmitButton(
+                title: "Change Password", isWorking: model.changeWorking, isEnabled: inputIsValid, action: changePassword
+            )
             .accessibilityIdentifier("ChangePasswordSubmit")
-            #if os(iOS)
-                .buttonStyle(.borderedProminent)
-            #endif
-            .disabled(!inputIsValid || model.changeWorking)
+            ActionStatus(error: model.changeFailure)
         }
         .padding(24)
         .frame(maxWidth: 400, alignment: .leading)
@@ -49,11 +38,7 @@ struct ChangePasswordForm: View {
         let current = currentPassword
         let new = newPassword
         Task {
-            let closed =
-                model.hasPendingCommit
-                ? await model.retryKeptCommit()
-                : await model.changePassword(current: current, new: new)
-            if closed {
+            if await model.changePassword(current: current, new: new) {
                 currentPassword = ""
                 newPassword = ""
                 onClose()

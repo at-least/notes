@@ -1,4 +1,5 @@
 import Foundation
+import NotesSync
 import SwiftUI
 
 enum Markdown {
@@ -89,7 +90,7 @@ enum Markdown {
     }
 
     static func render(line: String) -> Rendered {
-        let parsed = parse(line: line)
+        let parsed = InlineMarkdown.parse(line: line)
         var styled = parsed.styled
         if parsed.headingLevel > 0 {
             // Size alone leaves a heading weaker than the text around it.
@@ -101,30 +102,5 @@ enum Markdown {
             styled = AttributedString(" ")
         }
         return Rendered(styled: styled, isHeading: parsed.headingLevel > 0)
-    }
-
-    static func plain(line: String) -> String {
-        String(parse(line: line).styled.characters)
-    }
-
-    private struct Parsed {
-        var styled: AttributedString
-        var headingLevel: Int
-    }
-
-    private static func parse(line: String) -> Parsed {
-        var styled =
-            (try? AttributedString(
-                markdown: line,
-                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-            )) ?? AttributedString(line)
-        let markers = line.prefix(while: { $0 == "#" })
-        var headingLevel = 0
-        if (1...3).contains(markers.count), line.dropFirst(markers.count).hasPrefix(" ") {
-            styled.removeSubrange(
-                styled.startIndex..<styled.index(styled.startIndex, offsetByCharacters: markers.count + 1))
-            headingLevel = markers.count
-        }
-        return Parsed(styled: styled, headingLevel: headingLevel)
     }
 }

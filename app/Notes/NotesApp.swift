@@ -78,20 +78,26 @@ struct NotesApp: App {
                             model?.newNote()
                         }
                         .keyboardShortcut("n")
-                    }
-                    CommandMenu("Note") {
                         Button("Lock Note") {
                             model?.pressLock()
                         }
                         .keyboardShortcut("l")
                         .disabled(model?.lockNoteEnabled != true)
                     }
+                    CommandGroup(replacing: .appSettings) {
+                        ChangePasswordMenuItem()
+                    }
                 }
-            Settings {
+            // A Window, not Settings: macOS 27.2 keeps the stock "Settings…" item beside a replacement of its group
+            // (measured 2026-12-10), and the app has one form, not a list of settings.
+            Window("Change Password", id: changePasswordWindowID) {
                 if let model {
-                    SettingsChangePassword(model: model)
+                    ChangePasswordWindow(model: model)
                 }
             }
+            .windowResizability(.contentSize)
+            .restorationBehavior(.disabled)
+            .commandsRemoved()
         #else
             WindowGroup { root }
         #endif
@@ -195,11 +201,46 @@ private struct AppRootView: View {
     }
 }
 
-private struct SettingsChangePassword: View {
-    let model: AppModel
-    @Environment(\.dismiss) private var dismiss
+#if os(macOS)
+    private let changePasswordWindowID = "change-password"
 
-    var body: some View {
-        ChangePasswordForm(model: model, onClose: { dismiss() })
+    private struct ChangePasswordMenuItem: View {
+        @Environment(\.openWindow) private var openWindow
+
+        var body: some View {
+            Button("Change Password…") { openWindow(id: changePasswordWindowID) }
+                .keyboardShortcut(",")
+        }
     }
-}
+
+    private struct ChangePasswordWindow: View {
+        let model: AppModel
+        @Environment(\.dismiss) private var dismiss
+
+        private var pane: Decisions.ChangePasswordPane {
+            Decisions.changePasswordPane(model.phase)
+        }
+
+        var body: some View {
+            Group {
+                switch pane {
+                case .form:
+                    ChangePasswordForm(model: model, onClose: { dismiss() })
+                case .unavailable(let why):
+                    ContentUnavailableView {
+                        Label("Change Password", systemImage: "key")
+                    } description: {
+                        Text(why.text)
+                    }
+                    .frame(width: 400, height: 220)
+                }
+            }
+            // The form goes with the notes screen: a sync that ends the session closes the window.
+            .onChange(of: pane == .form) { wasForm, isForm in
+                if wasForm, !isForm {
+                    dismiss()
+                }
+            }
+        }
+    }
+#endif

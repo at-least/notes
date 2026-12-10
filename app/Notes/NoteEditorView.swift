@@ -157,43 +157,7 @@ private struct MarkdownPreview: View {
             }
 
             func makeToolbar() -> UIView {
-                let stack = UIStackView(arrangedSubviews: [
-                    makeSymbolButton("number", identifier: "Markdown Heading", label: "Heading") { self.transform(.heading) },
-                    makeSymbolButton("bold", identifier: "Markdown Bold", label: "Bold") { self.transform(.bold) },
-                    makeSymbolButton("italic", identifier: "Markdown Italic", label: "Italic") { self.transform(.italic) },
-                    makeSymbolButton(
-                        "chevron.left.forwardslash.chevron.right", identifier: "Markdown Code", label: "Code"
-                    ) { self.transform(.code) },
-                    makeSymbolButton("link", identifier: "Markdown Link", label: "Link") { self.transform(.link) },
-                    makeSymbolButton("list.bullet", identifier: "Markdown List", label: "List") { self.transform(.list) },
-                ])
-                stack.axis = .horizontal
-                stack.distribution = .fillEqually
-                // The keyboard sizes the accessory from its frame plus this mask; constraints alone left the bar at
-                // zero size (iOS 27.2 simulator).
-                let bar = UIView(frame: CGRect(x: 0, y: 0, width: 402, height: 44))
-                bar.autoresizingMask = .flexibleWidth
-                bar.addSubview(stack)
-                stack.translatesAutoresizingMaskIntoConstraints = false
-                NSLayoutConstraint.activate([
-                    stack.topAnchor.constraint(equalTo: bar.topAnchor),
-                    stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
-                    stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
-                    stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
-                    bar.heightAnchor.constraint(equalToConstant: 44),
-                ])
-                return bar
-            }
-
-            private func makeSymbolButton(
-                _ systemName: String, identifier: String, label: String, action: @escaping () -> Void
-            ) -> UIButton {
-                let button = UIButton(type: .system)
-                button.setImage(UIImage(systemName: systemName), for: .normal)
-                button.accessibilityIdentifier = identifier
-                button.accessibilityLabel = label
-                button.addAction(UIAction { _ in action() }, for: .touchUpInside)
-                return button
+                MarkdownBar.make { [weak self] tool in self?.transform(tool) }
             }
 
             /// Setting textView.text resets the selection: `selection` always goes last.
@@ -208,6 +172,52 @@ private struct MarkdownPreview: View {
                 guard let textView else { return }
                 apply(Markdown.apply(tool, text: textView.text, selection: textView.selectedRange))
             }
+        }
+    }
+
+    /// The keyboard's Markdown buttons.
+    @MainActor
+    enum MarkdownBar {
+        static func make(_ apply: @escaping @MainActor (Markdown.Tool) -> Void) -> UIView {
+            let stack = UIStackView(arrangedSubviews: [
+                symbolButton("number", identifier: "Markdown Heading", label: "Heading") { apply(.heading) },
+                symbolButton("bold", identifier: "Markdown Bold", label: "Bold") { apply(.bold) },
+                symbolButton("italic", identifier: "Markdown Italic", label: "Italic") { apply(.italic) },
+                symbolButton("chevron.left.forwardslash.chevron.right", identifier: "Markdown Code", label: "Code") {
+                    apply(.code)
+                },
+                symbolButton("link", identifier: "Markdown Link", label: "Link") { apply(.link) },
+                symbolButton("list.bullet", identifier: "Markdown List", label: "List") { apply(.list) },
+            ])
+            stack.axis = .horizontal
+            stack.distribution = .fillEqually
+            // The keyboard sizes the accessory from its frame plus this mask; constraints alone left the bar at
+            // zero size (iOS 27.2 simulator).
+            let bar = UIView(frame: CGRect(x: 0, y: 0, width: 402, height: 44))
+            bar.autoresizingMask = .flexibleWidth
+            // Formatting glyphs, not actions: the accent would read as a row of links.
+            bar.tintColor = .label
+            bar.addSubview(stack)
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: bar.topAnchor),
+                stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+                stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+                bar.heightAnchor.constraint(equalToConstant: 44),
+            ])
+            return bar
+        }
+
+        private static func symbolButton(
+            _ systemName: String, identifier: String, label: String, action: @escaping @MainActor () -> Void
+        ) -> UIButton {
+            let button = UIButton(type: .system)
+            button.setImage(UIImage(systemName: systemName), for: .normal)
+            button.accessibilityIdentifier = identifier
+            button.accessibilityLabel = label
+            button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+            return button
         }
     }
 

@@ -67,12 +67,12 @@ public struct URLSessionNotesAPI: NotesAPI {
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(PutKeyringBody(baseVersion: baseVersion, blob: blob))
-        let (status, body) = try await send(request)
+        let (status, _) = try await send(request)
         switch status {
         case 200:
-            return .applied(version: try decode(VersionResponse.self, from: body).version)
+            return .applied
         case 409:
-            return .conflict(currentVersion: try decode(VersionResponse.self, from: body).version)
+            return .conflict
         default:
             throw httpError(status)
         }
