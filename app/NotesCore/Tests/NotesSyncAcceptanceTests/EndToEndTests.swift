@@ -57,7 +57,7 @@ func twoDevicesSyncThroughLabServer() async throws {
     let api = URLSessionNotesAPI(baseURL: baseURL)
     let key = NotesCrypto.generateMasterKey()
     let keyringData = try makeKeyringData(key: key, password: "e2e password 12")
-    #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied(version: 1))
+    #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied)
 
     func makeDevice() throws -> (store: LocalStore, sync: Sync) {
         let store = try LocalStore(path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))

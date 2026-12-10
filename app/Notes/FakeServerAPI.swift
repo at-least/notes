@@ -161,7 +161,7 @@ import NotesSync
             } catch CocoaError.fileNoSuchFile {
             }
             if state.keyringBlob != nil, state.keyringVersion != baseVersion {
-                return .conflict(currentVersion: state.keyringVersion)
+                return .conflict
             }
             if state.keyringBlob == nil, baseVersion != 0 {
                 throw NotesAPIError.badRequest
@@ -169,7 +169,7 @@ import NotesSync
             state.keyringVersion = baseVersion + 1
             state.keyringBlob = blob
             try save()
-            return .applied(version: state.keyringVersion)
+            return .applied
         }
 
         func replaceKeyring(with blob: Data) throws {

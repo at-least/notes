@@ -302,7 +302,7 @@ private func namedDay(_ seconds: Double, locale: Locale, calendar: Calendar) -> 
 }
 
 private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncStatus)] {
-    let keychain = "Notes can't read its key in the Keychain. Unlock the device and try again."
+    let keychain = "Notes can't read its key in the Keychain. Unlock the device. Notes will try again."
     let keyring =
         "The server's password record is damaged. "
         + "Notes can't sync, lock, unlock or change a password until it is repaired."
@@ -310,9 +310,9 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
     let couldNot = "Notes couldn't sync. It will try again."
     let tooLarge = SyncStatus.failed("“Big” is too large to sync. Shorten it or split it.")
     let rejected = SyncStatus.failed("“Bad” couldn't sync. Copy its text into a new note.")
-    let big = Refusals(tooLargeTitle: "Big", rejectedTitle: nil)
-    let bad = Refusals(tooLargeTitle: nil, rejectedTitle: "Bad")
-    let both = Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad")
+    let big = Refusals(tooLarge: .titled("Big"), rejected: nil)
+    let bad = Refusals(tooLarge: nil, rejected: .titled("Bad"))
+    let both = Refusals(tooLarge: .titled("Big"), rejected: .titled("Bad"))
     let undecryptable = SyncStatus.failed(
         "A note last edited " + namedDay(0.055, locale: english, calendar: utcCalendar)
             + " couldn't be decrypted. Notes stopped syncing.")
@@ -425,19 +425,33 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
             + " couldn't be decrypted. Notes stopped syncing.")
 }
 
-@Test func aRefusalKeepsTheFirstTitleOfItsKindAndLeavesTheOtherKindAlone() {
-    let both = Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad")
+@Test func aRefusalKeepsTheFirstNoteOfItsKindAndLeavesTheOtherKindAlone() {
+    let (big, bad, later) = (RefusedNote.titled("Big"), RefusedNote.titled("Bad"), RefusedNote.locked(editedAt: 9))
+    let both = Refusals(tooLarge: big, rejected: bad)
 
-    #expect(Refusals().refusing(.tooLarge, title: "Big") == Refusals(tooLargeTitle: "Big", rejectedTitle: nil))
-    #expect(Refusals().refusing(.badRequest, title: "Bad") == Refusals(tooLargeTitle: nil, rejectedTitle: "Bad"))
-    #expect(both.refusing(.tooLarge, title: "Later") == both)
-    #expect(both.refusing(.badRequest, title: "Later") == both)
-    #expect(Refusals(rejectedTitle: "Bad").refusing(.tooLarge, title: "Big") == both)
+    #expect(Refusals().refusing(.tooLarge, note: big) == Refusals(tooLarge: big, rejected: nil))
+    #expect(Refusals().refusing(.badRequest, note: bad) == Refusals(tooLarge: nil, rejected: bad))
+    #expect(both.refusing(.tooLarge, note: later) == both)
+    #expect(both.refusing(.badRequest, note: later) == both)
+    #expect(Refusals(rejected: bad).refusing(.tooLarge, note: big) == both)
 }
 
 @Test(arguments: [NotesAPIError.network, .serverError(500), .badResponse, .cancelled])
 func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
-    #expect(Refusals(tooLargeTitle: "Big", rejectedTitle: "Bad").refusing(error, title: "Third") == nil)
+    #expect(Refusals(tooLarge: .titled("Big"), rejected: .titled("Bad")).refusing(error, note: .titled("Third")) == nil)
+}
+
+@Test func aRefusedNoteIsNamedByItsTitleAndALockedOneByItsEditTime() throws {
+    let locked = makeNote(text: nil, blob: Data([0x02]))
+    #expect(RefusedNote(makeNote(text: "# Trip **plan**")) == .titled("Trip plan"))
+    #expect(RefusedNote(locked) == .locked(editedAt: locked.updatedAt))
+    let date = namedDay(Double(locked.updatedAt) / 1000, locale: english, calendar: utcCalendar)
+    #expect(
+        SyncMessages.tooLarge(.locked(editedAt: locked.updatedAt), locale: english, calendar: utcCalendar)
+            == "A locked note last edited " + date + " is too large to sync. Shorten it or split it.")
+    #expect(
+        SyncMessages.rejected(.locked(editedAt: locked.updatedAt), locale: english, calendar: utcCalendar)
+            == "A locked note last edited " + date + " couldn't sync. Copy its text into a new note.")
 }
 
 @Test func aKeyringOfAnotherKeyNeedsUnlockAndOneOfThisKeyPasses() throws {
@@ -480,6 +494,47 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
     #expect(title("") == "New Note")
     #expect(title("\n \n") == "New Note")
     #expect(title(nil) == "New Note")
+}
+
+@Test func aNotesTitleReadsItsFirstLineWithoutMarkdownMarkers() {
+    func title(_ text: String) -> String {
+        Note(id: "n", text: text, updatedAt: 0, blob: nil, deleted: false, base: 0, isDirty: true, revision: 0).title
+    }
+    #expect(title("# Trip **plan**\nbody") == "Trip plan")
+    #expect(title("see [maps](https://example.com)") == "see maps")
+    #expect(title("[](https://example.com)\nbody") == "[](https://example.com)")
+}
+
+@Test func aLineStartingWithASpaceKeepsIt() {
+    #expect(InlineMarkdown.plain(line: " indented") == " indented")
+    #expect(InlineMarkdown.parse(line: " indented").headingLevel == 0)
+}
+
+@Test func plainReadsAHeadingWithoutItsMarkers() {
+    #expect(InlineMarkdown.plain(line: "# One") == "One")
+    #expect(InlineMarkdown.plain(line: "### **Bold** title") == "Bold title")
+}
+
+@Test func plainDropsTheInlineMarkers() {
+    #expect(InlineMarkdown.plain(line: "**bold** move") == "bold move")
+    #expect(InlineMarkdown.plain(line: "*italic* move") == "italic move")
+    #expect(InlineMarkdown.plain(line: "`code` move") == "code move")
+}
+
+@Test func plainKeepsALinksText() {
+    #expect(InlineMarkdown.plain(line: "see [example.com](https://example.com) now") == "see example.com now")
+}
+
+@Test func aLineThatReadsBlankIsTheEmptyString() {
+    #expect(InlineMarkdown.plain(line: "") == "")
+    #expect(InlineMarkdown.plain(line: "# ") == "")
+}
+
+@Test func plainLeavesWhatTheParserDoesNotKnowAsWritten() {
+    #expect(InlineMarkdown.plain(line: "- plain item") == "- plain item")
+    #expect(InlineMarkdown.plain(line: "#### four") == "#### four")
+    #expect(InlineMarkdown.plain(line: "#tag") == "#tag")
+    #expect(InlineMarkdown.parse(line: "#tag").headingLevel == 0)
 }
 
 private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync, fake: FakeNotesAPI) {
@@ -941,6 +996,22 @@ private actor EditsArrivingAPI: NotesAPI {
     #expect(note.isDirty)
     #expect(note.updatedAt == 3)
     #expect(note.revision == 2)
+}
+
+@Test func aRewrapLandsOnlyAgainstTheBlobTheRowHoldsAndKeepsTheRowsEditDate() throws {
+    let store = try LocalStore(path: tempStoreURL("blob-rewrap"))
+    let id = testID()
+    try store.createNote(id: id, text: "secret", now: 1)
+    let (held, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: lockPassword, iterations: 100)
+    try lockNote(store, id, blob: held, now: 2)
+    let (next, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "another", iterations: 100)
+
+    #expect(try store.rewrapLockedBlobs([BlobChange(id: id, expected: next, blob: next)]) == [])
+    #expect(try store.rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: next)]) == [id])
+    let note = try #require(try store.note(id: id))
+    #expect(note.blob == next)
+    #expect(note.isDirty)
+    #expect(note.updatedAt == 2)
 }
 
 @Test func deletingANoteNeverUploadedRemovesTheRow() throws {

@@ -39,19 +39,30 @@ enum UnlockCause: Equatable {
     case keyringOfAnotherKey
 }
 
-struct Refusals: Equatable {
-    var tooLargeTitle: String?
-    var rejectedTitle: String?
+/// How a refusal's sentence names its note: a locked note's title is unreadable, so it is named by its edit time, the
+/// time the list gives it.
+enum RefusedNote: Equatable {
+    case titled(String)
+    case locked(editedAt: Int)
 
-    func refusing(_ error: NotesAPIError, title: String) -> Refusals? {
+    init(_ note: Note) {
+        self = note.isLocked ? .locked(editedAt: note.updatedAt) : .titled(note.title)
+    }
+}
+
+struct Refusals: Equatable {
+    var tooLarge: RefusedNote?
+    var rejected: RefusedNote?
+
+    func refusing(_ error: NotesAPIError, note: RefusedNote) -> Refusals? {
         switch error {
         case .tooLarge:
             var refused = self
-            refused.tooLargeTitle = refused.tooLargeTitle ?? title
+            refused.tooLarge = refused.tooLarge ?? note
             return refused
         case .badRequest:
             var refused = self
-            refused.rejectedTitle = refused.rejectedTitle ?? title
+            refused.rejected = refused.rejected ?? note
             return refused
         case .network, .serverError, .badResponse, .cancelled:
             return nil
@@ -76,10 +87,10 @@ extension SyncStatus {
             self = .retrying(SyncMessages.couldNotSync)
         case .offline, nil:
             // Too large wins over rejected: its message tells the user a way out.
-            if let title = refusals.tooLargeTitle {
-                self = .failed(SyncMessages.tooLarge(title))
-            } else if let title = refusals.rejectedTitle {
-                self = .failed(SyncMessages.rejected(title))
+            if let note = refusals.tooLarge {
+                self = .failed(SyncMessages.tooLarge(note, locale: locale, calendar: calendar))
+            } else if let note = refusals.rejected {
+                self = .failed(SyncMessages.rejected(note, locale: locale, calendar: calendar))
             } else {
                 self = .idle
             }
@@ -88,27 +99,31 @@ extension SyncStatus {
 }
 
 enum SyncMessages {
-    static let keychainUnreadable = "Notes can't read its key in the Keychain. Unlock the device and try again."
+    static let keychainUnreadable = "Notes can't read its key in the Keychain. Unlock the device. Notes will try again."
     static let keyringUnusable =
         "The server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired."
 
     static let couldNotSync = "Notes couldn't sync. It will try again."
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
-    /// The relative style reads Foundation's own clock: its anchored style describes the anchor relative to the date
-    /// (measured 2026-12-02), so it cannot stand in.
     static func undecryptable(editedAt: Int, locale: Locale, calendar: Calendar) -> String {
-        var style = Date.RelativeFormatStyle(presentation: .named)
-        style.locale = locale
-        style.calendar = calendar
-        let date = Date(timeIntervalSince1970: Double(editedAt) / 1000).formatted(style)
-        return "A note last edited " + date + " couldn't be decrypted. Notes stopped syncing."
+        "A note last edited " + Note.relativeDate(of: editedAt, locale: locale, calendar: calendar)
+            + " couldn't be decrypted. Notes stopped syncing."
     }
 
-    static func tooLarge(_ title: String) -> String {
-        "“\(title)” is too large to sync. Shorten it or split it."
+    static func tooLarge(_ note: RefusedNote, locale: Locale, calendar: Calendar) -> String {
+        name(note, locale: locale, calendar: calendar) + " is too large to sync. Shorten it or split it."
     }
 
-    static func rejected(_ title: String) -> String {
-        "“\(title)” couldn't sync. Copy its text into a new note."
+    static func rejected(_ note: RefusedNote, locale: Locale, calendar: Calendar) -> String {
+        name(note, locale: locale, calendar: calendar) + " couldn't sync. Copy its text into a new note."
+    }
+
+    private static func name(_ note: RefusedNote, locale: Locale, calendar: Calendar) -> String {
+        switch note {
+        case .titled(let title):
+            return "“\(title)”"
+        case .locked(let editedAt):
+            return "A locked note last edited " + Note.relativeDate(of: editedAt, locale: locale, calendar: calendar)
+        }
     }
 }

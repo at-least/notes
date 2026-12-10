@@ -1,6 +1,7 @@
 import Foundation
 import NotesAPI
 import NotesCrypto
+import NotesSync
 
 /// What the app decides from values alone: nothing is read, nothing is written.
 enum Decisions {
@@ -128,18 +129,20 @@ enum Decisions {
         }
     }
 
-    static func verifiedOpenFailure(keyring: KeyringCheck) -> Message {
+    /// Only a keyring that refuses the typed password too calls it incorrect: one it could not check may be the
+    /// account's, and its field keeps the typing.
+    static func typedOpenRefusal(keyring: KeyringCheck) -> OpenEnd {
         switch keyring {
         case .opens:
-            return .lockedWithAnotherPassword
+            return .refused
         case .refuses:
-            return .changedElsewhere
-        case .unknown:
-            return .couldNotUnlock
-        case .unusable:
-            return .keyringUnusable
+            return .wrongPassword
         case .unreachable:
-            return .noConnection
+            return .unconfirmed(.noConnection)
+        case .unusable:
+            return .unconfirmed(.keyringUnusable)
+        case .unknown:
+            return .unconfirmed(.couldNotUnlock)
         }
     }
 
@@ -242,6 +245,46 @@ enum Decisions {
         case .sayingNothing:
             return .failed(.couldNotChangePassword)
         }
+    }
+
+    enum ChangePasswordPane: Equatable {
+        case form
+        case unavailable(Message)
+    }
+
+    static func changePasswordPane(_ phase: Phase) -> ChangePasswordPane {
+        switch phase {
+        case .ready:
+            return .form
+        case .setup:
+            return .unavailable(.changePasswordNeedsSetup)
+        case .noConnection:
+            return .unavailable(.changePasswordNeedsConnection)
+        case .checking, .unlock:
+            return .unavailable(.changePasswordNeedsUnlock)
+        }
+    }
+
+    /// The button shows the note's state: an open locked note shows its lock open, and the press shuts it.
+    static func lockToolbarGlyph(noteIsLocked: Bool) -> String {
+        noteIsLocked ? "lock.open" : "lock"
+    }
+
+    struct RowLines: Equatable {
+        let title: String
+        let isLocked: Bool
+        let date: String
+        let preview: String?
+    }
+
+    static func rowLines(text: String?, updatedAt: Int, isLocked: Bool) -> RowLines {
+        let date = Note.relativeDate(of: updatedAt, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+        if isLocked {
+            return RowLines(title: Message.lockedNote.text, isLocked: true, date: date, preview: nil)
+        }
+        let lines = text?.split(whereSeparator: \.isNewline) ?? []
+        let second = lines.count > 1 ? InlineMarkdown.plain(line: lines[1].trimmingCharacters(in: .whitespaces)) : ""
+        return RowLines(title: Note.title(of: text), isLocked: false, date: date, preview: second.isEmpty ? nil : second)
     }
 
     static func selectionAfterDelete(deletedID: String, in visible: [String], selectedID: String?) -> String? {

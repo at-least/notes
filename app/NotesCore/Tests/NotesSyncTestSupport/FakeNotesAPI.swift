@@ -90,14 +90,14 @@ public actor FakeNotesAPI: NotesAPI {
     public func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
         if networkDown { throw NotesAPIError.network }
         if keyringBlob != nil, keyringVersion != baseVersion {
-            return .conflict(currentVersion: keyringVersion)
+            return .conflict
         }
         if keyringBlob == nil, baseVersion != 0 {
             throw NotesAPIError.badRequest
         }
         keyringVersion = baseVersion + 1
         keyringBlob = blob
-        return .applied(version: keyringVersion)
+        return .applied
     }
 
     public func setKeyring(_ blob: Data) {

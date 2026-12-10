@@ -30,14 +30,8 @@ struct PasswordPrompt: View {
                     fieldFocused = true
                 }
             }
-            ActionStatus(error: error, isWorking: isWorking)
-            Button(buttonTitle) {
-                submit()
-            }
-            #if os(iOS)
-                .buttonStyle(.borderedProminent)
-            #endif
-            .disabled(password.isEmpty || isWorking)
+            SubmitButton(title: buttonTitle, isWorking: isWorking, isEnabled: !password.isEmpty, action: submit)
+            ActionStatus(error: error)
         }
         .onChange(of: error) { _, error in
             guard error?.clearsTypedPassword == true else { return }

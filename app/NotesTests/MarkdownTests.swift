@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import UIKit
 
 @testable import Notes_iOS
 
@@ -33,8 +34,7 @@ struct MarkdownTests {
         #expect(edited.selection == NSRange(location: 8, length: 5))
     }
 
-    @Test func aLineStartingWithASpaceKeepsItAndIsNoHeading() {
-        #expect(Markdown.plain(line: " indented") == " indented")
+    @Test func aLineStartingWithASpaceIsNoHeading() {
         #expect(!Markdown.render(line: " indented").isHeading)
     }
 
@@ -172,30 +172,19 @@ struct MarkdownTests {
         #expect(String(blank.styled.characters) == " ")
     }
 
-    @Test func plainReadsAHeadingWithoutItsMarkers() {
-        #expect(Markdown.plain(line: "# One") == "One")
-        #expect(Markdown.plain(line: "### **Bold** title") == "Bold title")
-    }
-
-    @Test func plainDropsTheInlineMarkers() {
-        #expect(Markdown.plain(line: "**bold** move") == "bold move")
-        #expect(Markdown.plain(line: "*italic* move") == "italic move")
-        #expect(Markdown.plain(line: "`code` move") == "code move")
-    }
-
-    @Test func plainKeepsALinksText() {
-        #expect(Markdown.plain(line: "see [example.com](https://example.com) now") == "see example.com now")
-    }
-
-    @Test func aLineThatReadsBlankIsTheEmptyString() {
-        #expect(Markdown.plain(line: "") == "")
-        #expect(Markdown.plain(line: "# ") == "")
-    }
-
-    @Test func plainLeavesWhatTheParserDoesNotKnowAsWritten() {
-        #expect(Markdown.plain(line: "- plain item") == "- plain item")
-        #expect(Markdown.plain(line: "#### four") == "#### four")
-        #expect(Markdown.plain(line: "#tag") == "#tag")
+    @Test func aHashNotFollowedByASpaceRendersAsNoHeading() {
         #expect(Markdown.render(line: "#tag").isHeading == false)
     }
+
+    #if os(iOS)
+        @MainActor
+        @Test func theKeyboardBarsButtonsTakeTheLabelColourNotTheAccent() {
+            let bar = MarkdownBar.make { _ in }
+            let buttons = bar.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
+            #expect(buttons.count == 6)
+            for button in buttons {
+                #expect(button.tintColor == .label)
+            }
+        }
+    #endif
 }

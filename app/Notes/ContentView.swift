@@ -72,7 +72,7 @@ struct ContentView: View {
                         if let press = model.lockPress, press.noteID == note.id {
                             ActionStatus(error: press.failure, isWorking: press.working)
                         } else if let failure = model.noteStoreFailure {
-                            ActionStatus(error: failure, isWorking: false)
+                            ActionStatus(error: failure)
                         } else if horizontalSizeClass == .compact, let line = model.attentionLine {
                             AttentionRow(line: line, undoOffered: model.undoOffer != nil) { model.undoDelete() }
                                 .padding(.top, 6)
@@ -106,7 +106,7 @@ struct ContentView: View {
                             Button {
                                 model.pressLock()
                             } label: {
-                                Label("Lock Note", systemImage: "lock")
+                                Label("Lock Note", systemImage: Decisions.lockToolbarGlyph(noteIsLocked: note.isLocked))
                             }
                             #if os(iOS)
                                 .keyboardShortcut("l", modifiers: .command)
@@ -221,6 +221,8 @@ private struct AttentionRow: View {
             return message
         case .storeFailure(let failure):
             return failure.text
+        case .changeNotFinished:
+            return Message.changeNotFinished.text
         case .leftNotes(updatedAt: let times):
             return Message.changedLeftNotes(updatedAt: times).text
         case .undoOffer:
@@ -232,63 +234,33 @@ private struct AttentionRow: View {
 private struct NoteRowView: View {
     let note: Note
 
+    private var lines: Decisions.RowLines {
+        Decisions.rowLines(text: note.text, updatedAt: note.updatedAt, isLocked: note.isLocked)
+    }
+
+    // The glyph sits on the second line, so a locked row's lines start at the plain rows' edge; only the glyph is
+    // dimmed: a dimmed row says unavailable, and the row stays selectable.
     var body: some View {
-        if note.isLocked {
-            // Only the glyph is dimmed: a dimmed row says unavailable, and the row stays selectable.
-            VStack(alignment: .leading, spacing: 4) {
-                Label {
-                    Text("Locked Note")
-                } icon: {
+        let lines = lines
+        VStack(alignment: .leading, spacing: 4) {
+            Text(lines.title)
+                .lineLimit(1)
+            HStack(spacing: 6) {
+                if lines.isLocked {
                     Image(systemName: "lock.fill")
-                        .foregroundStyle(.secondary)
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
                 }
-                .lineLimit(1)
-                Text(updatedAt, format: .relative(presentation: .named))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Text(lines.date)
+                    .fixedSize()
+                if let preview = lines.preview {
+                    Text(preview)
+                }
             }
-        } else {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(Markdown.plain(line: note.title).isEmpty ? note.title : Markdown.plain(line: note.title))
-                    .lineLimit(1)
-                previewLine
-            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
-    }
-
-    private var lines: [Substring] {
-        guard let text = note.text else { return [] }
-        return text.split(whereSeparator: \.isNewline)
-    }
-
-    private var secondLine: String? {
-        let body = lines.count > 1 ? Markdown.plain(line: lines[1].trimmingCharacters(in: .whitespaces)) : ""
-        if body.isEmpty {
-            return nil
-        }
-        return body
-    }
-
-    // The named presentation is the one sync's decrypt-failed message uses, so one arrival time reads the same in
-    // the row and in the message.
-    @ViewBuilder
-    private var previewLine: some View {
-        if let second = secondLine {
-            Text(second)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        } else {
-            Text(updatedAt, format: .relative(presentation: .named))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-    }
-
-    private var updatedAt: Date {
-        Date(timeIntervalSince1970: Double(note.updatedAt) / 1000)
     }
 }
 
@@ -305,7 +277,7 @@ private struct LockedNoteDetailView: View {
         switch layout {
         case .justSealed:
             VStack(alignment: .center, spacing: 16) {
-                Label("Locked Note", systemImage: "lock.fill")
+                Label(Message.lockedNote.text, systemImage: "lock.fill")
                 unlockButton
                 ActionStatus(error: detail?.failure, isWorking: detail?.working ?? false)
             }

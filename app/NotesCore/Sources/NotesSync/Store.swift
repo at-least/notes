@@ -18,7 +18,11 @@ private func bindText(in stmt: OpaquePointer, at index: Int32, value: String?) {
     sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
 }
 
-private func bindInt(in stmt: OpaquePointer, at index: Int32, value: Int) {
+private func bindInt(in stmt: OpaquePointer, at index: Int32, value: Int?) {
+    guard let value else {
+        sqlite3_bind_null(stmt, index)
+        return
+    }
     sqlite3_bind_int64(stmt, index, Int64(value))
 }
 
@@ -184,10 +188,19 @@ public final class LocalStore: Sendable {
     }
 
     public func replaceLockedBlobs(_ changes: [BlobChange], now: Int) throws -> [String] {
+        try writeLockedBlobs(changes, editedAt: now)
+    }
+
+    /// A re-wrap under another password edits nothing, so each row keeps its edit date and its place in the list.
+    public func rewrapLockedBlobs(_ changes: [BlobChange]) throws -> [String] {
+        try writeLockedBlobs(changes, editedAt: nil)
+    }
+
+    private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) throws -> [String] {
         for change in changes {
             precondition(
                 NotesCrypto.isLockedNote(change.blob),
-                "replaceLockedBlobs on \(change.id) with a blob without the 0x02 format byte"
+                "a locked-blob write on \(change.id) with a blob without the 0x02 format byte"
             )
         }
         return try database.withLock { db in
@@ -195,10 +208,11 @@ public final class LocalStore: Sendable {
                 var written: [String] = []
                 for change in changes {
                     let changed = try db.update(
-                        "UPDATE notes SET blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ? AND blob = ?",
+                        "UPDATE notes SET blob = ?, dirty = 1, revision = revision + 1, edited_at = COALESCE(?, edited_at) "
+                            + "WHERE id = ? AND blob = ?",
                         bind: {
                             bindBlob(in: $0, at: 1, value: change.blob)
-                            bindInt(in: $0, at: 2, value: now)
+                            bindInt(in: $0, at: 2, value: editedAt)
                             bindText(in: $0, at: 3, value: change.id)
                             bindBlob(in: $0, at: 4, value: change.expected)
                         }

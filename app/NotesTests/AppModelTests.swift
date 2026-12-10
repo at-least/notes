@@ -6,6 +6,7 @@ import NotesSync
 import SQLite3
 import Security
 import Testing
+import os
 
 @testable import Notes_iOS
 
@@ -515,7 +516,7 @@ struct AppModelTests {
     }
 
     @Test
-    func theKeyringGoesUpBeforeTheCommitAndARefusedCommitIsRetriedWithNoDerivationAndNoNetwork() async throws {
+    func theKeyringGoesUpBeforeTheCommitAndARefusedCommitLandsAtTheNextSyncWithNoNetworkOfItsOwn() async throws {
         defer { keychain.delete() }
         let model = try await launched()
         let id = try noted(model, "secret")
@@ -523,16 +524,17 @@ struct AppModelTests {
         let sealedUnderOld = try #require(try stored(id)?.blob)
         try refuseWrites()
 
-        #expect(await change(model, current: "pw", new: "pw2") == false)
+        #expect(await change(model, current: "pw", new: "pw2"), "the form stayed over a commit nothing in it retries")
         #expect(try await keyringVersion() == 2)
         #expect(try stored(id)?.blob == sealedUnderOld, "the refused commit landed")
-        #expect(model.changeFailure == Message.changeNotFinished)
+        #expect(model.changeFailure == nil, "the form was given the kept commit's sentence")
+        #expect(model.attentionLine == .changeNotFinished)
         #expect(model.hasPendingCommit)
 
         try allowWrites()
-        #expect(await model.retryKeptCommit())
-        #expect(!model.hasPendingCommit)
-        #expect(model.changeFailure == nil)
+        await model.syncNow()
+        #expect(!model.hasPendingCommit, "the sync left the kept commit standing")
+        #expect(model.attentionLine == nil)
         #expect(try await keyringVersion() == 2, "the retry sent the keyring again")
         let blob = try #require(try stored(id)?.blob)
         #expect(blob != sealedUnderOld)
@@ -541,29 +543,45 @@ struct AppModelTests {
     }
 
     @Test
-    func aChangeAttemptedWhileACommitIsKeptSendsNothingAndTheRetryCommitsTheKeptOne() async throws {
+    func aKeptCommitLandsWhenTheAppBecomesActive() async throws {
+        defer { keychain.delete() }
+        let model = try await launched()
+        let id = try noted(model, "secret")
+        try await locked(model, id: id)
+        try refuseWrites()
+        await change(model, current: "pw", new: "pw2")
+        try #require(model.hasPendingCommit)
+        try allowWrites()
+
+        model.appBecameActive()
+        try await waitUntil("the kept commit's landing") { !model.hasPendingCommit }
+        let blob = try #require(try stored(id)?.blob)
+        #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+    }
+
+    @Test
+    func aChangeAttemptedWhileACommitIsKeptLandsTheKeptOneFirstAndSendsNothingWhileItCannot() async throws {
         defer { keychain.delete() }
         let model = try await launched()
         let id = try noted(model, "secret")
         try await locked(model, id: id)
         let sealedUnderOld = try #require(try stored(id)?.blob)
         try refuseWrites()
-        #expect(await change(model, current: "pw", new: "pw2") == false)
+        await change(model, current: "pw", new: "pw2")
         try #require(model.hasPendingCommit)
 
-        model.changePasswordFormClosed()
-        model.changePasswordFormOpened()
         #expect(await change(model, current: "pw2", new: "pw3") == false, "a change ran while a commit was kept")
         #expect(try await keyringVersion() == 2, "a change attempted over a kept commit sent the keyring")
-        #expect(model.changeFailure == Message.changeNotFinished, "the kept commit's sentence was replaced")
+        #expect(model.changeFailure == Message.changeNotFinished, "the form did not say why the change did not run")
         #expect(model.hasPendingCommit)
         #expect(try stored(id)?.blob == sealedUnderOld, "a change attempted over a kept commit wrote the row")
 
         try allowWrites()
-        #expect(await model.retryKeptCommit())
-        #expect(try await keyringVersion() == 2, "the retry sent the keyring")
+        #expect(await change(model, current: "pw2", new: "pw3"))
+        #expect(!model.hasPendingCommit)
+        #expect(try await keyringVersion() == 3)
         let blob = try #require(try stored(id)?.blob)
-        #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+        #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw3").text == "secret")
     }
 
     @Test
@@ -757,8 +775,8 @@ struct AppModelTests {
         try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "another password 12"))
 
         model.saveEdit(id: id, to: "typed over the moved row")
-        try await waitUntil("the open's failure") { model.lockedDetail?.failure != nil }
-        #expect(model.lockedDetail?.failure == Message.changedElsewhere)
+        try await waitUntil("the keyring's refusal") { model.lockedDetail?.failure == Message.changedElsewhere }
+        #expect(model.lockedDetail?.asksForPassword == true, "the detail offers no field for the password it asks for")
         #expect(!model.hasVerifiedPassword, "the password the keyring refused is still kept for the session")
         #expect(!model.isOpen(id))
     }
@@ -810,53 +828,171 @@ struct AppModelTests {
     }
 
     @Test
-    func aKeyringReadThatSaysNothingOnARefusedOpenSaysSoKeepsTheSessionsPasswordAndIsTriedAgain() async throws {
+    func aLeftNoteOpenedWithItsPasswordMovesToTheSessionsAndIsNoLongerNamed() async throws {
+        defer { keychain.delete() }
+        let model = try await launched()
+        let left = try await leftByAChange(model)
+        model.selectedNoteID = left.id
+        try await waitUntil("the open's failure") { model.lockedDetail?.failure != nil }
+
+        #expect(await model.openLockedNote(id: left.id, password: "another password 12") == .opened)
+        let moved = try #require(try stored(left.id)?.blob)
+        #expect(try NotesCrypto.unlockLockedNote(moved, id: left.id, password: "pw2").text == "sealed elsewhere")
+        #expect(model.leftNotes == [], "the moved note is still counted as left")
+        #expect(model.attentionLine == nil, "the left-notes sentence outlived the last left note")
+        #expect(model.isOpen(left.id))
+        #expect(try stored(left.id)?.updatedAt == left.updatedAt, "the move dated the note as edited now")
+
+        model.saveEdit(id: left.id, to: "edited after the move")
+        let edited = try #require(try stored(left.id)?.blob)
+        #expect(
+            try NotesCrypto.unlockLockedNote(edited, id: left.id, password: "pw2").text == "edited after the move",
+            "the open copy went on sealing under the old password")
+    }
+
+    @Test
+    func aNoteOpenedWithThePasswordAnotherDeviceChangedToIsNotMovedToTheSessionsStaleOne() async throws {
+        defer { keychain.delete() }
+        let model = try await launched()
+        let id = try noted(model, "sealed elsewhere")
+        let masterKey = try #require(try keychain.masterKey())
+        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw2"))
+        let sealedElsewhere = try NotesCrypto.makeLockedNote("sealed elsewhere", id: id, password: "pw2").blob
+        try #require(try otherConnection.sealPlainNote(id: id, now: 1) { _ in sealedElsewhere })
+        model.selectedNoteID = nil
+        await model.syncNow()
+        // The staleness read waits, so the session still holds the password the keyring no longer opens under.
+        await line.holdNextKeyringRead()
+        model.selectedNoteID = id
+        try await waitUntil("the staleness read") { await line.heldReadCount == 1 }
+        try #require(model.hasVerifiedPassword)
+
+        #expect(await model.openLockedNote(id: id, password: "pw2") == .opened)
+        let blob = try #require(try stored(id)?.blob)
+        #expect(blob == sealedElsewhere, "the note was sealed again under the session's stale password")
+        #expect(model.isOpen(id))
+        await line.releaseHeldRead()
+    }
+
+    @Test
+    func theAccountsPasswordTypedOfflineAtALeftNoteSaysToConnectAndIsNotCalledIncorrect() async throws {
+        defer { keychain.delete() }
+        let left = try await leftByAChange(try await launched())
+        let model = try await relaunched()
+        model.selectedNoteID = left.id
+        await line.set(.keyringReadsFail)
+
+        #expect(await model.openLockedNote(id: left.id, password: "pw2") == .failed(.noConnection))
+        #expect(!model.hasVerifiedPassword)
+    }
+
+    @Test
+    func aPasswordChangeKeepsEachLockedNotesEditDate() async throws {
+        defer { keychain.delete() }
+        let model = try await launched()
+        let arriving = try noted(model, "arrives sealed")
+        let id = try noted(model, "secret")
+        try await locked(model, id: id)
+        let sealedAt = try #require(try stored(id)?.updatedAt)
+        let sealedElsewhere = try NotesCrypto.makeLockedNote("arrives sealed", id: arriving, password: "pw").blob
+        await line.beforeNextKeyringPut {
+            _ = try otherConnection.sealPlainNote(id: arriving, now: 1) { _ in sealedElsewhere }
+        }
+        try await Task.sleep(for: .milliseconds(5))
+
+        #expect(await change(model, current: "pw", new: "pw2"))
+        #expect(try stored(id)?.updatedAt == sealedAt, "the commit dated the note as edited now")
+        #expect(try stored(arriving)?.updatedAt == 1, "the settle dated the note as edited now")
+        #expect(try stored(arriving)?.blob != sealedElsewhere, "the settle moved nothing")
+    }
+
+    @Test
+    func aKeptCommitLandingDoesNotBringBackAPasswordDroppedSinceTheChange() async throws {
         defer { keychain.delete() }
         let model = try await launched()
         let id = try noted(model, "secret")
         try await locked(model, id: id)
-        let sealed = try #require(try stored(id)?.blob)
-        let (elsewhere, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "another password 12")
-        #expect(await model.openLockedNote(id: id) == .opened)
-        _ = try otherConnection.replaceLockedBlobs(
-            [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
-        await line.set(.keyringReadsAnswer500)
+        _ = try noted(model, "plain")
+        try refuseWrites()
+        await change(model, current: "pw", new: "pw2")
+        try #require(model.hasPendingCommit)
+        let masterKey = try #require(try keychain.masterKey())
+        try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw3"))
+        model.pressLock()
+        try await waitUntil("the lock sheet") { model.lockSheet != nil }
+        try #require(!model.hasVerifiedPassword)
+        model.lockSheetDismissed()
+        try allowWrites()
 
-        model.saveEdit(id: id, to: "typed over the moved row")
-        try await waitUntil("the open's failure") { model.lockedDetail?.failure != nil }
-        #expect(model.lockedDetail?.failure == Message.couldNotUnlock)
-        #expect(model.lockedDetail?.asksForPassword == false, "a read that refused nothing asked for a password")
-        #expect(model.hasVerifiedPassword, "a read that says nothing dropped the session's password")
-        #expect(!model.isOpen(id))
-
-        await line.set(.none)
-        model.selectedNoteID = nil
-        model.selectedNoteID = id
-        try await waitUntil("the open's second failure") {
-            model.lockedDetail?.failure == Message.lockedWithAnotherPassword
-        }
+        await model.syncNow()
+        #expect(!model.hasPendingCommit, "the kept commit did not land")
+        #expect(!model.hasVerifiedPassword, "the kept commit brought back the password the keyring refused")
     }
 
     @Test
-    func aLeftNotesRefusalSaysWhatIsWrongWithTheKeyringAndKeepsTheSessionsPassword() async throws {
+    func aTypedPasswordTheKeyringRefusesOpensItsNoteAndIsNotAdopted() async throws {
+        defer { keychain.delete() }
+        let left = try await leftByAChange(try await launched())
+        let model = try await relaunched()
+        model.selectedNoteID = left.id
+        try #require(model.lockedDetail?.noteID == left.id)
+
+        #expect(await model.openLockedNote(id: left.id, password: "another password 12") == .opened)
+        #expect(!model.hasVerifiedPassword, "a password the keyring refuses was adopted for the session")
+        let plain = try noted(model, "plain")
+        model.pressLock()
+        #expect(model.lockSheet?.noteID == plain, "the lock did not ask for the password")
+        #expect(model.lockSheet?.failure == nil, "the lock opened on a sentence")
+    }
+
+    @Test
+    func aTypedPasswordThatOpensItsNoteIsAdoptedOnlyOnceTheKeyringTakesIt() async throws {
+        defer { keychain.delete() }
+        let first = try await launched()
+        let id = try noted(first, "secret")
+        try await locked(first, id: id)
+        let model = try await relaunched()
+        model.selectedNoteID = id
+        await line.set(.keyringReadsFail)
+
+        #expect(await model.openLockedNote(id: id, password: "pw") == .opened, "the open needed the server")
+        #expect(!model.hasVerifiedPassword, "a password the keyring never checked was adopted")
+    }
+
+    @Test
+    func theCurrentPasswordTypedAtALeftNoteSaysItWasLockedWithAnotherAndIsAdopted() async throws {
+        defer { keychain.delete() }
+        let left = try await leftByAChange(try await launched())
+        let model = try await relaunched()
+        model.selectedNoteID = left.id
+        try #require(model.lockedDetail?.noteID == left.id)
+
+        #expect(await model.openLockedNote(id: left.id, password: "pw2") == .failed(.lockedWithAnotherPassword))
+        #expect(model.lockedDetail?.asksForPassword == true)
+        #expect(model.hasVerifiedPassword, "the password the keyring takes was not kept for the session")
+    }
+
+    @Test(arguments: [LockedNoteKeyring.unreachable, .sayingNothing, .damaged])
+    func aLeftNoteAsksForItsPasswordAtOnceWhateverTheKeyringReadSaysAndOpensWithIt(keyring: LockedNoteKeyring) async throws {
         defer { keychain.delete() }
         let model = try await launched()
         let left = try await leftByAChange(model)
+        switch keyring {
+        case .unreachable:
+            await line.set(.keyringReadsFail)
+        case .sayingNothing:
+            await line.set(.keyringReadsAnswer500)
+        case .damaged:
+            try await api.replaceKeyring(with: Data("AAAA".utf8))
+        }
 
-        await line.set(.keyringReadsFail)
         model.selectedNoteID = left.id
         try await waitUntil("the open's failure") { model.lockedDetail?.failure != nil }
-        #expect(model.lockedDetail?.failure == Message.noConnection)
-        #expect(model.hasVerifiedPassword, "a keyring read that failed for transport dropped the session's password")
-        await line.set(.none)
-
-        try await api.replaceKeyring(with: Data("AAAA".utf8))
-        model.selectedNoteID = nil
-        model.selectedNoteID = left.id
-        try await waitUntil("the open's second failure") {
-            model.lockedDetail?.failure == Message.keyringUnusable
-        }
-        #expect(model.hasVerifiedPassword, "a keyring that does not parse dropped a password it never checked")
+        #expect(model.lockedDetail?.failure == Message.lockedWithAnotherPassword)
+        #expect(model.lockedDetail?.asksForPassword == true, "the detail offers no field for the password it asks for")
+        #expect(model.hasVerifiedPassword, "a keyring read that refused nothing dropped the session's password")
+        #expect(await model.openLockedNote(id: left.id, password: "another password 12") == .opened)
+        #expect(model.isOpen(left.id))
     }
 
     @Test
@@ -1801,14 +1937,14 @@ struct AppModelTests {
         let id = try noted(model, "secret")
         try await locked(model, id: id)
         try refuseWrites()
-        #expect(await change(model, current: "pw", new: "pw2") == false)
+        await change(model, current: "pw", new: "pw2")
         try #require(model.hasPendingCommit)
         try allowWrites()
         try await api.replaceKeyring(with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.generateMasterKey(), password: "pw3"))
 
         await model.syncNow()
         try await waitUntil("the unlock screen") { screen(model) == "unlock" }
-        #expect(!model.hasPendingCommit, "a commit of the old session is kept for the next one's button")
+        #expect(!model.hasPendingCommit, "a commit of the old session is kept for the next one")
     }
 
     @Test
@@ -1909,8 +2045,8 @@ struct AppModelTests {
         try await locked(model, id: sealedBefore)
         let id = try noted(model, "secret")
         try refuseWrites()
-        #expect(await change(model, current: "pw", new: "pw2") == false)
-        try #require(model.changeFailure == .changeNotFinished)
+        await change(model, current: "pw", new: "pw2")
+        try #require(model.hasPendingCommit)
         try allowWrites()
 
         model.pressLock()
@@ -2032,6 +2168,21 @@ struct AppModelTests {
     }
 
     @Test
+    func aSelectionChangeReturnsFromThePreviewToTheEditor() async throws {
+        defer { keychain.delete() }
+        let model = try await launched()
+        let one = try noted(model, "one")
+        _ = try noted(model, "two")
+        model.showsPreview = true
+
+        model.selectedNoteID = one
+        #expect(!model.showsPreview, "the next note opened in the preview")
+        model.showsPreview = true
+        model.selectedNoteID = nil
+        #expect(!model.showsPreview, "the preview outlived the selection")
+    }
+
+    @Test
     func theSearchMatchesTextWhateverItsCaseAndNeverALockedNoteEvenOpen() async throws {
         defer { keychain.delete() }
         let model = try await launched()
@@ -2092,6 +2243,34 @@ struct AppModelTests {
         #expect(model.unlockPrompt == .unlockPasswordPrompt)
         #expect(model.actionError == .unlockKeychainUnreadable)
         #expect(keychain.read() == saved, "the launch's failed read touched the Keychain item")
+    }
+
+    @Test
+    func theUnlockScreenOfAnUnreadableKeychainReadsItAgainWhenTheAppBecomesActive() async throws {
+        defer { keychain.delete() }
+        _ = try await launched()
+        let readable = OSAllocatedUnfairLock(initialState: false)
+        let flaky = MasterKeychain(
+            service: keychain.service, add: MasterKeychain.systemAdd,
+            copy: { query, result in
+                readable.withLock { $0 } ? MasterKeychain.systemCopy(query, &result) : errSecInteractionNotAllowed
+            })
+        let model = try openModel(keychain: flaky)
+        await model.start()
+        #expect(screen(model) == "unlock")
+
+        model.appBecameActive()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(screen(model) == "unlock", "a Keychain still locked left the unlock screen")
+        #expect(model.actionError == .unlockKeychainUnreadable)
+
+        let id = UUID().uuidString.lowercased()
+        try otherConnection.createNote(id: id, text: "typed before the relaunch", now: 1)
+        readable.withLock { $0 = true }
+        model.appBecameActive()
+        try await waitUntil("the notes screen") { screen(model) == "ready" }
+        #expect(!model.hasVerifiedPassword, "the key read back holds no password")
+        try await waitUntil("the sync the key read back started") { await api.row(id) != nil }
     }
 
     @Test
@@ -2725,10 +2904,13 @@ struct AppModelTests {
         ),
         (
             Message.changeNotFinished,
-            "Notes changed the password on the server, but couldn't update the locked notes on this device. They still open with your old password. Try again."
+            "Notes changed the password on the server, but couldn't update the locked notes on this device. They still open with your old password. Notes will keep trying."
         ),
-        (Message.unlockKeychainUnreadable, "Notes can't read its key in the Keychain. Unlock the device and try again."),
-        (Message.unlockNoteUnreadable, "Notes can't read this note's lock. Update Notes on this device and try again."),
+        (Message.unlockKeychainUnreadable, "Notes can't read its key in the Keychain. Unlock the device. Notes will try again."),
+        (
+            Message.unlockNoteUnreadable,
+            "This note was locked by a newer version of Notes. Update Notes on this device to open it."
+        ),
         (Message.unlockFirstDevicePrompt, "Enter the password you created on your other device."),
         (Message.unlockPasswordPrompt, "Enter your password."),
         (Message.couldNotEdit, "Notes couldn't save this change. Your next change saves the note."),
@@ -2742,9 +2924,22 @@ struct AppModelTests {
             "Notes can't open its notes on this device. Restart the device, then try again. Notes that finished syncing are safe on the server."
         ),
         (Message.tryAgain, "Try Again"),
+        (Message.lockedNote, "Locked Note"),
+        (Message.changePasswordNeedsSetup, "Notes has no password yet. Create one in the Notes window."),
+        (Message.changePasswordNeedsUnlock, "Unlock Notes in its window to change the password."),
+        (
+            Message.changePasswordNeedsConnection,
+            "Notes can't reach the server. Connect to your tailnet to change the password."
+        ),
     ])
     func theScreensSentencesAreByteExact(message: Message, sentence: String) {
         #expect(message.text == sentence)
+    }
+
+    enum LockedNoteKeyring {
+        case unreachable
+        case sayingNothing
+        case damaged
     }
 
     private func rowLockedByALaterBuild(_ id: String, text: String) throws -> Data {

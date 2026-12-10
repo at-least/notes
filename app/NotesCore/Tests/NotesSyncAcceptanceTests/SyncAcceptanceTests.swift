@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import NotesAPI
 import NotesCrypto
 import NotesSync
 import NotesSyncTestSupport
@@ -240,7 +241,7 @@ import Testing
     try store.createNote(id: id, text: "typed", now: 1)
 
     #expect(
-        await sync.syncNow() == .failed("Notes can't read its key in the Keychain. Unlock the device and try again."))
+        await sync.syncNow() == .failed("Notes can't read its key in the Keychain. Unlock the device. Notes will try again."))
     #expect(await fake.changeCalls().isEmpty)
 }
 
@@ -1033,4 +1034,46 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.putCalls() == [deleted, other, other, deleted])
     #expect(try store.note(id: deleted) == nil)
     #expect(await fake.row(id: deleted)?.deleted == true)
+}
+
+/// The sentence the app gives a row's edit time, in the client's fixed settings (`makeClient`).
+private func lastEdited(_ editedAt: Int) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    var style = Date.RelativeFormatStyle(presentation: .named)
+    style.locale = Locale(identifier: "en_US")
+    style.calendar = calendar
+    return Date(timeIntervalSince1970: Double(editedAt) / 1000).formatted(style)
+}
+
+@Test(arguments: [
+    (NotesAPIError.tooLarge, " is too large to sync. Shorten it or split it."),
+    (NotesAPIError.badRequest, " couldn't sync. Copy its text into a new note."),
+])
+func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String) async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "secret plans", now: 1)
+    try lockNote(store, id, blob: try makeLockedNoteData("secret plans", id: id, password: "pw").blob, now: 86_400_000)
+    await fake.setPutError(id: id, error: refusal)
+
+    #expect(await sync.syncNow() == .failed("A locked note last edited " + lastEdited(86_400_000) + rest))
+}
+
+@Test func aRefusedNoteIsNamedAsTheListShowsIt() async throws {
+    let key = NotesCrypto.generateMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "# Trip **plan**\nday one", now: 1)
+    await fake.setPutError(id: id, error: .tooLarge)
+
+    #expect(try #require(try store.note(id: id)).title == "Trip plan")
+    #expect(await sync.syncNow() == .failed("“Trip plan” is too large to sync. Shorten it or split it."))
 }

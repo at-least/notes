@@ -51,14 +51,8 @@ struct SetupView: View {
                 passwordLabel: "Password",
                 onSubmit: beginSetup
             )
-            ActionStatus(error: model.actionError, isWorking: model.isWorking)
-            Button("Set Password") {
-                beginSetup()
-            }
-            #if os(iOS)
-                .buttonStyle(.borderedProminent)
-            #endif
-            .disabled(!inputIsValid || model.isWorking)
+            SubmitButton(title: "Create Password", isWorking: model.isWorking, isEnabled: inputIsValid, action: beginSetup)
+            ActionStatus(error: model.actionError)
         }
         .navigationTitle("Set Up Notes")
     }
@@ -173,9 +167,38 @@ struct PasswordRevealToggle: View {
     }
 }
 
+/// A form's submit.
+///
+/// A running submit shows its spinner in place of the label, and the form's sentence stands under the button: neither
+/// moves it.
+struct SubmitButton: View {
+    let title: String
+    let isWorking: Bool
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .opacity(isWorking ? 0 : 1)
+                .overlay {
+                    if isWorking {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+        }
+        .accessibilityLabel(title)
+        #if os(iOS)
+            .buttonStyle(.borderedProminent)
+        #endif
+        .disabled(!isEnabled || isWorking)
+    }
+}
+
 struct ActionStatus: View {
     let error: Message?
-    let isWorking: Bool
+    var isWorking = false
 
     var body: some View {
         if let error {
