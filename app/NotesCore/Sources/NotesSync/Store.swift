@@ -116,6 +116,10 @@ public final class LocalStore: Sendable {
         }
     }
 
+    deinit {
+        database.close()
+    }
+
     public func notes() throws -> [Note] {
         try database.withLock { db in
             try db.rows(
@@ -166,11 +170,13 @@ public final class LocalStore: Sendable {
         }
     }
 
+    /// Seals a live plain note's text into a locked blob; false when no live plain note has that id.
+    ///
     /// The `seal` runs under the store's lock with its write transaction open: it must not touch the store.
     public func sealPlainNote(id: String, now: Int, seal: (String) throws -> Data) throws -> Bool {
         try database.withLock { db in
             try db.transaction {
-                guard let note = try db.readNote(id: id), !note.deleted, let text = note.text else { return false }
+                guard let note = try db.readNote(id: id), !note.isDeleted, let text = note.text else { return false }
                 let blob = try seal(text)
                 precondition(
                     NotesCrypto.isLockedNote(blob), "sealPlainNote on \(id) with a blob without the 0x02 format byte")
@@ -191,7 +197,8 @@ public final class LocalStore: Sendable {
         try writeLockedBlobs(changes, editedAt: now)
     }
 
-    /// A re-wrap under another password edits nothing, so each row keeps its edit date and its place in the list.
+    /// Writes each change whose row still holds its expected blob and returns their ids. A re-wrap under another
+    /// password edits nothing, so each row keeps its edit date and its place in the list.
     public func rewrapLockedBlobs(_ changes: [BlobChange]) throws -> [String] {
         try writeLockedBlobs(changes, editedAt: nil)
     }
@@ -238,7 +245,7 @@ public final class LocalStore: Sendable {
     @discardableResult
     public func discardEmptyNote(id: String, now: Int) throws -> Bool {
         try database.withLock { db in
-            guard let note = try db.readNote(id: id), note.text == "", !note.deleted else { return false }
+            guard let note = try db.readNote(id: id), note.text == "", !note.isDeleted else { return false }
             try db.delete(note, now: now)
             return true
         }
@@ -287,7 +294,7 @@ public final class LocalStore: Sendable {
             return PullPoint(
                 resume: state[Self.resumeKey].flatMap { Int($0) } ?? 0,
                 epoch: state[Self.epochKey],
-                pending: state[Self.resyncKey] == "1")
+                isResyncing: state[Self.resyncKey] == "1")
         }
     }
 
@@ -483,7 +490,7 @@ public final class LocalStore: Sendable {
             text: columnTextOrNil(from: stmt, at: 1),
             updatedAt: columnInt(from: stmt, at: 3),
             blob: columnBlobOrNil(from: stmt, at: 2),
-            deleted: columnInt(from: stmt, at: 5) == 1,
+            isDeleted: columnInt(from: stmt, at: 5) == 1,
             base: columnInt(from: stmt, at: 4),
             isDirty: columnInt(from: stmt, at: 6) == 1,
             revision: columnInt(from: stmt, at: 7)
@@ -491,6 +498,8 @@ public final class LocalStore: Sendable {
     }
 }
 
+/// The store's one SQLite connection, each use under one lock.
+///
 /// `@unchecked`: OpaquePointer is not Sendable, and the lock serializes every use of the handle.
 private struct LockedConnection: @unchecked Sendable {
     private let connection: Connection
@@ -505,6 +514,13 @@ private struct LockedConnection: @unchecked Sendable {
             throw LocalStoreError.sqlite("open \(path.path): \(message)")
         }
         connection = Connection(handle: opened)
+    }
+
+    /// Closes the connection; `_v2` closes it once its last statement is finalized.
+    func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        sqlite3_close_v2(connection.handle)
     }
 
     @discardableResult

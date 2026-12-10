@@ -11,6 +11,8 @@ public struct Note: Identifiable, Sendable, Equatable {
     ///
     /// A line that reads blank that way (`[](url)`) stays as written. Sync's sentences and the conflict copy's line
     /// quote this same name.
+    ///
+    /// - Complexity: O(n) in the length of the text.
     public var title: String {
         Self.title(of: text)
     }
@@ -39,7 +41,7 @@ public struct Note: Identifiable, Sendable, Equatable {
         return Date(timeIntervalSince1970: Double(editedAt) / 1000).formatted(style)
     }
 
-    let deleted: Bool
+    let isDeleted: Bool
     let base: Int
     public let isDirty: Bool
     let revision: Int
@@ -50,7 +52,7 @@ public struct Note: Identifiable, Sendable, Equatable {
 public enum InlineMarkdown {
     public struct Parsed: Sendable {
         public var styled: AttributedString
-        /// 0 for no heading.
+        /// The heading's level, its count of `#` markers, 1 to 3; 0 for a line that is no heading.
         public var headingLevel: Int
     }
 

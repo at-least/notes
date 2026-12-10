@@ -20,7 +20,7 @@ private func makeNote(
     id: String = serverID, text: String? = "local", blob: Data? = nil, deleted: Bool = false,
     base: Int = 2, dirty: Bool = true, revision: Int = 7
 ) -> Note {
-    Note(id: id, text: text, updatedAt: 100, blob: blob, deleted: deleted, base: base, isDirty: dirty, revision: revision)
+    Note(id: id, text: text, updatedAt: 100, blob: blob, isDeleted: deleted, base: base, isDirty: dirty, revision: revision)
 }
 
 private func row(version: Int, content: NoteContent, updatedAt: Int = 55) -> NoteRow {
@@ -247,9 +247,9 @@ private func page(epoch: String, ids: [String] = ["a"], next: Int = 9, more: Boo
         next: next, more: more)
 }
 
-private let fresh = PullPoint(resume: 0, epoch: nil, pending: false)
-private let afterFirstPage = PullPoint(resume: 1, epoch: "e1", pending: true)
-private let settled = PullPoint(resume: 5, epoch: "e1", pending: false)
+private let fresh = PullPoint(resume: 0, epoch: nil, isResyncing: false)
+private let afterFirstPage = PullPoint(resume: 1, epoch: "e1", isResyncing: true)
+private let settled = PullPoint(resume: 5, epoch: "e1", isResyncing: false)
 
 @Test func aNewEpochIsWalkedAgainFromZero() {
     #expect(SyncDecisions.walkPlan(point: settled, since: 5, page: page(epoch: "e2", more: false)) == .refetchFromZero)
@@ -485,7 +485,7 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 
 @Test func aNoteTitlesItselfFromItsFirstNonEmptyLine() {
     func title(_ text: String?) -> String {
-        Note(id: "n", text: text, updatedAt: 0, blob: nil, deleted: false, base: 0, isDirty: true, revision: 0).title
+        Note(id: "n", text: text, updatedAt: 0, blob: nil, isDeleted: false, base: 0, isDirty: true, revision: 0).title
     }
     #expect(title("first\nsecond") == "first")
     #expect(title("\n \nsecond") == "second")
@@ -498,7 +498,7 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 
 @Test func aNotesTitleReadsItsFirstLineWithoutMarkdownMarkers() {
     func title(_ text: String) -> String {
-        Note(id: "n", text: text, updatedAt: 0, blob: nil, deleted: false, base: 0, isDirty: true, revision: 0).title
+        Note(id: "n", text: text, updatedAt: 0, blob: nil, isDeleted: false, base: 0, isDirty: true, revision: 0).title
     }
     #expect(title("# Trip **plan**\nbody") == "Trip plan")
     #expect(title("see [maps](https://example.com)") == "see maps")
@@ -589,7 +589,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
     #expect(note.text == "server text v2")
-    #expect(!note.deleted)
+    #expect(!note.isDeleted)
     #expect(!note.isDirty)
     #expect(note.base == 2)
     #expect(note.updatedAt == currentUpdatedAt)
@@ -672,7 +672,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: newerID)?.text == "v2 text")
     #expect(try store.notes().allSatisfy { !$0.isDirty }, "the sync that found the restore left a note waiting")
-    #expect(try store.pullPoint().pending == false)
+    #expect(try store.pullPoint().isResyncing == false)
     #expect(try NotesCrypto.decryptNote(try #require(await fake.row(id: newerID)?.blob), id: newerID, key: key) == "v2 text")
     #expect(try NotesCrypto.decryptNote(try #require(await fake.row(id: lostID)?.blob), id: lostID, key: key) == "lost note")
 }
@@ -688,7 +688,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
             == .failed(
                 SyncMessages.undecryptable(
                     editedAt: FakeNotesAPI.clockStart + 1, locale: Locale(identifier: "en_US"), calendar: utcCalendar)))
-    #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, pending: false))
+    #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, isResyncing: false))
     #expect(await fake.changeCalls() == [0])
 }
 
@@ -701,7 +701,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     }
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.pullPoint() == PullPoint(resume: 2, epoch: "epoch-1", pending: false))
+    #expect(try store.pullPoint() == PullPoint(resume: 2, epoch: "epoch-1", isResyncing: false))
 }
 
 @Test func anOrdinaryPageMovesTheResumePointAndLeavesNoWalkPending() async throws {
@@ -710,7 +710,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: try sealed("pulled", id: id))
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", pending: false))
+    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: false))
 }
 
 @Test func anOrdinaryMultipagePullSweepsNothing() async throws {
@@ -1029,7 +1029,7 @@ private actor EditsArrivingAPI: NotesAPI {
     try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: id)))
     try store.deleteNote(id: id, now: 2)
     let tombstone = try #require(try store.note(id: id))
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.blob == nil)
     #expect(tombstone.isDirty)
@@ -1060,7 +1060,7 @@ private actor EditsArrivingAPI: NotesAPI {
     try store.writePushAnswer(.clean(base: 1), for: try #require(try store.note(id: uploaded)))
     #expect(try store.discardEmptyNote(id: uploaded, now: 3))
     let tombstone = try #require(try store.note(id: uploaded))
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.isDirty)
     #expect(tombstone.revision == 1)
     #expect(tombstone.updatedAt == 3)
@@ -1100,7 +1100,7 @@ private func capturedNote(_ store: LocalStore, text: String) throws -> (id: Stri
     try store.deleteNote(id: id, now: 200)
     try store.restoreNote(captured)
     let restored = try #require(try store.note(id: id))
-    #expect(!restored.deleted)
+    #expect(!restored.isDeleted)
     #expect(restored.text == "kept")
     #expect(restored.isDirty)
     #expect(restored.base == 1)
@@ -1133,7 +1133,7 @@ private func capturedNote(_ store: LocalStore, text: String) throws -> (id: Stri
     }
     #expect("\(refusal)".contains("CHECK constraint failed"), "the restore threw \(refusal)")
     let after = try #require(try store.note(id: id))
-    #expect(after.deleted)
+    #expect(after.isDeleted)
     #expect(after.revision == tombstone.revision)
 }
 
@@ -1176,7 +1176,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
 
     try store.writePushAnswer(.resurrect(text: "server", base: 4, updatedAt: 9), for: tombstone)
     let note = try #require(try store.note(id: id))
-    #expect(!note.deleted)
+    #expect(!note.isDeleted)
     #expect(note.text == "server")
     #expect(note.base == 4)
     #expect(!note.isDirty)
@@ -1194,7 +1194,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
 
     try store.writePushAnswer(.clean(base: 1), for: sent)
     let tombstone = try #require(try store.note(id: id), "the delete must reach the server, which now holds the note")
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.isDirty)
     #expect(tombstone.base == 1)
     #expect(tombstone.updatedAt == sent.updatedAt)
@@ -1211,7 +1211,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
 
     try store.writePushAnswer(.clean(base: 2), for: read)
     let tombstone = try #require(try store.note(id: id))
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.base == 2)
     #expect(tombstone.isDirty)
 
@@ -1333,10 +1333,10 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     }
     #expect(try store.note(id: other) == nil)
     #expect(try store.note(id: colliding)?.text == "typed")
-    #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, pending: false))
+    #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, isResyncing: false))
 
     try store.writePullPage(writes: [], resume: 1, epoch: "epoch-1", resync: .none)
-    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", pending: false))
+    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: false))
 }
 
 @Test func aPageReadsTheRowsItNamesWithTheirRevisions() throws {
@@ -1378,10 +1378,10 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     #expect(dirtyNote.base == 1)
     #expect(dirtyNote.text == "typed")
     let deletedNote = try #require(try store.note(id: tombstone))
-    #expect(deletedNote.deleted)
+    #expect(deletedNote.isDeleted)
     #expect(deletedNote.base == 1)
     #expect(try store.note(id: neverUploaded)?.base == 0)
-    #expect(try store.pullPoint() == PullPoint(resume: 4, epoch: "epoch-2", pending: false))
+    #expect(try store.pullPoint() == PullPoint(resume: 4, epoch: "epoch-2", isResyncing: false))
 }
 
 @Test func aOnePageWalkAfterAnInterruptedOneSweepsAgainstItsOwnIds() throws {
@@ -1389,13 +1389,13 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     let lost = try uploadedNote(store, "lost")
 
     try store.writePullPage(writes: [], resume: 1, epoch: "epoch-1", resync: .started(ids: [lost]))
-    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", pending: true))
+    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: true))
 
     try store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .startedAndEnded(ids: []))
     let note = try #require(try store.note(id: lost))
     #expect(note.base == 0)
     #expect(note.isDirty)
-    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-2", pending: false))
+    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-2", isResyncing: false))
 }
 
 @Test func aOnePageWalkKeepsTheNotesItsPageReturned() throws {
@@ -1545,11 +1545,11 @@ private let preLockingNotes = """
     #expect(dirty.isDirty)
     #expect(dirty.updatedAt == 200)
     let tombstone = try #require(try store.note(id: "c"))
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
     let cleanByTheOldRule = try #require(try store.note(id: "d"))
-    #expect(cleanByTheOldRule.deleted)
+    #expect(cleanByTheOldRule.isDeleted)
     #expect(cleanByTheOldRule.isDirty)
     let revisions = [clean.revision, dirty.revision, tombstone.revision, cleanByTheOldRule.revision]
     #expect(revisions == Array(1...4), "a carried row keeps the place it had")
@@ -1618,10 +1618,10 @@ private let preLockingNotes = """
     #expect(locked.blob == Data([2, 1, 2, 3, 4]))
     #expect(locked.isDirty == false)
     let tombstone = try #require(try store.note(id: "t"))
-    #expect(tombstone.deleted)
+    #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
-    #expect(try store.pullPoint() == PullPoint(resume: 42, epoch: "epoch-9", pending: false))
+    #expect(try store.pullPoint() == PullPoint(resume: 42, epoch: "epoch-9", isResyncing: false))
     #expect(try fileUserVersion(url) == 1)
 }
 
@@ -1648,4 +1648,16 @@ private let preLockingNotes = """
 
 @Test func theAppsOwnSessionStoresNoCredentials() {
     #expect(URLSessionNotesAPI.appSession.configuration.urlCredentialStorage == nil)
+}
+
+@Test func aReleasedStoreClosesItsFileAndEmptiesItsWriteAheadLog() throws {
+    let url = tempStoreURL("unit")
+    let wal = URL(fileURLWithPath: url.path + "-wal")
+    var store: LocalStore? = try LocalStore(path: url)
+    try store?.createNote(id: testID(), text: "kept", now: 1)
+    #expect(FileManager.default.fileExists(atPath: wal.path), "the store wrote no -wal file to begin with")
+    store = nil
+    let walSize = try FileManager.default.attributesOfItem(atPath: wal.path)[.size] as? Int
+    #expect(walSize == 0, "the released store left \(walSize ?? -1) bytes in its -wal file: it was never closed")
+    #expect(try LocalStore(path: url).notes().map(\.text) == ["kept"])
 }
