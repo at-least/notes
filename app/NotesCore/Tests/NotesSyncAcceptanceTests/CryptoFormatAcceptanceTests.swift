@@ -167,3 +167,20 @@ private func fixtureBytes(_ base64: String) throws -> Data {
     #expect(fields["format"] as? Int == 1)
     #expect(fields["keyID"] as? String == NotesCrypto.keyID(for: key))
 }
+
+@Test func aKeyringNamingAnotherKDFIsRefusedAsAnotherFormat() throws {
+    let key = NotesCrypto.generateMasterKey()
+    var fields = try #require(
+        JSONSerialization.jsonObject(with: try makeKeyringData(key: key, password: "test password 12"))
+            as? [String: Any])
+    #expect(fields["kdf"] as? String == "pbkdf2-sha256")
+
+    fields["kdf"] = "scrypt"
+    let otherKDF = try JSONSerialization.data(withJSONObject: fields)
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.unwrapKeyring(otherKDF, password: "test password 12")
+    }
+    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+        try NotesCrypto.keyringKeyID(otherKDF)
+    }
+}

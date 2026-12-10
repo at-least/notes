@@ -37,6 +37,8 @@ public actor FakeNotesAPI: NotesAPI {
         if networkDown { throw NotesAPIError.network }
         changesSinces.append(since)
         await changesWait?()
+        // URLSession answers a request of a cancelled task with URLError.cancelled, which the client reads as this.
+        if Task.isCancelled { throw NotesAPIError.cancelled }
         let matching =
             notes
             .filter { $0.value.seq > since }
