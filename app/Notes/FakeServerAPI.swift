@@ -23,20 +23,24 @@ import NotesSync
             var nextSeq = 0
             // The three fields below are written by a UI test's rewrite of the file; the real server has none.
 
-            var keyringReadDelayMs = 0
+            var holdKeyringRead = false
             var holdKeyringPut = false
             var edits: [String: String] = [:]
         }
 
         private var state = State()
         private let fileURL: URL
-        private let holdMarkerURL: URL
+        private let readHeldMarkerURL: URL
+        private let putHeldMarkerURL: URL
+        private let servedMarkerURL: URL
         private let masterKey: @Sendable () throws(KeychainReadFailure) -> SymmetricKey?
         private var fileData: Data?
 
         init(directory: URL, masterKey: @escaping @Sendable () throws(KeychainReadFailure) -> SymmetricKey?) {
             fileURL = directory.appendingPathComponent("fake-server.json")
-            holdMarkerURL = directory.appendingPathComponent("fake-server-keyring-put-held")
+            readHeldMarkerURL = directory.appendingPathComponent("fake-server-keyring-read-held")
+            putHeldMarkerURL = directory.appendingPathComponent("fake-server-keyring-put-held")
+            servedMarkerURL = directory.appendingPathComponent("fake-server-changes-served")
             self.masterKey = masterKey
             if let saved = Self.contents(of: fileURL) {
                 state = Self.decoded(saved, from: fileURL)
@@ -81,10 +85,13 @@ import NotesSync
                 .filter { $0.value.seq > since }
                 .sorted { $0.value.seq < $1.value.seq }
             let page = matching.prefix(changesPageSize)
+            let next = page.last?.value.seq ?? since
+            // A UI test reads the served seq to know a pull carried its row to the app.
+            try Data(String(next).utf8).write(to: servedMarkerURL, options: .atomic)
             return ChangesResponse(
                 epoch: "epoch-ui",
                 notes: page.map { noteRow(id: $0.key, row: $0.value) },
-                next: page.last?.value.seq ?? since,
+                next: next,
                 more: page.count == changesPageSize
             )
         }
@@ -137,29 +144,14 @@ import NotesSync
 
         func getKeyring() async throws -> KeyringState {
             reloadIfRewritten()
-            if state.keyringReadDelayMs > 0 {
-                try? await Task.sleep(for: .milliseconds(state.keyringReadDelayMs))
-                reloadIfRewritten()
-            }
+            try await waitOutHold(\.holdKeyringRead, marker: readHeldMarkerURL)
             guard let blob = state.keyringBlob else { return .absent }
             return .present(KeyringResponse(version: state.keyringVersion, blob: blob))
         }
 
         func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
             reloadIfRewritten()
-            // The actor stays free while the PUT waits: a sync's pull lands
-            // through it, which is the point of the hold.
-            if state.holdKeyringPut {
-                try Data().write(to: holdMarkerURL, options: .atomic)
-            }
-            while state.holdKeyringPut {
-                try? await Task.sleep(for: .milliseconds(100))
-                reloadIfRewritten()
-            }
-            do {
-                try FileManager.default.removeItem(at: holdMarkerURL)
-            } catch CocoaError.fileNoSuchFile {
-            }
+            try await waitOutHold(\.holdKeyringPut, marker: putHeldMarkerURL)
             if state.keyringBlob != nil, state.keyringVersion != baseVersion {
                 return .conflict
             }
@@ -170,6 +162,22 @@ import NotesSync
             state.keyringBlob = blob
             try save()
             return .applied
+        }
+
+        /// Keeps a keyring call waiting while the test's hold stands, its marker telling the test so.
+        ///
+        /// The actor stays free while it waits: a sync's pull lands through it during a held PUT, the point of that hold.
+        private func waitOutHold(_ held: KeyPath<State, Bool>, marker: URL) async throws {
+            guard state[keyPath: held] else { return }
+            try Data().write(to: marker, options: .atomic)
+            while state[keyPath: held] {
+                try? await Task.sleep(for: .milliseconds(100))
+                reloadIfRewritten()
+            }
+            do {
+                try FileManager.default.removeItem(at: marker)
+            } catch CocoaError.fileNoSuchFile {
+            }
         }
 
         func replaceKeyring(with blob: Data) throws {
