@@ -25,7 +25,6 @@ func newStampedTestServer(t *testing.T, nowUnixMilli func() int64) *httptest.Ser
 	return newTestServerOver(t, newTestStore(t, ""), nowUnixMilli, io.Discard)
 }
 
-// newTestServerOver serves store; every line the server logs goes to logged.
 func newTestServerOver(t *testing.T, store *store, nowUnixMilli func() int64, logged io.Writer) *httptest.Server {
 	t.Helper()
 	ts := httptest.NewServer(newTestRoutes(store, nowUnixMilli, logged))
@@ -58,7 +57,7 @@ func serveForTest(t *testing.T, dbPath string) client {
 			t.Errorf("close the listener: %v", err)
 		}
 		if err := <-served; !errors.Is(err, net.ErrClosed) {
-			t.Errorf("serve returned %v once its listener closed, want %v", err, net.ErrClosed)
+			t.Errorf("serve over %s stopped with %v, want it serving until the test closed its listener (%v)", dbPath, err, net.ErrClosed)
 		}
 	})
 	return client{t, "http://" + listener.Addr().String()}

@@ -15,19 +15,16 @@ type store struct {
 }
 
 func openStore(dbPath string) (*store, error) {
-	db, err := sql.Open("sqlite", dbPath)
+	// The busy timeout is set by the driver on every connection it opens: a connection inWriteTransaction discards
+	// is replaced by one that also waits 5 s for a lock.
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	for _, pragma := range []string{
-		"PRAGMA journal_mode=WAL",
-		"PRAGMA busy_timeout=5000",
-	} {
-		if _, err := db.Exec(pragma); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("%s: %w", pragma, err)
-		}
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("PRAGMA journal_mode=WAL: %w", err)
 	}
 	const schema = `
 CREATE TABLE IF NOT EXISTS notes (

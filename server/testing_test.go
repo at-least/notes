@@ -25,7 +25,6 @@ func newTestStore(t *testing.T, dbPath string) *store {
 	return store
 }
 
-// newTestRoutes serves store; every line the server logs goes to logged.
 func newTestRoutes(store *store, nowUnixMilli func() int64, logged io.Writer) http.Handler {
 	return (&server{store: store, epoch: newEpoch(), nowUnixMilli: nowUnixMilli, log: log.New(logged, "", 0)}).routes()
 }
@@ -46,8 +45,9 @@ func closeStore(t *testing.T, store *store) {
 
 func newStoreRefusingCommitsOf(t *testing.T, table string) *store {
 	t.Helper()
-	store := newTestStore(t, "file:"+filepath.Join(t.TempDir(), "notes.db")+"?_pragma=foreign_keys(1)")
+	store := newTestStore(t, "")
 	for _, q := range []string{
+		"PRAGMA foreign_keys=ON",
 		`CREATE TEMP TABLE deferred (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES deferred(id) DEFERRABLE INITIALLY DEFERRED)`,
 		"CREATE TEMP TRIGGER refuse_commit AFTER INSERT ON " + table + " BEGIN INSERT INTO deferred VALUES (1, 2); END",
 	} {
