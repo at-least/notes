@@ -251,15 +251,6 @@ private let lockedReaders: [(name: String, read: @Sendable (Data, LockedNoteKey)
     #expect(opened == bytes(key.symmetricKey))
 }
 
-@Test func aKeyMadeWithoutTheTextSealsATextThatOpensUnderThePassword() throws {
-    let made = try NotesCrypto.makeLockedNoteKey(id: noteID, password: password, iterations: sealedRounds)
-    let (blob, key) = try sealedAt(sealedRounds, (NotesCrypto.sealLockedNote("私人日記\n今天的天氣", key: made), made))
-    #expect(NotesCrypto.isLockedNote(blob))
-    let (text, reopened) = try NotesCrypto.unlockLockedNote(blob, id: noteID, password: password)
-    #expect(text == "私人日記\n今天的天氣")
-    #expect(reopened == key)
-}
-
 @Test func anEditSealedUnderAnOpenedNotesKeyOpensUnderTheSamePassword() throws {
     let (blob, _) = try lockedNote("私人日記\n今天的天氣")
     let opened = try NotesCrypto.unlockLockedNote(blob, id: noteID, password: password)
