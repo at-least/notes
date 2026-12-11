@@ -46,7 +46,7 @@ enum RefusedNote: Equatable {
     case locked(editedAt: Int)
 
     init(_ note: Note) {
-        self = note.isLocked ? .locked(editedAt: note.updatedAt) : .titled(note.title)
+        self = note.isLocked ? .locked(editedAt: note.updatedAt) : .titled(Note.title(of: note.text))
     }
 }
 
@@ -71,10 +71,10 @@ struct Refusals: Equatable {
 }
 
 extension SyncStatus {
-    init(end: SyncEnd?, refusals: Refusals, locale: Locale, calendar: Calendar) {
+    init(end: SyncEnd?, refusals: Refusals, now: Int, locale: Locale, calendar: Calendar) {
         switch end {
         case .undecryptable(_, _, let editedAt):
-            self = .failed(SyncMessages.undecryptable(editedAt: editedAt, locale: locale, calendar: calendar))
+            self = .failed(SyncMessages.undecryptable(editedAt: editedAt, now: now, locale: locale, calendar: calendar))
         case .needsUnlock:
             self = .needsUnlock
         case .keychainUnreadable:
@@ -88,9 +88,9 @@ extension SyncStatus {
         case .offline, nil:
             // Too large wins over rejected: its message tells the user a way out.
             if let note = refusals.tooLarge {
-                self = .failed(SyncMessages.tooLarge(note, locale: locale, calendar: calendar))
+                self = .failed(SyncMessages.tooLarge(note, now: now, locale: locale, calendar: calendar))
             } else if let note = refusals.rejected {
-                self = .failed(SyncMessages.rejected(note, locale: locale, calendar: calendar))
+                self = .failed(SyncMessages.rejected(note, now: now, locale: locale, calendar: calendar))
             } else {
                 self = .idle
             }
@@ -105,25 +105,25 @@ enum SyncMessages {
 
     static let couldNotSync = "Notes couldn't sync. It will try again."
     static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
-    static func undecryptable(editedAt: Int, locale: Locale, calendar: Calendar) -> String {
-        "A note last edited " + Note.relativeDate(of: editedAt, locale: locale, calendar: calendar)
+    static func undecryptable(editedAt: Int, now: Int, locale: Locale, calendar: Calendar) -> String {
+        "A note last edited " + Note.relativeDate(of: editedAt, now: now, locale: locale, calendar: calendar)
             + " couldn't be decrypted. Notes stopped syncing."
     }
 
-    static func tooLarge(_ note: RefusedNote, locale: Locale, calendar: Calendar) -> String {
-        name(note, locale: locale, calendar: calendar) + " is too large to sync. Shorten it or split it."
+    static func tooLarge(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar) -> String {
+        name(note, now: now, locale: locale, calendar: calendar) + " is too large to sync. Shorten it or split it."
     }
 
-    static func rejected(_ note: RefusedNote, locale: Locale, calendar: Calendar) -> String {
-        name(note, locale: locale, calendar: calendar) + " couldn't sync. Copy its text into a new note."
+    static func rejected(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar) -> String {
+        name(note, now: now, locale: locale, calendar: calendar) + " couldn't sync. Copy its text into a new note."
     }
 
-    private static func name(_ note: RefusedNote, locale: Locale, calendar: Calendar) -> String {
+    private static func name(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar) -> String {
         switch note {
         case .titled(let title):
             return "“\(title)”"
         case .locked(let editedAt):
-            return "A locked note last edited " + Note.relativeDate(of: editedAt, locale: locale, calendar: calendar)
+            return "A locked note last edited " + Note.relativeDate(of: editedAt, now: now, locale: locale, calendar: calendar)
         }
     }
 }

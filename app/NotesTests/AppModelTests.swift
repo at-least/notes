@@ -328,6 +328,7 @@ struct AppModelTests {
         defer { keychain.delete() }
         let unreadable = Sync(
             store: otherConnection, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+            now: millisecondsSince1970,
             masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in throw KeychainReadFailure.unreadable })
         guard case .failed(let keychainSentence) = await unreadable.syncNow() else {
             throw DidNot("a Keychain read that fails did not fail the sync")
@@ -339,6 +340,7 @@ struct AppModelTests {
         let keychain = keychain
         let damaged = Sync(
             store: otherConnection, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+            now: millisecondsSince1970,
             masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
         guard case .failed(let recordSentence) = await damaged.syncNow() else {
             throw DidNot("a keyring that does not parse did not fail the sync")
@@ -2751,7 +2753,7 @@ struct AppModelTests {
         let id = UUID().uuidString.lowercased()
         try otherConnection.createNote(id: id, text: "typed", now: 1)
         await model.syncNow()
-        try otherConnection.setText(id: id, text: "", now: millisecondsSince1970())
+        try #require(try otherConnection.setText(id: id, text: "", now: millisecondsSince1970()))
         await model.syncNow()
         model.select(id)
 
@@ -3243,7 +3245,7 @@ struct AppModelTests {
         await model.syncNow()
         try #require(await api.row(id) != nil, "the note never reached the server")
         let listed = try #require(model.notes.first { $0.id == id })
-        try otherConnection.deleteNote(id: id, now: 2)
+        _ = try #require(try otherConnection.deleteNote(id: id, now: 2))
         try #require(try tombstoneCount(id) == 1)
 
         model.delete(listed)

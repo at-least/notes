@@ -28,7 +28,7 @@ enum Message: Equatable {
     case changedElsewhere
     case lockedWithAnotherPassword
     case changeNotFinished
-    case changedLeftNotes(updatedAt: [Int])
+    case changedLeftNotes(updatedAt: [Int], now: Int)
     /// Sync says the same sentence (SyncMessages.keychainUnreadable).
     case unlockKeychainUnreadable
     case unlockNoteUnreadable
@@ -75,8 +75,8 @@ enum Message: Equatable {
         case .changeNotFinished:
             return "Notes changed the password on the server, but couldn't update the locked notes on this device. "
                 + "They still open with your old password. Notes will keep trying."
-        case .changedLeftNotes(updatedAt: let times):
-            return Self.changedLeftNotes(times)
+        case .changedLeftNotes(updatedAt: let times, let now):
+            return Self.changedLeftNotes(times, now: now)
         case .unlockKeychainUnreadable:
             return "Notes can't read its key in the Keychain. Unlock the device. Notes will try again."
         case .unlockNoteUnreadable:
@@ -117,9 +117,11 @@ enum Message: Equatable {
         self == .wrongPassword || self == .lockedWithAnotherPassword
     }
 
-    private static func changedLeftNotes(_ times: [Int]) -> String {
+    private static func changedLeftNotes(_ times: [Int], now: Int) -> String {
         let sorted = times.sorted()
-        let listed = sorted.map { Note.relativeDate(of: $0, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent) }
+        let listed = sorted.map {
+            Note.relativeDate(of: $0, now: now, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+        }
         if sorted.count == 1 {
             return "Notes changed the password. One locked note still has the password it was locked with: the one "
                 + "last edited \(listed[0]). To move it to the new password, open it with that password."
@@ -467,12 +469,12 @@ final class AppModel {
     private let api: NotesAPI
     private let keychain: MasterKeychain
     private let idiom: Idiom
-    private let now: () -> Int
+    private let now: @Sendable () -> Int
     private let waits: Waits
 
     init(
         api: NotesAPI, store: LocalStore, keychain: MasterKeychain, idiom: Idiom = Idiom.current,
-        now: @escaping () -> Int = millisecondsSince1970, waits: Waits = .standard
+        now: @escaping @Sendable () -> Int = millisecondsSince1970, waits: Waits = .standard
     ) {
         self.api = api
         self.keychain = keychain
@@ -482,7 +484,7 @@ final class AppModel {
         self.waits = waits
         // Autoupdating: a zone or a language changed while the app runs reaches the next sync.
         sync = Sync(
-            store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+            store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, now: now,
             masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
     }
 

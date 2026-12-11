@@ -41,10 +41,6 @@ public struct Note: Identifiable, Sendable, Equatable {
     /// quote this same name.
     ///
     /// - Complexity: O(n) in the length of the text.
-    public var title: String {
-        Self.title(of: text)
-    }
-
     public static func title(of text: String?) -> String {
         guard let text else { return "New Note" }
         for line in text.split(whereSeparator: \.isNewline) {
@@ -60,13 +56,17 @@ public struct Note: Identifiable, Sendable, Equatable {
     /// The one way a note's edit date is written: the list's row, the left-notes sentence and sync's sentences name
     /// a note by it, so a note is found by what its row says.
     ///
-    /// The relative style reads Foundation's own clock: its anchored style describes the anchor relative to the date
-    /// (measured 2026-12-02), so it cannot stand in.
-    public static func relativeDate(of editedAt: Int, locale: Locale, calendar: Calendar) -> String {
-        var style = Date.RelativeFormatStyle(presentation: .named)
+    /// The anchored style describes its anchor as seen from the date it formats: the edit time is the anchor, `now`
+    /// the date formatted.
+    public static func relativeDate(of editedAt: Int, now: Int, locale: Locale, calendar: Calendar) -> String {
+        var style = Date.AnchoredRelativeFormatStyle(anchor: date(milliseconds: editedAt), presentation: .named)
         style.locale = locale
         style.calendar = calendar
-        return Date(timeIntervalSince1970: Double(editedAt) / 1000).formatted(style)
+        return style.format(date(milliseconds: now))
+    }
+
+    private static func date(milliseconds: Int) -> Date {
+        Date(timeIntervalSince1970: Double(milliseconds) / 1000)
     }
 }
 
