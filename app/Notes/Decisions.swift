@@ -203,11 +203,12 @@ enum Decisions {
             return SealOutcome(password: .keep, seal: nil, sync: .atOnce)
         case .refused:
             guard case .session(let held) = password else {
-                return SealOutcome(password: .keep, seal: .sheet(noteID: noteID, failure: .wrongPassword), sync: .none)
+                return SealOutcome(password: .keep, seal: .sheet(LockSheet(noteID: noteID, failure: .wrongPassword)), sync: .none)
             }
             let standing: Seal =
                 selectedID == noteID
-                ? .sheet(noteID: noteID, failure: .changedElsewhere) : .refused(noteID: noteID, failure: .changedElsewhere)
+                ? .sheet(LockSheet(noteID: noteID, failure: .changedElsewhere))
+                : .refused(noteID: noteID, failure: .changedElsewhere)
             return SealOutcome(password: .stale(held), seal: standing, sync: .none)
         case .unreachable:
             failure = .noConnectionToLock
@@ -218,7 +219,7 @@ enum Decisions {
         }
         switch password {
         case .typed:
-            return SealOutcome(password: .keep, seal: .sheet(noteID: noteID, failure: failure), sync: .none)
+            return SealOutcome(password: .keep, seal: .sheet(LockSheet(noteID: noteID, failure: failure)), sync: .none)
         case .session:
             return SealOutcome(password: .keep, seal: .refused(noteID: noteID, failure: failure), sync: .none)
         }
@@ -327,8 +328,10 @@ enum Decisions {
         let preview: String?
     }
 
-    static func rowLines(text: String?, updatedAt: Int, isLocked: Bool, now: Int) -> RowLines {
-        let date = Note.relativeDate(of: updatedAt, now: now, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+    static func rowLines(
+        text: String?, updatedAt: Int, isLocked: Bool, now: Int, locale: Locale, calendar: Calendar
+    ) -> RowLines {
+        let date = Note.relativeDate(of: updatedAt, now: now, locale: locale, calendar: calendar)
         if isLocked {
             return RowLines(title: Message.lockedNote.text, isLocked: true, date: date, preview: nil)
         }

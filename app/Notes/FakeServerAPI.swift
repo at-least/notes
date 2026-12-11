@@ -104,7 +104,7 @@ import NotesSync
         private func applyEdits() throws {
             guard !state.edits.isEmpty else { return }
             guard let key = try masterKey() else { throw NotesAPIError.badResponse }
-            for (id, text) in state.edits {
+            for (id, text) in state.edits.sorted(by: { $0.key < $1.key }) {
                 guard var row = state.notes[id] else {
                     preconditionFailure("the edit scripted for \(id) names no row the server holds")
                 }

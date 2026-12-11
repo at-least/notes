@@ -10,7 +10,7 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: Binding(get: { model.selectedNoteID }, set: { model.select($0) })) {
                 ForEach(model.visibleNotes) { note in
-                    NoteRowView(note: note)
+                    NoteRowView(model: model, note: note)
                 }
                 .onDelete { offsets in
                     guard let offset = offsets.first,
@@ -30,7 +30,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 Group {
                     if let line = model.attentionLine {
-                        AttentionRow(line: line, isUndoOffered: model.undoOffer != nil) { model.undoDelete() }
+                        AttentionRow(model: model, line: line)
                             .padding(.horizontal, 28)
                             .padding(.vertical, 6)
                     }
@@ -76,7 +76,7 @@ struct ContentView: View {
                         } else if let failure = model.noteStoreFailure {
                             ActionStatus(error: failure)
                         } else if horizontalSizeClass == .compact, let line = model.attentionLine {
-                            AttentionRow(line: line, isUndoOffered: model.undoOffer != nil) { model.undoDelete() }
+                            AttentionRow(model: model, line: line)
                                 .padding(.top, 6)
                                 .accessibilityIdentifier("DetailAttentionLine")
                         }
@@ -195,16 +195,15 @@ struct ContentView: View {
 }
 
 private struct AttentionRow: View {
+    let model: AppModel
     let line: AttentionLine
-    let isUndoOffered: Bool
-    let undo: () -> Void
 
     var body: some View {
         HStack {
             Text(words).foregroundStyle(line.isError ? Color.red : Color.secondary)
-            if isUndoOffered {
+            if model.undoOffer != nil {
                 Spacer()
-                Button(action: undo) {
+                Button(action: model.undoDelete) {
                     // The frame is the target.
                     #if os(iOS)
                         Text("Undo")
@@ -230,7 +229,7 @@ private struct AttentionRow: View {
         case .changeNotFinished:
             return Message.changeNotFinished.text
         case .leftNotes(updatedAt: let times):
-            return Message.changedLeftNotes(updatedAt: times, now: millisecondsSince1970()).text
+            return model.leftNotesMessage(updatedAt: times).text
         case .undoOffer:
             return "Note deleted."
         }
@@ -238,17 +237,13 @@ private struct AttentionRow: View {
 }
 
 private struct NoteRowView: View {
+    let model: AppModel
     let note: Note
-
-    private var lines: Decisions.RowLines {
-        Decisions.rowLines(
-            text: note.text, updatedAt: note.updatedAt, isLocked: note.isLocked, now: millisecondsSince1970())
-    }
 
     // The glyph sits on the second line, so a locked row's lines start at the plain rows' edge; only the glyph is
     // dimmed: a dimmed row says unavailable, and the row stays selectable.
     var body: some View {
-        let lines = lines
+        let lines = model.rowLines(of: note)
         VStack(alignment: .leading, spacing: 4) {
             Text(lines.title)
                 .lineLimit(1)
@@ -351,7 +346,7 @@ private struct LockNoteSheet: View {
                     isWorking: sheet?.isWorking ?? false,
                     buttonTitle: "Lock"
                 ) {
-                    Task { await model.submitLockSheet(password: password) }
+                    Task { await model.submitLockSheet(noteID: noteID, password: password) }
                 }
             }
             .toolbar {
