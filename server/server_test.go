@@ -255,7 +255,7 @@ func TestAPanicInAWriteDiscardsTheConnection(t *testing.T) {
 				t.Errorf("recovered %v, want the write's panic", recovered)
 			}
 		}()
-		return store.inWriteTransaction(t.Context(), func(rowWriter) error { panic("in the write") })
+		return store.inWriteTransaction(t.Context(), func(*sql.Conn) error { panic("in the write") })
 	}()
 	if err != nil {
 		t.Errorf("a panicking write returned %v, want its panic on through", err)
@@ -280,7 +280,7 @@ func TestAWriteWaitsForAnotherWritersLockAtItsBegin(t *testing.T) {
 	if _, lockErr := other.Exec(`BEGIN IMMEDIATE`); lockErr != nil {
 		t.Fatalf("take the write lock on the second connection: %v", lockErr)
 	}
-	err = store.inWriteTransaction(t.Context(), func(rowWriter) error { return nil })
+	err = store.inWriteTransaction(t.Context(), func(*sql.Conn) error { return nil })
 	if err == nil || !strings.HasPrefix(err.Error(), "begin: ") {
 		t.Errorf("a write transaction begun while another connection holds the write lock errored %v, want the begin to wait for the lock and fail with an error starting %q", err, "begin: ")
 	}
@@ -330,6 +330,38 @@ func TestJSONIsNotHTMLEscaped(t *testing.T) {
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/v1/keyring", strings.NewReader(`{"base_version":-1,"blob":"eA=="}`)))
 	if got, want := recorder.Body.String(), `{"error":"base_version must be >= 0"}`+"\n"; got != want {
 		t.Errorf("a refusal whose message holds > wrote %q, want %q", got, want)
+	}
+}
+
+func TestARequestRefusedBeforeTheStoreRepliesWithItsReason(t *testing.T) {
+	s := &server{}
+	put := func(path, body string) *http.Request {
+		r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		r.SetPathValue("id", strings.TrimPrefix(path, "/v1/notes/"))
+		return r
+	}
+	over := `{"base_version":0,"deleted":false,"blob":"` + strings.Repeat("A", maxBodyBytes) + `"}`
+	for _, tt := range []struct {
+		name       string
+		handle     func(*http.Request) reply
+		r          *http.Request
+		wantStatus int
+		wantReason string
+	}{
+		{"a note's id not a UUID", s.handlePutNote, put("/v1/notes/BAD", `{}`), 400, "id must be a lowercase UUID"},
+		{"a note's body not JSON", s.handlePutNote, put("/v1/notes/"+noteA, `{x}`), 400, "bad JSON body"},
+		{"a note's body over 4 MiB", s.handlePutNote, put("/v1/notes/"+noteA, over), 413, "body over 4 MiB"},
+		{"a note's negative base", s.handlePutNote, put("/v1/notes/"+noteA, `{"base_version":-1,"deleted":false,"blob":"eA=="}`), 400, "base_version must be >= 0"},
+		{"a delete with a blob", s.handlePutNote, put("/v1/notes/"+noteA, `{"base_version":0,"deleted":true,"blob":"eA=="}`), 400, "blob must be null exactly when deleted is true"},
+		{"the keyring's body not JSON", s.handlePutKeyring, put("/v1/keyring", `{x}`), 400, "bad JSON body"},
+		{"the keyring's negative base", s.handlePutKeyring, put("/v1/keyring", `{"base_version":-1,"blob":"eA=="}`), 400, "base_version must be >= 0"},
+		{"changes with no since", s.handleChanges, httptest.NewRequest(http.MethodGet, "/v1/changes", nil), 400, "since is required"},
+		{"changes since a negative", s.handleChanges, httptest.NewRequest(http.MethodGet, "/v1/changes?since=-1", nil), 400, "since must be a non-negative integer"},
+	} {
+		want := reply{status: tt.wantStatus, body: map[string]string{"error": tt.wantReason}, reason: tt.wantReason}
+		if got := tt.handle(tt.r); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: reply %+v, want %+v", tt.name, got, want)
+		}
 	}
 }
 
