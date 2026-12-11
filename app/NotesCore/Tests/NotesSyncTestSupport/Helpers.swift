@@ -28,7 +28,8 @@ public func makeKeyringData(key: SymmetricKey, password: String) throws -> Data 
 public func makeLockedNoteData(
     _ text: String, id: String, password: String
 ) throws -> (blob: Data, key: LockedNoteKey) {
-    try NotesCrypto.makeLockedNote(text, id: id, password: password, iterations: 100)
+    let key = try NotesCrypto.makeLockedNoteKey(id: id, password: password, iterations: 100)
+    return (try NotesCrypto.sealLockedNote(text, key: key), key)
 }
 
 /// The client's settings are fixed ones, so no sentence it makes depends on the machine's.

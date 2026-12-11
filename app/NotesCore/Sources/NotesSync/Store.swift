@@ -2,6 +2,16 @@ import Foundation
 import NotesCrypto
 import SQLite3
 
+/// A note id with a capital: the server takes lowercase ids alone, and the id in a blob's authenticated data must be
+/// the one on the wire.
+public struct NoteIDNotLowercase: Error, Equatable {
+    public let id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
 enum LocalStoreError: Error {
     case sqlite(String)
     case unexpectedState(String)
@@ -531,7 +541,9 @@ private struct Connection {
         return next
     }
 
+    /// Every new note is written here (a restore brings back an id this wrote), so a note's id is lowercase.
     func insert(id: String, body: Body, editedAt: Int, base: Int, waiting: Bool, revision: Int) throws {
+        guard id == id.lowercased() else { throw NoteIDNotLowercase(id: id) }
         try update(
             "INSERT INTO notes (id, text, blob, deleted, edited_at, base_version, dirty, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             bind: {

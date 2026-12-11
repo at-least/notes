@@ -12,6 +12,11 @@ private let fixtureID = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
 
 private let fixturePassword = "fixture password 12"
 
+/// The keyring as the format writer stored it, its names written out: a change to a stored name fails here.
+private let fixtureKeyring = #"""
+    {"format":1,"iterations":600000,"kdf":"pbkdf2-sha256","keyID":"98b37657d3248e3d","wraps":{"password":{"salt":"Bg2Gwx5Q6AjhkZcTdeKyoA==","sealed":"1zbQ22ehXDjBNvy29MJWbLvPygW+PGj7uXr4nDYRBknnX+zzSbrkMNeZgmbcX2jC8VBEKhfjDrox\/WLZ"}}}
+    """#
+
 private func fixtureBytes(_ base64: String) throws -> Data {
     try #require(Data(base64Encoded: base64), "the fixture literal is not base64")
 }
@@ -45,9 +50,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 }
 
 @Test func aKeyringSealedByTheFormatWriterStillUnwraps() throws {
-    let keyring = try fixtureBytes(
-        "eyJmb3JtYXQiOjEsIml0ZXJhdGlvbnMiOjYwMDAwMCwia2RmIjoicGJrZGYyLXNoYTI1NiIsImtleUlEIjoiOThiMzc2NTdkMzI0OGUzZCIsIndyYXBzIjp7InBhc3N3b3JkIjp7InNhbHQiOiJCZzJHd3g1UTZBamhrWmNUZGVLeW9BPT0iLCJzZWFsZWQiOiIxemJRMjJlaFhEakJOdnkyOU1KV2JMdlB5Z1crUEdqN3VYcjRuRFlSQmtublgrenpTYnJrTU5lWmdtYmNYMmpDOFZCRUtoZmpEcm94XC9XTFoifX19"
-    )
+    let keyring = Data(fixtureKeyring.utf8)
     #expect(NotesCrypto.keyID(for: fixtureKey) == "98b37657d3248e3d")
     #expect(try NotesCrypto.keyringKeyID(keyring) == "98b37657d3248e3d")
     let unwrapped = try NotesCrypto.unwrapKeyring(keyring, password: fixturePassword)
@@ -86,9 +89,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 }
 
 @Test func aKeyringOfAnotherFormatIsRefused() throws {
-    let keyring = try fixtureBytes(
-        "eyJmb3JtYXQiOjEsIml0ZXJhdGlvbnMiOjYwMDAwMCwia2RmIjoicGJrZGYyLXNoYTI1NiIsImtleUlEIjoiOThiMzc2NTdkMzI0OGUzZCIsIndyYXBzIjp7InBhc3N3b3JkIjp7InNhbHQiOiJCZzJHd3g1UTZBamhrWmNUZGVLeW9BPT0iLCJzZWFsZWQiOiIxemJRMjJlaFhEakJOdnkyOU1KV2JMdlB5Z1crUEdqN3VYcjRuRFlSQmtublgrenpTYnJrTU5lWmdtYmNYMmpDOFZCRUtoZmpEcm94XC9XTFoifX19"
-    )
+    let keyring = Data(fixtureKeyring.utf8)
     var keyringFields = try #require(
         JSONSerialization.jsonObject(with: keyring) as? [String: Any],
         "the keyring golden is a JSON object")

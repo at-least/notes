@@ -1311,3 +1311,29 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
     #expect(note.isDirty == false)
     #expect(await fake.changeCalls().count == 2)
 }
+
+@Test func aNoteIDWithCapitalsIsRefusedWhereTheNoteIsMade() async throws {
+    let key = NotesCrypto.makeMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    #expect(throws: NoteIDNotLowercase(id: "0B79EC50-1111-4FBD-8654-4566A6B1A111")) {
+        try store.createNote(id: "0B79EC50-1111-4FBD-8654-4566A6B1A111", text: "typed", now: 1)
+    }
+    #expect(await sync.syncNow() == .idle)
+    #expect(try store.notes().isEmpty)
+    #expect(await fake.putCalls().isEmpty)
+}
+
+@Test func aPulledRowUnderAnIDWithCapitalsIsNotStored() async throws {
+    let key = NotesCrypto.makeMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    let id = "0B79EC50-1111-4FBD-8654-4566A6B1A111"
+    await fake.overwriteRow(id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("x", id: id, key: key))
+
+    _ = await sync.syncNow()
+    #expect(try store.notes().isEmpty, "a row under \(id) was stored")
+}

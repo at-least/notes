@@ -36,7 +36,7 @@ public struct URLSessionNotesAPI: NotesAPI {
     }
 
     public func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
-        var request = URLRequest(url: try url(path: "v1/notes/\(id.lowercased())"))
+        var request = URLRequest(url: try url(path: "v1/notes/\(id)"))
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(PutNoteBody(baseVersion: baseVersion, content: content))

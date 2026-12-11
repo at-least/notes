@@ -198,7 +198,8 @@ private func sealedAt(_ rounds: Int, _ made: (blob: Data, key: LockedNoteKey)) t
 }
 
 private func lockedNote(_ text: String = "secret") throws -> (blob: Data, key: LockedNoteKey) {
-    try sealedAt(sealedRounds, NotesCrypto.makeLockedNote(text, id: noteID, password: password, iterations: sealedRounds))
+    let key = try NotesCrypto.makeLockedNoteKey(id: noteID, password: password, iterations: sealedRounds)
+    return try sealedAt(sealedRounds, (NotesCrypto.sealLockedNote(text, key: key), key))
 }
 
 private let lockedReaders: [(name: String, read: @Sendable (Data, LockedNoteKey) throws -> String)] = [
@@ -270,7 +271,8 @@ private let lockedReaders: [(name: String, read: @Sendable (Data, LockedNoteKey)
 @Test func anOpenThenSealUnderANewPasswordRetiresTheOldKey() throws {
     let (blob, oldKey) = try lockedNote()
     let (text, _) = try NotesCrypto.unlockLockedNote(blob, id: noteID, password: password)
-    let (sealed, newKey) = try NotesCrypto.makeLockedNote(text, id: noteID, password: "new password 34", iterations: 100)
+    let newKey = try NotesCrypto.makeLockedNoteKey(id: noteID, password: "new password 34", iterations: 100)
+    let sealed = try NotesCrypto.sealLockedNote(text, key: newKey)
     #expect(try NotesCrypto.unlockLockedNote(sealed, id: noteID, password: "new password 34").text == "secret")
     #expect(try NotesCrypto.openLockedNote(sealed, key: newKey) == "secret")
     #expect(throws: NotesCrypto.Error.authenticationFailed) {
@@ -289,13 +291,14 @@ private let lockedReaders: [(name: String, read: @Sendable (Data, LockedNoteKey)
 @Test func aLockedBlobsHeaderCarriesTheWorkFactorBigEndian() throws {
     let (sealed, _) = try lockedNote()
     #expect(sealed[17..<21] == Data([0, 0, 0, 100]), "the header says \(sealed[17..<21].hexEncoded)")
-    let (rewrapped, _) = try sealedAt(
-        1000, NotesCrypto.makeLockedNote("secret", id: noteID, password: password, iterations: 1000))
+    let rewrapped = try NotesCrypto.sealLockedNote(
+        "secret", key: NotesCrypto.makeLockedNoteKey(id: noteID, password: password, iterations: 1000))
     #expect(rewrapped[17..<21] == Data([0, 0, 0x03, 0xe8]), "the header says \(rewrapped[17..<21].hexEncoded)")
 }
 
 @Test func aLockedNoteSealedWithTheDefaultWorkFactorRecords600_000Iterations() throws {
-    let (sealed, _) = try sealedAt(600_000, NotesCrypto.makeLockedNote("secret", id: noteID, password: password))
+    let sealed = try NotesCrypto.sealLockedNote(
+        "secret", key: NotesCrypto.makeLockedNoteKey(id: noteID, password: password))
     #expect(sealed[17..<21] == Data([0x00, 0x09, 0x27, 0xc0]), "the header says \(sealed[17..<21].hexEncoded)")
 }
 

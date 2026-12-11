@@ -1,19 +1,37 @@
 import CryptoKit
 import Foundation
 
+/// The stored keyring's JSON: every key is spelled in CodingKeys, so a renamed property leaves the stored names alone.
 struct KeyringBlob: Codable {
     struct Wrap: Codable {
         let salt: Data
         let sealed: Data
+
+        enum CodingKeys: String, CodingKey {
+            case salt = "salt"
+            case sealed = "sealed"
+        }
     }
     struct Wraps: Codable {
         let password: Wrap
+
+        enum CodingKeys: String, CodingKey {
+            case password = "password"
+        }
     }
     let format: Int
     let keyID: String
     let kdf: String
     let iterations: Int
     let wraps: Wraps
+
+    enum CodingKeys: String, CodingKey {
+        case format = "format"
+        case keyID = "keyID"
+        case kdf = "kdf"
+        case iterations = "iterations"
+        case wraps = "wraps"
+    }
 }
 
 extension NotesCrypto {

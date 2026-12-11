@@ -964,7 +964,7 @@ private actor EditsArrivingAPI: NotesAPI {
     let store = try LocalStore(path: tempStoreURL("text-on-locked"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: lockPassword, iterations: 100)
+    let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
     try lockNote(store, id, blob: blob, now: 2)
     let locked = try #require(try store.note(id: id))
 
@@ -992,7 +992,7 @@ private actor EditsArrivingAPI: NotesAPI {
     var sealed = ""
     let landed = try store.sealPlainNote(id: id, now: 2) { text in
         sealed = text
-        return try NotesCrypto.makeLockedNote(text, id: id, password: lockPassword, iterations: 100).blob
+        return try makeLockedNoteData(text, id: id, password: lockPassword).blob
     }
     #expect(landed)
     #expect(sealed == "secret")
@@ -1008,7 +1008,7 @@ private actor EditsArrivingAPI: NotesAPI {
     let store = try LocalStore(path: tempStoreURL("double-lock"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 100)
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: lockPassword, iterations: 100)
+    let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
     try lockNote(store, id, blob: blob, now: 200)
 
     #expect(try store.sealPlainNote(id: id, now: 300) { _ in Data([2, 9, 9]) } == false)
@@ -1019,10 +1019,10 @@ private actor EditsArrivingAPI: NotesAPI {
     let store = try LocalStore(path: tempStoreURL("blob-cas"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
-    let (held, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: lockPassword, iterations: 100)
+    let held = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
     try lockNote(store, id, blob: held, now: 2)
-    let (next, _) = try NotesCrypto.makeLockedNote("rewrapped", id: id, password: lockPassword, iterations: 100)
-    let (stale, _) = try NotesCrypto.makeLockedNote("typed before", id: id, password: lockPassword, iterations: 100)
+    let next = try makeLockedNoteData("rewrapped", id: id, password: lockPassword).blob
+    let stale = try makeLockedNoteData("typed before", id: id, password: lockPassword).blob
 
     #expect(try store.replaceLockedBlobs([BlobChange(id: id, expected: stale, blob: next)], now: 3) == [])
     let locked = try #require(try store.note(id: id))
@@ -1039,9 +1039,9 @@ private actor EditsArrivingAPI: NotesAPI {
     let store = try LocalStore(path: tempStoreURL("blob-rewrap"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
-    let (held, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: lockPassword, iterations: 100)
+    let held = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
     try lockNote(store, id, blob: held, now: 2)
-    let (next, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: "another", iterations: 100)
+    let next = try makeLockedNoteData("secret", id: id, password: "another").blob
 
     #expect(try store.rewrapLockedBlobs([BlobChange(id: id, expected: next, blob: next)]) == [])
     #expect(try store.rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: next)]) == [id])
@@ -1104,7 +1104,7 @@ private actor EditsArrivingAPI: NotesAPI {
     for id in [withText, locked, tombstone] {
         try store.createNote(id: id, text: "kept", now: 1)
     }
-    let (blob, _) = try NotesCrypto.makeLockedNote("kept", id: locked, password: lockPassword, iterations: 100)
+    let blob = try makeLockedNoteData("kept", id: locked, password: lockPassword).blob
     try lockNote(store, locked, blob: blob, now: 2)
     try answer(store, try #require(try store.note(id: tombstone)), .stand(base: 1))
     try store.deleteNote(id: tombstone, now: 3)
@@ -1114,6 +1114,20 @@ private actor EditsArrivingAPI: NotesAPI {
         #expect(try store.discardEmptyNote(id: id, now: 4) == false, "discarding \(id)")
     }
     #expect([try store.note(id: withText), try store.note(id: locked), try store.note(id: tombstone)] == before)
+}
+
+@Test func aConflictCopyUnderAnIDWithCapitalsIsRefusedAndNothingLands() throws {
+    let store = try LocalStore(path: tempStoreURL("copy-id-capitals"))
+    let id = testID()
+    try store.createNote(id: id, text: "mine", now: 1)
+    let note = try #require(try store.note(id: id))
+    let copyID = "0B79EC50-1111-4FBD-8654-4566A6B1A111"
+
+    #expect(throws: NoteIDNotLowercase(id: copyID)) {
+        try answer(store, note, .rebase(base: 2), copy: ConflictCopy(id: copyID, text: "theirs", editedAt: 2))
+    }
+    #expect(try store.note(id: copyID) == nil)
+    #expect(try store.note(id: id) == note)
 }
 
 private func answer(_ store: LocalStore, _ note: Note, _ edit: Edit, copy: ConflictCopy? = nil) throws {
@@ -1286,11 +1300,11 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
         #expect(!seen.contains(revision), "\(write) took revision \(revision) again")
         seen.insert(revision)
     }
-    let (blob, _) = try NotesCrypto.makeLockedNote("sealed", id: id, password: lockPassword, iterations: 100)
+    let blob = try makeLockedNoteData("sealed", id: id, password: lockPassword).blob
     try lockNote(store, id, blob: blob, now: 4)
     try moved("a seal")
     let locked = try #require(try store.note(id: id))
-    let (next, _) = try NotesCrypto.makeLockedNote("resealed", id: id, password: lockPassword, iterations: 100)
+    let next = try makeLockedNoteData("resealed", id: id, password: lockPassword).blob
     try setLockedBlob(store, id, from: blob, blob: next, now: 5)
     try moved("a new blob")
     try store.deleteNote(id: id, now: 6)
@@ -1354,7 +1368,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
     let store = try LocalStore(path: tempStoreURL("pulled-unlock"))
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
-    let (blob, _) = try NotesCrypto.makeLockedNote("secret", id: id, password: lockPassword, iterations: 100)
+    let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
     try lockNote(store, id, blob: blob, now: 2)
     try answer(store, try #require(try store.note(id: id)), .stand(base: 2))
     let locked = try #require(try store.note(id: id))

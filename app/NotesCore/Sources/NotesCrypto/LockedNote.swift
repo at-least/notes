@@ -39,19 +39,6 @@ extension NotesCrypto {
         key.header + (try seal(Data(text.utf8), key: key.symmetricKey, aad: lockedNoteAAD(key.id)))
     }
 
-    public static func makeLockedNote(
-        _ text: String, id: String, password: String
-    ) throws -> (blob: Data, key: LockedNoteKey) {
-        try makeLockedNote(text, id: id, password: password, iterations: pbkdf2Iterations)
-    }
-
-    static func makeLockedNote(
-        _ text: String, id: String, password: String, iterations: Int
-    ) throws -> (blob: Data, key: LockedNoteKey) {
-        let key = try makeLockedNoteKey(id: id, password: password, iterations: iterations)
-        return (try sealLockedNote(text, key: key), key)
-    }
-
     public static func unlockLockedNote(
         _ blob: Data, id: String, password: String
     ) throws -> (text: String, key: LockedNoteKey) {
