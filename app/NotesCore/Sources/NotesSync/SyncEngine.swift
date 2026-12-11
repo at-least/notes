@@ -114,16 +114,16 @@ public actor Sync {
             do {
                 let outcome = try await api.putNote(id: note.id, baseVersion: note.base, content: content)
                 let write = try SyncDecisions.pushWrite(
-                    local: note, outcome: outcome, key: key,
-                    newID: UUID().uuidString.lowercased(), timeZone: timeZone)
-                try store.writePushAnswer(write, for: note)
+                    local: note, outcome: outcome, key: key, timeZone: timeZone,
+                    newID: { UUID().uuidString.lowercased() })
+                try store.writePushAnswer(write)
                 counts.pushed += 1
-                if case .rebaseWithCopy(let base, let copy) = write {
+                if let copy = write.copy, case .conflict(let current?) = outcome {
                     logger.log(
-                        "note \(note.id, privacy: .public) met server version \(base, privacy: .public): conflict copy \(copy.id, privacy: .public) written"
+                        "note \(note.id, privacy: .public) met server version \(current.version, privacy: .public): conflict copy \(copy.id, privacy: .public) written"
                     )
                 }
-                if write.leavesNoteDirty { leftDirty = true }
+                if write.leavesNoteWaiting { leftDirty = true }
             } catch let error as NotesAPIError {
                 guard let refused = refusals.refusing(error, note: RefusedNote(note)) else { throw error }
                 logger.log(
@@ -153,11 +153,10 @@ public actor Sync {
             }
             let local = try store.notes(ids: page.notes.map(\.id))
             let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
-            let markedDirty = try store.writePullPage(
-                writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
+            let written = try store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
             counts.pulled += page.notes.count
-            if markedDirty > 0 { leftDirty = true }
-            point = PullPoint(resume: page.next, epoch: page.epoch, isResyncing: resync.walkContinues)
+            if written.markedDirty > 0 { leftDirty = true }
+            point = written.point
             since = page.next
             if !page.hasMore { return leftDirty }
         }

@@ -814,6 +814,35 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
+@Test func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsTheEdit() async throws {
+    let key = NotesCrypto.makeMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "typed", now: 1)
+    await fake.setEditDuringPut { _ in
+        do {
+            try store.setText(id: id, text: "typed during the first upload", now: 2)
+            let edited = try #require(try store.note(id: id))
+            try store.deleteNote(id: id, now: 3)
+            try store.restore(edited)
+        } catch {
+            Issue.record("the edit, delete and undo during the first upload failed: \(error)")
+        }
+    }
+
+    #expect(await sync.syncNow() == .idle)
+    await fake.setEditDuringPut(nil)
+    #expect(await sync.syncNow() == .idle)
+    let row = try #require(await fake.row(id: id))
+    #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "typed during the first upload")
+    let note = try #require(try store.note(id: id))
+    #expect(note.text == "typed during the first upload")
+    #expect(note.isDirty == false)
+}
+
 @Test func aLockDuringItsOwnUploadIsStillUploaded() async throws {
     let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()
