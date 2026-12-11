@@ -36,6 +36,24 @@ private func bindBlob(in stmt: OpaquePointer, at index: Int32, value: Data?) {
     }
 }
 
+/// Binds a note's content to three parameters from `index`: `text`, `blob`, `deleted`.
+private func bindBody(in stmt: OpaquePointer, at index: Int32, value: Body) {
+    switch value {
+    case .text(let text):
+        bindText(in: stmt, at: index, value: text)
+        sqlite3_bind_null(stmt, index + 1)
+        sqlite3_bind_int64(stmt, index + 2, 0)
+    case .locked(let blob):
+        sqlite3_bind_null(stmt, index)
+        bindBlob(in: stmt, at: index + 1, value: blob)
+        sqlite3_bind_int64(stmt, index + 2, 0)
+    case .deleted:
+        sqlite3_bind_null(stmt, index)
+        sqlite3_bind_null(stmt, index + 1)
+        sqlite3_bind_int64(stmt, index + 2, 1)
+    }
+}
+
 private func columnText(from stmt: OpaquePointer, at index: Int32) -> String {
     String(cString: sqlite3_column_text(stmt, index))
 }
@@ -74,6 +92,8 @@ public final class LocalStore: Sendable {
     fileprivate static let resumeKey = "resume"
     fileprivate static let epochKey = "epoch"
     fileprivate static let resyncKey = "resync"
+    /// The last revision an app write took: kept apart from the rows, so a removed row's revision is never taken again.
+    fileprivate static let revisionKey = "revision"
 
     fileprivate static let schema = """
         CREATE TABLE notes (
@@ -135,38 +155,37 @@ public final class LocalStore: Sendable {
 
     public func createNote(id: String, text: String, now: Int) throws {
         try database.withLock { db in
-            try db.update(
-                "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 0)",
-                bind: {
-                    bindText(in: $0, at: 1, value: id)
-                    bindText(in: $0, at: 2, value: text)
-                    bindInt(in: $0, at: 3, value: now)
-                }
-            )
+            try db.transaction {
+                try db.insert(id: id, body: .text(text), editedAt: now, base: 0, waiting: true, revision: db.nextRevision())
+            }
         }
     }
 
     @discardableResult
     public func setText(id: String, text: String, now: Int) throws -> Bool {
         try database.withLock { db in
-            let changed = try db.update(
-                """
-                UPDATE notes SET text = ?, dirty = 1, revision = revision + 1, edited_at = ?
-                  WHERE id = ? AND blob IS NULL AND deleted = 0
-                """,
-                bind: {
-                    bindText(in: $0, at: 1, value: text)
-                    bindInt(in: $0, at: 2, value: now)
-                    bindText(in: $0, at: 3, value: id)
+            try db.transaction {
+                let revision = try db.nextRevision()
+                let changed = try db.update(
+                    """
+                    UPDATE notes SET text = ?, dirty = 1, revision = ?, edited_at = ?
+                      WHERE id = ? AND blob IS NULL AND deleted = 0
+                    """,
+                    bind: {
+                        bindText(in: $0, at: 1, value: text)
+                        bindInt(in: $0, at: 2, value: revision)
+                        bindInt(in: $0, at: 3, value: now)
+                        bindText(in: $0, at: 4, value: id)
+                    }
+                )
+                if changed == 1 {
+                    return true
                 }
-            )
-            if changed == 1 {
-                return true
+                guard try db.readNote(id: id) != nil else {
+                    throw LocalStoreError.unexpectedState("setText on missing note \(id)")
+                }
+                return false
             }
-            guard try db.readNote(id: id) != nil else {
-                throw LocalStoreError.unexpectedState("setText on missing note \(id)")
-            }
-            return false
         }
     }
 
@@ -176,16 +195,17 @@ public final class LocalStore: Sendable {
     public func sealPlainNote(id: String, now: Int, seal: (String) throws -> Data) throws -> Bool {
         try database.withLock { db in
             try db.transaction {
-                guard let note = try db.readNote(id: id), !note.isDeleted, let text = note.text else { return false }
+                guard let text = try db.readNote(id: id)?.text else { return false }
                 let blob = try seal(text)
-                precondition(
-                    NotesCrypto.isLockedNote(blob), "sealPlainNote on \(id) with a blob without the 0x02 format byte")
+                requireLocked(blob, id: id)
+                let revision = try db.nextRevision()
                 try db.update(
-                    "UPDATE notes SET text = NULL, blob = ?, dirty = 1, revision = revision + 1, edited_at = ? WHERE id = ?",
+                    "UPDATE notes SET text = NULL, blob = ?, dirty = 1, revision = ?, edited_at = ? WHERE id = ?",
                     bind: {
                         bindBlob(in: $0, at: 1, value: blob)
-                        bindInt(in: $0, at: 2, value: now)
-                        bindText(in: $0, at: 3, value: id)
+                        bindInt(in: $0, at: 2, value: revision)
+                        bindInt(in: $0, at: 3, value: now)
+                        bindText(in: $0, at: 4, value: id)
                     }
                 )
                 return true
@@ -205,23 +225,22 @@ public final class LocalStore: Sendable {
 
     private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) throws -> [String] {
         for change in changes {
-            precondition(
-                NotesCrypto.isLockedNote(change.blob),
-                "a locked-blob write on \(change.id) with a blob without the 0x02 format byte"
-            )
+            requireLocked(change.blob, id: change.id)
         }
         return try database.withLock { db in
             try db.transaction {
                 var written: [String] = []
                 for change in changes {
+                    let revision = try db.nextRevision()
                     let changed = try db.update(
-                        "UPDATE notes SET blob = ?, dirty = 1, revision = revision + 1, edited_at = COALESCE(?, edited_at) "
+                        "UPDATE notes SET blob = ?, dirty = 1, revision = ?, edited_at = COALESCE(?, edited_at) "
                             + "WHERE id = ? AND blob = ?",
                         bind: {
                             bindBlob(in: $0, at: 1, value: change.blob)
-                            bindInt(in: $0, at: 2, value: editedAt)
-                            bindText(in: $0, at: 3, value: change.id)
-                            bindBlob(in: $0, at: 4, value: change.expected)
+                            bindInt(in: $0, at: 2, value: revision)
+                            bindInt(in: $0, at: 3, value: editedAt)
+                            bindText(in: $0, at: 4, value: change.id)
+                            bindBlob(in: $0, at: 5, value: change.expected)
                         }
                     )
                     if changed == 1 {
@@ -233,43 +252,59 @@ public final class LocalStore: Sendable {
         }
     }
 
+    /// A blob that is not a locked note's would be stored as one and sent as one: the process stops first.
+    private func requireLocked(_ blob: Data, id: String) {
+        precondition(NotesCrypto.isLockedNote(blob), "a locked-blob write on \(id) with a blob without the 0x02 format byte")
+    }
+
     public func deleteNote(id: String, now: Int) throws {
         try database.withLock { db in
-            guard let note = try db.readNote(id: id) else {
-                throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
+            try db.transaction {
+                guard let note = try db.readNote(id: id) else {
+                    throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
+                }
+                try db.delete(note, now: now)
             }
-            try db.delete(note, now: now)
         }
     }
 
     @discardableResult
     public func discardEmptyNote(id: String, now: Int) throws -> Bool {
         try database.withLock { db in
-            guard let note = try db.readNote(id: id), note.text == "", !note.isDeleted else { return false }
-            try db.delete(note, now: now)
-            return true
+            try db.transaction {
+                guard let note = try db.readNote(id: id), note.body == .text("") else { return false }
+                try db.delete(note, now: now)
+                return true
+            }
         }
     }
 
+    /// Brings back a note as a read before its delete gave it; a read of a delete waiting to upload is refused.
     public func restore(_ note: Note) throws {
+        guard !note.isDeleted else {
+            throw LocalStoreError.unexpectedState("restore of a deleted note \(note.id)")
+        }
         try database.withLock { db in
-            try db.update(
-                """
-                INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision)
-                  VALUES (?, ?, ?, ?, ?, 0, 1, 0)
-                ON CONFLICT(id) DO UPDATE SET
-                  text = excluded.text, blob = excluded.blob, deleted = 0, dirty = 1,
-                  base_version = excluded.base_version, edited_at = excluded.edited_at,
-                  revision = notes.revision + 1
-                """,
-                bind: {
-                    bindText(in: $0, at: 1, value: note.id)
-                    bindText(in: $0, at: 2, value: note.text)
-                    bindBlob(in: $0, at: 3, value: note.blob)
-                    bindInt(in: $0, at: 4, value: note.updatedAt)
-                    bindInt(in: $0, at: 5, value: note.base)
-                }
-            )
+            try db.transaction {
+                let revision = try db.nextRevision()
+                try db.update(
+                    """
+                    INSERT INTO notes (id, text, blob, deleted, edited_at, base_version, dirty, revision)
+                      VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                      text = excluded.text, blob = excluded.blob, deleted = 0, dirty = 1,
+                      base_version = excluded.base_version, edited_at = excluded.edited_at,
+                      revision = excluded.revision
+                    """,
+                    bind: {
+                        bindText(in: $0, at: 1, value: note.id)
+                        bindBody(in: $0, at: 2, value: note.body)
+                        bindInt(in: $0, at: 5, value: note.updatedAt)
+                        bindInt(in: $0, at: 6, value: note.base)
+                        bindInt(in: $0, at: 7, value: revision)
+                    }
+                )
+            }
         }
     }
 
@@ -311,155 +346,27 @@ public final class LocalStore: Sendable {
                     }
                 }
             )
-            return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
         }
     }
 
-    func writePushAnswer(_ write: PushWrite, for note: Note) throws {
+    func writePushAnswer(_ write: NoteWrite) throws {
         try database.withLock { db in
-            try db.transaction {
-                switch write {
-                case .clean(let base):
-                    let cleaned = try db.update(
-                        "UPDATE notes SET base_version = ?, dirty = 0 WHERE id = ? AND revision = ?",
-                        bind: {
-                            bindInt(in: $0, at: 1, value: base)
-                            bindText(in: $0, at: 2, value: note.id)
-                            bindInt(in: $0, at: 3, value: note.revision)
-                        }
-                    )
-                    if cleaned == 0 {
-                        try db.update(
-                            "UPDATE notes SET base_version = ? WHERE id = ? AND base_version = ?",
-                            bind: {
-                                bindInt(in: $0, at: 1, value: base)
-                                bindText(in: $0, at: 2, value: note.id)
-                                bindInt(in: $0, at: 3, value: note.base)
-                            }
-                        )
-                        if note.base == 0 {
-                            try db.update(
-                                """
-                                INSERT INTO notes (id, edited_at, base_version, deleted, dirty, revision)
-                                  SELECT ?, ?, ?, 1, 1, 0 WHERE NOT EXISTS (SELECT 1 FROM notes WHERE id = ?)
-                                """,
-                                bind: {
-                                    bindText(in: $0, at: 1, value: note.id)
-                                    bindInt(in: $0, at: 2, value: note.updatedAt)
-                                    bindInt(in: $0, at: 3, value: base)
-                                    bindText(in: $0, at: 4, value: note.id)
-                                }
-                            )
-                        }
-                    }
-                case .rebase(let base):
-                    try db.update(
-                        "UPDATE notes SET base_version = ? WHERE id = ? AND revision = ?",
-                        bind: {
-                            bindInt(in: $0, at: 1, value: base)
-                            bindText(in: $0, at: 2, value: note.id)
-                            bindInt(in: $0, at: 3, value: note.revision)
-                        }
-                    )
-                case .resurrect(let content, let base, let updatedAt):
-                    try db.update(
-                        """
-                        UPDATE notes SET text = ?, blob = ?, deleted = 0, dirty = 0,
-                          base_version = ?, edited_at = ? WHERE id = ? AND revision = ?
-                        """,
-                        bind: {
-                            bindText(in: $0, at: 1, value: content.text)
-                            bindBlob(in: $0, at: 2, value: content.blob)
-                            bindInt(in: $0, at: 3, value: base)
-                            bindInt(in: $0, at: 4, value: updatedAt)
-                            bindText(in: $0, at: 5, value: note.id)
-                            bindInt(in: $0, at: 6, value: note.revision)
-                        }
-                    )
-                case .remove:
-                    try db.update(
-                        "DELETE FROM notes WHERE id = ? AND revision = ?",
-                        bind: {
-                            bindText(in: $0, at: 1, value: note.id)
-                            bindInt(in: $0, at: 2, value: note.revision)
-                        }
-                    )
-                case .rebaseWithCopy(let base, let copy):
-                    let rebased = try db.update(
-                        "UPDATE notes SET base_version = ? WHERE id = ? AND revision = ?",
-                        bind: {
-                            bindInt(in: $0, at: 1, value: base)
-                            bindText(in: $0, at: 2, value: note.id)
-                            bindInt(in: $0, at: 3, value: note.revision)
-                        }
-                    )
-                    if rebased == 1 {
-                        try db.update(
-                            "INSERT INTO notes (id, text, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, 0, 0, 1, 0)",
-                            bind: {
-                                bindText(in: $0, at: 1, value: copy.id)
-                                bindText(in: $0, at: 2, value: copy.text)
-                                bindInt(in: $0, at: 3, value: copy.updatedAt)
-                            }
-                        )
-                    }
-                }
-            }
+            try db.transaction { _ = try db.apply(write) }
         }
     }
 
-    /// The number of notes the page left dirty: rebased over a restored server's older row, or swept at a resync's end.
+    /// The pull point the page wrote, and the number of notes it left waiting: rebased over a restored server's older
+    /// row, or swept at a resync's end.
     @discardableResult
-    func writePullPage(writes: [RowWrite], resume: Int, epoch: String, resync: ResyncWrite) throws -> Int {
+    func writePullPage(writes: [NoteWrite], resume: Int, epoch: String, resync: ResyncWrite) throws -> (
+        point: PullPoint, markedDirty: Int
+    ) {
         try database.withLock { db in
-            var markedDirty = 0
             try db.transaction {
+                var markedDirty = 0
                 for write in writes {
-                    switch write {
-                    case .insert(let id, let content, let base, let updatedAt):
-                        try db.update(
-                            "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES (?, ?, ?, ?, ?, 0, 0, 0)",
-                            bind: {
-                                bindText(in: $0, at: 1, value: id)
-                                bindText(in: $0, at: 2, value: content.text)
-                                bindBlob(in: $0, at: 3, value: content.blob)
-                                bindInt(in: $0, at: 4, value: updatedAt)
-                                bindInt(in: $0, at: 5, value: base)
-                            }
-                        )
-                    case .replace(let id, let revision, let content, let base, let updatedAt):
-                        try db.update(
-                            """
-                            UPDATE notes SET text = ?, blob = ?, deleted = 0, dirty = 0,
-                              base_version = ?, edited_at = ? WHERE id = ? AND revision = ?
-                            """,
-                            bind: {
-                                bindText(in: $0, at: 1, value: content.text)
-                                bindBlob(in: $0, at: 2, value: content.blob)
-                                bindInt(in: $0, at: 3, value: base)
-                                bindInt(in: $0, at: 4, value: updatedAt)
-                                bindText(in: $0, at: 5, value: id)
-                                bindInt(in: $0, at: 6, value: revision)
-                            }
-                        )
-                    case .rebase(let id, let revision, let base):
-                        markedDirty += try db.update(
-                            "UPDATE notes SET dirty = 1, base_version = ? WHERE id = ? AND revision = ?",
-                            bind: {
-                                bindInt(in: $0, at: 1, value: base)
-                                bindText(in: $0, at: 2, value: id)
-                                bindInt(in: $0, at: 3, value: revision)
-                            }
-                        )
-                    case .remove(let id, let revision):
-                        try db.update(
-                            "DELETE FROM notes WHERE id = ? AND revision = ?",
-                            bind: {
-                                bindText(in: $0, at: 1, value: id)
-                                bindInt(in: $0, at: 2, value: revision)
-                            }
-                        )
-                    }
+                    markedDirty += try db.apply(write)
                 }
                 switch resync {
                 case .none:
@@ -480,18 +387,24 @@ public final class LocalStore: Sendable {
                 }
                 try db.setSyncValue(forKey: Self.resumeKey, value: String(resume))
                 try db.setSyncValue(forKey: Self.epochKey, value: epoch)
+                return (PullPoint(resume: resume, epoch: epoch, isResyncing: resync.walkContinues), markedDirty)
             }
-            return markedDirty
         }
     }
 
     fileprivate static func readNote(from stmt: OpaquePointer) -> Note {
-        Note(
+        let body: Body
+        if columnInt(from: stmt, at: 5) == 1 {
+            body = .deleted
+        } else if let blob = columnBlobOrNil(from: stmt, at: 2) {
+            body = .locked(blob)
+        } else {
+            body = .text(columnText(from: stmt, at: 1))
+        }
+        return Note(
             id: columnText(from: stmt, at: 0),
-            text: columnTextOrNil(from: stmt, at: 1),
+            body: body,
             updatedAt: columnInt(from: stmt, at: 3),
-            blob: columnBlobOrNil(from: stmt, at: 2),
-            isDeleted: columnInt(from: stmt, at: 5) == 1,
             base: columnInt(from: stmt, at: 4),
             isDirty: columnInt(from: stmt, at: 6) == 1,
             revision: columnInt(from: stmt, at: 7)
@@ -593,16 +506,114 @@ private struct Connection {
         if note.base == 0 {
             try update("DELETE FROM notes WHERE id = ?", bind: { bindText(in: $0, at: 1, value: note.id) })
         } else {
+            let revision = try nextRevision()
             try update(
                 """
                 UPDATE notes SET deleted = 1, text = NULL, blob = NULL, dirty = 1,
-                  revision = revision + 1, edited_at = ? WHERE id = ?
+                  revision = ?, edited_at = ? WHERE id = ?
                 """,
                 bind: {
-                    bindInt(in: $0, at: 1, value: now)
-                    bindText(in: $0, at: 2, value: note.id)
+                    bindInt(in: $0, at: 1, value: revision)
+                    bindInt(in: $0, at: 2, value: now)
+                    bindText(in: $0, at: 3, value: note.id)
                 }
             )
+        }
+    }
+
+    /// The revision the next app write takes: one past every revision taken before, removed rows' included.
+    func nextRevision() throws -> Int {
+        let next = try scalarInt(
+            """
+            SELECT 1 + COALESCE(
+              (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = '\(LocalStore.revisionKey)'),
+              (SELECT MAX(revision) FROM notes),
+              0)
+            """)
+        try setSyncValue(forKey: LocalStore.revisionKey, value: String(next))
+        return next
+    }
+
+    func insert(id: String, body: Body, editedAt: Int, base: Int, waiting: Bool, revision: Int) throws {
+        try update(
+            "INSERT INTO notes (id, text, blob, deleted, edited_at, base_version, dirty, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            bind: {
+                bindText(in: $0, at: 1, value: id)
+                bindBody(in: $0, at: 2, value: body)
+                bindInt(in: $0, at: 5, value: editedAt)
+                bindInt(in: $0, at: 6, value: base)
+                bindInt(in: $0, at: 7, value: waiting ? 1 : 0)
+                bindInt(in: $0, at: 8, value: revision)
+            }
+        )
+    }
+
+    /// Applies one sync write; answers 1 when it rebased the note, which leaves it waiting on the server's version.
+    func apply(_ write: NoteWrite) throws -> Int {
+        let revision = write.read?.revision
+        func guarded(_ sql: String, bind: (OpaquePointer) -> Void = { _ in }, count: Int32) throws -> Bool {
+            try update(
+                sql + " WHERE id = ? AND revision = ?",
+                bind: {
+                    bind($0)
+                    bindText(in: $0, at: count + 1, value: write.id)
+                    bindInt(in: $0, at: count + 2, value: revision)
+                }) == 1
+        }
+        let landed: Bool
+        switch write.edit {
+        case .stand(let base):
+            landed = try guarded(
+                "UPDATE notes SET base_version = ?, dirty = 0", bind: { bindInt(in: $0, at: 1, value: base) }, count: 1)
+            if !landed, let sent = write.read {
+                try acceptedAfterAnAppWrite(sent, version: base)
+            }
+        case .rebase(let base):
+            landed = try guarded(
+                "UPDATE notes SET base_version = ?, dirty = 1", bind: { bindInt(in: $0, at: 1, value: base) }, count: 1)
+        case .take(let body, let base, let editedAt) where write.read == nil:
+            try insert(
+                id: write.id, body: body, editedAt: editedAt, base: base, waiting: false,
+                revision: Note.syncInsertRevision)
+            landed = true
+        case .take(let body, let base, let editedAt):
+            landed = try guarded(
+                "UPDATE notes SET text = ?, blob = ?, deleted = ?, edited_at = ?, base_version = ?, dirty = 0",
+                bind: {
+                    bindBody(in: $0, at: 1, value: body)
+                    bindInt(in: $0, at: 4, value: editedAt)
+                    bindInt(in: $0, at: 5, value: base)
+                }, count: 5)
+        case .remove:
+            landed = try guarded("DELETE FROM notes", count: 0)
+        }
+        guard landed else { return 0 }
+        if let copy = write.copy {
+            try insert(
+                id: copy.id, body: .text(copy.text), editedAt: copy.editedAt, base: 0, waiting: true,
+                revision: Note.syncInsertRevision)
+        }
+        if case .rebase = write.edit { return 1 }
+        return 0
+    }
+
+    /// An accepted upload of a note the app wrote meanwhile: the note still waits, but stands on the new version
+    /// when it still stood on the version sent, so its next push does not meet this device's own upload. A
+    /// never-accepted note deleted meanwhile left no row: a delete waiting on the new version keeps the same sync's
+    /// pull from bringing it back.
+    private func acceptedAfterAnAppWrite(_ sent: Note, version: Int) throws {
+        try update(
+            "UPDATE notes SET base_version = ? WHERE id = ? AND base_version = ?",
+            bind: {
+                bindInt(in: $0, at: 1, value: version)
+                bindText(in: $0, at: 2, value: sent.id)
+                bindInt(in: $0, at: 3, value: sent.base)
+            }
+        )
+        if sent.base == 0, try readNote(id: sent.id) == nil {
+            try insert(
+                id: sent.id, body: .deleted, editedAt: sent.updatedAt, base: version, waiting: true,
+                revision: Note.syncInsertRevision)
         }
     }
 

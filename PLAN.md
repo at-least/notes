@@ -321,18 +321,23 @@ CREATE TABLE notes (
   base_version INTEGER NOT NULL,   -- server version this content was based on; 0 = never uploaded
   deleted      INTEGER NOT NULL,   -- 1 = tombstone awaiting its delete upload
   dirty        INTEGER NOT NULL,   -- 1 = no accepted upload has caught up with the last edit
-  revision     INTEGER NOT NULL,   -- guard token, bumped by every editor write
+  revision     INTEGER NOT NULL,   -- guard token: each editor write takes the next value of the "revision" counter
   CHECK (
     (deleted = 1 AND text IS NULL AND blob IS NULL)
     OR (deleted = 0 AND (text IS NULL) != (blob IS NULL))
   )
 );
-CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "resume" = pull point, "epoch", "resync" flag
+CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "resume" = pull point, "epoch", "resync" flag,
+                                                                      -- "revision" = the last revision an editor write took
 CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the current resync walk has returned
 ```
 
-**Editing**: the editor writes to the store on every change (`revision += 1`, `edited_at = now`, dirty), so the
-store always holds what is on screen. A text write lands only on a living plain row (`setText` says whether it did):
+**Editing**: the editor writes to the store on every change (a new `revision`, `edited_at = now`, dirty), so the
+store always holds what is on screen. Every editor write, the inserts of a create and an undo included, takes the
+next value of one counter kept in `sync_state` (absent: one past the largest `revision`), never a value taken before:
+a note created, edited, deleted (removed, never uploaded) and undone during its first upload must not come back on
+the revision the upload read, or the answer would mark the undone edit clean. A row a sync inserts (a pulled note, a
+conflict copy, the first-upload tombstone) takes `revision = 0`, which no editor write takes. A text write lands only on a living plain row (`setText` says whether it did):
 a keystroke on a row that was locked or deleted meanwhile writes nothing, and the list and the detail are read again
 from the store. The editor's text is the store's: a sync that replaces a clean open note's text (another device's
 edit) is followed by the editor, which shows the new text with the caret at its end, so the next keystroke never
@@ -406,6 +411,7 @@ Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `
 | edited | deleted | Local text wins: `base_version = current.version`, stays dirty; the same sync pushes it again, which undeletes it. |
 | deleted | edited | Server text wins: take it, not deleted, not dirty. A locked server row is taken as its blob. |
 | deleted | deleted | Remove the local row. |
+| edited (plain) | locked on another device | The lock wins: the note takes the server's locked blob, version and edit time, not dirty, so nothing replaces the lock on the server. The local text, if it had an unsynced edit, becomes a conflict copy as in the first row (`Conflicted copy of “<local title>”`, a blank line, then the local text), which goes up in the same sync. |
 
 The table never produces a loop: the conflict copy is a new note with base 0, which the server accepts, and a row
 the table leaves dirty, the copy with it, is pushed again in the same sync, once (a rebase in that push waits for

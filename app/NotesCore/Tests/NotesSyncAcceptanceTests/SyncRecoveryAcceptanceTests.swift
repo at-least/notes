@@ -349,6 +349,43 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(try store.notes().count == 1)
 }
 
+@Test func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOneSync() async throws {
+    let key = NotesCrypto.makeMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+
+    let id = testID()
+    try store.createNote(id: id, text: "mine", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    let (lock, _) = try makeLockedNoteData("locked elsewhere", id: id, password: "lock password 12")
+    await fake.overwriteRow(id: id, version: 2, deleted: false, blob: lock)
+    let lockedAt = try #require(await fake.row(id: id)).updatedAt
+    try store.setText(id: id, text: "mine v2", now: 2)
+
+    #expect(await sync.syncNow() == .idle)
+    let note = try #require(try store.note(id: id))
+    #expect(note.blob == lock, "the plain edit replaced the other device's lock here")
+    #expect(!note.isDirty)
+    #expect(note.updatedAt == lockedAt)
+    let row = try #require(await fake.row(id: id))
+    #expect(row.blob == lock, "the plain edit replaced the other device's lock on the server")
+    #expect(row.version == 2)
+
+    let copy = try #require(try store.notes().first { $0.id != id })
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = .gmt
+    formatter.dateFormat = "yyyy-MM-dd HH:mm"
+    let date = formatter.string(from: Date(timeIntervalSince1970: Double(lockedAt) / 1000))
+    #expect(copy.text == "Conflicted copy of “mine v2”, \(date)\n\nmine v2")
+    #expect(copy.updatedAt == lockedAt)
+    #expect(!copy.isDirty, "the copy did not go up in the same sync")
+    let uploaded = try #require(await fake.row(id: copy.id)?.blob)
+    #expect(try NotesCrypto.decryptNote(uploaded, id: copy.id, key: key) == copy.text)
+    #expect(try store.notes().count == 2)
+}
+
 @Test func aTombstoneLosingToAServerEditKeepsTheServerText() async throws {
     let key = NotesCrypto.makeMasterKey()
     let fake = FakeNotesAPI()

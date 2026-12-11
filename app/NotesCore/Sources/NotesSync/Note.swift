@@ -1,11 +1,39 @@
 import Foundation
 
+/// What a note holds: the three columns `text`, `blob` and `deleted` are read into it in one place, the store's row
+/// reader.
+enum Body: Equatable, Sendable {
+    case text(String)
+    case locked(Data)
+    /// A delete waiting to upload: an accepted delete removes the row.
+    case deleted
+}
+
 public struct Note: Identifiable, Sendable, Equatable {
     public let id: String
-    public let text: String?
+    let body: Body
     public let updatedAt: Int
-    public let blob: Data?
+    let base: Int
+    public let isDirty: Bool
+    let revision: Int
+
+    public var text: String? {
+        guard case .text(let text) = body else { return nil }
+        return text
+    }
+
+    public var blob: Data? {
+        guard case .locked(let blob) = body else { return nil }
+        return blob
+    }
+
     public var isLocked: Bool { blob != nil }
+    var isDeleted: Bool { body == .deleted }
+
+    /// The revision of a row the sync inserts (a pulled note, a conflict copy, the first-upload tombstone). The app's
+    /// writes take 1 and up from the store's counter, never a value used before, so a sync's guard read before an
+    /// app write never matches the row that write left; the pull's own later rows for a note it inserted match this.
+    static let syncInsertRevision = 0
 
     /// The first non-empty line as the list shows it, read without its Markdown markers.
     ///
@@ -40,11 +68,6 @@ public struct Note: Identifiable, Sendable, Equatable {
         style.calendar = calendar
         return Date(timeIntervalSince1970: Double(editedAt) / 1000).formatted(style)
     }
-
-    let isDeleted: Bool
-    let base: Int
-    public let isDirty: Bool
-    let revision: Int
 }
 
 /// One line of Markdown as the app reads it: inline syntax (AttributedString's inline parser) and a `#`–`###` heading
