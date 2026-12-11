@@ -68,11 +68,6 @@ private func columnText(from stmt: OpaquePointer, at index: Int32) -> String {
     String(cString: sqlite3_column_text(stmt, index))
 }
 
-private func columnTextOrNil(from stmt: OpaquePointer, at index: Int32) -> String? {
-    guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
-    return columnText(from: stmt, at: index)
-}
-
 private func columnBlobOrNil(from stmt: OpaquePointer, at index: Int32) -> Data? {
     guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
     // The driver scans a zero-length blob as a nil pointer too, so nil here still means Data().
