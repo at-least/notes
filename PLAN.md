@@ -93,9 +93,11 @@ app/
 ## Server contract
 
 JSON over HTTPS at `https://notes.least.at`. Blobs are standard base64 (Go `[]byte` and Swift `Data` JSON defaults).
-`deleted` is a JSON bool. Ids are lowercase UUIDs created by clients (`UUID().uuidString.lowercased()`); an id not
-matching `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400. Every request body is at most 4 MiB
-(`http.MaxBytesReader`); larger is 413.
+`deleted` is a JSON bool. Ids are lowercase UUIDs created by clients (`UUID().uuidString.lowercased()`), sent as made:
+the local store's one insert of a new note (create, conflict copy, pulled row) refuses an id with a capital
+(`NoteIDNotLowercase`), so the id in a blob's authenticated data is the one on the wire. An id not matching
+`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400 `{"error":"id must be a lowercase UUID"}`, and the app's fake
+server refuses it the same way. Every request body is at most 4 MiB (`http.MaxBytesReader`); larger is 413.
 
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.

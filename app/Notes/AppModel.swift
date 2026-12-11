@@ -933,10 +933,11 @@ final class AppModel {
                 let copy = copies[row.id].flatMap { $0.blob == oldBlob ? $0 : nil }
                 group.addTask {
                     if let copy {
-                        let sealed = try await self.runCrypto {
-                            try NotesCrypto.makeLockedNote(copy.text, id: row.id, password: new)
+                        let key = try await self.runCrypto {
+                            try NotesCrypto.makeLockedNoteKey(id: row.id, password: new)
                         }
-                        return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: sealed.blob, key: sealed.key)
+                        let newBlob = try NotesCrypto.sealLockedNote(copy.text, key: key)
+                        return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: newBlob, key: key)
                     }
                     let text: String
                     do {
@@ -947,10 +948,11 @@ final class AppModel {
                         // The settle takes the row after the commit.
                         return nil
                     }
-                    let sealed = try await self.runCrypto {
-                        try NotesCrypto.makeLockedNote(text, id: row.id, password: new)
+                    let key = try await self.runCrypto {
+                        try NotesCrypto.makeLockedNoteKey(id: row.id, password: new)
                     }
-                    return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: sealed.blob, key: nil)
+                    let newBlob = try NotesCrypto.sealLockedNote(text, key: key)
+                    return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: newBlob, key: nil)
                 }
             }
             var rewrapped: [RewrappedNote] = []
@@ -1016,16 +1018,17 @@ final class AppModel {
                     try NotesCrypto.unlockLockedNote(blob, id: row.id, password: kept.current).text
                 }
                 guard generation == routeGeneration else { return nil }
-                let sealed = try await runCrypto {
-                    try NotesCrypto.makeLockedNote(text, id: row.id, password: kept.new)
+                let key = try await runCrypto {
+                    try NotesCrypto.makeLockedNoteKey(id: row.id, password: kept.new)
                 }
                 guard generation == routeGeneration else { return nil }
-                guard try store.rewrapLockedBlobs([BlobChange(id: row.id, expected: blob, blob: sealed.blob)]) == [row.id]
+                let sealed = try NotesCrypto.sealLockedNote(text, key: key)
+                guard try store.rewrapLockedBlobs([BlobChange(id: row.id, expected: blob, blob: sealed)]) == [row.id]
                 else {
                     left.append(LeftNote(id: row.id, blob: blob))
                     continue
                 }
-                land(generation) { Self.adopt(sealed.blob, key: sealed.key, of: row.id, in: &$0) }
+                land(generation) { Self.adopt(sealed, key: key, of: row.id, in: &$0) }
             } catch {
                 let failure = "a change left the locked note \(row.id) on the password it was locked with: \(error)"
                 storeLog.error("\(failure, privacy: .public)")
@@ -1391,13 +1394,14 @@ final class AppModel {
         guard land(generation, password: Decisions.passwordAfterCheck(keyring, of: .session(current))) else { return nil }
         if keyring == .opens, session?.password == current {
             do {
-                let sealed = try await runCrypto { try NotesCrypto.makeLockedNote(copy.text, id: id, password: current) }
+                let key = try await runCrypto { try NotesCrypto.makeLockedNoteKey(id: id, password: current) }
                 guard generation == routeGeneration else { return nil }
-                guard try store.rewrapLockedBlobs([BlobChange(id: id, expected: copy.blob, blob: sealed.blob)]) == [id]
+                let sealed = try NotesCrypto.sealLockedNote(copy.text, key: key)
+                guard try store.rewrapLockedBlobs([BlobChange(id: id, expected: copy.blob, blob: sealed)]) == [id]
                 else {
                     return .moved
                 }
-                land(generation) { $0.openCopies[id] = OpenCopy(key: sealed.key, text: copy.text, blob: sealed.blob) }
+                land(generation) { $0.openCopies[id] = OpenCopy(key: key, text: copy.text, blob: sealed) }
                 reloadNotes(generation)
                 scheduleSync(generation)
                 return .opened
