@@ -53,6 +53,8 @@ struct PasswordPrompt: View {
 
 struct UnlockView: View {
     let model: AppModel
+    let prompt: Message
+    let form: FormState
     @State private var password = ""
 
     var body: some View {
@@ -63,10 +65,10 @@ struct UnlockView: View {
                     .font(.title2.weight(.semibold))
             #endif
             PasswordPrompt(
-                prompt: model.unlockPrompt.text,
+                prompt: prompt.text,
                 password: $password,
-                error: model.actionError,
-                isWorking: model.isWorking,
+                error: form.failure,
+                isWorking: form.isWorking,
                 buttonTitle: "Unlock"
             ) {
                 Task { await model.unlock(with: password) }

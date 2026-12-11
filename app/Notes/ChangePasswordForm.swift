@@ -3,7 +3,6 @@ import SwiftUI
 /// A plain VStack, not Form: FormColumn says why.
 struct ChangePasswordForm: View {
     let model: AppModel
-    let onClose: () -> Void
     @State private var currentPassword = ""
     @State private var newPassword = ""
 
@@ -17,33 +16,30 @@ struct ChangePasswordForm: View {
                 password: $newPassword,
                 passwordLabel: "New password",
                 onSubmit: changePassword,
-                error: model.changeFailure,
+                error: model.changeForm?.failure,
                 currentPassword: $currentPassword
             )
             SubmitButton(
-                title: "Change Password", isWorking: model.isChangeRunning, isEnabled: inputIsValid, action: changePassword
+                title: "Change Password", isWorking: isWorking, isEnabled: inputIsValid, action: changePassword
             )
             .accessibilityIdentifier("ChangePasswordSubmit")
-            ActionStatus(error: model.changeFailure)
+            ActionStatus(error: model.changeForm?.failure)
         }
         .padding(24)
         .frame(maxWidth: 400, alignment: .leading)
         .frame(maxWidth: .infinity)
-        .onAppear { model.changePasswordFormOpened() }
-        .onDisappear { model.changePasswordFormClosed() }
     }
 
+    private var isWorking: Bool {
+        model.changeForm?.isWorking == true
+    }
+
+    /// The model closes the form when the change finishes: the sheet or the window goes, and these fields with it.
     private func changePassword() {
-        guard inputIsValid, !model.isChangeRunning else { return }
+        guard inputIsValid, !isWorking else { return }
         let current = currentPassword
         let new = newPassword
-        Task {
-            if await model.changePassword(current: current, new: new) {
-                currentPassword = ""
-                newPassword = ""
-                onClose()
-            }
-        }
+        Task { await model.changePassword(current: current, new: new) }
     }
 }
 
@@ -54,7 +50,7 @@ struct ChangePasswordSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                ChangePasswordForm(model: model, onClose: { dismiss() })
+                ChangePasswordForm(model: model)
             }
             .navigationTitle("Change Password")
             #if os(iOS)

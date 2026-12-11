@@ -31,17 +31,11 @@ enum Decisions {
         return .sheet
     }
 
-    enum LockedDetailLayout: Equatable {
-        case justSealed
-        case opening
-        case prompt
-    }
-
-    static func lockedDetailLayout(
-        isJustSealed: Bool, hasVerifiedPassword: Bool, asksForPassword: Bool
-    ) -> LockedDetailLayout {
-        guard hasVerifiedPassword, !asksForPassword else { return .prompt }
-        return isJustSealed ? .justSealed : .opening
+    /// What the detail shows of a locked note that is not open.
+    static func lockedDetail(_ state: LockedState, isSealedHere: Bool, hasPassword: Bool, isOpening: Bool) -> Detail {
+        let line = LockedLine(failure: state.failure, isWorking: isOpening)
+        guard hasPassword, !state.asksForPassword else { return .prompt(line) }
+        return state.isRelocked || isSealedHere ? .lockedLook(line) : .opening(line)
     }
 
     struct DetailSetup: Equatable {
@@ -49,65 +43,47 @@ enum Decisions {
         var startsOpen: Bool
     }
 
+    /// The selected note's locked state after a read: kept while the row stays locked and not open, nil otherwise, so
+    /// each time the note becomes locked while selected its state starts fresh.
     static func detailSetup(
-        lockedNoteID: String?, hasCopy: Bool, standing: LockedState?, isSealedHere: Bool, hasPassword: Bool, isOpening: Bool
+        isLocked: Bool, hasCopy: Bool, standing: LockedState?, isSealedHere: Bool, hasPassword: Bool, isOpening: Bool
     ) -> DetailSetup {
-        guard let lockedNoteID, !hasCopy else { return DetailSetup(state: nil, startsOpen: false) }
-        let state: LockedState
-        if let standing, standing.noteID == lockedNoteID {
-            state = standing
-        } else {
-            state = LockedState(noteID: lockedNoteID)
-        }
+        guard isLocked, !hasCopy else { return DetailSetup(state: nil, startsOpen: false) }
+        let state = standing ?? LockedState()
         let startsOpen =
             state.failure == nil && !state.asksForPassword && !state.isRelocked && hasPassword && !isSealedHere && !isOpening
         return DetailSetup(state: state, startsOpen: startsOpen)
     }
 
     enum LaunchRoute: Equatable {
-        case ready
-        case unlock(prompt: Message, keyring: KeyringResponse, failure: Message? = nil)
+        case notes
+        case unlock(UnlockPrompt, KeyringResponse)
         case setup
-        case noConnection
+        case noConnection(UnlockPrompt)
     }
 
-    enum KeychainRoute: Equatable {
-        case ready
-        case askServer(prompt: Message, failure: Message?)
-    }
-
-    static func keychainRoute(_ read: KeychainRead) -> KeychainRoute {
+    /// The prompt a device asks under when the Keychain gave no key, or nil when it gave one.
+    static func unlockPrompt(after read: KeychainRead) -> UnlockPrompt? {
         switch read {
         case .key:
-            return .ready
+            return nil
         case .notFound:
-            return .askServer(prompt: .unlockFirstDevicePrompt, failure: nil)
+            return .firstDevice
         case .failed:
-            return .askServer(prompt: .unlockPasswordPrompt, failure: .unlockKeychainUnreadable)
+            return .keychainUnreadable
         }
     }
 
-    static func keyringRoute(_ answer: RecordAnswer, prompt: Message, failure: Message? = nil) -> LaunchRoute {
+    /// The no-connection screen carries the prompt, so a recheck that reaches the record asks under it.
+    static func route(after answer: RecordAnswer, prompt: UnlockPrompt) -> LaunchRoute {
         switch answer {
         case .present(let keyring):
-            return .unlock(prompt: prompt, keyring: keyring, failure: failure)
+            return .unlock(prompt, keyring)
         case .missing(.none):
             return .setup
         case .missing:
-            return .noConnection
+            return .noConnection(prompt)
         }
-    }
-
-    enum SetupConflictRecovery: Equatable {
-        case unlockWithTypedPassword(KeyringResponse)
-        case recheckServer
-    }
-
-    static func setupConflictRecovery(after answer: RecordAnswer) -> SetupConflictRecovery {
-        if case .present(let existing) = answer {
-            return .unlockWithTypedPassword(existing)
-        }
-        return .recheckServer
     }
 
     enum KeyringCheck: Equatable {
@@ -116,6 +92,20 @@ enum Decisions {
         case unusable
         case unreachable
         case unknown
+    }
+
+    /// What a record check means for the session's password: a typed one the record opens under is the account's, and
+    /// is adopted into a session that holds none; the session's own that the record refuses is stale; any other answer
+    /// says nothing about it.
+    static func passwordAfterCheck(_ check: KeyringCheck, of password: KeyPassword) -> PasswordEdit {
+        switch (password, check) {
+        case (.typed(let typed), .opens):
+            return .adopt(typed)
+        case (.session(let held), .refuses):
+            return .stale(held)
+        case (.typed, _), (.session, _):
+            return .keep
+        }
     }
 
     static func keyringFailure(_ error: any Error, failed: Message) -> Message {
@@ -131,10 +121,10 @@ enum Decisions {
 
     /// Only a keyring that refuses the typed password too calls it incorrect: one it could not check may be the
     /// account's, and its field keeps the typing.
-    static func typedOpenRefusal(keyring: KeyringCheck) -> OpenEnd {
+    static func typedOpenRefusal(keyring: KeyringCheck, typed: String) -> OpenEnd {
         switch keyring {
         case .opens:
-            return .refused
+            return .refused(adopting: typed)
         case .refuses:
             return .wrongPassword
         case .unreachable:
@@ -195,21 +185,30 @@ enum Decisions {
         }
     }
 
-    static func sealLanding(
-        _ end: SealEnd, of noteID: String, password: KeyPassword, selectedID: String?
-    ) -> SealLanding {
+    struct SealOutcome: Equatable {
+        var password: PasswordEdit
+        /// What stands after the seal: nothing, the sheet with its sentence, or the press's line under the note.
+        var seal: Seal?
+        var sync: SyncTrigger
+    }
+
+    static func sealOutcome(_ end: SealEnd, of noteID: String, password: KeyPassword, selectedID: String?) -> SealOutcome {
         let failure: Message
         switch end {
-        case .sealed, .gone, .noRecord:
-            return .ends
+        case .sealed:
+            return SealOutcome(password: .set(password.text), seal: nil, sync: .soon)
+        case .gone:
+            return SealOutcome(password: .keep, seal: nil, sync: .none)
+        case .noRecord:
+            return SealOutcome(password: .keep, seal: nil, sync: .atOnce)
         case .refused:
-            guard case .session = password else {
-                return .sheet(failure: .wrongPassword)
+            guard case .session(let held) = password else {
+                return SealOutcome(password: .keep, seal: .sheet(noteID: noteID, failure: .wrongPassword), sync: .none)
             }
-            guard selectedID == noteID else {
-                return .press(failure: .changedElsewhere)
-            }
-            return .sheet(failure: .changedElsewhere)
+            let standing: Seal =
+                selectedID == noteID
+                ? .sheet(noteID: noteID, failure: .changedElsewhere) : .refused(noteID: noteID, failure: .changedElsewhere)
+            return SealOutcome(password: .stale(held), seal: standing, sync: .none)
         case .unreachable:
             failure = .noConnectionToLock
         case .damaged:
@@ -219,21 +218,46 @@ enum Decisions {
         }
         switch password {
         case .typed:
-            return .sheet(failure: failure)
+            return SealOutcome(password: .keep, seal: .sheet(noteID: noteID, failure: failure), sync: .none)
         case .session:
-            return .press(failure: failure)
+            return SealOutcome(password: .keep, seal: .refused(noteID: noteID, failure: failure), sync: .none)
         }
-    }
-
-    static func dropsSessionPassword(_ password: KeyPassword, recordRefused: Bool) -> Bool {
-        if case .session = password {
-            return recordRefused
-        }
-        return false
     }
 
     static func openEnd(refusedBy error: any Error) -> OpenEnd {
         error as? NotesCrypto.Error == .unsupportedBlobFormat ? .unreadable : .wrongPassword
+    }
+
+    struct OpenOutcome: Equatable {
+        var password: PasswordEdit
+        /// The selected note's locked state after the open: nil once its copy opened.
+        var locked: LockedState?
+    }
+
+    /// `standing` is the opened note's locked state, nil when the note is no longer the selection.
+    static func openOutcome(_ end: OpenEnd, standing: LockedState?) -> OpenOutcome {
+        var locked = standing
+        let sentence: Message
+        switch end {
+        case .opened:
+            return OpenOutcome(password: .keep, locked: nil)
+        case .gone:
+            return OpenOutcome(password: .keep, locked: standing)
+        case .refused(let adopting):
+            locked?.failure = .lockedWithAnotherPassword
+            locked?.asksForPassword = true
+            return OpenOutcome(password: adopting.map(PasswordEdit.adopt) ?? .keep, locked: locked)
+        case .moved, .rowUnreadable:
+            sentence = .couldNotUnlock
+        case .unreadable:
+            sentence = .unlockNoteUnreadable
+        case .wrongPassword:
+            sentence = .wrongPassword
+        case .unconfirmed(let message):
+            sentence = message
+        }
+        locked?.failure = sentence
+        return OpenOutcome(password: .keep, locked: locked)
     }
 
     static func changeEnd(_ answer: MissingRecord) -> ChangeEnd {
@@ -247,20 +271,46 @@ enum Decisions {
         }
     }
 
+    struct ChangeOutcome: Equatable {
+        var password: PasswordEdit
+        /// True only while the commit and its settle still run after the record took the new password.
+        var isWorking: Bool
+        var closesForm: Bool
+        var failure: Message?
+        var sync: SyncTrigger
+    }
+
+    /// A finished change took the new password when the record did, before its write.
+    static func changeOutcome(_ end: ChangeEnd) -> ChangeOutcome {
+        switch end {
+        case .recordTook(let new):
+            return ChangeOutcome(password: .set(new), isWorking: true, closesForm: false, failure: nil, sync: .none)
+        case .finished:
+            return ChangeOutcome(password: .keep, isWorking: false, closesForm: true, failure: nil, sync: .soon)
+        case .noRecord:
+            return ChangeOutcome(password: .keep, isWorking: false, closesForm: true, failure: nil, sync: .atOnce)
+        case .failed(let message):
+            return ChangeOutcome(password: .keep, isWorking: false, closesForm: false, failure: message, sync: .none)
+        case .beaten:
+            return ChangeOutcome(
+                password: .drop, isWorking: false, closesForm: false, failure: .changedElsewhere, sync: .none)
+        }
+    }
+
     enum ChangePasswordPane: Equatable {
         case form
         case unavailable(Message)
     }
 
-    static func changePasswordPane(_ phase: Phase) -> ChangePasswordPane {
-        switch phase {
-        case .ready:
+    static func changePasswordPane(_ route: Route) -> ChangePasswordPane {
+        switch route {
+        case .notes:
             return .form
         case .setup:
             return .unavailable(.changePasswordNeedsSetup)
         case .noConnection:
             return .unavailable(.changePasswordNeedsConnection)
-        case .checking, .unlock:
+        case .launching, .unlock, .ending:
             return .unavailable(.changePasswordNeedsUnlock)
         }
     }

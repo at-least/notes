@@ -130,47 +130,49 @@ enum Message: Equatable {
     }
 }
 
-enum Phase {
-    case checking
-    case noConnection
-    case setup
-    case unlock(KeyringResponse)
-    case ready
+/// The waits the model keeps, given at its making: a test passes short ones.
+struct Waits {
+    /// macOS 27.2, measured 2026-12-01: a scene content swap before the window's first paint drops the window.
+    var launchFloor: Duration
+    var syncDelay: Duration
+    var undoOffer: Duration
+    var recheck: Duration
+
+    static let standard = Waits(
+        launchFloor: .seconds(1), syncDelay: .seconds(2), undoOffer: .seconds(5), recheck: .seconds(5))
 }
 
-/// A New Note press's ask that the editor of its note take the focus; each press is a new number, so an editor
-/// already showing that note tells a press from the one before it.
-struct FocusRequest: Equatable {
-    let noteID: String
-    let number: UInt
+/// The screen, each with the state only it has: leaving a screen drops its state with it.
+enum Route {
+    case launching
+    case noConnection(UnlockPrompt)
+    case setup(FormState)
+    case unlock(UnlockPrompt, KeyringResponse, FormState)
+    case notes(Session)
+    /// A stale key ended the session: the notes screen stands empty until a read of the record names the next one.
+    case ending
 }
 
-enum OpenOutcome: Equatable {
-    case opened
-    case gone
-    case failed(Message)
+/// What the unlock screen asks under, carried from the launch through the no-connection screen.
+struct UnlockPrompt: Equatable {
+    let prompt: Message
+    /// Stands in the unlock form's red line until a password is tried.
+    let keychainFailure: Message?
+
+    static let firstDevice = UnlockPrompt(prompt: .unlockFirstDevicePrompt, keychainFailure: nil)
+    static let keychainUnreadable = UnlockPrompt(prompt: .unlockPasswordPrompt, keychainFailure: .unlockKeychainUnreadable)
+    static let changedElsewhere = UnlockPrompt(prompt: .changedElsewhere, keychainFailure: nil)
 }
 
-private enum OpenStart {
-    case deriving(Data)
-    case ended(OpenOutcome)
-}
-
-/// What an open's derivation found: an end, or a note open under a typed password other than the session's, which
-/// the open then moves to the session's.
-private enum BlobOpen {
-    case ended(OpenEnd)
-    case underAnotherPassword(OpenCopy, sessionPassword: String)
+struct FormState: Equatable {
+    var isWorking = false
+    var failure: Message?
 }
 
 struct OpenCopy: Equatable {
     var key: LockedNoteKey
     var text: String
     var blob: Data
-
-    func isCurrent(with stored: Data?) -> Bool {
-        stored == blob
-    }
 }
 
 enum Seal: Equatable {
@@ -192,43 +194,73 @@ struct LockSheet: Identifiable, Equatable {
     var id: String { noteID }
 }
 
+/// The selected note's locked state: it stands only while its row is locked and not open.
 struct LockedState: Equatable {
-    let noteID: String
     var failure: Message?
     var asksForPassword = false
     var isRelocked = false
 }
 
-struct LockedDetail: Equatable {
-    let noteID: String
-    var isJustSealed: Bool
-    var isWorking = false
+struct LockedLine: Equatable {
     var failure: Message?
-    var asksForPassword = false
+    var isWorking = false
+}
+
+/// What the detail shows of the selected note.
+enum Detail: Equatable {
+    case plain(text: String)
+    case copy(text: String)
+    /// The "Locked Note" look with Unlock: a note this session sealed, or locked again from its copy.
+    case lockedLook(LockedLine)
+    /// Opens by itself with the session's password; a failure offers Unlock.
+    case opening(LockedLine)
+    case prompt(LockedLine)
+
+    var text: String? {
+        switch self {
+        case .plain(let text), .copy(let text):
+            return text
+        case .lockedLook, .opening, .prompt:
+            return nil
+        }
+    }
+
+    var lockedLine: LockedLine? {
+        switch self {
+        case .plain, .copy:
+            return nil
+        case .lockedLook(let line), .opening(let line), .prompt(let line):
+            return line
+        }
+    }
+}
+
+/// Leaving a note drops all of it.
+struct Selected {
+    let id: String
+    var locked: LockedState?
+    /// The typing of an edit the store refused.
+    var unsaved: String?
+    /// Each New Note press over this note is a new number, so an editor already showing it tells a press from the
+    /// one before.
+    var focus: UInt?
+    var showsPreview = false
 }
 
 struct UndoOffer: Equatable {
     let note: Note
     let clearedSelection: Bool
+    /// Its timer ends this offer only: a later delete's offer has another.
+    let token = UUID()
 }
 
+/// A note a change left on the password it was locked with, named while its row holds the blob the change left.
 struct LeftNote: Equatable {
     let id: String
-    let updatedAt: Int
-}
-
-private struct Unsaved: Equatable {
-    let noteID: String
-    let text: String
-}
-
-private enum EditWrite {
-    case written
-    case rowMoved
+    let blob: Data
 }
 
 enum StoreRefusal: Equatable {
-    case edit
     case create
     case delete
     case undo
@@ -236,8 +268,6 @@ enum StoreRefusal: Equatable {
 
     var message: Message {
         switch self {
-        case .edit:
-            return .couldNotEdit
         case .create:
             return .couldNotCreate
         case .delete:
@@ -247,10 +277,6 @@ enum StoreRefusal: Equatable {
         case .read:
             return .couldNotRead
         }
-    }
-
-    func standsUnderNote(selectedID: String?) -> Bool {
-        self == .edit || (self == .read && selectedID != nil)
     }
 }
 
@@ -307,59 +333,32 @@ struct RewrappedNote: Equatable, Sendable {
     let key: LockedNoteKey?
 }
 
-struct KeptCommit: Equatable, Sendable {
+/// A change's write the store refused, retried before every sync and every change.
+struct KeptCommit: Equatable {
     let current: String
     let new: String
     let notes: [RewrappedNote]
 }
 
-/// How a password change ended.
-///
-/// A commit the store refused still finishes the change: the keyring holds the new password, and the kept commit
-/// lands at a later sync with nothing for the form to do.
+struct ChangeForm: Equatable {
+    var isShown = false
+    var isWorking = false
+    var failure: Message?
+}
+
+/// The one clock rows are dated by, the fake server's included.
+func millisecondsSince1970() -> Int {
+    Int(Date.now.timeIntervalSince1970 * 1000)
+}
+
 enum ChangeEnd: Equatable {
+    /// The record took the new password; the commit and its settle are still to run.
+    case recordTook(new: String)
     case finished
     case noRecord
     case failed(Message)
+    /// Another device changed the record first.
     case beaten
-
-    var closesForm: Bool {
-        switch self {
-        case .finished, .noRecord:
-            return true
-        case .failed, .beaten:
-            return false
-        }
-    }
-}
-
-enum Change: Equatable {
-    case running
-    case failed(Message)
-
-    var failure: Message? {
-        guard case .failed(let message) = self else { return nil }
-        return message
-    }
-
-    func ending(_ end: ChangeEnd) -> Change? {
-        guard case .running = self else { return nil }
-        switch end {
-        case .finished, .noRecord:
-            return nil
-        case .failed(let message):
-            return .failed(message)
-        case .beaten:
-            return .failed(.changedElsewhere)
-        }
-    }
-
-    func heard(formShown: Bool) -> Change? {
-        if case .failed = self, !formShown {
-            return nil
-        }
-        return self
-    }
 }
 
 enum SealEnd: Equatable {
@@ -372,12 +371,6 @@ enum SealEnd: Equatable {
     case failed
 }
 
-enum SealLanding: Equatable {
-    case ends
-    case sheet(failure: Message)
-    case press(failure: Message)
-}
-
 enum OpenEnd: Equatable {
     case opened
     case moved
@@ -385,48 +378,64 @@ enum OpenEnd: Equatable {
     case unreadable
     case rowUnreadable
     case wrongPassword
-    /// The note refused a password the keyring holds: it was locked with another.
-    case refused
-    /// The note refused a typed password and the keyring could not say whether it is the account's.
+    /// The note refused a password the record takes: it was locked with another. A typed one is adopted when the
+    /// session holds none.
+    case refused(adopting: String?)
+    /// The note refused a typed password and the record could not say whether it is the account's.
     case unconfirmed(Message)
+}
 
-    var sentence: Message? {
+/// The session's password after a flow's answer.
+enum PasswordEdit: Equatable {
+    case keep
+    case set(String)
+    /// Taken only when the session holds none.
+    case adopt(String)
+    case drop
+    /// The record refused this password: dropped while the session still holds it.
+    case stale(String)
+
+    func applied(to held: String?) -> String? {
         switch self {
-        case .opened, .gone:
+        case .keep:
+            return held
+        case .set(let password):
+            return password
+        case .adopt(let password):
+            return held ?? password
+        case .drop:
             return nil
-        case .unreadable:
-            return .unlockNoteUnreadable
-        case .rowUnreadable, .moved:
-            return .couldNotUnlock
-        case .wrongPassword:
-            return .wrongPassword
-        case .refused:
-            return .lockedWithAnotherPassword
-        case .unconfirmed(let sentence):
-            return sentence
+        case .stale(let password):
+            return held == password ? nil : held
         }
-    }
-
-    var asksForAnotherPassword: Bool {
-        self == .refused
     }
 }
 
-private struct Session {
-    let number: UInt
+enum SyncTrigger: Equatable {
+    case none
+    case soon
+    case atOnce
+}
+
+struct Session {
     /// Memory only, never the Keychain: a device that holds only the Keychain key stays locked out.
     var password: String?
+    var notes: [Note] = []
+    var search = ""
+    var selected: Selected?
     var openCopies: [String: OpenCopy] = [:]
     var sealedHere: [String: Data] = [:]
     var opening: Set<String> = []
     var seal: Seal?
-    var locked: LockedState?
-    var change: Change?
+    var change = ChangeForm()
     var keptCommit: KeptCommit?
+    /// A kept commit's write and settle while they run: a change pressed meanwhile waits for them.
+    var commitLanding: Task<Bool, Never>?
     var undoOffer: UndoOffer?
-    var unsaved: Unsaved?
     var storeRefusal: StoreRefusal?
     var status: SyncStatus = .idle
+    /// The last edit's wait: an edit after it restarts the wait.
+    var syncWait: UUID?
 }
 
 /// The two platforms select differently: macOS keeps a selection, iPhone leaves the list bare, since a selection
@@ -447,25 +456,94 @@ enum Idiom {
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var phase: Phase = .checking
-    private(set) var notes: [Note] = []
+    private(set) var route: Route = .launching
+    /// Outlives a stale key; a relaunch ends it.
+    private var leftNotes: [LeftNote] = []
+    /// Bumped by every entry to a route: a result that began under another generation lands nothing.
+    private var routeGeneration: UInt = 0
+
+    private let store: LocalStore
+    private let sync: Sync
+    private let api: NotesAPI
+    private let keychain: MasterKeychain
+    private let idiom: Idiom
+    private let now: () -> Int
+    private let waits: Waits
+
+    init(
+        api: NotesAPI, store: LocalStore, keychain: MasterKeychain, idiom: Idiom = Idiom.current,
+        now: @escaping () -> Int = millisecondsSince1970, waits: Waits = .standard
+    ) {
+        self.api = api
+        self.keychain = keychain
+        self.idiom = idiom
+        self.store = store
+        self.now = now
+        self.waits = waits
+        // Autoupdating: a zone or a language changed while the app runs reaches the next sync.
+        sync = Sync(
+            store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+            masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
+    }
+
+    // MARK: What the screens read
+
+    private var session: Session? {
+        guard case .notes(let session) = route else { return nil }
+        return session
+    }
+
+    var notes: [Note] {
+        session?.notes ?? []
+    }
+
     var selectedNoteID: String? {
-        didSet {
-            if selectedNoteID != oldValue {
-                selectionChanged(from: oldValue)
-            }
+        session?.selected?.id
+    }
+
+    var selectedNote: Note? {
+        guard let session, let id = session.selected?.id else { return nil }
+        return session.notes.first { $0.id == id }
+    }
+
+    var searchQuery: String {
+        get { session?.search ?? "" }
+        set { land(routeGeneration) { $0.search = newValue } }
+    }
+
+    var showsPreview: Bool {
+        get { session?.selected?.showsPreview ?? false }
+        set { land(routeGeneration) { $0.selected?.showsPreview = newValue } }
+    }
+
+    var focusRequest: UInt? {
+        session?.selected?.focus
+    }
+
+    var visibleNotes: [Note] {
+        guard let session, !session.search.isEmpty else { return notes }
+        return session.notes.filter { note in
+            guard let text = note.text else { return false }
+            return text.localizedCaseInsensitiveContains(session.search)
         }
     }
-    var searchQuery = ""
-    var showsPreview = false
-    private(set) var unlockPrompt: Message = .unlockFirstDevicePrompt
-    private(set) var focusRequest: FocusRequest?
-    private var focusRequestsMade: UInt = 0
-    private var session: Session?
-    private(set) var isWorking = false
-    private(set) var actionError: Message?
-    private(set) var leftNotes: [LeftNote] = []
-    private(set) var isChangePasswordFormShown = false
+
+    var detail: Detail? {
+        guard let session, let selected = session.selected, let note = selectedNote else { return nil }
+        if let copy = session.openCopies[note.id] {
+            return .copy(text: selected.unsaved ?? copy.text)
+        }
+        if let text = note.text {
+            return .plain(text: selected.unsaved ?? text)
+        }
+        return Decisions.lockedDetail(
+            selected.locked ?? LockedState(), isSealedHere: isSealedHere(note.id), hasPassword: session.password != nil,
+            isOpening: session.opening.contains(note.id))
+    }
+
+    func isOpen(_ id: String) -> Bool {
+        session?.openCopies[id] != nil
+    }
 
     var lockPress: LockPress? {
         switch session?.seal {
@@ -487,29 +565,12 @@ final class AppModel {
         }
     }
 
-    var lockedDetail: LockedDetail? {
-        guard let state = session?.locked else { return nil }
-        return LockedDetail(
-            noteID: state.noteID,
-            isJustSealed: state.isRelocked || isSealedHere(state.noteID),
-            isWorking: session?.opening.contains(state.noteID) ?? false,
-            failure: state.failure,
-            asksForPassword: state.asksForPassword)
-    }
-
     var hasVerifiedPassword: Bool {
         session?.password != nil
     }
 
-    var isChangeRunning: Bool {
-        if case .running = session?.change {
-            return true
-        }
-        return false
-    }
-
-    var changeFailure: Message? {
-        session?.change?.failure
+    var changeForm: ChangeForm? {
+        session?.change
     }
 
     var hasPendingCommit: Bool {
@@ -528,147 +589,131 @@ final class AppModel {
         session?.status ?? .idle
     }
 
+    /// A refused edit's sentence, or a refused read's while a note is open: both stand under the note.
     var noteStoreFailure: Message? {
-        guard let refusal = session?.storeRefusal, refusal.standsUnderNote(selectedID: selectedNoteID) else {
-            return nil
+        guard let session, let selected = session.selected else { return nil }
+        if selected.unsaved != nil {
+            return .couldNotEdit
         }
-        return refusal.message
-    }
-
-    private let store: LocalStore
-    private let sync: Sync
-    private let api: NotesAPI
-    private let keychain: MasterKeychain
-    private let idiom: Idiom
-    private var sessionsMade: UInt = 0
-    private var undoTimer: Task<Void, Never>?
-    private var debouncedSync: Task<Void, Never>?
-
-    init(api: NotesAPI, store: LocalStore, keychain: MasterKeychain, idiom: Idiom = Idiom.current) {
-        self.api = api
-        self.keychain = keychain
-        self.idiom = idiom
-        self.store = store
-        // Autoupdating: a zone or a language changed while the app runs reaches the next sync.
-        sync = Sync(
-            store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
-            masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
-    }
-
-    var selectedNote: Note? {
-        notes.first { $0.id == selectedNoteID }
-    }
-
-    var visibleNotes: [Note] {
-        guard !searchQuery.isEmpty else { return notes }
-        return notes.filter { note in
-            guard !note.isLocked, let text = note.text else { return false }
-            return text.localizedCaseInsensitiveContains(searchQuery)
-        }
+        return session.storeRefusal == .read ? .couldNotRead : nil
     }
 
     var attentionLine: AttentionLine? {
-        let underNote = session?.storeRefusal?.standsUnderNote(selectedID: selectedNoteID) ?? false
+        guard let session else { return nil }
+        let underNote = session.storeRefusal == .read && session.selected != nil
         return AttentionLine(
-            status: status,
-            listFailure: underNote ? nil : session?.storeRefusal?.message,
-            changeNotFinished: hasPendingCommit,
-            leftNotesUpdatedAt: leftNotesStillInList.map(\.updatedAt),
-            isUndoOffered: undoOffer != nil)
+            status: session.status,
+            listFailure: underNote ? nil : session.storeRefusal?.message,
+            changeNotFinished: session.keptCommit != nil,
+            leftNotesUpdatedAt: leftNotesStillInList(session.notes),
+            isUndoOffered: session.undoOffer != nil)
     }
 
-    private var leftNotesStillInList: [LeftNote] {
-        leftNotes.filter { left in
-            notes.contains { $0.id == left.id && $0.isLocked && $0.updatedAt == left.updatedAt }
-        }
-    }
-
-    private var canLockSelectedNote: Bool {
-        guard let note = selectedNote else { return false }
-        return !note.isLocked || isOpen(note.id)
+    private func leftNotesStillInList(_ notes: [Note]) -> [Int] {
+        leftNotes.compactMap { left in notes.first { $0.id == left.id && $0.blob == left.blob }?.updatedAt }
     }
 
     private func isSealedHere(_ id: String) -> Bool {
-        guard let sealed = session?.sealedHere[id] else { return false }
-        return notes.contains { $0.id == id && $0.isLocked && $0.blob == sealed }
+        guard let session, let sealed = session.sealedHere[id] else { return false }
+        return session.notes.contains { $0.id == id && $0.blob == sealed }
     }
 
     var isLockNoteEnabled: Bool {
-        Decisions.takesLockPress(canLock: canLockSelectedNote, seal: session?.seal)
+        let canLock: Bool
+        switch detail {
+        case .plain, .copy:
+            canLock = true
+        case .lockedLook, .opening, .prompt, nil:
+            canLock = false
+        }
+        return Decisions.takesLockPress(canLock: canLock, seal: session?.seal)
     }
 
-    /// A run's result counts only while the session it began in stands: every awaited step shows this before it
-    /// writes.
-    private func holds(_ number: UInt) -> Bool {
-        session?.number == number
+    /// A note is written only inside a session: one written before it begins is discarded by the session's start.
+    var isNewNoteEnabled: Bool {
+        session != nil
     }
+
+    // MARK: The one door for every result
+
+    /// The session's one writer, the password's included: a result that began under an earlier generation lands
+    /// nothing, so every writer is handed the generation it began under and none writes after an await without it.
+    @discardableResult
+    private func land(
+        _ generation: UInt, password edit: PasswordEdit = .keep, _ change: (inout Session) -> Void = { _ in }
+    ) -> Bool {
+        guard generation == routeGeneration, case .notes(var session) = route else { return false }
+        session.password = edit.applied(to: session.password)
+        change(&session)
+        route = .notes(session)
+        return true
+    }
+
+    private func enter(_ next: Route) {
+        routeGeneration &+= 1
+        route = next
+    }
+
+    // MARK: Launch, setup, unlock
 
     func start() async {
+        guard case .launching = route else { return }
+        let generation = routeGeneration
         #if os(macOS)
-            // macOS 27.2, measured 2026-12-01: a scene content swap before the window's first paint drops the window, so
-            // phase flip waits a second while the routing runs beside it.
-            async let destination = routeLaunch()
-            try? await Task.sleep(for: .seconds(1))
-            if let destination = await destination {
-                await enter(destination)
-            }
+            async let next = launchRoute()
+            try? await Task.sleep(for: waits.launchFloor)
+            let destination = await next
         #else
-            if let destination = await routeLaunch() {
-                await enter(destination)
-            }
+            let destination = await launchRoute()
         #endif
+        guard generation == routeGeneration else { return }
+        go(destination)
+        await syncNow()
     }
 
-    private func routeLaunch() async -> Decisions.LaunchRoute? {
-        guard case .checking = phase else { return nil }
-        switch Decisions.keychainRoute(keychain.read()) {
-        case .ready:
-            beginSession(password: nil)
-            return .ready
-        case .askServer(let prompt, let failure):
-            let record = await readRecord()
-            return Decisions.keyringRoute(record, prompt: prompt, failure: failure)
-        }
+    private func launchRoute() async -> Decisions.LaunchRoute {
+        guard let prompt = Decisions.unlockPrompt(after: keychain.read()) else { return .notes }
+        return Decisions.route(after: await readRecord(), prompt: prompt)
     }
 
-    private func keyringRoute() async -> Decisions.LaunchRoute {
-        let record = await readRecord()
-        return Decisions.keyringRoute(record, prompt: unlockPrompt)
-    }
-
-    /// The route was decided before the hold: a teardown in that second must not have the launch's decision land
-    /// over it.
-    private func enter(_ route: Decisions.LaunchRoute) async {
-        guard case .checking = phase else { return }
-        await show(route)
-    }
-
-    private func show(_ route: Decisions.LaunchRoute) async {
-        switch route {
-        case .ready:
-            phase = .ready
-            await syncNow()
-        case .unlock(let prompt, let keyring, let failure):
-            unlockPrompt = prompt
-            actionError = failure
-            phase = .unlock(keyring)
+    private func go(_ destination: Decisions.LaunchRoute) {
+        switch destination {
+        case .notes:
+            enterNotes(password: nil)
+        case .unlock(let prompt, let keyring):
+            enter(.unlock(prompt, keyring, FormState(failure: prompt.keychainFailure)))
         case .setup:
-            phase = .setup
-        case .noConnection:
-            phase = .noConnection
+            enter(.setup(FormState()))
+        case .noConnection(let prompt):
+            enter(.noConnection(prompt))
+            keepRechecking(routeGeneration)
         }
     }
 
-    /// The phase stays .noConnection while the check runs: a flip to .checking would flicker the spinner over the
-    /// screen every 5 s while the tailnet is down.
-    func retryConnection() async {
-        await show(keyringRoute())
+    /// The tailnet can come back without the app ever deactivating, so becoming active alone may never recheck.
+    private func keepRechecking(_ generation: UInt) {
+        let wait = waits.recheck
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: wait)
+                guard let self, self.routeGeneration == generation else { return }
+                await self.recheck(generation)
+            }
+        }
+    }
+
+    /// The screen stays while the read runs: a spinner would flicker over it every recheck while the tailnet is down.
+    private func recheck(_ generation: UInt) async {
+        guard generation == routeGeneration, case .noConnection(let prompt) = route else { return }
+        let answer = await readRecord()
+        guard generation == routeGeneration else { return }
+        go(Decisions.route(after: answer, prompt: prompt))
     }
 
     func beginSetup(password: String) async {
-        isWorking = true
-        defer { isWorking = false }
-        actionError = nil
+        guard case .setup(let form) = route, !form.isWorking else { return }
+        let generation = routeGeneration
+        route = .setup(FormState(isWorking: true))
         do {
             let (key, keyring) = try await runCrypto {
                 let masterKey = NotesCrypto.makeMasterKey()
@@ -676,55 +721,52 @@ final class AppModel {
                 return (masterKey, blob)
             }
             let outcome = try await api.putKeyring(baseVersion: 0, blob: keyring)
+            guard generation == routeGeneration else { return }
             switch outcome {
             case .applied:
                 keychain.save(key)
-                await enterReady(password: password)
+                enterNotes(password: password)
+                await syncNow()
             case .conflict:
-                let record = await readRecord()
-                switch Decisions.setupConflictRecovery(after: record) {
-                case .unlockWithTypedPassword(let existing):
-                    await show(.unlock(prompt: unlockPrompt, keyring: existing))
+                let answer = await readRecord()
+                guard generation == routeGeneration else { return }
+                let destination = Decisions.route(after: answer, prompt: .firstDevice)
+                go(destination)
+                if case .unlock = destination {
                     await unlock(with: password)
-                case .recheckServer:
-                    await show(keyringRoute())
                 }
             }
         } catch {
             logFailure(error)
-            actionError = Decisions.serverOutOfReach(after: error) ? .noConnection : .couldNotSetUp
+            guard generation == routeGeneration else { return }
+            route = .setup(FormState(failure: Decisions.serverOutOfReach(after: error) ? .noConnection : .couldNotSetUp))
         }
     }
 
     func unlock(with password: String) async {
-        guard case .unlock(let keyring) = phase else { return }
-        isWorking = true
-        defer { isWorking = false }
-        actionError = nil
+        guard case .unlock(let prompt, let keyring, let form) = route, !form.isWorking else { return }
+        let generation = routeGeneration
+        route = .unlock(prompt, keyring, FormState(isWorking: true))
         do {
-            let masterKey = try await runCrypto {
-                try NotesCrypto.unwrapKeyring(keyring.blob, password: password)
-            }
+            let masterKey = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password) }
+            guard generation == routeGeneration else { return }
             keychain.save(masterKey)
-            await enterReady(password: password)
+            enterNotes(password: password)
+            await syncNow()
         } catch {
             logFailure(error)
-            actionError = Decisions.keyringFailure(error, failed: .wrongPassword)
+            guard generation == routeGeneration else { return }
+            route = .unlock(prompt, keyring, FormState(failure: Decisions.keyringFailure(error, failed: .wrongPassword)))
         }
     }
 
-    private func enterReady(password: String) async {
-        beginSession(password: password)
-        await show(.ready)
-    }
-
-    private func beginSession(password: String?) {
-        sessionsMade += 1
-        session = Session(number: sessionsMade, password: password)
-        reloadNotes()
-        discardEmptyNotes()
-        if idiom == .mac, selectedNoteID == nil {
-            selectedNoteID = notes.first?.id
+    private func enterNotes(password: String?) {
+        enter(.notes(Session(password: password)))
+        let generation = routeGeneration
+        readList(generation)
+        discardEmptyNotes(generation)
+        if idiom == .mac {
+            select(notes.first?.id)
         }
     }
 
@@ -756,36 +798,60 @@ final class AppModel {
         }
     }
 
-    /// Changes the password, true when the change ended in a way that closes the form.
-    ///
+    // MARK: Change the password
+
+    func openChangeForm() {
+        land(routeGeneration) {
+            $0.change.isShown = true
+            $0.change.failure = nil
+        }
+    }
+
+    func closeChangeForm() {
+        land(routeGeneration) { $0.change.isShown = false }
+    }
+
     /// A kept commit lands first: its locked notes still open under the password before it, which this change's
     /// current password no longer opens.
-    @discardableResult
-    func changePassword(current: String, new: String) async -> Bool {
-        guard let number = session?.number, !isChangeRunning else { return false }
-        session?.change = .running
-        await landKeptCommit()
-        guard holds(number) else { return false }
-        if hasPendingCommit {
-            return landChange(.failed(.changeNotFinished), in: number)
+    func changePassword(current: String, new: String) async {
+        guard let session, !session.change.isWorking else { return }
+        let generation = routeGeneration
+        land(generation) {
+            $0.change.isWorking = true
+            $0.change.failure = nil
         }
-        return await runChange(current: current, new: new, in: number)
+        await landKeptCommit(generation)
+        guard generation == routeGeneration else { return }
+        if hasPendingCommit {
+            landChange(.failed(.changeNotFinished), generation)
+            return
+        }
+        await runChange(current: current, new: new, generation)
     }
 
-    /// The kept commit is a store write alone, no derivation and no network, so each sync trigger retries it.
-    private func landKeptCommit() async {
-        guard let number = session?.number, let kept = session?.keptCommit else { return }
-        session?.keptCommit = nil
-        _ = await commit(kept, in: number)
+    /// The kept commit is a store write alone, no derivation and no network, so each sync trigger retries it; a
+    /// landing that runs is awaited, not begun again.
+    private func landKeptCommit(_ generation: UInt) async {
+        guard generation == routeGeneration, let session else { return }
+        if let landing = session.commitLanding {
+            _ = await landing.value
+            return
+        }
+        guard let kept = session.keptCommit else { return }
+        let landing = Task { await self.commit(kept, generation) }
+        land(generation) { $0.commitLanding = landing }
+        _ = await landing.value
+        land(generation) { $0.commitLanding = nil }
     }
 
-    private func runChange(current: String, new: String, in number: UInt) async -> Bool {
+    private func runChange(current: String, new: String, _ generation: UInt) async {
         let keyring: KeyringResponse
         switch await readRecord() {
         case .present(let fetched):
             keyring = fetched
         case .missing(let answer):
-            return landChange(Decisions.changeEnd(answer), in: number)
+            landChange(Decisions.changeEnd(answer), generation)
+            return
         }
         let updated: Data
         do {
@@ -795,17 +861,19 @@ final class AppModel {
             }
         } catch {
             logFailure(error)
-            return landChange(.failed(Decisions.keyringFailure(error, failed: .couldNotChangePassword)), in: number)
+            landChange(.failed(Decisions.keyringFailure(error, failed: .couldNotChangePassword)), generation)
+            return
         }
-        guard holds(number) else { return false }
+        guard generation == routeGeneration else { return }
         let rewrapped: [RewrappedNote]
         do {
             rewrapped = try await rewrapLockedNotes(current: current, new: new)
         } catch {
             logFailure(error)
-            return landChange(.failed(.couldNotChangePassword), in: number)
+            landChange(.failed(.couldNotChangePassword), generation)
+            return
         }
-        guard holds(number) else { return false }
+        guard generation == routeGeneration else { return }
         let kept = KeptCommit(current: current, new: new, notes: rewrapped)
         let put: PutKeyringOutcome
         do {
@@ -813,50 +881,42 @@ final class AppModel {
         } catch {
             logFailure(error)
             let check = await checkRecord(under: new)
-            guard holds(number) else { return false }
             if let message = Decisions.lostPutFailure(putError: error, keyring: check) {
-                return landChange(.failed(message), in: number)
+                landChange(.failed(message), generation)
+                return
             }
-            return await commitAndFinish(kept, in: number)
+            return await commitAndFinish(kept, generation)
         }
-        guard holds(number) else { return false }
         switch put {
         case .applied:
-            return await commitAndFinish(kept, in: number)
+            await commitAndFinish(kept, generation)
         case .conflict:
-            return landChange(.beaten, in: number)
+            landChange(.beaten, generation)
         }
     }
 
-    /// The new password stands once the keyring took it, though the commit be refused: a kept commit that lands later
+    /// The new password stands once the record took it, though the commit be refused: a kept commit that lands later
     /// leaves the session's password as checks since then left it.
-    private func commitAndFinish(_ kept: KeptCommit, in number: UInt) async -> Bool {
-        session?.password = kept.new
-        guard await commit(kept, in: number) else { return false }
-        return landChange(.finished, in: number)
+    private func commitAndFinish(_ kept: KeptCommit, _ generation: UInt) async {
+        guard landChange(.recordTook(new: kept.new), generation), await commit(kept, generation) else { return }
+        landChange(.finished, generation)
     }
 
-    private func landChange(_ end: ChangeEnd, in number: UInt) -> Bool {
-        guard holds(number) else { return false }
-        if end == .beaten {
-            session?.password = nil
-        }
-        let heard = (session?.change?.ending(end))?.heard(formShown: isChangePasswordFormShown)
-        session?.change = heard
-        if case .noRecord = end {
-            syncAtOnce()
-        }
-        return end.closesForm
-    }
-
-    func changePasswordFormOpened() {
-        isChangePasswordFormShown = true
-    }
-
-    func changePasswordFormClosed() {
-        isChangePasswordFormShown = false
-        let heard = session?.change?.heard(formShown: false)
-        session?.change = heard
+    /// A form closed while its change ran keeps no failure: nothing would show it, and the next opening starts clean.
+    @discardableResult
+    private func landChange(_ end: ChangeEnd, _ generation: UInt) -> Bool {
+        let outcome = Decisions.changeOutcome(end)
+        guard
+            land(
+                generation, password: outcome.password,
+                { session in
+                    session.change.isWorking = outcome.isWorking
+                    session.change.failure = session.change.isShown ? outcome.failure : nil
+                    session.change.isShown = session.change.isShown && !outcome.closesForm
+                })
+        else { return false }
+        trigger(outcome.sync, generation)
+        return true
     }
 
     /// Rewraps in a task group: one note after another would hold the form for every note's derivations.
@@ -903,47 +963,49 @@ final class AppModel {
         }
     }
 
-    /// False only when the session ended before the commit and its settle did.
-    private func commit(_ kept: KeptCommit, in number: UInt) async -> Bool {
-        guard holds(number) else { return false }
+    /// False only when the session ended before the commit and its settle did. The sync follows the write and the
+    /// settle each: the server holds the old blobs under a password its record no longer has.
+    private func commit(_ kept: KeptCommit, _ generation: UInt) async -> Bool {
+        guard generation == routeGeneration else { return false }
         let written: [String]
         do {
             written = try store.rewrapLockedBlobs(
                 kept.notes.map { BlobChange(id: $0.id, expected: $0.oldBlob, blob: $0.newBlob) })
         } catch {
             storeLog.error("commit's rewrapped blobs were refused: \(String(describing: error), privacy: .public)")
-            session?.keptCommit = kept
+            land(generation) { $0.keptCommit = kept }
             return true
         }
-        for note in kept.notes where written.contains(note.id) {
-            adopt(note.newBlob, key: note.key, of: note.id)
+        land(generation) { session in
+            session.keptCommit = nil
+            for note in kept.notes where written.contains(note.id) {
+                Self.adopt(note.newBlob, key: note.key, of: note.id, in: &session)
+            }
+            session.selected?.locked = nil
         }
-        session?.locked = nil
-        reloadNotes()
-        let left = await settle(notes.filter(\.isLocked), written: written, kept: kept, in: number)
-        guard let left else { return false }
+        reloadNotes(generation)
+        scheduleSync(generation)
+        guard let left = await settle(notes.filter(\.isLocked), written: written, kept: kept, generation) else {
+            return false
+        }
         leftNotes = left
-        reloadNotes()
+        reloadNotes(generation)
+        scheduleSync(generation)
         return true
     }
 
-    private func adopt(_ blob: Data, key: LockedNoteKey?, of id: String) {
-        if let key, var copy = session?.openCopies[id] {
-            copy.key = key
-            copy.blob = blob
-            session?.openCopies[id] = copy
+    /// A blob this device writes for a row takes over its copy (given the copy's new key) and its seal here.
+    private static func adopt(_ blob: Data, key: LockedNoteKey?, of id: String, in session: inout Session) {
+        if let key, session.openCopies[id] != nil {
+            session.openCopies[id]?.key = key
+            session.openCopies[id]?.blob = blob
         }
-        sealedHereFollows(blob, of: id)
-    }
-
-    /// The seal this session put on a row is known by the row's blob: a blob this device writes for it takes over.
-    private func sealedHereFollows(_ blob: Data, of id: String) {
-        if session?.sealedHere[id] != nil {
-            session?.sealedHere[id] = blob
+        if session.sealedHere[id] != nil {
+            session.sealedHere[id] = blob
         }
     }
 
-    private func settle(_ rows: [Note], written: [String], kept: KeptCommit, in number: UInt) async -> [LeftNote]? {
+    private func settle(_ rows: [Note], written: [String], kept: KeptCommit, _ generation: UInt) async -> [LeftNote]? {
         var left: [LeftNote] = []
         for row in rows where !written.contains(row.id) {
             guard let blob = row.blob else {
@@ -953,432 +1015,395 @@ final class AppModel {
                 let text = try await runCrypto {
                     try NotesCrypto.unlockLockedNote(blob, id: row.id, password: kept.current).text
                 }
-                guard holds(number) else { return nil }
+                guard generation == routeGeneration else { return nil }
                 let sealed = try await runCrypto {
                     try NotesCrypto.makeLockedNote(text, id: row.id, password: kept.new)
                 }
-                guard holds(number) else { return nil }
+                guard generation == routeGeneration else { return nil }
                 guard try store.rewrapLockedBlobs([BlobChange(id: row.id, expected: blob, blob: sealed.blob)]) == [row.id]
                 else {
-                    left.append(LeftNote(id: row.id, updatedAt: row.updatedAt))
+                    left.append(LeftNote(id: row.id, blob: blob))
                     continue
                 }
-                adopt(sealed.blob, key: sealed.key, of: row.id)
+                land(generation) { Self.adopt(sealed.blob, key: sealed.key, of: row.id, in: &$0) }
             } catch {
                 let failure = "a change left the locked note \(row.id) on the password it was locked with: \(error)"
                 storeLog.error("\(failure, privacy: .public)")
-                left.append(LeftNote(id: row.id, updatedAt: row.updatedAt))
+                left.append(LeftNote(id: row.id, blob: blob))
             }
         }
         return left
     }
 
-    /// A note is written only inside a session: one written before it begins is discarded by the session's start,
-    /// leaving a selection that names no row.
-    var isNewNoteEnabled: Bool {
-        session != nil
+    // MARK: The list, selection, edits
+
+    func select(_ id: String?) {
+        guard let session, session.selected?.id != id else { return }
+        let generation = routeGeneration
+        let left = session.selected?.id
+        land(generation) { session in
+            session.selected = id.map { Selected(id: $0) }
+            if case .refused(let refused, _) = session.seal, refused == left {
+                session.seal = nil
+            }
+        }
+        if let left, discard(left, generation) {
+            reloadNotes(generation)
+            scheduleSync(generation)
+        }
+        setUpDetail(generation)
     }
 
     func openNewNote() {
-        guard isNewNoteEnabled else { return }
-        searchQuery = ""
-        showsPreview = false
+        guard session != nil else { return }
+        let generation = routeGeneration
+        land(generation) { $0.search = "" }
         if let open = selectedNote, open.text == "" {
-            requestFocus(of: open.id)
+            land(generation) { session in
+                let asked = session.selected?.focus ?? 0
+                session.selected?.showsPreview = false
+                session.selected?.focus = asked + 1
+            }
             return
         }
         let id = UUID().uuidString.lowercased()
         do {
-            try store.createNote(id: id, text: "", now: nowMs())
+            try store.createNote(id: id, text: "", now: now())
         } catch {
-            recordRefusal(.create, error)
+            recordRefusal(.create, error, generation)
             return
         }
-        endRefusal(of: .create)
-        reloadNotes()
-        selectedNoteID = id
-        requestFocus(of: id)
+        endRefusal(of: .create, generation)
+        reloadNotes(generation)
+        select(id)
+        land(generation) { $0.selected?.focus = 1 }
     }
 
-    private func requestFocus(of id: String) {
-        focusRequestsMade += 1
-        focusRequest = FocusRequest(noteID: id, number: focusRequestsMade)
-    }
-
-    private func recordRefusal(_ attempt: StoreRefusal, _ error: any Error) {
+    private func recordRefusal(_ attempt: StoreRefusal, _ error: any Error, _ generation: UInt) {
         storeLog.error(
             "the store refused the \(String(describing: attempt), privacy: .public): \(String(describing: error), privacy: .public)"
         )
-        session?.storeRefusal = attempt
+        land(generation) { $0.storeRefusal = attempt }
     }
 
-    private func endRefusal(of attempt: StoreRefusal) {
-        if session?.storeRefusal == attempt {
-            session?.storeRefusal = nil
-        }
-    }
-
-    private func discardIfEmpty(_ id: String) {
-        do {
-            if try store.discardEmptyNote(id: id, now: nowMs()) {
-                reloadNotes()
-                scheduleSync()
+    private func endRefusal(of attempt: StoreRefusal, _ generation: UInt) {
+        land(generation) { session in
+            if session.storeRefusal == attempt {
+                session.storeRefusal = nil
             }
+        }
+    }
+
+    /// True when an empty note was discarded.
+    private func discard(_ id: String, _ generation: UInt) -> Bool {
+        do {
+            return try store.discardEmptyNote(id: id, now: now())
         } catch {
-            recordRefusal(.delete, error)
+            recordRefusal(.delete, error, generation)
+            return false
         }
     }
 
-    private func discardEmptyNotes() {
-        for note in notes where note.text == "" {
-            discardIfEmpty(note.id)
+    private func discardEmptyNotes(_ generation: UInt) {
+        let discarded = notes.filter { $0.text == "" }.map { discard($0.id, generation) }
+        if discarded.contains(true) {
+            readList(generation)
+            scheduleSync(generation)
         }
     }
 
-    private func selectionChanged(from left: String?) {
-        focusRequest = nil
-        showsPreview = false
-        if let left, session?.unsaved?.noteID == left {
-            session?.unsaved = nil
-            endRefusal(of: .edit)
+    func saveEdit(id: String, to text: String) {
+        let generation = routeGeneration
+        let written: Bool
+        do {
+            written = try write(id: id, to: text, generation)
+        } catch {
+            storeLog.error("the store refused an edit: \(String(describing: error), privacy: .public)")
+            land(generation) { session in
+                if session.selected?.id == id {
+                    session.selected?.unsaved = text
+                }
+            }
+            return
         }
-        session?.locked = nil
-        if case .refused(let refused, _) = session?.seal, refused == left {
-            session?.seal = nil
+        guard written else { return }
+        land(generation) { session in
+            if session.selected?.id == id {
+                session.selected?.unsaved = nil
+            }
         }
-        if let left {
-            discardIfEmpty(left)
-        }
-        setUpDetail()
+        reloadNotes(generation)
+        scheduleSync(generation)
     }
+
+    /// False when the row moved meanwhile (locked, deleted, gone, or a copy's blob replaced): the keystroke is dropped.
+    private func write(id: String, to text: String, _ generation: UInt) throws -> Bool {
+        if let copy = session?.openCopies[id] {
+            let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
+            guard
+                try store.replaceLockedBlobs(
+                    [BlobChange(id: id, expected: copy.blob, blob: blob)], now: now()
+                ) == [id]
+            else {
+                land(generation) { $0.openCopies[id] = nil }
+                reloadNotes(generation)
+                return false
+            }
+            land(generation) { session in
+                session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
+                Self.adopt(blob, key: nil, of: id, in: &session)
+            }
+            return true
+        }
+        guard try store.setText(id: id, text: text, now: now()) else {
+            reloadNotes(generation)
+            return false
+        }
+        return true
+    }
+
+    // MARK: Lock
 
     func pressLock() {
-        guard let note = selectedNote, isLockNoteEnabled, var standing = session else { return }
-        switch Decisions.lockRoute(noteIsOpen: isOpen(note.id), verifiedPassword: standing.password) {
+        guard let note = selectedNote, isLockNoteEnabled, let session else { return }
+        let generation = routeGeneration
+        switch Decisions.lockRoute(noteIsOpen: isOpen(note.id), verifiedPassword: session.password) {
         case .relock:
-            standing.openCopies[note.id] = nil
-            standing.locked = LockedState(noteID: note.id, isRelocked: true)
-            session = standing
+            land(generation) { session in
+                session.openCopies[note.id] = nil
+                session.selected?.locked = LockedState(isRelocked: true)
+            }
         case .sheet:
-            standing.seal = .sheet(noteID: note.id)
-            session = standing
+            land(generation) { $0.seal = .sheet(noteID: note.id) }
         case .sealWithVerified(let password):
-            standing.seal = .pressing(noteID: note.id)
-            session = standing
-            let number = standing.number
+            land(generation) { $0.seal = .pressing(noteID: note.id) }
             Task {
-                await runSeal(of: note.id, with: .session(password), in: number)
+                await runSeal(of: note.id, with: .session(password), generation)
             }
         }
     }
 
     func lockSheetDismissed() {
-        if case .sheet(_, false, _) = session?.seal {
-            session?.seal = nil
+        land(routeGeneration) { session in
+            if case .sheet(_, false, _) = session.seal {
+                session.seal = nil
+            }
         }
     }
 
     func submitLockSheet(password: String) async {
-        guard let number = session?.number, case .sheet(let noteID, false, _) = session?.seal else { return }
-        session?.seal = .sheet(noteID: noteID, isWorking: true)
-        await runSeal(of: noteID, with: .typed(password), in: number)
+        guard case .sheet(let noteID, false, _) = session?.seal else { return }
+        let generation = routeGeneration
+        land(generation) { $0.seal = .sheet(noteID: noteID, isWorking: true) }
+        await runSeal(of: noteID, with: .typed(password), generation)
     }
 
-    private func runSeal(of id: String, with password: KeyPassword, in number: UInt) async {
+    private func runSeal(of id: String, with password: KeyPassword, _ generation: UInt) async {
         let keyring: KeyringResponse
         switch await readRecord() {
         case .present(let fetched):
             keyring = fetched
         case .missing(let answer):
-            return landSeal(Decisions.sealEnd(answer), of: id, with: password, in: number)
+            return landSeal(Decisions.sealEnd(answer), made: nil, of: id, with: password, generation)
         }
         do {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password.text) }
         } catch {
             logFailure(error)
-            return landSeal(Decisions.sealEnd(verificationFailed: error), of: id, with: password, in: number)
+            return landSeal(Decisions.sealEnd(verificationFailed: error), made: nil, of: id, with: password, generation)
         }
         do {
             let key = try await runCrypto { try NotesCrypto.makeLockedNoteKey(id: id, password: password.text) }
-            guard holds(number) else { return }
-            let sealed = try store.sealPlainNote(id: id, now: nowMs()) { text in
-                try NotesCrypto.sealLockedNote(text, key: key)
+            guard generation == routeGeneration else { return }
+            var made: Data?
+            let sealed = try store.sealPlainNote(id: id, now: now()) { text in
+                let blob = try NotesCrypto.sealLockedNote(text, key: key)
+                made = blob
+                return blob
             }
-            landSeal(sealed ? .sealed : .gone, of: id, with: password, in: number)
+            landSeal(sealed ? .sealed : .gone, made: sealed ? made : nil, of: id, with: password, generation)
         } catch {
             logFailure(error)
-            landSeal(.failed, of: id, with: password, in: number)
+            landSeal(.failed, made: nil, of: id, with: password, generation)
         }
     }
 
-    private func landSeal(_ end: SealEnd, of id: String, with password: KeyPassword, in number: UInt) {
-        guard holds(number) else { return }
-        if Decisions.dropsSessionPassword(password, recordRefused: end == .refused) {
-            session?.password = nil
-        }
-        if case .sealed = end {
-            session?.password = password.text
-            do {
-                session?.sealedHere[id] = try store.note(id: id)?.blob
-            } catch {
-                storeLog.error("the sealed row was not read back: \(String(describing: error), privacy: .public)")
-                session?.sealedHere[id] = nil
-            }
-            reloadNotes()
-            scheduleSync()
-        }
-        if case .noRecord = end {
-            syncAtOnce()
-        }
-        switch Decisions.sealLanding(end, of: id, password: password, selectedID: selectedNoteID) {
-        case .ends:
-            session?.seal = nil
-        case .sheet(let failure):
-            session?.seal = .sheet(noteID: id, failure: failure)
-        case .press(let failure):
-            session?.seal = .refused(noteID: id, failure: failure)
-        }
+    private func landSeal(_ end: SealEnd, made blob: Data?, of id: String, with password: KeyPassword, _ generation: UInt) {
+        let outcome = Decisions.sealOutcome(end, of: id, password: password, selectedID: selectedNoteID)
+        guard
+            land(
+                generation, password: outcome.password,
+                { session in
+                    session.seal = outcome.seal
+                    session.sealedHere[id] = blob ?? session.sealedHere[id]
+                })
+        else { return }
+        reloadNotes(generation)
+        trigger(outcome.sync, generation)
     }
 
-    func saveEdit(id: String, to text: String) {
-        let ended: EditWrite
-        do {
-            ended = try write(id: id, to: text)
-        } catch {
-            recordRefusal(.edit, error)
-            session?.unsaved = Unsaved(noteID: id, text: text)
-            return
-        }
-        guard ended == .written else { return }
-        session?.unsaved = nil
-        endRefusal(of: .edit)
-        reloadNotes()
-        scheduleSync()
-    }
+    // MARK: Open a locked note
 
-    private func write(id: String, to text: String) throws -> EditWrite {
-        if let copy = session?.openCopies[id] {
-            let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
-            guard
-                try store.replaceLockedBlobs(
-                    [BlobChange(id: id, expected: copy.blob, blob: blob)], now: nowMs()
-                ) == [id]
-            else {
-                session?.openCopies[id] = nil
-                reloadNotes()
-                return .rowMoved
-            }
-            session?.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
-            sealedHereFollows(blob, of: id)
-            return .written
-        }
-        guard try store.note(id: id) != nil, try store.setText(id: id, text: text, now: nowMs()) else {
-            reloadNotes()
-            return .rowMoved
-        }
-        return .written
-    }
-
-    func editorText(for note: Note) -> String {
-        if let unsaved = session?.unsaved, unsaved.noteID == note.id {
-            return unsaved.text
-        }
-        if let copy = session?.openCopies[note.id] {
-            return copy.text
-        }
-        // Nil only in the one render between a copy closing and the detail turning to the locked state.
-        return note.text ?? ""
-    }
-
-    func isOpen(_ id: String) -> Bool {
-        session?.openCopies[id] != nil
-    }
-
-    private func setUpDetail() {
-        let lockedNoteID = selectedNote.flatMap { $0.isLocked ? $0.id : nil }
+    private func setUpDetail(_ generation: UInt) {
+        guard generation == routeGeneration, let session, let selected = session.selected, let note = selectedNote
+        else { return }
         let setup = Decisions.detailSetup(
-            lockedNoteID: lockedNoteID,
-            hasCopy: lockedNoteID.map { isOpen($0) } ?? false,
-            standing: session?.locked,
-            isSealedHere: lockedNoteID.map { isSealedHere($0) } ?? false,
-            hasPassword: hasVerifiedPassword,
-            isOpening: lockedNoteID.map { session?.opening.contains($0) ?? false } ?? false)
-        session?.locked = setup.state
-        guard setup.startsOpen, let id = lockedNoteID, let password = session?.password, let number = session?.number,
-            case .deriving(let blob) = beginOpen(id, with: .session(password), in: number)
-        else {
-            return
-        }
+            isLocked: note.isLocked, hasCopy: isOpen(note.id), standing: selected.locked,
+            isSealedHere: isSealedHere(note.id), hasPassword: session.password != nil,
+            isOpening: session.opening.contains(note.id))
+        land(generation) { $0.selected?.locked = setup.state }
+        guard setup.startsOpen, let password = session.password, let blob = beginOpen(note.id, generation) else { return }
         Task {
-            await finishOpen(id, from: blob, with: .session(password), in: number)
+            await finishOpen(note.id, from: blob, with: .session(password), generation)
         }
     }
 
-    @discardableResult
-    func openLockedNote(id: String, password: String) async -> OpenOutcome {
-        guard let number = session?.number else { return .gone }
-        return await runOpen(id, with: .typed(password), in: number)
+    func openLockedNote(id: String, password: String) async {
+        let generation = routeGeneration
+        guard let blob = beginOpen(id, generation) else { return }
+        await finishOpen(id, from: blob, with: .typed(password), generation)
     }
 
-    @discardableResult
-    func openLockedNote(id: String) async -> OpenOutcome {
-        guard let number = session?.number, let password = session?.password else { return .gone }
-        return await runOpen(id, with: .session(password), in: number)
+    func openLockedNote(id: String) async {
+        let generation = routeGeneration
+        guard let password = session?.password, let blob = beginOpen(id, generation) else { return }
+        await finishOpen(id, from: blob, with: .session(password), generation)
     }
 
-    private func runOpen(_ id: String, with password: KeyPassword, in number: UInt) async -> OpenOutcome {
-        switch beginOpen(id, with: password, in: number) {
-        case .deriving(let blob):
-            return await finishOpen(id, from: blob, with: password, in: number)
-        case .ended(let outcome):
-            return outcome
+    /// The blob an open derives from, or nil when no open begins: one open per note, for the selected note's
+    /// locked state alone.
+    private func beginOpen(_ id: String, _ generation: UInt) -> Data? {
+        guard let session, session.selected?.id == id, session.selected?.locked != nil, !session.opening.contains(id)
+        else { return nil }
+        land(generation) { session in
+            session.opening.insert(id)
+            session.selected?.locked?.failure = nil
         }
-    }
-
-    private func beginOpen(_ id: String, with password: KeyPassword, in number: UInt) -> OpenStart {
-        guard holds(number), session?.locked?.noteID == id, session?.opening.contains(id) == false else {
-            return .ended(.gone)
-        }
-        session?.opening.insert(id)
-        session?.locked?.failure = nil
         do {
             if let blob = try lockedBlob(of: id) {
-                return .deriving(blob)
+                return blob
             }
-            return .ended(landOpen(.gone, of: id))
+            landOpen(.gone, of: id, generation)
         } catch {
             logFailure(error)
-            return .ended(landOpen(.rowUnreadable, of: id))
+            landOpen(.rowUnreadable, of: id, generation)
         }
+        return nil
     }
 
-    private func finishOpen(_ id: String, from blob: Data, with password: KeyPassword, in number: UInt) async -> OpenOutcome {
-        guard let found = await openBlob(blob, of: id, with: password, in: number, followsAMove: true), holds(number) else {
-            return .gone
-        }
-        let end: OpenEnd
-        switch found {
-        case .ended(let ended):
-            end = ended
-        case .underAnotherPassword(let copy, let sessionPassword):
-            guard let moved = await moveToSessionsPassword(id, copy, under: sessionPassword, in: number) else {
-                return .gone
+    /// A row that moved during the derivation is opened once more from the blob it moved to; moved again, the open
+    /// ends with a sentence and the Unlock under it tries again.
+    private func finishOpen(_ id: String, from first: Data, with password: KeyPassword, _ generation: UInt) async {
+        var blob = first
+        var end = OpenEnd.moved
+        for attempt in 1...2 {
+            let opened: (text: String, key: LockedNoteKey)
+            do {
+                let deriving = blob
+                opened = try await runCrypto { try NotesCrypto.unlockLockedNote(deriving, id: id, password: password.text) }
+            } catch {
+                logFailure(error)
+                guard let refused = await refusal(of: password, by: error, of: id, generation) else { return }
+                end = refused
+                break
             }
-            end = moved
+            guard generation == routeGeneration else { return }
+            let stored: Data?
+            do {
+                stored = try lockedBlob(of: id)
+            } catch {
+                logFailure(error)
+                end = .rowUnreadable
+                break
+            }
+            guard let stored else {
+                end = .gone
+                break
+            }
+            guard stored == blob else {
+                blob = stored
+                end = .moved
+                if attempt == 1 { continue } else { break }
+            }
+            let copy = OpenCopy(key: opened.key, text: opened.text, blob: blob)
+            if case .typed(let typed) = password, let held = session?.password, held != typed {
+                guard let moved = await moveToSessionsPassword(id, copy, under: held, generation) else { return }
+                end = moved
+            } else {
+                land(generation) { $0.openCopies[id] = copy }
+                end = .opened
+            }
+            break
         }
-        let outcome = landOpen(end, of: id)
+        landOpen(end, of: id, generation)
         if case .typed(let typed) = password, end == .opened {
-            await adoptIfKeyringTakes(typed, in: number)
-        }
-        return outcome
-    }
-
-    /// A password that opens one note is the account's only if the keyring opens under it too: a left note's old
-    /// password adopted would have the next Lock say the password was changed on another device.
-    private func adoptIfKeyringTakes(_ typed: String, in number: UInt) async {
-        guard session?.password == nil, await checkRecord(under: typed) == .opens else { return }
-        if holds(number), session?.password == nil {
-            session?.password = typed
+            await adoptIfRecordTakes(typed, generation)
         }
     }
 
-    /// The keyring read runs beside the prompt the refusal already stands: it only tells whether the session's
-    /// password is stale, and opening the note needs no server.
-    private func checkStaleness(of password: String, refusedBy id: String, in number: UInt) {
-        Task {
-            guard await checkRecord(under: password) == .refuses, holds(number), session?.password == password else {
-                return
-            }
-            session?.password = nil
-            if session?.locked?.noteID == id, session?.locked?.failure == .lockedWithAnotherPassword {
-                session?.locked?.failure = .changedElsewhere
-            }
-        }
-    }
-
-    /// A row that moved during the derivation is opened once more from the blob it moved to, read in the step that
-    /// found the move; moved again, the open ends with a sentence and the Unlock under it tries again.
-    private func openBlob(
-        _ blob: Data, of id: String, with password: KeyPassword, in number: UInt, followsAMove: Bool = true
-    ) async -> BlobOpen? {
-        let opened: (text: String, key: LockedNoteKey)
-        do {
-            opened = try await runCrypto { try NotesCrypto.unlockLockedNote(blob, id: id, password: password.text) }
-        } catch {
-            logFailure(error)
-            guard case .wrongPassword = Decisions.openEnd(refusedBy: error) else { return .ended(.unreadable) }
-            switch password {
-            case .typed(let typed):
-                return await typedRefusal(of: typed, in: number).map(BlobOpen.ended)
-            case .session(let sessionPassword):
-                checkStaleness(of: sessionPassword, refusedBy: id, in: number)
-                return .ended(.refused)
-            }
-        }
-        guard holds(number) else { return nil }
-        let stored: Data?
-        do {
-            stored = try lockedBlob(of: id)
-        } catch {
-            logFailure(error)
-            return .ended(.rowUnreadable)
-        }
-        guard let stored else { return .ended(.gone) }
-        guard stored == blob else {
-            guard followsAMove else { return .ended(.moved) }
-            return await openBlob(stored, of: id, with: password, in: number, followsAMove: false)
-        }
-        let copy = OpenCopy(key: opened.key, text: opened.text, blob: blob)
-        if case .typed(let typed) = password, let current = session?.password, current != typed {
-            return .underAnotherPassword(copy, sessionPassword: current)
-        }
-        session?.openCopies[id] = copy
-        return .ended(.opened)
-    }
-
-    /// How an open the note refused under a typed password ends, or nil once the session ended.
+    /// How an open the note refused ends, or nil once the session ended.
     ///
-    /// A typed password the note refuses may be the account's current one on a note locked with an earlier one.
-    private func typedRefusal(of typed: String, in number: UInt) async -> OpenEnd? {
-        let keyring: Decisions.KeyringCheck =
-            typed == session?.password ? .opens : await checkRecord(under: typed)
-        guard holds(number) else { return nil }
-        let end = Decisions.typedOpenRefusal(keyring: keyring)
-        if end == .refused, session?.password == nil {
-            session?.password = typed
+    /// A typed password the note refuses may be the account's current one on a note locked with an earlier one; the
+    /// session's own refused is checked beside the prompt the refusal already stands, since opening needs no server.
+    private func refusal(of password: KeyPassword, by error: any Error, of id: String, _ generation: UInt) async
+        -> OpenEnd?
+    {
+        guard case .wrongPassword = Decisions.openEnd(refusedBy: error) else { return .unreadable }
+        switch password {
+        case .typed(let typed):
+            let keyring: Decisions.KeyringCheck =
+                typed == session?.password ? .opens : await checkRecord(under: typed)
+            guard generation == routeGeneration else { return nil }
+            return Decisions.typedOpenRefusal(keyring: keyring, typed: typed)
+        case .session(let held):
+            Task { await checkStaleness(of: held, refusedBy: id, generation) }
+            return .refused(adopting: nil)
         }
-        return end
     }
 
-    /// Sealed again under the session's password, a note a change left behind stops being left, once the keyring
+    private func checkStaleness(of password: String, refusedBy id: String, _ generation: UInt) async {
+        let check = await checkRecord(under: password)
+        guard check == .refuses else { return }
+        land(generation, password: Decisions.passwordAfterCheck(check, of: .session(password))) { session in
+            if session.selected?.id == id, session.selected?.locked?.failure == .lockedWithAnotherPassword {
+                session.selected?.locked?.failure = .changedElsewhere
+            }
+        }
+    }
+
+    /// A password that opens one note is the account's only if the record opens under it too: a left note's old
+    /// password adopted would have the next Lock say the password was changed on another device.
+    private func adoptIfRecordTakes(_ typed: String, _ generation: UInt) async {
+        guard session?.password == nil else { return }
+        let check = await checkRecord(under: typed)
+        land(generation, password: Decisions.passwordAfterCheck(check, of: .typed(typed)))
+    }
+
+    /// Sealed again under the session's password, a note a change left behind stops being left, once the record
     /// opens under that password: another device may have changed it since, and the note would go to a password that
     /// is no longer the account's.
     ///
     /// Any other answer, and a seal or a write that fails, leaves the note open on the blob it had.
     private func moveToSessionsPassword(
-        _ id: String, _ copy: OpenCopy, under current: String, in number: UInt
+        _ id: String, _ copy: OpenCopy, under current: String, _ generation: UInt
     ) async -> OpenEnd? {
         let keyring = await checkRecord(under: current)
-        guard holds(number) else { return nil }
-        if keyring == .refuses, session?.password == current {
-            session?.password = nil
-        }
+        guard land(generation, password: Decisions.passwordAfterCheck(keyring, of: .session(current))) else { return nil }
         if keyring == .opens, session?.password == current {
             do {
                 let sealed = try await runCrypto { try NotesCrypto.makeLockedNote(copy.text, id: id, password: current) }
-                guard holds(number) else { return nil }
+                guard generation == routeGeneration else { return nil }
                 guard try store.rewrapLockedBlobs([BlobChange(id: id, expected: copy.blob, blob: sealed.blob)]) == [id]
                 else {
                     return .moved
                 }
-                session?.openCopies[id] = OpenCopy(key: sealed.key, text: copy.text, blob: sealed.blob)
-                leftNotes.removeAll { $0.id == id }
-                reloadNotes()
-                scheduleSync()
+                land(generation) { $0.openCopies[id] = OpenCopy(key: sealed.key, text: copy.text, blob: sealed.blob) }
+                reloadNotes(generation)
+                scheduleSync(generation)
                 return .opened
             } catch {
                 logFailure(error)
-                guard holds(number) else { return nil }
+                guard generation == routeGeneration else { return nil }
             }
         }
         do {
@@ -1387,7 +1412,7 @@ final class AppModel {
             logFailure(error)
             return .rowUnreadable
         }
-        session?.openCopies[id] = copy
+        land(generation) { $0.openCopies[id] = copy }
         return .opened
     }
 
@@ -1396,99 +1421,105 @@ final class AppModel {
         return row.blob
     }
 
-    private func landOpen(_ end: OpenEnd, of id: String) -> OpenOutcome {
-        session?.opening.remove(id)
+    private func landOpen(_ end: OpenEnd, of id: String, _ generation: UInt) {
         if end != .opened {
             sessionLog.log("the open of note \(id, privacy: .public) ended \(String(describing: end), privacy: .public)")
         }
-        if end.asksForAnotherPassword, session?.locked?.noteID == id {
-            session?.locked?.asksForPassword = true
-        }
-        switch end {
-        case .opened:
-            if session?.locked?.noteID == id {
-                session?.locked = nil
+        let selectedHere = session?.selected?.id == id
+        let outcome = Decisions.openOutcome(end, standing: selectedHere ? session?.selected?.locked : nil)
+        land(generation, password: outcome.password) { session in
+            session.opening.remove(id)
+            if selectedHere {
+                session.selected?.locked = outcome.locked
             }
-            return .opened
-        case .gone:
-            return .gone
-        case .moved, .unreadable, .rowUnreadable, .wrongPassword, .refused, .unconfirmed:
-            if session?.locked?.noteID == id {
-                session?.locked?.failure = end.sentence
-            }
-            return end.sentence.map(OpenOutcome.failed) ?? .gone
         }
     }
+
+    // MARK: Delete and undo
 
     func delete(_ row: Note) {
-        let clearedSelection = selectedNoteID == row.id
+        guard let session else { return }
+        let generation = routeGeneration
+        let clearedSelection = session.selected?.id == row.id
         let neighbor =
             idiom == .mac
-            ? Decisions.selectionAfterDelete(deletedID: row.id, in: visibleNotes.map(\.id), selectedID: selectedNoteID)
+            ? Decisions.selectionAfterDelete(deletedID: row.id, in: visibleNotes.map(\.id), selectedID: session.selected?.id)
             : nil
-        let stored: Note
+        let deleted: Note?
         do {
-            guard let note = try store.note(id: row.id) else {
-                reloadNotes()
-                return
-            }
-            stored = note
-            try store.deleteNote(id: row.id, now: nowMs())
+            deleted = try store.deleteNote(id: row.id, now: now())
         } catch {
-            recordRefusal(.delete, error)
+            recordRefusal(.delete, error, generation)
             return
         }
-        endRefusal(of: .delete)
-        offerUndo(UndoOffer(note: stored, clearedSelection: clearedSelection))
-        reloadNotes()
+        guard let deleted else {
+            reloadNotes(generation)
+            return
+        }
+        endRefusal(of: .delete, generation)
+        offerUndo(UndoOffer(note: deleted, clearedSelection: clearedSelection), generation)
+        land(generation) { $0.openCopies[row.id] = nil }
+        reloadNotes(generation)
         if clearedSelection {
-            selectedNoteID = neighbor
+            select(neighbor)
         }
-        scheduleSync()
+        scheduleSync(generation)
     }
 
-    private func offerUndo(_ offer: UndoOffer) {
-        endUndoOffer()
-        guard session != nil else { return }
-        session?.undoOffer = offer
-        undoTimer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            self?.endUndoOffer()
+    private func offerUndo(_ offer: UndoOffer, _ generation: UInt) {
+        land(generation) { session in
+            session.undoOffer = offer
+            if session.storeRefusal == .undo {
+                session.storeRefusal = nil
+            }
         }
-    }
-
-    private func endUndoOffer() {
-        undoTimer?.cancel()
-        session?.undoOffer = nil
-        endRefusal(of: .undo)
+        let wait = waits.undoOffer
+        Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            self?.land(generation) { session in
+                guard session.undoOffer?.token == offer.token else { return }
+                session.undoOffer = nil
+                if session.storeRefusal == .undo {
+                    session.storeRefusal = nil
+                }
+            }
+        }
     }
 
     func undoDelete() {
         guard let offer = session?.undoOffer else { return }
+        let generation = routeGeneration
         do {
             try store.restore(offer.note)
         } catch {
-            recordRefusal(.undo, error)
+            recordRefusal(.undo, error, generation)
             return
         }
-        endUndoOffer()
-        reloadNotes()
-        if selectedNoteID == nil, offer.clearedSelection {
-            selectedNoteID = offer.note.id
+        land(generation) { session in
+            session.undoOffer = nil
+            if session.storeRefusal == .undo {
+                session.storeRefusal = nil
+            }
         }
-        scheduleSync()
+        reloadNotes(generation)
+        if selectedNoteID == nil, offer.clearedSelection {
+            select(offer.note.id)
+        }
+        scheduleSync(generation)
     }
 
+    // MARK: Becoming active, sync, a stale key
+
     func appBecameActive() {
-        switch phase {
-        case .ready:
-            syncAtOnce()
+        switch route {
+        case .notes:
+            trigger(.atOnce, routeGeneration)
         case .noConnection:
-            Task { await retryConnection() }
-        case .unlock:
-            rereadKeychain()
-        case .checking, .setup:
+            let generation = routeGeneration
+            Task { await recheck(generation) }
+        case .unlock(_, _, let form):
+            rereadKeychain(unless: form.isWorking)
+        case .launching, .setup, .ending:
             break
         }
     }
@@ -1497,84 +1528,87 @@ final class AppModel {
     ///
     /// A device unlocked since the launch's read gives the key up now. Only a launch whose read failed reaches the
     /// unlock screen with the item in place, so any other unlock screen reads nothing here.
-    private func rereadKeychain() {
-        guard !isWorking, Decisions.keychainRoute(keychain.read()) == .ready else { return }
-        actionError = nil
-        beginSession(password: nil)
-        phase = .ready
-        Task { await syncNow() }
+    private func rereadKeychain(unless isWorking: Bool) {
+        guard !isWorking, Decisions.unlockPrompt(after: keychain.read()) == nil else { return }
+        enterNotes(password: nil)
+        trigger(.atOnce, routeGeneration)
     }
 
     /// Only a session syncs: on the unlock and setup screens a sync reads "no key here" as a stale key and turns the
     /// screen's prompt into the stale-key one.
     func syncNow() async {
-        guard let number = session?.number else { return }
-        await landKeptCommit()
-        guard holds(number) else { return }
+        guard session != nil else { return }
+        let generation = routeGeneration
+        await landKeptCommit(generation)
+        guard generation == routeGeneration else { return }
         let answer = await sync.syncNow()
-        guard holds(number) else { return }
+        guard generation == routeGeneration else { return }
         if case .needsUnlock = answer {
-            await loseSession()
-            return
+            return await loseSession()
         }
-        session?.status = answer
-        reconcileOpenCopies()
-        reloadNotes()
+        land(generation) { $0.status = answer }
+        let read = readList(generation)
+        land(generation) { session in
+            let rows = session.notes
+            session.openCopies = session.openCopies.filter { id, copy in
+                read && rows.contains { $0.id == id && $0.blob == copy.blob }
+            }
+        }
+        setUpDetail(generation)
     }
 
-    private func syncAtOnce() {
-        Task { await syncNow() }
+    private func trigger(_ sync: SyncTrigger, _ generation: UInt) {
+        guard generation == routeGeneration else { return }
+        switch sync {
+        case .none:
+            break
+        case .soon:
+            scheduleSync(generation)
+        case .atOnce:
+            Task { await syncNow() }
+        }
     }
 
-    private func scheduleSync() {
-        debouncedSync?.cancel()
-        debouncedSync = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            await self?.syncNow()
+    private func scheduleSync(_ generation: UInt) {
+        let token = UUID()
+        guard land(generation, { $0.syncWait = token }) else { return }
+        let wait = waits.syncDelay
+        Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard let self, self.routeGeneration == generation, self.session?.syncWait == token else { return }
+            await self.syncNow()
         }
     }
 
     private func loseSession() async {
         sessionLog.log("the session ended: the sync answered needsUnlock")
-        session = nil
-        unlockPrompt = .changedElsewhere
         keychain.delete()
-        undoTimer?.cancel()
-        debouncedSync?.cancel()
-        selectedNoteID = nil
-        notes = []
-        focusRequest = nil
-        let record = await readRecord()
-        await show(Decisions.keyringRoute(record, prompt: unlockPrompt))
+        enter(.ending)
+        let generation = routeGeneration
+        let answer = await readRecord()
+        guard generation == routeGeneration else { return }
+        go(Decisions.route(after: answer, prompt: .changedElsewhere))
     }
 
-    private func reconcileOpenCopies() {
-        guard var copies = session?.openCopies else { return }
-        for (id, copy) in copies {
-            let stored: Data?
-            do {
-                stored = try lockedBlob(of: id)
-            } catch {
-                storeLog.error("an open copy's row was not read: \(String(describing: error), privacy: .public)")
-                stored = nil
-            }
-            if !copy.isCurrent(with: stored) {
-                copies[id] = nil
-            }
-        }
-        session?.openCopies = copies
-    }
+    // MARK: Reads
 
-    private func reloadNotes() {
+    /// True when the read landed.
+    @discardableResult
+    private func readList(_ generation: UInt) -> Bool {
         do {
-            notes = try store.notes()
+            let rows = try store.notes()
+            land(generation) { $0.notes = rows }
         } catch {
-            recordRefusal(.read, error)
-            return
+            recordRefusal(.read, error, generation)
+            return false
         }
-        endRefusal(of: .read)
-        setUpDetail()
+        endRefusal(of: .read, generation)
+        return true
+    }
+
+    private func reloadNotes(_ generation: UInt) {
+        readList(generation)
+        setUpDetail(generation)
     }
 
     /// A derivation is slow enough to be felt on the main actor, so it runs off it.
@@ -1583,8 +1617,4 @@ final class AppModel {
     ) async throws -> T {
         try await Task.detached(priority: .userInitiated, operation: work).value
     }
-}
-
-func nowMs() -> Int {
-    Int(Date.now.timeIntervalSince1970 * 1000)
 }

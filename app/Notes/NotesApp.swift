@@ -147,16 +147,16 @@ private struct AppRootView: View {
 
     var body: some View {
         Group {
-            switch model.phase {
-            case .checking:
+            switch model.route {
+            case .launching:
                 ProgressView()
             case .noConnection:
                 noConnectionView
-            case .setup:
-                SetupView(model: model)
-            case .unlock:
-                UnlockView(model: model)
-            case .ready:
+            case .setup(let form):
+                SetupView(model: model, form: form)
+            case .unlock(let prompt, _, let form):
+                UnlockView(model: model, prompt: prompt.prompt, form: form)
+            case .notes, .ending:
                 ContentView(model: model)
             }
         }
@@ -186,19 +186,6 @@ private struct AppRootView: View {
         } description: {
             Text(Message.noConnectionScreen.text)
         }
-        // The tailnet can come back without the app ever deactivating, so appBecameActive alone may never fire.
-        .task {
-            while case .noConnection = model.phase {
-                do {
-                    try await Task.sleep(for: .seconds(5))
-                } catch {
-                    return
-                }
-                if case .noConnection = model.phase {
-                    await model.retryConnection()
-                }
-            }
-        }
     }
 }
 
@@ -219,14 +206,16 @@ private struct AppRootView: View {
         @Environment(\.dismiss) private var dismiss
 
         private var pane: Decisions.ChangePasswordPane {
-            Decisions.changePasswordPane(model.phase)
+            Decisions.changePasswordPane(model.route)
         }
 
         var body: some View {
             Group {
                 switch pane {
                 case .form:
-                    ChangePasswordForm(model: model, onClose: { dismiss() })
+                    ChangePasswordForm(model: model)
+                        .onAppear { model.openChangeForm() }
+                        .onDisappear { model.closeChangeForm() }
                 case .unavailable(let why):
                     ContentUnavailableView {
                         Label("Change Password", systemImage: "key")
@@ -236,8 +225,8 @@ private struct AppRootView: View {
                     .frame(width: 400, height: 220)
                 }
             }
-            // The form goes with the notes screen: a sync that ends the session closes the window.
-            .onChange(of: pane == .form) { wasForm, isForm in
+            // The form goes with the notes screen, and with the change that finished: the model ends it.
+            .onChange(of: pane == .form && model.changeForm?.isShown != false) { wasForm, isForm in
                 if wasForm, !isForm {
                     dismiss()
                 }

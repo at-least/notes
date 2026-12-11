@@ -31,6 +31,7 @@ struct FormColumn<Content: View>: View {
 
 struct SetupView: View {
     let model: AppModel
+    let form: FormState
     @State private var password = ""
 
     private var inputIsValid: Bool {
@@ -51,14 +52,14 @@ struct SetupView: View {
                 passwordLabel: "Password",
                 onSubmit: beginSetup
             )
-            SubmitButton(title: "Create Password", isWorking: model.isWorking, isEnabled: inputIsValid, action: beginSetup)
-            ActionStatus(error: model.actionError)
+            SubmitButton(title: "Create Password", isWorking: form.isWorking, isEnabled: inputIsValid, action: beginSetup)
+            ActionStatus(error: form.failure)
         }
         .navigationTitle("Set Up Notes")
     }
 
     private func beginSetup() {
-        guard inputIsValid, !model.isWorking else { return }
+        guard inputIsValid, !form.isWorking else { return }
         Task { await model.beginSetup(password: password) }
     }
 }
