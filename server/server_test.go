@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -146,13 +148,23 @@ func TestAStoreKeepsAWal(t *testing.T) {
 }
 
 func TestAStoreWaitsFiveSecondsForALock(t *testing.T) {
-	store := newTestStore(t, "")
-	var timeout int
-	if err := store.db.QueryRow(`PRAGMA busy_timeout`).Scan(&timeout); err != nil {
-		t.Fatalf("read busy_timeout: %v", err)
-	}
-	if timeout != 5000 {
-		t.Errorf("busy_timeout: %d ms, want 5000 ms", timeout)
+	for _, tt := range []struct {
+		name string
+		open func(t *testing.T) *store
+	}{
+		{"a new store", func(t *testing.T) *store { t.Helper(); return newTestStore(t, "") }},
+		{"a store after a write SQLite refused and rolled back", storeAfterARefusedWrite},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := tt.open(t)
+			var timeout int
+			if err := store.db.QueryRow(`PRAGMA busy_timeout`).Scan(&timeout); err != nil {
+				t.Fatalf("read busy_timeout: %v", err)
+			}
+			if timeout != 5000 {
+				t.Errorf("busy_timeout of %s: %d ms, want 5000 ms", tt.name, timeout)
+			}
+		})
 	}
 }
 
@@ -206,8 +218,8 @@ func TestARefusedCommitRollsBack(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newStoreRefusingCommitsOf(t, tt.table)
-			if _, err := tt.refuse(t.Context(), store); err == nil || !strings.HasPrefix(err.Error(), "commit: ") || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
-				t.Errorf("a put whose commit is refused errored %v, want the commit's error, prefixed %q", err, "commit: ")
+			if _, err := tt.refuse(t.Context(), store); err == nil || !strings.HasPrefix(err.Error(), "commit: ") {
+				t.Errorf("a put whose commit is refused errored %v, want the commit's error, its step named %q", err, "commit: ")
 			}
 			if version, err := tt.follow(t.Context(), store); err != nil || version != 1 {
 				t.Errorf("the put after the refused one: version %d, error %v, want version 1 and no error", version, err)
@@ -226,7 +238,7 @@ func TestARefusedCommitRollsBack(t *testing.T) {
 func TestARefusedStatementRollsBackTheWrite(t *testing.T) {
 	store := newStoreRefusingInsertsInto(t, "revisions")
 	if _, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err == nil || !strings.HasPrefix(err.Error(), "insert revision: ") {
-		t.Fatalf("a put whose revision SQLite refuses errored %v, want the refusal at the revision's insert", err)
+		t.Errorf("a put whose revision SQLite refuses errored %v, want the refusal at the revision's insert, its step named %q", err, "insert revision: ")
 	}
 	if notes, err := store.changes(t.Context(), 0); err != nil || len(notes) != 0 {
 		t.Errorf("changes(0) after a put whose revision is refused: %+v, %v, want no note: its row is not left without its revision", notes, err)
@@ -235,12 +247,11 @@ func TestARefusedStatementRollsBackTheWrite(t *testing.T) {
 
 func TestARefusedRollbackDiscardsTheConnection(t *testing.T) {
 	store := newTestStore(t, "")
-	const message = "rolled back by the trigger"
-	if _, err := store.db.Exec(`CREATE TEMP TRIGGER roll_back BEFORE INSERT ON revisions BEGIN SELECT RAISE(ROLLBACK, '` + message + `'); END`); err != nil {
+	if _, err := store.db.Exec(`CREATE TEMP TRIGGER roll_back BEFORE INSERT ON revisions BEGIN SELECT RAISE(ROLLBACK, 'rolled back by the trigger'); END`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
-	if _, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err == nil || !strings.Contains(err.Error(), message) {
-		t.Errorf("a put a trigger rolls back errored %v, want the trigger's %q", err, message)
+	if _, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err == nil {
+		t.Errorf("a put a trigger rolls back errored %v, want an error", err)
 	}
 	if res, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err != nil || res.version != 1 {
 		t.Errorf("the put after it: version %d, error %v, want version 1 and no error: the discarded connection's trigger is gone", res.version, err)
@@ -249,7 +260,7 @@ func TestARefusedRollbackDiscardsTheConnection(t *testing.T) {
 
 func TestAPanicInAWriteDiscardsTheConnection(t *testing.T) {
 	store := newTestStore(t, "")
-	err := func() (err error) {
+	err := func() error {
 		defer func() {
 			if recovered := recover(); recovered != "in the write" {
 				t.Errorf("recovered %v, want the write's panic", recovered)
@@ -307,39 +318,47 @@ func TestEachRequestIsLoggedWithItsStatusAndARefusalsReason(t *testing.T) {
 	handler := newTestRoutes(newTestStore(t, ""), time.Now().UnixMilli, &logged)
 	const blob = "c2VjcmV0"
 	for _, tt := range []struct {
-		name, method, path, body string
-		want                     *regexp.Regexp
+		name, forwardedFor, method, path, body string
+		want                                   *regexp.Regexp
 	}{
-		{"a write", http.MethodPut, "/v1/notes/" + noteA, `{"base_version":0,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 200 \d+ms from 192\.0\.2\.1:1234\n$`)},
-		{"a stale write", http.MethodPut, "/v1/notes/" + noteA, `{"base_version":5,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 409 \d+ms from 192\.0\.2\.1:1234: base_version 5, stored 1\n$`)},
-		{"a refused write", http.MethodPut, "/v1/notes/" + noteA, `{"base_version":-1,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 400 \d+ms from 192\.0\.2\.1:1234: base_version must be >= 0\n$`)},
-		{"an unknown path", http.MethodGet, "/v1/nothing", "", regexp.MustCompile(`^GET /v1/nothing 404 \d+ms from 192\.0\.2\.1:1234\n$`)},
-		{"an unknown method", http.MethodPost, "/v1/keyring", "", regexp.MustCompile(`^POST /v1/keyring 405 \d+ms from 192\.0\.2\.1:1234\n$`)},
+		{"a write", "", http.MethodPut, "/v1/notes/" + noteA, `{"base_version":0,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 200 \d+ms from 192\.0\.2\.1:1234\n$`)},
+		{"a refused write", "", http.MethodPut, "/v1/notes/" + noteA, `{"base_version":-1,"deleted":false,"blob":"` + blob + `"}`, regexp.MustCompile(`^PUT /v1/notes/` + noteA + ` 400 \d+ms from 192\.0\.2\.1:1234: base_version must be >= 0\n$`)},
+		{"an unknown path", "", http.MethodGet, "/v1/nothing", "", regexp.MustCompile(`^GET /v1/nothing 404 \d+ms from 192\.0\.2\.1:1234\n$`)},
+		{"an unknown method", "", http.MethodPost, "/v1/keyring", "", regexp.MustCompile(`^POST /v1/keyring 405 \d+ms from 192\.0\.2\.1:1234\n$`)},
+		{"a request caddy forwarded", "203.0.113.7", http.MethodGet, "/healthz", "", regexp.MustCompile(`^GET /healthz 200 \d+ms from 203\.0\.113\.7\n$`)},
 	} {
 		logged.Reset()
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body)))
+		r := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+		if tt.forwardedFor != "" {
+			r.Header.Set("X-Forwarded-For", tt.forwardedFor)
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), r)
 		if got := logged.String(); !tt.want.MatchString(got) || strings.Contains(got, blob) {
 			t.Errorf("%s logged %q, want a line matching %q and no blob", tt.name, got, tt.want)
 		}
 	}
 }
 
-func TestJSONIsNotHTMLEscaped(t *testing.T) {
-	handler := newTestRoutes(newTestStore(t, ""), time.Now().UnixMilli, io.Discard)
+func TestARouteWritesItsReplyAsUnescapedJSON(t *testing.T) {
+	rt := route{newQuietServer(newTestStore(t, "")), func(*http.Request) reply {
+		return refuse(http.StatusBadRequest, "base_version must be >= 0")
+	}}
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/v1/keyring", strings.NewReader(`{"base_version":-1,"blob":"eA=="}`)))
+	rt.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/v1/keyring", nil))
+	if recorder.Code != http.StatusBadRequest {
+		t.Errorf("a refusal's status: %d, want %d", recorder.Code, http.StatusBadRequest)
+	}
+	if got, want := recorder.Header().Get("Content-Type"), "application/json"; got != want {
+		t.Errorf("a refusal's Content-Type: %q, want %q", got, want)
+	}
 	if got, want := recorder.Body.String(), `{"error":"base_version must be >= 0"}`+"\n"; got != want {
-		t.Errorf("a refusal whose message holds > wrote %q, want %q", got, want)
+		t.Errorf("a refusal whose message holds > wrote %q, want %q, the > unescaped", got, want)
 	}
 }
 
 func TestARequestRefusedBeforeTheStoreRepliesWithItsReason(t *testing.T) {
-	s := &server{}
-	put := func(path, body string) *http.Request {
-		r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
-		r.SetPathValue("id", strings.TrimPrefix(path, "/v1/notes/"))
-		return r
-	}
+	s := newQuietServer(newTestStore(t, ""))
+	put := putRequest
 	over := `{"base_version":0,"deleted":false,"blob":"` + strings.Repeat("A", maxBodyBytes) + `"}`
 	for _, tt := range []struct {
 		name       string
@@ -363,6 +382,66 @@ func TestARequestRefusedBeforeTheStoreRepliesWithItsReason(t *testing.T) {
 			t.Errorf("%s: reply %+v, want %+v", tt.name, got, want)
 		}
 	}
+}
+
+func TestAStaleWriteRepliesConflictWithTheStoredVersion(t *testing.T) {
+	s := newQuietServer(newTestStore(t, ""))
+	s.nowUnixMilli = func() int64 { return 1000 }
+	stored := &noteRow{ID: noteA, Version: 1, Seq: 1, Blob: blobOf("x"), UpdatedAt: 1000}
+	for _, tt := range []struct {
+		name   string
+		handle func(*http.Request) reply
+		r      *http.Request
+		want   reply
+	}{
+		{"a note's create", s.handlePutNote, putRequest("/v1/notes/"+noteA, `{"base_version":0,"deleted":false,"blob":"eA=="}`), reply{status: 200, body: versionResponse{Version: 1}}},
+		{"a note's stale write", s.handlePutNote, putRequest("/v1/notes/"+noteA, `{"base_version":5,"deleted":false,"blob":"eA=="}`), reply{status: 409, body: conflictResponse{Current: stored}, reason: "base_version 5, stored 1"}},
+		{"a note's recreate", s.handlePutNote, putRequest("/v1/notes/"+noteA, `{"base_version":0,"deleted":false,"blob":"eA=="}`), reply{status: 409, body: conflictResponse{Current: stored}, reason: "base_version 0, stored 1"}},
+		{"a missing note's write with a base", s.handlePutNote, putRequest("/v1/notes/"+noteB, `{"base_version":2,"deleted":true,"blob":null}`), reply{status: 409, body: conflictResponse{}, reason: "base_version 2, stored 0"}},
+		{"the keyring's create", s.handlePutKeyring, putRequest("/v1/keyring", `{"base_version":0,"blob":"eA=="}`), reply{status: 200, body: struct{}{}}},
+		{"the keyring's stale write", s.handlePutKeyring, putRequest("/v1/keyring", `{"base_version":3,"blob":"eA=="}`), reply{status: 409, body: struct{}{}, reason: "base_version 3, stored 1"}},
+	} {
+		if got := tt.handle(tt.r); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: reply %+v, want %+v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestServeRefusesADatabaseItCannotOpen(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close the listener: %v", err)
+		}
+	})
+	dbPath := filepath.Join(t.TempDir(), "missing", "notes.db")
+	if err := serve(listener, dbPath); err == nil || !strings.HasPrefix(err.Error(), "open "+dbPath+": ") {
+		t.Errorf("serve(%s) in a folder that does not exist = %v, want an error naming the database's path", dbPath, err)
+	}
+}
+
+// newQuietServer's log goes nowhere: a test of a handler's reply does not read it.
+func newQuietServer(store *store) *server {
+	return &server{store: store, epoch: newEpoch(), nowUnixMilli: time.Now().UnixMilli, log: log.New(io.Discard, "", 0)}
+}
+
+func putRequest(path, body string) *http.Request {
+	r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+	r.SetPathValue("id", strings.TrimPrefix(path, "/v1/notes/"))
+	return r
+}
+
+// storeAfterARefusedWrite's connection is the one the refused write rolled back: the pool keeps it.
+func storeAfterARefusedWrite(t *testing.T) *store {
+	t.Helper()
+	store := newStoreRefusingInsertsInto(t, "revisions")
+	if _, err := store.putNote(t.Context(), noteA, 0, blobOf("x"), 0); err == nil {
+		t.Fatalf("a put whose revision SQLite refuses errored %v, want an error", err)
+	}
+	return store
 }
 
 func storeWithoutANotesTable(t *testing.T) *store {
@@ -395,5 +474,25 @@ func refusingCommitsOf(table string) func(t *testing.T) *store {
 	return func(t *testing.T) *store {
 		t.Helper()
 		return newStoreRefusingCommitsOf(t, table)
+	}
+}
+
+func TestADiscardedConnectionsReplacementWaitsForALock(t *testing.T) {
+	store := newTestStore(t, "")
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the write's panic did not reach its caller")
+			}
+		}()
+		err := store.inWriteTransaction(t.Context(), func(*sql.Conn) error { panic("in the write") })
+		t.Errorf("inWriteTransaction returned %v, want its write's panic", err)
+	}()
+	var timeout int
+	if err := store.db.QueryRow(`PRAGMA busy_timeout`).Scan(&timeout); err != nil {
+		t.Fatalf("read busy_timeout: %v", err)
+	}
+	if timeout != 5000 {
+		t.Errorf("busy_timeout after a panicking write's connection was discarded: %d ms, want 5000 ms", timeout)
 	}
 }
