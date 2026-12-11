@@ -93,12 +93,12 @@ func putWithBase[T any](
 	ctx context.Context,
 	s *store,
 	base int64,
-	read func(rowQuerier) (*T, int64, error),
-	write func(rowWriter, int64) error,
+	read func(*sql.Conn) (*T, int64, error),
+	write func(*sql.Conn, int64) error,
 ) (putResult[T], error) {
 	var res putResult[T]
-	err := s.inWriteTransaction(ctx, func(w rowWriter) error {
-		stored, version, err := read(w)
+	err := s.inWriteTransaction(ctx, func(conn *sql.Conn) error {
+		stored, version, err := read(conn)
 		if err != nil {
 			return err
 		}
@@ -106,7 +106,7 @@ func putWithBase[T any](
 			res = putResult[T]{conflict: true, current: stored}
 			return nil
 		}
-		if err := write(w, version+1); err != nil {
+		if err := write(conn, version+1); err != nil {
 			return err
 		}
 		res = putResult[T]{version: version + 1}
@@ -120,7 +120,7 @@ func putWithBase[T any](
 
 // A *sql.Tx would not do: database/sql marks it done before its COMMIT's result is read, so a COMMIT SQLite refuses
 // hands the connection back to the pool still inside its transaction, and the one connection then refuses every later BEGIN.
-func (s *store) inWriteTransaction(ctx context.Context, write func(rowWriter) error) error {
+func (s *store) inWriteTransaction(ctx context.Context, write func(*sql.Conn) error) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
@@ -150,8 +150,8 @@ func (s *store) inWriteTransaction(ctx context.Context, write func(rowWriter) er
 	return err
 }
 
-func readNote(ctx context.Context, q rowQuerier, id string) (*noteRow, int64, error) {
-	n, err := scanNote(q.QueryRowContext(ctx, `SELECT `+noteColumns+` FROM notes WHERE id = ?`, id))
+func readNote(ctx context.Context, conn *sql.Conn, id string) (*noteRow, int64, error) {
+	n, err := scanNote(conn.QueryRowContext(ctx, `SELECT `+noteColumns+` FROM notes WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, nil
 	}
@@ -176,23 +176,23 @@ func (s *store) deleteNote(ctx context.Context, id string, base int64, nowUnixMi
 
 func (s *store) writeNoteWithBase(ctx context.Context, id string, base int64, deleted bool, blob []byte, nowUnixMilli int64) (putResult[noteRow], error) {
 	return putWithBase(ctx, s, base,
-		func(q rowQuerier) (*noteRow, int64, error) { return readNote(ctx, q, id) },
-		func(w rowWriter, version int64) error {
-			return writeNote(ctx, w, id, version, deleted, blob, nowUnixMilli)
+		func(conn *sql.Conn) (*noteRow, int64, error) { return readNote(ctx, conn, id) },
+		func(conn *sql.Conn, version int64) error {
+			return writeNote(ctx, conn, id, version, deleted, blob, nowUnixMilli)
 		},
 	)
 }
 
-func writeNote(ctx context.Context, w rowWriter, id string, version int64, deleted bool, blob []byte, nowUnixMilli int64) error {
+func writeNote(ctx context.Context, conn *sql.Conn, id string, version int64, deleted bool, blob []byte, nowUnixMilli int64) error {
 	var deletedInt int64
 	if deleted {
 		deletedInt = 1
 	}
-	seq, err := nextSeq(ctx, w)
+	seq, err := nextSeq(ctx, conn)
 	if err != nil {
 		return err
 	}
-	if _, err := w.ExecContext(ctx,
+	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO notes (id, version, seq, deleted, blob, updated_at) VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET version = excluded.version, seq = excluded.seq,
 		 deleted = excluded.deleted, blob = excluded.blob, updated_at = excluded.updated_at`,
@@ -200,19 +200,19 @@ func writeNote(ctx context.Context, w rowWriter, id string, version int64, delet
 	); err != nil {
 		return fmt.Errorf("write note: %w", err)
 	}
-	return insertRevision(ctx, w, id, version, deletedInt, blob, nowUnixMilli)
+	return insertRevision(ctx, conn, id, version, deletedInt, blob, nowUnixMilli)
 }
 
-func nextSeq(ctx context.Context, q rowQuerier) (int64, error) {
+func nextSeq(ctx context.Context, conn *sql.Conn) (int64, error) {
 	var seq int64
-	if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM notes`).Scan(&seq); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM notes`).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("next seq: %w", err)
 	}
 	return seq, nil
 }
 
-func insertRevision(ctx context.Context, w rowWriter, id string, version int64, deleted int64, blob []byte, nowUnixMilli int64) error {
-	if _, err := w.ExecContext(ctx,
+func insertRevision(ctx context.Context, conn *sql.Conn, id string, version int64, deleted int64, blob []byte, nowUnixMilli int64) error {
+	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO revisions (note_id, version, deleted, blob, created_at) VALUES (?, ?, ?, ?, ?)`,
 		id, version, deleted, blob, nowUnixMilli,
 	); err != nil {
@@ -254,11 +254,6 @@ type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-type rowWriter interface {
-	rowQuerier
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
 func readKeyring(ctx context.Context, q rowQuerier) (*keyringRow, int64, error) {
 	var k keyringRow
 	err := q.QueryRowContext(ctx, `SELECT version, blob FROM keyring WHERE id = 1`).Scan(&k.Version, &k.Blob)
@@ -281,13 +276,13 @@ func (s *store) putKeyring(ctx context.Context, base int64, blob []byte) (putRes
 		return putResult[keyringRow]{}, errEmptyBlob
 	}
 	return putWithBase(ctx, s, base,
-		func(q rowQuerier) (*keyringRow, int64, error) { return readKeyring(ctx, q) },
-		func(w rowWriter, version int64) error { return writeKeyring(ctx, w, version, blob) },
+		func(conn *sql.Conn) (*keyringRow, int64, error) { return readKeyring(ctx, conn) },
+		func(conn *sql.Conn, version int64) error { return writeKeyring(ctx, conn, version, blob) },
 	)
 }
 
-func writeKeyring(ctx context.Context, w rowWriter, version int64, blob []byte) error {
-	if _, err := w.ExecContext(ctx,
+func writeKeyring(ctx context.Context, conn *sql.Conn, version int64, blob []byte) error {
+	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO keyring (id, version, blob) VALUES (1, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET version = excluded.version, blob = excluded.blob`,
 		version, blob,

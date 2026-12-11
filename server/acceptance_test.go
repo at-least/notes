@@ -594,6 +594,20 @@ func TestBodyCapIs4MiBToTheByte(t *testing.T) {
 	if status != 413 || body["error"] != "body over 4 MiB" {
 		t.Errorf("a 4,194,305-byte body: status %d body %v, want 413 {\"error\": \"body over 4 MiB\"}", status, body)
 	}
+	req, err := http.NewRequest("PUT", ts.URL+"/v1/notes/"+noteB, strings.NewReader(notePutBodyOfSize(4<<20+1)))
+	if err != nil {
+		t.Fatalf("a 4,194,305-byte request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("a 4,194,305-byte body: %v", err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatalf("close the 413's body: %v", err)
+	}
+	if resp.Close {
+		t.Error("a 4,194,305-byte body's 413 closed the connection, want it kept: the cap reads the body to its end, so the client may send its next request on it")
+	}
 }
 
 func TestWrongMethodAndPath(t *testing.T) {
