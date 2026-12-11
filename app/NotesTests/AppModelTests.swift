@@ -39,6 +39,24 @@ struct AppModelTests {
         #expect(await api.row(id) == nil, "the fake stored a row under \(id)")
     }
 
+    @Test func theFakeServerAppliesScriptedEditsInTheOrderOfTheirIDs() async throws {
+        keychain.save(SymmetricKey(size: .bits256))
+        defer { keychain.delete() }
+        let ids = (0..<8).map { String(format: "%08x-0000-4000-8000-000000000000", $0) }
+        var notes: [String: Any] = [:]
+        for (index, id) in ids.enumerated() {
+            notes[id] = ["version": 1, "seq": index + 1, "deleted": false, "blob": "AQ==", "updatedAt": 1]
+        }
+        let state: [String: Any] = [
+            "notes": notes, "keyringVersion": 0, "nextSeq": ids.count, "holdKeyringRead": false,
+            "holdKeyringPut": false, "edits": Dictionary(uniqueKeysWithValues: ids.map { ($0, "edited") }),
+        ]
+        try JSONSerialization.data(withJSONObject: state).write(to: directory.appendingPathComponent("fake-server.json"))
+
+        let edited = try await api.changes(since: ids.count)
+        #expect(edited.notes.map(\.id) == ids, "the scripted edits took their seqs in another order than their ids'")
+    }
+
     private struct DidNot: Error, CustomStringConvertible {
         let description: String
         init(_ description: String) { self.description = description }
@@ -1129,7 +1147,7 @@ struct AppModelTests {
         #expect(!model.hasVerifiedPassword, "the password the record refused is still kept for the session")
         #expect(try stored(id)?.isLocked == false, "a refused password sealed the note")
 
-        await model.submitLockSheet(password: "pw")
+        await model.submitLockSheet(noteID: id, password: "pw")
         #expect(model.lockSheet?.failure == Message.wrongPassword)
     }
 
@@ -1145,11 +1163,53 @@ struct AppModelTests {
         #expect(model.lockSheet == LockSheet(noteID: id))
         #expect(model.lockPress == nil, "a press with no password to seal with started a seal")
 
-        await model.submitLockSheet(password: "pw")
+        await model.submitLockSheet(noteID: id, password: "pw")
         #expect(model.lockSheet == nil, "the sheet stayed up over the note it sealed")
         #expect(try stored(id)?.isLocked == true)
         #expect(model.detail == .lockedLook(LockedLine()))
         #expect(model.hasVerifiedPassword, "the password the keyring verified was not kept for the session")
+    }
+
+    @Test
+    func theRowsAndTheLeftNotesSentenceDateANoteByTheModelsClockLocaleAndCalendar() async throws {
+        defer { keychain.delete() }
+        let edited = 1_700_000_000_000
+        let clock = OSAllocatedUnfairLock(initialState: edited)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        let model = AppModel(
+            api: line, store: try LocalStore(path: storePath), keychain: keychain, idiom: .phone,
+            now: { clock.withLock { $0 } }, locale: Locale(identifier: "de_DE"), calendar: utc)
+        await model.start()
+        await model.beginSetup(password: "pw")
+        try #require(screen(model) == "ready")
+        let id = try noted(model, "Plans")
+        let note = try #require(model.notes.first { $0.id == id })
+        // Edited 2023-11-14 22:13 UTC, read 26 hours later: two calendar days back in UTC, one east of it (the
+        // simulator's Taipei among them), so the device's own calendar would say "gestern".
+        clock.withLock { $0 = edited + 26 * 3_600_000 }
+
+        #expect(model.rowLines(of: note).date == "vorgestern")
+        #expect(
+            model.leftNotesMessage(updatedAt: [note.updatedAt]).text
+                == "Notes changed the password. One locked note still has the password it was locked with: the one "
+                + "last edited vorgestern. To move it to the new password, open it with that password.")
+    }
+
+    @Test
+    func aLockSheetSubmitNamingAnotherNoteSealsNothing() async throws {
+        defer { keychain.delete() }
+        let first = try await launched()
+        let other = try noted(first, "other")
+        let id = try noted(first, "secret")
+        let model = try await relaunched()
+        model.select(id)
+        model.pressLock()
+        try #require(model.lockSheet == LockSheet(noteID: id))
+
+        await model.submitLockSheet(noteID: other, password: "pw")
+        #expect(model.lockSheet == LockSheet(noteID: id), "a submit for another note took the sheet")
+        #expect(try stored(other)?.isLocked == false, "a submit for another note sealed it")
     }
 
     @Test
@@ -1160,11 +1220,11 @@ struct AppModelTests {
         model.select(id)
         model.pressLock()
 
-        await model.submitLockSheet(password: "typo")
+        await model.submitLockSheet(noteID: id, password: "typo")
         #expect(model.lockSheet == LockSheet(noteID: id, isWorking: false, failure: .wrongPassword))
         #expect(try stored(id)?.isLocked == false, "a typo sealed the note")
 
-        await model.submitLockSheet(password: "pw")
+        await model.submitLockSheet(noteID: id, password: "pw")
         #expect(model.lockSheet == nil, "the sheet did not take the submit after a typo")
         #expect(try stored(id)?.isLocked == true)
     }
@@ -1176,7 +1236,7 @@ struct AppModelTests {
         let model = try await relaunched()
         model.select(id)
         model.pressLock()
-        await model.submitLockSheet(password: "typo")
+        await model.submitLockSheet(noteID: id, password: "typo")
         try #require(model.lockSheet?.failure == .wrongPassword, "the sheet was dismissed with no sentence to keep")
 
         model.lockSheetDismissed()
@@ -1241,7 +1301,7 @@ struct AppModelTests {
         model.pressLock()
         try #require(model.lockSheet != nil)
 
-        await model.submitLockSheet(password: "pw")
+        await model.submitLockSheet(noteID: id, password: "pw")
         #expect(model.lockSheet == nil, "the sheet stayed up over a screen that is going away")
         try await waitUntil("the setup screen") { screen(model) == "setup" }
         #expect(try stored(id)?.isLocked == false, "a lock no keyring verified sealed the note")
@@ -1751,7 +1811,7 @@ struct AppModelTests {
         model.select(plain)
         #expect(model.lockSheet == LockSheet(noteID: plain))
 
-        await model.submitLockSheet(password: "typo")
+        await model.submitLockSheet(noteID: plain, password: "typo")
         #expect(model.lockSheet == LockSheet(noteID: plain, isWorking: false, failure: .wrongPassword))
         #expect(model.hasVerifiedPassword, "a typo in the lock sheet dropped the session's password")
         #expect(try stored(plain)?.isLocked == false)
@@ -1791,7 +1851,7 @@ struct AppModelTests {
         await line.holdNextKeyringRead()
         model.pressLock()
 
-        let submit = Task { await model.submitLockSheet(password: "pw") }
+        let submit = Task { await model.submitLockSheet(noteID: id, password: "pw") }
         try await waitUntil("the seal's read of the record") { await line.heldReadCount > 0 }
         #expect(model.lockSheet?.isWorking == true)
         model.lockSheetDismissed()
@@ -1827,7 +1887,7 @@ struct AppModelTests {
 
         await line.holdNextKeyringRead()
         model.pressLock()
-        let submit = Task { await model.submitLockSheet(password: "pw") }
+        let submit = Task { await model.submitLockSheet(noteID: id, password: "pw") }
         try await waitUntil("the sheet's seal at its read") { await line.heldReadCount > 0 }
         try await endSession(to: "another password 12")
         try await releaseTheHeldRead()
@@ -2420,8 +2480,9 @@ struct AppModelTests {
         _ = try await launched()
         let saved = keychain.read()
         guard case .key = saved else { throw DidNot("setup kept no key in the Keychain: \(saved)") }
-        let failing = MasterKeychain(
-            service: keychain.service, add: MasterKeychain.systemAdd, copy: { _, _ in errSecInteractionNotAllowed })
+        var refusingCopy = SecItemCalls.system
+        refusingCopy.copy = { _, _ in errSecInteractionNotAllowed }
+        let failing = MasterKeychain(service: keychain.service, calls: refusingCopy)
         let model = try openModel(keychain: failing)
 
         await model.start()
@@ -2436,11 +2497,11 @@ struct AppModelTests {
         defer { keychain.delete() }
         _ = try await launched()
         let readable = OSAllocatedUnfairLock(initialState: false)
-        let flaky = MasterKeychain(
-            service: keychain.service, add: MasterKeychain.systemAdd,
-            copy: { query, result in
-                readable.withLock { $0 } ? MasterKeychain.systemCopy(query, &result) : errSecInteractionNotAllowed
-            })
+        var flakyCopy = SecItemCalls.system
+        flakyCopy.copy = { query, result in
+            readable.withLock { $0 } ? SecItemCalls.system.copy(query, &result) : errSecInteractionNotAllowed
+        }
+        let flaky = MasterKeychain(service: keychain.service, calls: flakyCopy)
         let model = try openModel(keychain: flaky)
         await model.start()
         #expect(screen(model) == "unlock")
@@ -2781,7 +2842,7 @@ struct AppModelTests {
         model.select(id)
         await line.holdNextKeyringRead()
         model.pressLock()
-        let submit = Task { await model.submitLockSheet(password: "pw") }
+        let submit = Task { await model.submitLockSheet(noteID: id, password: "pw") }
         try await waitUntil("the sheet's seal at its read") { await line.heldReadCount > 0 }
 
         model.pressLock()
@@ -3223,8 +3284,9 @@ struct AppModelTests {
     func aLaunchWhoseKeychainAndRecordReadsFailKeepsItsPromptAndSentenceWhenARecheckReachesTheServer() async throws {
         defer { keychain.delete() }
         _ = try await launched()
-        let failing = MasterKeychain(
-            service: keychain.service, add: MasterKeychain.systemAdd, copy: { _, _ in errSecInteractionNotAllowed })
+        var refusingCopy = SecItemCalls.system
+        refusingCopy.copy = { _, _ in errSecInteractionNotAllowed }
+        let failing = MasterKeychain(service: keychain.service, calls: refusingCopy)
         await line.set(.keyringReadsFail)
         let model = try openModel(keychain: failing, waits: Self.shortWaits)
         await model.start()

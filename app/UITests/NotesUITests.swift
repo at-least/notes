@@ -605,7 +605,12 @@ final class NotesUITests: XCTestCase {
     }
 
     private func rgba(_ shot: XCUIScreenshot) -> (width: Int, pixels: [UInt8])? {
-        guard let picture = shot.image.cgImage else { return nil }
+        #if os(macOS)
+            let image = shot.image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #else
+            let image = shot.image.cgImage
+        #endif
+        guard let picture = image else { return nil }
         var pixels = [UInt8](repeating: 0, count: picture.width * picture.height * 4)
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard
@@ -1853,56 +1858,56 @@ final class NotesUITests: XCTestCase {
             "the note did not stay locked after the refused change\n\(second.debugDescription)")
     }
 
-    func testALockedNoteArrivingDuringAChangeIsLeftAndNamed() throws {
-        let (app, setupScreenShown) = try setUpThroughSetupFlow()
-        XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-        XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-        app.terminate()
-        let fresh = try launchApp()
-        XCTAssertTrue(fresh.exists, "spawned app did not appear")
-        let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
-            createAndLockNote(fresh, text: "Secret stash")
-        XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
-        XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
-        XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
-        XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
-        let pushed = try XCTUnwrap(waitForServerPush(), "the locked note never reached the fake server")
-        XCTAssertFalse(pushed.isEmpty, "the fake server holds no notes after the push")
-        fresh.terminate()
+    #if os(iOS)
+        func testALockedNoteArrivingDuringAChangeIsLeftAndNamed() throws {
+            let (app, setupScreenShown) = try setUpThroughSetupFlow()
+            XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
+            XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+            app.terminate()
+            let fresh = try launchApp()
+            XCTAssertTrue(fresh.exists, "spawned app did not appear")
+            let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
+                createAndLockNote(fresh, text: "Secret stash")
+            XCTAssertTrue(lockToolbarShown, "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+            XCTAssertTrue(lockSheetShown, "lock password sheet did not appear\n\(fresh.debugDescription)")
+            XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
+            XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
+            let pushed = try XCTUnwrap(waitForServerPush(), "the locked note never reached the fake server")
+            XCTAssertFalse(pushed.isEmpty, "the fake server holds no notes after the push")
+            fresh.terminate()
 
-        let changed = try launchApp()
-        XCTAssertTrue(changed.exists, "spawned app did not appear")
-        XCTAssertTrue(isListShown(changed, timeout: 30), "note list did not appear after the relaunch")
-        try hold(.put)
-        try submitChangePassword(changed, current: Self.password, new: "harbor window lamp")
-        XCTAssertTrue(waitUntilHeld(.put, timeout: 30), "the keyring PUT was never held")
-        // Added once the PUT is held: a row added before it could arrive before the change, not during it.
-        let arrivingSeq = try addServerRow(
-            id: Self.arrivingLockedNoteID, blob: Self.arrivingLockedNoteBlob,
-            updatedAt: Int(Date.now.timeIntervalSince1970 * 1000))
+            let changed = try launchApp()
+            XCTAssertTrue(changed.exists, "spawned app did not appear")
+            XCTAssertTrue(isListShown(changed, timeout: 30), "note list did not appear after the relaunch")
+            try hold(.put)
+            try submitChangePassword(changed, current: Self.password, new: "harbor window lamp")
+            XCTAssertTrue(waitUntilHeld(.put, timeout: 30), "the keyring PUT was never held")
+            // Added once the PUT is held: a row added before it could arrive before the change, not during it.
+            let arrivingSeq = try addServerRow(
+                id: Self.arrivingLockedNoteID, blob: Self.arrivingLockedNoteBlob,
+                updatedAt: Int(Date.now.timeIntervalSince1970 * 1000))
 
-        // Becoming active is the sync that lands the row while the PUT is held.
-        XCUIDevice.shared.press(.home)
-        let backgrounded = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in changed.state == .runningBackground }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
-        changed.activate()
-        XCTAssertTrue(waitUntilServed(through: arrivingSeq, timeout: 30), "no sync pulled the arriving row")
-        try release(.put)
+            // Becoming active is the sync that lands the row while the PUT is held.
+            XCUIDevice.shared.press(.home)
+            let backgrounded = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in changed.state == .runningBackground }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the home press left the app in front")
+            changed.activate()
+            XCTAssertTrue(waitUntilServed(through: arrivingSeq, timeout: 30), "no sync pulled the arriving row")
+            try release(.put)
 
-        let named = changed.staticTexts.containing(
-            NSPredicate(format: "label CONTAINS %@", "still has the password it was locked with")
-        ).firstMatch
-        XCTAssertTrue(
-            named.waitForExistence(timeout: 30),
-            "the arriving note was never named as left on the password it was locked with\n\(changed.debugDescription)")
-        let formGone = expectation(
-            for: NSPredicate(format: "exists == 0"), evaluatedWith: changed.buttons["ChangePasswordSubmit"]
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [formGone], timeout: 10), .completed,
-            "the form stayed up over a change that finished\n\(changed.debugDescription)")
-        #if os(iOS)
+            let named = changed.staticTexts.containing(
+                NSPredicate(format: "label CONTAINS %@", "still has the password it was locked with")
+            ).firstMatch
+            XCTAssertTrue(
+                named.waitForExistence(timeout: 30),
+                "the arriving note was never named as left on the password it was locked with\n\(changed.debugDescription)")
+            let formGone = expectation(
+                for: NSPredicate(format: "exists == 0"), evaluatedWith: changed.buttons["ChangePasswordSubmit"]
+            )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [formGone], timeout: 10), .completed,
+                "the form stayed up over a change that finished\n\(changed.debugDescription)")
             // The sheet's dismissal animates over the row.
             let onScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: named)
             XCTAssertEqual(
@@ -1931,8 +1936,8 @@ final class NotesUITests: XCTestCase {
             XCTAssertEqual(
                 XCTWaiter.wait(for: [unnamed], timeout: 30), .completed,
                 "the left note, opened with its own password, is still named as left\n\(changed.debugDescription)")
-        #endif
-    }
+        }
+    #endif
 
     #if os(iOS)
         func testALeftLockedNoteAsksForThePasswordItWasLockedWithAndTheSessionKeepsItsOwn() throws {
