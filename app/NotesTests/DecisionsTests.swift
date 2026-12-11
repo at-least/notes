@@ -319,20 +319,22 @@ struct DecisionsTests {
         for kept: Message in [
             .changedElsewhere, .noConnection, .noConnectionToLock, .couldNotLock, .couldNotChangePassword,
             .couldNotSetUp, .keyringUnusable, .unlockNoteUnreadable, .changeNotFinished,
-            .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock, .changedLeftNotes(updatedAt: [1]),
+            .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock, .changedLeftNotes(updatedAt: [1], now: 2),
         ] {
             #expect(!kept.clearsTypedPassword)
         }
     }
 
     private func lastEdited(_ ms: Int) -> String {
-        Note.relativeDate(of: ms, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+        Note.relativeDate(of: ms, now: now, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
     }
+
+    private let now = 1_700_000_000_000 + 86_400_000 * 60
 
     @Test func theLeftNotesSentenceNamesOneRowByTheDateItsRowShows() {
         let edited = 1_700_000_000_000
         #expect(
-            Message.changedLeftNotes(updatedAt: [edited]).text
+            Message.changedLeftNotes(updatedAt: [edited], now: now).text
                 == "Notes changed the password. One locked note still has the password it was locked with: the one last "
                 + "edited \(lastEdited(edited)). To move it to the new password, open it with that password.")
     }
@@ -341,7 +343,7 @@ struct DecisionsTests {
         let older = 1_700_000_000_000
         let newer = older + 86_400_000 * 40
         #expect(
-            Message.changedLeftNotes(updatedAt: [newer, older]).text
+            Message.changedLeftNotes(updatedAt: [newer, older], now: now).text
                 == "Notes changed the password. 2 locked notes still have the password they were locked with: the ones "
                 + "last edited \(lastEdited(older)), \(lastEdited(newer)). To move them to the new password, open each "
                 + "with that password.")
@@ -399,17 +401,17 @@ struct DecisionsTests {
         let edited = 1_700_000_000_000
         let date = lastEdited(edited)
         #expect(
-            Decisions.rowLines(text: "Plans\n**Hike** with Sam", updatedAt: edited, isLocked: false)
+            Decisions.rowLines(text: "Plans\n**Hike** with Sam", updatedAt: edited, isLocked: false, now: now)
                 == .init(title: "Plans", isLocked: false, date: date, preview: "Hike with Sam"))
         #expect(
-            Decisions.rowLines(text: "Plans", updatedAt: edited, isLocked: false)
+            Decisions.rowLines(text: "Plans", updatedAt: edited, isLocked: false, now: now)
                 == .init(title: "Plans", isLocked: false, date: date, preview: nil))
     }
 
     @Test func aLockedRowSaysLockedNoteOverItsGlyphAndDate() {
         let edited = 1_700_000_000_000
         #expect(
-            Decisions.rowLines(text: nil, updatedAt: edited, isLocked: true)
+            Decisions.rowLines(text: nil, updatedAt: edited, isLocked: true, now: now)
                 == .init(title: "Locked Note", isLocked: true, date: lastEdited(edited), preview: nil))
     }
 }

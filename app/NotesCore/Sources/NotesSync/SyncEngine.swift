@@ -9,18 +9,20 @@ public actor Sync {
     private let masterKey: @Sendable () async throws(KeychainReadFailure) -> SymmetricKey?
     private let locale: Locale
     private let calendar: Calendar
+    private let now: @Sendable () -> Int
     private var running: Task<SyncStatus, Never>?
     private var needsRerun = false
     private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
 
     public init(
-        store: LocalStore, api: NotesAPI, locale: Locale, calendar: Calendar,
+        store: LocalStore, api: NotesAPI, locale: Locale, calendar: Calendar, now: @escaping @Sendable () -> Int,
         masterKey: @escaping @Sendable () async throws(KeychainReadFailure) -> SymmetricKey?
     ) {
         self.store = store
         self.api = api
         self.locale = locale
         self.calendar = calendar
+        self.now = now
         self.masterKey = masterKey
     }
 
@@ -47,49 +49,47 @@ public actor Sync {
         var pushedAgain = false
         while true {
             needsRerun = false
-            let (status, leftDirty) = await run()
-            if leftDirty, !pushedAgain {
+            let run = await run()
+            if run.leftDirty, !pushedAgain {
                 pushedAgain = true
                 continue
             }
-            if !needsRerun { return status }
+            if !needsRerun { return run.status }
         }
     }
 
-    /// The status, and whether the sync left a note dirty on the server's version: it goes up in the same sync, once.
-    private func run() async -> (SyncStatus, leftDirty: Bool) {
+    /// One run, logged by its record.
+    func run() async -> SyncRun {
         let started = ContinuousClock.now
         var refusals = Refusals()
-        var counts = RunCounts()
-        var leftDirty = false
+        var record = SyncRun()
         let end: SyncEnd?
-        var failure: (any Error)?
         do {
             let key = try await readMasterKey()
             guard case .present(let keyring) = try await api.keyring() else {
                 throw SyncEnd.needsUnlock(.noKeyringOnServer)
             }
             if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
-            leftDirty = try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals, counts: &counts)
-            let pullLeftDirty = try await pull(key: key, counts: &counts)
-            leftDirty = leftDirty || pullLeftDirty
+            try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals, record: &record)
+            try await pull(key: key, record: &record)
             end = nil
         } catch let stop as SyncEnd {
             end = stop
         } catch let error as NotesAPIError {
-            failure = error
+            record.failure = String(describing: error)
             end = SyncEnd(error)
         } catch {
-            failure = error
+            record.failure = String(describing: error)
             end = .cantSync
         }
-        let ended = end.map { String(describing: $0) } ?? "ok"
-        let cause = failure.map { " on \(String(describing: $0))" } ?? ""
-        let ms = (ContinuousClock.now - started) / .milliseconds(1)
-        logger.log(
-            "sync ended \(ended, privacy: .public)\(cause, privacy: .public) after \(Int(ms), privacy: .public) ms, \(counts.pushed, privacy: .public) pushed, \(counts.pulled, privacy: .public) pulled"
-        )
-        return (SyncStatus(end: end, refusals: refusals, locale: locale, calendar: calendar), leftDirty && end == nil)
+        record.end = end
+        record.milliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
+        record.status = SyncStatus(end: end, refusals: refusals, now: now(), locale: locale, calendar: calendar)
+        if end != nil { record.leftDirty = false }
+        for line in record.lines {
+            logger.log("\(line, privacy: .public)")
+        }
+        return record
     }
 
     private func readMasterKey() async throws(SyncEnd) -> SymmetricKey {
@@ -103,11 +103,9 @@ public actor Sync {
         return key
     }
 
-    /// Whether a note the push answered is still dirty.
     private func push(
-        key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals, counts: inout RunCounts
-    ) async throws -> Bool {
-        var leftDirty = false
+        key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals, record: inout SyncRun
+    ) async throws {
         for id in try store.dirtyNoteIDs() {
             guard let note = try store.note(id: id) else { continue }
             let content = try SyncDecisions.wireContent(of: note, key: key)
@@ -116,14 +114,12 @@ public actor Sync {
                 let write = try SyncDecisions.pushWrite(
                     local: note, outcome: outcome, key: key, timeZone: timeZone,
                     newID: { UUID().uuidString.lowercased() })
-                try store.writePushAnswer(write)
-                counts.pushed += 1
-                if let copy = write.copy, case .conflict(let current?) = outcome {
-                    logger.log(
-                        "note \(note.id, privacy: .public) met server version \(current.version, privacy: .public): conflict copy \(copy.id, privacy: .public) written"
-                    )
+                let landed = try store.writePushAnswer(write)
+                if landed { record.pushed += 1 }
+                if landed, let copy = write.copy, case .conflict(let current?) = outcome {
+                    record.copies.append(WrittenCopy(noteID: note.id, serverVersion: current.version, copyID: copy.id))
                 }
-                if write.leavesNoteWaiting { leftDirty = true }
+                if write.leavesNoteWaiting { record.leftDirty = true }
             } catch let error as NotesAPIError {
                 guard let refused = refusals.refusing(error, note: RefusedNote(note)) else { throw error }
                 logger.log(
@@ -131,12 +127,10 @@ public actor Sync {
                 refusals = refused
             }
         }
-        return leftDirty
     }
 
-    /// Whether the pull left a note dirty: a rebase on a restored server, or the sweep at a resync's end.
-    private func pull(key: SymmetricKey, counts: inout RunCounts) async throws -> Bool {
-        var leftDirty = false
+    /// A note the pull leaves waiting (a rebase on a restored server, or the sweep at a resync's end) goes in the record.
+    private func pull(key: SymmetricKey, record: inout SyncRun) async throws {
         var point = try store.pullPoint()
         var since = point.resume
         while true {
@@ -154,16 +148,42 @@ public actor Sync {
             let local = try store.notes(ids: page.notes.map(\.id))
             let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
             let written = try store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
-            counts.pulled += page.notes.count
-            if written.markedDirty > 0 { leftDirty = true }
+            record.pulled += page.notes.count
+            if written.markedDirty > 0 { record.leftDirty = true }
             point = written.point
             since = page.next
-            if !page.hasMore { return leftDirty }
+            if !page.hasMore { return }
         }
     }
 }
 
-private struct RunCounts {
+/// What one run did, which its log lines say.
+struct SyncRun {
+    var status = SyncStatus.idle
+    var end: SyncEnd?
+    /// The error behind `end`, when one was thrown other than a sync end.
+    var failure: String?
+    var milliseconds = 0
+    /// Answers the run wrote: an answer an app write beat is not counted.
     var pushed = 0
     var pulled = 0
+    var copies: [WrittenCopy] = []
+    /// A note the run left waiting on the server's version: it goes up in the same sync, once. False when the run
+    /// ended early.
+    var leftDirty = false
+
+    var lines: [String] {
+        let copyLines = copies.map {
+            "note \($0.noteID) met server version \($0.serverVersion): conflict copy \($0.copyID) written"
+        }
+        let ended = end.map { String(describing: $0) } ?? "ok"
+        let cause = failure.map { " on \($0)" } ?? ""
+        return copyLines + ["sync ended \(ended)\(cause) after \(milliseconds) ms, \(pushed) pushed, \(pulled) pulled"]
+    }
+}
+
+struct WrittenCopy: Equatable {
+    let noteID: String
+    let serverVersion: Int
+    let copyID: String
 }

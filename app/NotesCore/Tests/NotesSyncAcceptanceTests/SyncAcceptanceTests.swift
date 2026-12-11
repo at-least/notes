@@ -64,7 +64,7 @@ import Testing
 
     let first = try LocalStore(path: path)
     let firstSync = Sync(
-        store: first, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        store: first, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, now: { testNow },
         masterKey: { key })
     for index in 0..<3 {
         let id = testID()
@@ -76,7 +76,7 @@ import Testing
 
     let reopened = try LocalStore(path: path)
     let reopenedSync = Sync(
-        store: reopened, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        store: reopened, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, now: { testNow },
         masterKey: { key })
     #expect(await reopenedSync.syncNow() == .idle)
     #expect(await fake.changeCalls() == [0, 2, 3])
@@ -91,7 +91,7 @@ import Testing
 
     let id = testID()
     try store.createNote(id: id, text: "temp", now: 1)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
     #expect(try store.note(id: id) == nil)
 
     #expect(await sync.syncNow() == .idle)
@@ -107,7 +107,7 @@ import Testing
     let id = testID()
     try store.createNote(id: id, text: "original", now: 1)
     #expect(await sync.syncNow() == .idle)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
@@ -188,7 +188,7 @@ import Testing
     try store.createNote(id: id, text: "original", now: 1)
     #expect(await sync.syncNow() == .idle)
     await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
@@ -236,7 +236,7 @@ import Testing
     let fake = FakeNotesAPI(epoch: "epoch-1")
     let store = try LocalStore(path: tempStoreURL("keychain-unreadable"))
     let sync = Sync(
-        store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, now: { testNow },
         masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in throw KeychainReadFailure.unreadable })
     let id = testID()
     try store.createNote(id: id, text: "typed", now: 1)
@@ -266,7 +266,7 @@ import Testing
     let id = testID()
     try store.createNote(id: id, text: "first", now: 1)
     let key = try makeLockedNoteData("", id: id, password: "lock password 12").key
-    try store.setText(id: id, text: "typed since", now: 2)
+    try #require(try store.setText(id: id, text: "typed since", now: 2))
 
     #expect(try store.sealPlainNote(id: id, now: 3) { try NotesCrypto.sealLockedNote($0, key: key) })
     let note = try #require(try store.note(id: id))
@@ -291,7 +291,7 @@ import Testing
     try lockNote(store, locked, blob: blob, now: 2)
     // Uploaded first, so its delete leaves a tombstone.
     #expect(await sync.syncNow() == .idle)
-    try store.deleteNote(id: deleted, now: 3)
+    _ = try #require(try store.deleteNote(id: deleted, now: 3))
 
     for id in [locked, deleted, testID()] {
         #expect(
@@ -319,7 +319,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try lockNote(store, id, blob: blob, now: 2)
-    try store.deleteNote(id: id, now: 3)
+    _ = try #require(try store.deleteNote(id: id, now: 3))
 
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
@@ -365,7 +365,7 @@ import Testing
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
     try lockNote(store, id, blob: blob, now: 2)
     let captured = try #require(try store.note(id: id))
-    try store.deleteNote(id: id, now: 3)
+    _ = try #require(try store.deleteNote(id: id, now: 3))
     try store.restore(captured)
 
     let restored = try #require(try store.note(id: id))
@@ -409,7 +409,7 @@ import Testing
 
     let lockedStore = try LocalStore(path: tempStoreURL("locked"))
     let locked = Sync(
-        store: lockedStore, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        store: lockedStore, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, now: { testNow },
         masterKey: { nil })
     #expect(await locked.syncNow() == .needsUnlock)
     #expect(await fake.changeCalls().isEmpty)
@@ -417,7 +417,7 @@ import Testing
     let noKeyring = FakeNotesAPI(epoch: "epoch-1")
     let freshStore = try LocalStore(path: tempStoreURL("fresh-server"))
     let fresh = Sync(
-        store: freshStore, api: noKeyring, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        store: freshStore, api: noKeyring, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, now: { testNow },
         masterKey: { key })
     #expect(await fresh.syncNow() == .needsUnlock)
     #expect(await noKeyring.changeCalls().isEmpty)
@@ -526,7 +526,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(try NotesCrypto.decryptNote(try #require(badRow.blob), id: badRequestID, key: key) == "bad request")
 
     await fake.setPutError(id: tooLargeID, error: nil)
-    try store.setText(id: badRequestID, text: "bad request v2", now: 3)
+    try #require(try store.setText(id: badRequestID, text: "bad request v2", now: 3))
     await fake.setPutError(id: badRequestID, error: .badRequest)
     #expect(await sync.syncNow() == .failed("“bad request v2” couldn't sync. Copy its text into a new note."))
     #expect(try #require(try store.note(id: badRequestID)).isDirty)
@@ -602,9 +602,9 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
     #expect(await sync.syncNow() == .idle)
 
-    try store.setText(id: id, text: "v3", now: 2)
+    try #require(try store.setText(id: id, text: "v3", now: 2))
     #expect(await sync.syncNow() == .idle)
-    try store.setText(id: id, text: "v4", now: 3)
+    try #require(try store.setText(id: id, text: "v4", now: 3))
     #expect(await sync.syncNow() == .idle)
     let row = try #require(await fake.row(id: id))
     #expect(row.version == 4)
@@ -668,7 +668,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     try store.createNote(id: a, text: "older", now: 100)
     try store.createNote(id: b, text: "newer", now: 200)
 
-    try store.setText(id: a, text: "edited", now: 300)
+    try #require(try store.setText(id: a, text: "edited", now: 300))
 
     #expect(try store.notes().map(\.id) == [a, b])
     #expect(try store.note(id: a)?.updatedAt == 300)
@@ -714,7 +714,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await fake.setEditDuringPut { id in
         guard id == first else { return }
         do {
-            try store.deleteNote(id: deleted, now: 3)
+            _ = try #require(try store.deleteNote(id: deleted, now: 3))
         } catch {
             Issue.record("the delete during the earlier upload failed: \(error)")
         }
@@ -742,7 +742,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     try lockNote(store, id, blob: blob, now: 2)
     await fake.setEditDuringPut { _ in
         do {
-            try store.deleteNote(id: id, now: 3)
+            _ = try #require(try store.deleteNote(id: id, now: 3))
         } catch {
             Issue.record("the delete during the upload failed: \(error)")
         }
@@ -767,10 +767,10 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     let id = testID()
     try store.createNote(id: id, text: "v1", now: 1)
     #expect(await sync.syncNow() == .idle)
-    try store.setText(id: id, text: "v2", now: 2)
+    try #require(try store.setText(id: id, text: "v2", now: 2))
     await fake.setEditDuringPut { _ in
         do {
-            try store.deleteNote(id: id, now: 3)
+            _ = try #require(try store.deleteNote(id: id, now: 3))
         } catch {
             Issue.record("the delete during the upload failed: \(error)")
         }
@@ -793,7 +793,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     try store.createNote(id: id, text: "typed", now: 1)
     await fake.setEditDuringPut { _ in
         do {
-            try store.deleteNote(id: id, now: 2)
+            _ = try #require(try store.deleteNote(id: id, now: 2))
         } catch {
             Issue.record("the delete during the first upload failed: \(error)")
         }
@@ -817,7 +817,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     try store.createNote(id: id, text: "typed", now: 1)
     await fake.setEditDuringPut { _ in
         do {
-            try store.setText(id: id, text: "typed during the first upload", now: 2)
+            try #require(try store.setText(id: id, text: "typed during the first upload", now: 2))
         } catch {
             Issue.record("the edit during the first upload failed: \(error)")
         }
@@ -825,7 +825,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
     #expect(await sync.syncNow() == .idle)
     await fake.setEditDuringPut(nil)
-    try store.deleteNote(id: id, now: 3)
+    _ = try #require(try store.deleteNote(id: id, now: 3))
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
     #expect(await fake.row(id: id)?.isDeleted == true)
@@ -841,9 +841,9 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     try store.createNote(id: id, text: "typed", now: 1)
     await fake.setEditDuringPut { _ in
         do {
-            try store.setText(id: id, text: "typed during the first upload", now: 2)
+            try #require(try store.setText(id: id, text: "typed during the first upload", now: 2))
             let edited = try #require(try store.note(id: id))
-            try store.deleteNote(id: id, now: 3)
+            _ = try #require(try store.deleteNote(id: id, now: 3))
             try store.restore(edited)
         } catch {
             Issue.record("the edit, delete and undo during the first upload failed: \(error)")
@@ -869,7 +869,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
-    try store.setText(id: id, text: "secret v2", now: 2)
+    try #require(try store.setText(id: id, text: "secret v2", now: 2))
     let (blob, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
     await fake.setEditDuringPut { _ in
         do {
@@ -899,7 +899,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     let id = testID()
     try store.createNote(id: id, text: "secret", now: 1)
     #expect(await sync.syncNow() == .idle)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
     let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
 
     #expect(try store.sealPlainNote(id: id, now: 3) { _ in blob } == false)
@@ -919,7 +919,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     try store.createNote(id: id, text: "keep", now: 1)
     #expect(await sync.syncNow() == .idle)
     let captured = try #require(try store.note(id: id))
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id) == nil)
 
@@ -1022,7 +1022,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     let id = testID()
     try store.createNote(id: id, text: "going", now: 1)
     #expect(await sync.syncNow() == .idle)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
 
     #expect(try store.setText(id: id, text: "typed over the delete", now: 3) == false)
     #expect(try store.notes().isEmpty)
@@ -1063,8 +1063,8 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await fake.setEditDuringPut { id in
         guard id == deleted else { return }
         do {
-            try store.setText(id: deleted, text: "typed during the upload", now: 11)
-            try store.deleteNote(id: deleted, now: 12)
+            try #require(try store.setText(id: deleted, text: "typed during the upload", now: 11))
+            _ = try #require(try store.deleteNote(id: deleted, now: 12))
         } catch {
             Issue.record("the edit and delete during the first upload failed: \(error)")
         }
@@ -1072,21 +1072,11 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(await sync.syncNow() == .idle)
     await fake.setEditDuringPut(nil)
 
-    try store.setText(id: other, text: "other v2", now: 5)
+    try #require(try store.setText(id: other, text: "other v2", now: 5))
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.putCalls() == [deleted, other, other, deleted])
     #expect(try store.note(id: deleted) == nil)
     #expect(await fake.row(id: deleted)?.isDeleted == true)
-}
-
-/// The sentence the app gives a row's edit time, in the client's fixed settings (`makeClient`).
-private func lastEdited(_ editedAt: Int) -> String {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = .gmt
-    var style = Date.RelativeFormatStyle(presentation: .named)
-    style.locale = Locale(identifier: "en_US")
-    style.calendar = calendar
-    return Date(timeIntervalSince1970: Double(editedAt) / 1000).formatted(style)
 }
 
 @Test(arguments: [
@@ -1105,7 +1095,7 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
     try lockNote(store, id, blob: blob, now: FakeNotesAPI.clockStart)
     await fake.setPutError(id: id, error: refusal)
 
-    #expect(await sync.syncNow() == .failed("A locked note last edited " + lastEdited(FakeNotesAPI.clockStart) + rest))
+    #expect(await sync.syncNow() == .failed("A locked note last edited 2 days ago" + rest))
 }
 
 @Test func aRefusedNoteIsNamedAsTheListShowsIt() async throws {
@@ -1118,7 +1108,7 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
     try store.createNote(id: id, text: "# Trip **plan**\nday one", now: 1)
     await fake.setPutError(id: id, error: .tooLarge)
 
-    #expect(try #require(try store.note(id: id)).title == "Trip plan")
+    #expect(Note.title(of: try #require(try store.note(id: id)).text) == "Trip plan")
     #expect(await sync.syncNow() == .failed("“Trip plan” is too large to sync. Shorten it or split it."))
 }
 
@@ -1188,7 +1178,8 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
     await fake.setKeyring(try makeKeyringData(key: key))
     let api = ConflictsFirst(fake, conflicts: 3)
     let store = try LocalStore(path: tempStoreURL("conflicts-first"))
-    let sync = Sync(store: store, api: api, locale: Locale(identifier: "en_US"), calendar: .current, masterKey: { key })
+    let sync = Sync(
+        store: store, api: api, locale: Locale(identifier: "en_US"), calendar: .current, now: { testNow }, masterKey: { key })
     let id = testID()
     try store.createNote(id: id, text: "typed", now: 1)
 
@@ -1282,7 +1273,7 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id)?.text == "theirs")
@@ -1301,7 +1292,7 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     let (theirs, _) = try makeLockedNoteData("sealed elsewhere", id: id, password: "lock password 12")
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
 
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.row(id: id)?.isDeleted == false, "the delete went up over the other device's locked note")

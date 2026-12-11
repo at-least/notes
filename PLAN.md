@@ -182,7 +182,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 - **Note blob**: byte `0x01` (format version) followed by `AES.GCM.SealedBox.combined` (nonce, ciphertext, tag).
   Plaintext is the note's Markdown text in UTF-8; the title is its first non-empty line read without its Markdown
-  markers, `Note.title` in NotesSync.
+  markers, `Note.title(of:)` in NotesSync.
   Authenticated data: `"notes/v1/note/" + id`, so the server cannot move a blob to another note.
 - **Locked note blob** (a per-note lock, unlocked with the account password — the same single secret, no recovery): byte
   `0x02`, then a 16-byte salt, the iteration count as a big-endian
@@ -557,7 +557,7 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal. A list row
   reads its title and second line the same way, through the same parser (`InlineMarkdown` in NotesSync): no `#`,
-  `**`, `*` or backtick markers, a link by its text. The title is `Note.title`, the first trimmed line read that way
+  `**`, `*` or backtick markers, a link by its text. The title is `Note.title(of:)`, the first trimmed line read that way
   (one that reads blank stays as written), and sync's messages and the conflict copy quote that same name.
 - On iPhone a bar over the keyboard inserts Markdown (heading, bold, italic, code, link, list); its glyphs take the
   label colour, not the accent, as text-formatting glyphs do.

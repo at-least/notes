@@ -126,6 +126,8 @@ public final class LocalStore: Sendable {
 
     private let database: LockedConnection
 
+    /// Opens the store file at `path`, creating it when missing; a file with notes and no version stamp is rebuilt into
+    /// this build's table, its notes kept.
     public init(path: URL) throws {
         database = try LockedConnection(path: path)
         try database.withLock { db in
@@ -172,7 +174,6 @@ public final class LocalStore: Sendable {
     }
 
     /// Writes a living plain note's text; false when no living plain note has that id (locked, deleted or gone).
-    @discardableResult
     public func setText(id: String, text: String, now: Int) throws -> Bool {
         try database.withLock { db in
             try db.transaction {
@@ -264,7 +265,6 @@ public final class LocalStore: Sendable {
 
     /// Deletes a living note and returns it as it stood, which `restore` brings back; nil when no living note has
     /// that id, and then nothing is written.
-    @discardableResult
     public func deleteNote(id: String, now: Int) throws -> Note? {
         try database.withLock { db in
             try db.transaction {
@@ -275,7 +275,6 @@ public final class LocalStore: Sendable {
         }
     }
 
-    @discardableResult
     public func discardEmptyNote(id: String, now: Int) throws -> Bool {
         try database.withLock { db in
             try db.transaction {
@@ -357,9 +356,10 @@ public final class LocalStore: Sendable {
         }
     }
 
-    func writePushAnswer(_ write: NoteWrite) throws {
+    /// Whether the write landed, its copy with it: an app write made meanwhile leaves both unwritten.
+    func writePushAnswer(_ write: NoteWrite) throws -> Bool {
         try database.withLock { db in
-            try db.transaction { _ = try db.apply(write) }
+            try db.transaction { try db.apply(write) }
         }
     }
 
@@ -373,7 +373,7 @@ public final class LocalStore: Sendable {
             try db.transaction {
                 var markedDirty = 0
                 for write in writes {
-                    markedDirty += try db.apply(write)
+                    if try db.apply(write), case .rebase = write.edit { markedDirty += 1 }
                 }
                 switch resync {
                 case .none:
@@ -557,8 +557,8 @@ private struct Connection {
         )
     }
 
-    /// Applies one sync write; answers 1 when it rebased the note, which leaves it waiting on the server's version.
-    func apply(_ write: NoteWrite) throws -> Int {
+    /// Applies one sync write; false when an app write made meanwhile kept it from landing.
+    func apply(_ write: NoteWrite) throws -> Bool {
         let revision = write.read?.revision
         func guarded(_ sql: String, bind: (OpaquePointer) -> Void = { _ in }, count: Int32) throws -> Bool {
             try update(
@@ -574,8 +574,11 @@ private struct Connection {
         case .stand(let base):
             landed = try guarded(
                 "UPDATE notes SET base_version = ?, dirty = 0", bind: { bindInt(in: $0, at: 1, value: base) }, count: 1)
-            if !landed, let sent = write.read {
-                try acceptedAfterAnAppWrite(sent, version: base)
+            if !landed, let sent = write.read,
+                let after = SyncDecisions.acceptedOverAppWrite(
+                    sent: sent, current: try readNote(id: sent.id), version: base)
+            {
+                try keepWaiting(after, id: sent.id)
             }
         case .rebase(let base):
             landed = try guarded(
@@ -596,33 +599,28 @@ private struct Connection {
         case .remove:
             landed = try guarded("DELETE FROM notes", count: 0)
         }
-        guard landed else { return 0 }
+        guard landed else { return false }
         if let copy = write.copy {
             try insert(
                 id: copy.id, body: .text(copy.text), editedAt: copy.editedAt, base: 0, waiting: true,
                 revision: Note.syncInsertRevision)
         }
-        if case .rebase = write.edit { return 1 }
-        return 0
+        return true
     }
 
-    /// An accepted upload of a note the app wrote meanwhile: the note still waits, but stands on the new version
-    /// when it still stood on the version sent, so its next push does not meet this device's own upload. A
-    /// never-accepted note deleted meanwhile left no row: a delete waiting on the new version keeps the same sync's
-    /// pull from bringing it back.
-    private func acceptedAfterAnAppWrite(_ sent: Note, version: Int) throws {
-        try update(
-            "UPDATE notes SET base_version = ? WHERE id = ? AND base_version = ?",
-            bind: {
-                bindInt(in: $0, at: 1, value: version)
-                bindText(in: $0, at: 2, value: sent.id)
-                bindInt(in: $0, at: 3, value: sent.base)
-            }
-        )
-        if sent.base == 0, try readNote(id: sent.id) == nil {
+    private func keepWaiting(_ write: AcceptedOverAppWrite, id: String) throws {
+        switch write {
+        case .moveOnto(let base):
+            try update(
+                "UPDATE notes SET base_version = ? WHERE id = ?",
+                bind: {
+                    bindInt(in: $0, at: 1, value: base)
+                    bindText(in: $0, at: 2, value: id)
+                }
+            )
+        case .deleteWaiting(let base, let editedAt):
             try insert(
-                id: sent.id, body: .deleted, editedAt: sent.updatedAt, base: version, waiting: true,
-                revision: Note.syncInsertRevision)
+                id: id, body: .deleted, editedAt: editedAt, base: base, waiting: true, revision: Note.syncInsertRevision)
         }
     }
 

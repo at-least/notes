@@ -36,6 +36,15 @@ struct ConflictCopy: Equatable {
     let editedAt: Int
 }
 
+/// What an accepted upload leaves of a note the app wrote meanwhile, which keeps waiting.
+enum AcceptedOverAppWrite: Equatable {
+    /// The note stands on the version its own upload made, so its next push does not meet that upload.
+    case moveOnto(base: Int)
+    /// A never-accepted note deleted meanwhile left no row: a delete waiting on the new version keeps the same sync's
+    /// pull from bringing it back.
+    case deleteWaiting(base: Int, editedAt: Int)
+}
+
 enum ResyncWrite: Equatable {
     case none
     case started(ids: [String])
@@ -86,14 +95,15 @@ enum SyncDecisions {
     /// `newID` is drawn only for a conflict copy.
     static func pushWrite(
         local: Note, outcome: PutNoteOutcome, key: SymmetricKey, timeZone: TimeZone, newID: () -> String
-    ) throws -> NoteWrite {
+    ) throws(SyncEnd) -> NoteWrite {
         func write(_ edit: Edit, copy: ConflictCopy? = nil) -> NoteWrite {
             NoteWrite(id: local.id, read: local, edit: edit, copy: copy)
         }
         func copy(_ text: String, datedBy row: NoteRow) -> ConflictCopy {
             ConflictCopy(
                 id: newID(),
-                text: conflictCopyText(localTitle: local.title, serverEditedAt: row.updatedAt, copied: text, timeZone: timeZone),
+                text: conflictCopyText(
+                    localTitle: Note.title(of: local.text), serverEditedAt: row.updatedAt, copied: text, timeZone: timeZone),
                 editedAt: row.updatedAt)
         }
         switch outcome {
@@ -123,6 +133,14 @@ enum SyncDecisions {
         }
     }
 
+    /// `current` is the note as the store holds it now; a note no longer on the version sent is left as it is.
+    static func acceptedOverAppWrite(sent: Note, current: Note?, version: Int) -> AcceptedOverAppWrite? {
+        guard let current else {
+            return sent.base == 0 ? .deleteWaiting(base: version, editedAt: sent.updatedAt) : nil
+        }
+        return current.base == sent.base ? .moveOnto(base: version) : nil
+    }
+
     static func conflictCopyText(localTitle: String, serverEditedAt: Int, copied: String, timeZone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -133,7 +151,7 @@ enum SyncDecisions {
     }
 
     /// A row is opened only when its content is taken: a row the page leaves alone cannot end the run.
-    static func pullWrites(local: [String: Note], rows: [NoteRow], key: SymmetricKey) throws -> [NoteWrite] {
+    static func pullWrites(local: [String: Note], rows: [NoteRow], key: SymmetricKey) throws(SyncEnd) -> [NoteWrite] {
         var local = local
         var writes: [NoteWrite] = []
         for row in rows {
@@ -178,15 +196,15 @@ enum SyncDecisions {
         }
     }
 
-    private static func body(of blob: Data, row: NoteRow, key: SymmetricKey) throws -> Body {
+    private static func body(of blob: Data, row: NoteRow, key: SymmetricKey) throws(SyncEnd) -> Body {
         NotesCrypto.isLockedNote(blob) ? .locked(blob) : .text(try open(blob, row: row, key: key))
     }
 
-    private static func open(_ blob: Data, row: NoteRow, key: SymmetricKey) throws -> String {
+    private static func open(_ blob: Data, row: NoteRow, key: SymmetricKey) throws(SyncEnd) -> String {
         do {
             return try NotesCrypto.decryptNote(blob, id: row.id, key: key)
         } catch {
-            throw SyncEnd.undecryptable(id: row.id, version: row.version, editedAt: row.updatedAt)
+            throw .undecryptable(id: row.id, version: row.version, editedAt: row.updatedAt)
         }
     }
 

@@ -62,7 +62,8 @@ func twoDevicesSyncThroughLabServer() async throws {
     func makeDevice() throws -> (store: LocalStore, sync: Sync) {
         let store = try LocalStore(path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))
         let sync = Sync(
-            store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, masterKey: { key })
+            store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, now: { testNow },
+            masterKey: { key })
         return (store, sync)
     }
     let deviceA = try makeDevice()
@@ -74,8 +75,8 @@ func twoDevicesSyncThroughLabServer() async throws {
     #expect(await deviceB.sync.syncNow() == .idle)
     #expect(try deviceB.store.notes().map(\.text) == ["hello from A" as String?])
 
-    try deviceA.store.setText(id: id, text: "A text", now: 2)
-    try deviceB.store.setText(id: id, text: "B text", now: 3)
+    try #require(try deviceA.store.setText(id: id, text: "A text", now: 2))
+    try #require(try deviceB.store.setText(id: id, text: "B text", now: 3))
     #expect(await deviceA.sync.syncNow() == .idle)
     #expect(await deviceB.sync.syncNow() == .idle)
     #expect(await deviceB.sync.syncNow() == .idle)

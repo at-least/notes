@@ -327,8 +327,8 @@ enum Decisions {
         let preview: String?
     }
 
-    static func rowLines(text: String?, updatedAt: Int, isLocked: Bool) -> RowLines {
-        let date = Note.relativeDate(of: updatedAt, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+    static func rowLines(text: String?, updatedAt: Int, isLocked: Bool, now: Int) -> RowLines {
+        let date = Note.relativeDate(of: updatedAt, now: now, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
         if isLocked {
             return RowLines(title: Message.lockedNote.text, isLocked: true, date: date, preview: nil)
         }

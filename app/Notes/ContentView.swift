@@ -230,7 +230,7 @@ private struct AttentionRow: View {
         case .changeNotFinished:
             return Message.changeNotFinished.text
         case .leftNotes(updatedAt: let times):
-            return Message.changedLeftNotes(updatedAt: times).text
+            return Message.changedLeftNotes(updatedAt: times, now: millisecondsSince1970()).text
         case .undoOffer:
             return "Note deleted."
         }
@@ -241,7 +241,8 @@ private struct NoteRowView: View {
     let note: Note
 
     private var lines: Decisions.RowLines {
-        Decisions.rowLines(text: note.text, updatedAt: note.updatedAt, isLocked: note.isLocked)
+        Decisions.rowLines(
+            text: note.text, updatedAt: note.updatedAt, isLocked: note.isLocked, now: millisecondsSince1970())
     }
 
     // The glyph sits on the second line, so a locked row's lines start at the plain rows' edge; only the glyph is

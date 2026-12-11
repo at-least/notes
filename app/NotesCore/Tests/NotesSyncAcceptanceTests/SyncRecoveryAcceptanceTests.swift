@@ -17,7 +17,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
-    try store.setText(id: id, text: "mine v2", now: 2)
+    try #require(try store.setText(id: id, text: "mine v2", now: 2))
 
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
@@ -71,7 +71,7 @@ import Testing
     #expect(await sync.syncNow() == .idle)
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: theirs)
-    try store.setText(id: id, text: "mine v2", now: 2)
+    try #require(try store.setText(id: id, text: "mine v2", now: 2))
     await fake.setPutError(id: id, error: .badRequest)
 
     #expect(await sync.syncNow() == .failed("“mine v2” couldn't sync. Copy its text into a new note."))
@@ -97,7 +97,7 @@ import Testing
     try store.createNote(id: id, text: "v1", now: 1)
     #expect(await sync.syncNow() == .idle)
     await fake.setLoseResponseAfterApply(true)
-    try store.setText(id: id, text: "v2", now: 2)
+    try #require(try store.setText(id: id, text: "v2", now: 2))
     #expect(await sync.syncNow() == .idle)
     await fake.setLoseResponseAfterApply(false)
     #expect(await sync.syncNow() == .idle)
@@ -150,11 +150,7 @@ import Testing
         Issue.record("the sync did not fail on the undecryptable row: \(first)")
         return
     }
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = .gmt
-    let editedAt = try #require(await fake.row(id: id)).updatedAt
-    let date = Note.relativeDate(of: editedAt, locale: Locale(identifier: "en_US"), calendar: calendar)
-    #expect(firstMessage == "A note last edited " + date + " couldn't be decrypted. Notes stopped syncing.")
+    #expect(firstMessage == "A note last edited 2 days ago couldn't be decrypted. Notes stopped syncing.")
     #expect(try store.notes().isEmpty)
     #expect(await fake.changeCalls() == [0])
 
@@ -260,7 +256,7 @@ import Testing
     try store.createNote(id: id, text: "keep", now: 1)
     #expect(await sync.syncNow() == .idle)
     let captured = try #require(try store.note(id: id))
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
 
     await fake.setEditDuringPut { _ in
         do {
@@ -361,7 +357,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (lock, _) = try makeLockedNoteData("locked elsewhere", id: id, password: "lock password 12")
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: lock)
     let lockedAt = try #require(await fake.row(id: id)).updatedAt
-    try store.setText(id: id, text: "mine v2", now: 2)
+    try #require(try store.setText(id: id, text: "mine v2", now: 2))
 
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
@@ -398,7 +394,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
 
     #expect(await sync.syncNow() == .idle)
     let note = try #require(try store.note(id: id))
@@ -420,6 +416,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        now: { testNow },
         masterKey: { key })
 
     let keptID = testID()
@@ -435,7 +432,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: lostID)).isDirty == false)
 
-    try store.setText(id: lostID, text: "edited offline", now: 3)
+    try #require(try store.setText(id: lostID, text: "edited offline", now: 3))
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: lostID)).text == "edited offline")
 
@@ -456,6 +453,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 7), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        now: { testNow },
         masterKey: { key })
 
     let keptID = testID()
@@ -497,6 +495,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 1), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        now: { testNow },
         masterKey: { key })
 
     let id = testID()
@@ -516,9 +515,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let id = testID()
     try store.createNote(id: id, text: "v1", now: 1)
     #expect(await sync.syncNow() == .idle)
-    try store.setText(id: id, text: "v2", now: 2)
+    try #require(try store.setText(id: id, text: "v2", now: 2))
     #expect(await sync.syncNow() == .idle)
-    try store.deleteNote(id: id, now: 3)
+    _ = try #require(try store.deleteNote(id: id, now: 3))
 
     let old = try NotesCrypto.encryptNote("v1", id: id, key: key)
     await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: false, blob: old)])
@@ -537,10 +536,10 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let id = testID()
     try store.createNote(id: id, text: "v1", now: 1)
     #expect(await sync.syncNow() == .idle)
-    try store.setText(id: id, text: "v2", now: 2)
+    try #require(try store.setText(id: id, text: "v2", now: 2))
     await fake.setEditDuringPut { _ in
         do {
-            try store.setText(id: id, text: "v3", now: 3)
+            try #require(try store.setText(id: id, text: "v3", now: 3))
         } catch {
             Issue.record("the in-flight edit failed: \(error)")
         }
@@ -574,7 +573,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
 
     await fake.setChangesWait {
         do {
-            try store.setText(id: id, text: "mine", now: 2)
+            try #require(try store.setText(id: id, text: "mine", now: 2))
         } catch {
             Issue.record("the in-flight edit failed: \(error)")
         }
@@ -626,7 +625,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     await fake.setEditDuringPut { id in
         guard id == first else { return }
         do {
-            try store.setText(id: later, text: "v2 typed during the upload", now: 3)
+            try #require(try store.setText(id: later, text: "v2 typed during the upload", now: 3))
         } catch {
             Issue.record("the edit during the earlier upload failed: \(error)")
         }
@@ -652,14 +651,14 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     calendar.timeZone = zone
     let store = try LocalStore(path: tempStoreURL("conflict-copy-line"))
     let sync = Sync(
-        store: store, api: fake, locale: .autoupdatingCurrent, calendar: calendar, masterKey: { key })
+        store: store, api: fake, locale: .autoupdatingCurrent, calendar: calendar, now: { testNow }, masterKey: { key })
 
     let id = testID()
     try store.createNote(id: id, text: "mine", now: 1)
     #expect(await sync.syncNow() == .idle)
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
-    try store.setText(id: id, text: "mine v2", now: 2)
+    try #require(try store.setText(id: id, text: "mine v2", now: 2))
     #expect(await sync.syncNow() == .idle)
 
     let formatter = DateFormatter()
@@ -683,7 +682,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     await fake.overwriteRow(
         id: id, version: 2, deleted: false, blob: try NotesCrypto.encryptNote("theirs", id: id, key: key))
-    try store.setText(id: id, text: "## Trip **plan** with [maps](https://example.com)", now: 2)
+    try #require(try store.setText(id: id, text: "## Trip **plan** with [maps](https://example.com)", now: 2))
     #expect(await sync.syncNow() == .idle)
 
     let copy = try #require(try store.notes().first { $0.id != id })
@@ -702,7 +701,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
     let serverEditedAt = try #require(await fake.row(id: id)).updatedAt
-    try store.setText(id: id, text: "mine v2", now: 5_000)
+    try #require(try store.setText(id: id, text: "mine v2", now: 5_000))
     #expect(await sync.syncNow() == .idle)
 
     let copy = try #require(try store.notes().first { $0.id != id })
@@ -720,7 +719,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     #expect(await sync.syncNow() == .idle)
     let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
-    try store.deleteNote(id: id, now: 2)
+    _ = try #require(try store.deleteNote(id: id, now: 2))
 
     #expect(await sync.syncNow() == .idle)
     #expect(try store.note(id: id)?.updatedAt == (try #require(await fake.row(id: id))).updatedAt)
@@ -786,6 +785,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        now: { testNow },
         masterKey: { key })
 
     let keptID = testID()
@@ -816,7 +816,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 1, failure: .badRequest), locale: .autoupdatingCurrent,
-        calendar: .autoupdatingCurrent, masterKey: { key })
+        calendar: .autoupdatingCurrent, now: { testNow }, masterKey: { key })
 
     let id = testID()
     try store.createNote(id: id, text: "typed", now: 1)
@@ -848,6 +848,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let (store, _) = try makeClient(fake: fake, key: key)
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
+        now: { testNow },
         masterKey: { key })
 
     let keptID = testID()
@@ -880,14 +881,14 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = .gmt
     let sync = Sync(
-        store: store, api: ChangesDrop(fake, drop: 2), locale: Locale(identifier: "en_US"), calendar: calendar,
+        store: store, api: ChangesDrop(fake, drop: 2), locale: Locale(identifier: "en_US"), calendar: calendar, now: { testNow },
         masterKey: { key })
 
     let id = testID()
     try store.createNote(id: id, text: "mine", now: 1)
     #expect(await sync.syncNow() == .idle)
     await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
-    try store.setText(id: id, text: "mine v2", now: 2)
+    try #require(try store.setText(id: id, text: "mine v2", now: 2))
 
     #expect(await sync.syncNow() == .idle)
     #expect(try #require(try store.note(id: id)).isDirty)
@@ -906,7 +907,7 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
     let store = try LocalStore(path: tempStoreURL("cancelled-changes"))
     let sync = Sync(
         store: store, api: ChangesDrop(fake, drop: 1, failure: .cancelled), locale: Locale(identifier: "en_US"),
-        calendar: .current, masterKey: { key })
+        calendar: .current, now: { testNow }, masterKey: { key })
 
     #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
 }

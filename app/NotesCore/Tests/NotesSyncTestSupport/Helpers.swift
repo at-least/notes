@@ -9,6 +9,9 @@ public func testID() -> String {
     UUID().uuidString.lowercased()
 }
 
+/// The clock every test's sync reads: two days after the fake server's clock starts, so a row's date reads "2 days ago".
+public let testNow = FakeNotesAPI.clockStart + 2 * 86_400_000
+
 public func tempStoreURL(_ name: String) -> URL {
     FileManager.default.temporaryDirectory
         .appendingPathComponent("notescore-\(name)-\(UUID().uuidString).sqlite3")
@@ -38,7 +41,7 @@ public func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: 
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = .gmt
     let sync = Sync(
-        store: store, api: fake, locale: Locale(identifier: "en_US"), calendar: calendar, masterKey: { key })
+        store: store, api: fake, locale: Locale(identifier: "en_US"), calendar: calendar, now: { testNow }, masterKey: { key })
     return (store, sync)
 }
 
