@@ -161,6 +161,7 @@ public final class LocalStore: Sendable {
         }
     }
 
+    /// Writes a living plain note's text; false when no living plain note has that id (locked, deleted or gone).
     @discardableResult
     public func setText(id: String, text: String, now: Int) throws -> Bool {
         try database.withLock { db in
@@ -178,13 +179,7 @@ public final class LocalStore: Sendable {
                         bindText(in: $0, at: 4, value: id)
                     }
                 )
-                if changed == 1 {
-                    return true
-                }
-                guard try db.readNote(id: id) != nil else {
-                    throw LocalStoreError.unexpectedState("setText on missing note \(id)")
-                }
-                return false
+                return changed == 1
             }
         }
     }
@@ -257,13 +252,15 @@ public final class LocalStore: Sendable {
         precondition(NotesCrypto.isLockedNote(blob), "a locked-blob write on \(id) with a blob without the 0x02 format byte")
     }
 
-    public func deleteNote(id: String, now: Int) throws {
+    /// Deletes a living note and returns it as it stood, which `restore` brings back; nil when no living note has
+    /// that id, and then nothing is written.
+    @discardableResult
+    public func deleteNote(id: String, now: Int) throws -> Note? {
         try database.withLock { db in
             try db.transaction {
-                guard let note = try db.readNote(id: id) else {
-                    throw LocalStoreError.unexpectedState("deleteNote on missing note \(id)")
-                }
+                guard let note = try db.readNote(id: id), !note.isDeleted else { return nil }
                 try db.delete(note, now: now)
+                return note
             }
         }
     }

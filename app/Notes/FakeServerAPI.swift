@@ -112,7 +112,7 @@ import NotesSync
                 row.version += 1
                 state.nextSeq += 1
                 row.seq = state.nextSeq
-                row.updatedAt = nowMs()
+                row.updatedAt = millisecondsSince1970()
                 state.notes[id] = row
             }
             state.edits = [:]
@@ -141,7 +141,8 @@ import NotesSync
             let version = (existing?.version ?? 0) + 1
             state.nextSeq += 1
             state.notes[id] = Row(
-                version: version, seq: state.nextSeq, isDeleted: isDeleted, blob: blob, updatedAt: nowMs()
+                version: version, seq: state.nextSeq, isDeleted: isDeleted, blob: blob,
+                updatedAt: millisecondsSince1970()
             )
             try save()
             return .applied(version: version)

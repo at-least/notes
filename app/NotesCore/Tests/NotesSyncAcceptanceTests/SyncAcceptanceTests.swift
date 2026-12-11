@@ -674,14 +674,31 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     #expect(try store.note(id: a)?.updatedAt == 300)
 }
 
-@Test func aWriteToANoteThatIsGoneIsRefused() throws {
+@Test func aWriteToANoteThatIsGoneOrDeletedWritesNothingAndSaysSo() throws {
     let store = try LocalStore(path: tempStoreURL("missing-note"))
-    let id = testID()
-    try store.createNote(id: id, text: "temp", now: 1)
-    try store.deleteNote(id: id, now: 2)
+    let gone = testID()
+    try store.createNote(id: gone, text: "temp", now: 1)
+    #expect(try store.deleteNote(id: gone, now: 2)?.text == "temp", "a delete gave back no note to restore")
 
-    #expect(throws: (any Error).self) { try store.setText(id: id, text: "typed", now: 3) }
-    #expect(throws: (any Error).self) { try store.deleteNote(id: id, now: 4) }
+    #expect(try store.setText(id: gone, text: "typed", now: 3) == false)
+    #expect(try store.deleteNote(id: gone, now: 4) == nil)
+    #expect(try store.note(id: gone) == nil, "a write to a gone note made a row")
+}
+
+@Test func aSecondDeleteOfANoteWaitingToUploadItsDeleteWritesNothing() async throws {
+    let key = NotesCrypto.makeMasterKey()
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let (store, sync) = try makeClient(fake: fake, key: key)
+    let id = testID()
+    try store.createNote(id: id, text: "uploaded", now: 1)
+    #expect(await sync.syncNow() == .idle)
+    try #require(try store.deleteNote(id: id, now: 2) != nil)
+    let waiting = try #require(try store.note(id: id))
+
+    #expect(try store.deleteNote(id: id, now: 3) == nil, "a delete waiting to upload was deleted again")
+    #expect(try store.setText(id: id, text: "typed", now: 4) == false)
+    #expect(try store.note(id: id) == waiting, "the second delete wrote the row")
 }
 
 @Test func aNeverUploadedNoteDeletedDuringThePushSendsNothing() async throws {

@@ -238,7 +238,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   tailnet and try again."
 - **First device**: password once → generate master key and the wrap → `PUT /v1/keyring` base 0 → store the master
   key in the Keychain. On 409 another device created the keyring first: re-read it — present, the typed password
-  is tried as the unlock password against it; absent or read-failed, the server check routes the phase again.
+  is tried as the unlock password against it; absent or read-failed, the server check routes the screen again.
 - **Another device**: password → unwrap → Keychain.
 - A Keychain write that fails keeps the key in memory for the process instead of crashing: the
   key is the right one (setup made it, or the keyring verified the password), so this process syncs on, and the
@@ -266,7 +266,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     state a transaction's throw can leave. The change is finished all the same and the form closes; the commit is kept
     and retried with no KDF and no network at each sync trigger (an app that becomes active included) before the sync
     runs, and a change pressed meanwhile retries it first (still refused, that change sends nothing and its form says
-    the sentence below). Until it lands or the session ends (a stale key, a relaunch), the attention line (Status) says
+    the sentence below); a change pressed while that retry and its settle are running waits for them to end, then runs
+    on what they left, so a note still on the oldest password is moved by the retry and one sentence names what is
+    left. Until it lands or the session ends (a stale key, a relaunch), the attention line (Status) says
     "Notes changed the password on the server, but couldn't update the locked notes on this device. They still open
     with your old password. Notes will keep trying."
   - A locked row that changed or arrived while the change ran, and one that did not open under the current password
@@ -278,7 +280,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     password." (for several: "{n} locked notes still have the password they were locked with: the ones last edited
     {d1}, {d2}. To move them to the new password, open each with that password."); each date is the relative one its
     list row shows. The sentence stands in the attention line (Status), red. A change that leaves notes is finished all
-    the same, and the form closes saying nothing.
+    the same, and the form closes saying nothing. A finished change, whether it left notes or not, starts the short
+    sync any write starts (Sync, When), so the notes it moved upload with no further trigger.
   - A locked note that opens under a typed password while the session holds its own, verified one is moved at that
     open, once one keyring read confirms the session's password is still the account's (one KDF; another device may
     have changed it since): sealed under the session's password (one KDF) and written with a compare-and-swap on the
@@ -299,7 +302,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   repaired." One sentence per state, the same on every screen. The launch meets a failed Keychain read the same way:
   with a keyring on the server, the unlock screen asking "Enter your password." with the Keychain sentence standing in
   its red line until a password is tried, nothing deleted (no keyring is still setup, a failed read still the
-  no-connection screen); that unlock screen reads the Keychain again each time the app becomes active, and a key it
+  no-connection screen, whose recheck that reaches the record brings the same unlock screen, prompt and sentence); that unlock screen reads the Keychain again each time the app becomes active, and a key it
   finds opens the notes screen as a launch with the key does; and the unlock screen answers a keyring that does not
   parse with the keyring sentence, not a refused password.
 - Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
@@ -354,7 +357,9 @@ the note. Try again.") or undo ("Notes couldn't undo the delete. Try again.") sa
 where it happened; a refused read stands under the open note, or in the attention line when none is open. Each ends
 with the next attempt of its own kind that lands (an edit's also when its note is left, an undo's also when its offer
 ends). Only the sync trigger waits 2 s. Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a
-tombstone (`deleted = 1`, no content).
+tombstone (`deleted = 1`, no content). `deleteNote` deletes a living row alone and returns it as it stood, which the
+undo restores: a delete of a row already deleted here (a tombstone waiting to upload) writes nothing, says nothing and
+offers no undo.
 
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
@@ -453,7 +458,8 @@ stopped, secondary where the next sync heals it), the store's refusal of a creat
 while no note is open (red; a refused restore's sentence stands where "Note deleted." stood, the button kept), a kept
 commit's sentence (Crypto, Change Password; secondary: it lands with no action of the user's), the
 sentence naming the locked notes a password change left on the old password (red; it names the notes still in the list,
-locked and unmoved since the change, so a delete, an undo and a pull that moves a row change it with no action of
+locked and unmoved since the change (the blob it was left with: a pull that rewraps it, its date kept, moves it), so
+a delete, an undo and a pull that moves a row change it with no action of
 their own; a change that finishes remakes it, one that fails leaves it, a relaunch ends it, and it yields to every
 line above), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the
 Undo button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a delete's
@@ -470,7 +476,8 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   that opens the notes afresh; no loop — a store does not heal by itself.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, ties by id, in-memory local search, New Note, swipe to delete with a five-second Undo offer — a locked note like any
-  other, whether the session holds a copy open or not; the Undo restores the row with its blob, uploaded or not, and
+  other, whether the session holds a copy open or not (the delete closes the copy); the Undo restores the row with its
+  blob, uploaded or not, and
   selects it at once when the delete had cleared the selection: a locked one shows its locked state, the prompt or the
   automatic open, with no wait for a sync) and a
   plain-text Markdown editor with a Preview toggle that every change of the selection, and New Note, turns back to the

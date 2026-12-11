@@ -1076,16 +1076,6 @@ private actor EditsArrivingAPI: NotesAPI {
     #expect(tombstone.revision > uploaded.revision)
 }
 
-@Test func aTextWriteOrADeleteOnAMissingNoteThrows() throws {
-    let store = try LocalStore(path: tempStoreURL("missing"))
-    #expect(throws: LocalStoreError.self) {
-        try store.setText(id: "missing", text: "x", now: 1)
-    }
-    #expect(throws: LocalStoreError.self) {
-        try store.deleteNote(id: "missing", now: 1)
-    }
-}
-
 @Test func anEmptyNoteIsDiscardedByEitherDeleteShape() throws {
     let store = try LocalStore(path: tempStoreURL("discard"))
     let neverUploaded = testID()

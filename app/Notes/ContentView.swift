@@ -4,14 +4,11 @@ import SwiftUI
 struct ContentView: View {
     let model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #if os(iOS)
-        @State private var showsChangePassword = false
-    #endif
 
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            List(selection: $model.selectedNoteID) {
+            List(selection: Binding(get: { model.selectedNoteID }, set: { model.select($0) })) {
                 ForEach(model.visibleNotes) { note in
                     NoteRowView(note: note)
                 }
@@ -48,22 +45,27 @@ struct ContentView: View {
                 .toolbar { changePasswordToolbarItem }
             #endif
         } detail: {
-            if let note = model.selectedNote {
+            if let note = model.selectedNote, let detail = model.detail {
                 Group {
-                    if note.isLocked, !model.isOpen(note.id) {
-                        LockedNoteDetailView(note: note, model: model)
-                    } else {
+                    switch detail {
+                    case .plain(let text), .copy(let text):
                         NoteEditorView(
                             note: note,
                             showsPreview: model.showsPreview,
-                            focusRequest: model.focusRequest.flatMap { $0.noteID == note.id ? $0.number : nil },
+                            focusRequest: model.focusRequest,
                             text: Binding(
-                                get: { model.editorText(for: note) },
+                                get: { text },
                                 set: { text in
                                     model.saveEdit(id: note.id, to: text)
                                 })
                         )
                         .disabled(model.lockPress?.isWorking == true)
+                    case .lockedLook(let line):
+                        LockedNoteDetailView(note: note, model: model, layout: .lockedLook, line: line)
+                    case .opening(let line):
+                        LockedNoteDetailView(note: note, model: model, layout: .opening, line: line)
+                    case .prompt(let line):
+                        LockedNoteDetailView(note: note, model: model, layout: .prompt, line: line)
                     }
                 }
                 .id(note.id)
@@ -91,7 +93,7 @@ struct ContentView: View {
                             ToolbarItem(placement: .primaryAction) { newNoteButton }
                         }
                     #endif
-                    if !note.isLocked || model.isOpen(note.id) {
+                    if detail.text != nil {
                         ToolbarItem {
                             Button {
                                 model.showsPreview.toggle()
@@ -133,7 +135,11 @@ struct ContentView: View {
             .toolbar { appToolbar }
         #endif
         #if os(iOS)
-            .sheet(isPresented: $showsChangePassword) {
+            .sheet(
+                isPresented: Binding(
+                    get: { model.changeForm?.isShown == true },
+                    set: { $0 ? model.openChangeForm() : model.closeChangeForm() })
+            ) {
                 ChangePasswordSheet(model: model)
             }
         #endif
@@ -180,7 +186,7 @@ struct ContentView: View {
 
         private var changePasswordButton: some View {
             Button {
-                showsChangePassword = true
+                model.openChangeForm()
             } label: {
                 Label("Change Password", systemImage: "key")
             }
@@ -265,30 +271,34 @@ private struct NoteRowView: View {
 }
 
 private struct LockedNoteDetailView: View {
+    enum Layout {
+        case lockedLook
+        case opening
+        case prompt
+    }
+
     let note: Note
     let model: AppModel
+    let layout: Layout
+    let line: LockedLine
     @State private var password = ""
-
-    private var detail: LockedDetail? {
-        model.lockedDetail.flatMap { $0.noteID == note.id ? $0 : nil }
-    }
 
     var body: some View {
         switch layout {
-        case .justSealed:
+        case .lockedLook:
             VStack(alignment: .center, spacing: 16) {
                 Label(Message.lockedNote.text, systemImage: "lock.fill")
                 unlockButton
-                ActionStatus(error: detail?.failure, isWorking: detail?.isWorking ?? false)
+                ActionStatus(error: line.failure, isWorking: line.isWorking)
             }
             // Centered, not hung from the top like the forms: a top-hung label and button read as a layout accident.
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         case .opening:
             VStack(spacing: 16) {
-                ActionStatus(error: detail?.failure, isWorking: detail?.isWorking ?? false)
+                ActionStatus(error: line.failure, isWorking: line.isWorking)
                 // This state has no field, so without the button a failure would have no way back but another note.
-                if detail?.failure != nil {
+                if line.failure != nil {
                     unlockButton
                 }
             }
@@ -299,8 +309,8 @@ private struct LockedNoteDetailView: View {
                 PasswordPrompt(
                     prompt: "This note is locked. Enter your password to read it.",
                     password: $password,
-                    error: detail?.failure,
-                    isWorking: detail?.isWorking ?? false,
+                    error: line.failure,
+                    isWorking: line.isWorking,
                     buttonTitle: "Unlock"
                 ) {
                     Task { await model.openLockedNote(id: note.id, password: password) }
@@ -316,13 +326,7 @@ private struct LockedNoteDetailView: View {
         #if os(iOS)
             .buttonStyle(.borderedProminent)
         #endif
-        .disabled(detail?.isWorking ?? false)
-    }
-
-    private var layout: Decisions.LockedDetailLayout {
-        Decisions.lockedDetailLayout(
-            isJustSealed: detail?.isJustSealed ?? false, hasVerifiedPassword: model.hasVerifiedPassword,
-            asksForPassword: detail?.asksForPassword ?? false)
+        .disabled(line.isWorking)
     }
 }
 
