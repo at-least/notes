@@ -20,19 +20,26 @@ func twoDevicesSyncThroughLabServer() async throws {
     }
 
     try runCommand(
-        "/usr/bin/rsync", arguments: ["-a", "--delete", "/Volumes/projects/notes/server/", "lab:\(remote)/"], label: "rsync"
+        "/usr/bin/rsync",
+        arguments: ["-a", "--delete", "--exclude", ".build", "/Volumes/projects/notes/server/", "lab:\(remote)/"],
+        label: "rsync"
     )
+    // The folder SwiftPM builds into differs by toolchain, so the build is asked where it put the binary.
     try runCommand(
-        "/usr/bin/ssh", arguments: ["lab", "cd \(remote) && go test -c -tags rehearsal -o notes-rehearsal ."],
-        label: "go test -c"
+        "/usr/bin/ssh", arguments: ["lab", "cd \(remote) && swift build --product notes-rehearsal"],
+        label: "swift build"
     )
+    let built = try runCommand(
+        "/usr/bin/ssh", arguments: ["lab", "cd \(remote) && swift build --product notes-rehearsal --show-bin-path"],
+        label: "find the binary")
+    let binary = built.trimmingCharacters(in: .whitespacesAndNewlines) + "/notes-rehearsal"
     // A subshell that execs, not `cd … && nohup … &`: that backgrounds the whole list, and a bash subshell holds the
     // ssh channel's stdout, so the ssh client never returns.
     let started = try runCommand(
         "/usr/bin/ssh",
         arguments: [
             "lab",
-            "( cd \(remote) && exec ./notes-rehearsal -test.run '^TestServeForTheRehearsal$' -test.timeout 0"
+            "( cd \(remote) && exec \(binary) rehearsal.db"
                 + " >\(log) 2>&1 </dev/null ) & echo $!",
         ],
         label: "start server"

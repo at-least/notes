@@ -1,6 +1,6 @@
 # Notes
 
-A Markdown note app for macOS and iOS with a small Go server; agents write all of it. The design, the server
+A Markdown note app for macOS and iOS with a small Swift server; agents write all of it. The design, the server
 contract, the crypto and the build order are in PLAN.md. This file holds only what an agent needs in every
 session and cannot read out of the code.
 
@@ -13,7 +13,7 @@ session and cannot read out of the code.
 ## Gates
 
 - `scripts/app-gate.sh`, on the mini: about 40 min alone.
-- `scripts/server-gate.sh`, on the mini or lab: about 6 s.
+- `scripts/server-gate.sh`, on the mini or lab: 8 s once built (2026-12-13, the mini); a cold build takes minutes.
 - The app gate outlives a 10-minute background shell: `nohup scripts/app-gate.sh > gate.log 2>&1 &`, then read
   the log for `app gate: OK`.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one.
@@ -24,7 +24,7 @@ session and cannot read out of the code.
   or a private function is a unit test.
   - Swift: `app/NotesCore/Tests/NotesSyncAcceptanceTests/`. Alone: `cd app/NotesCore && swift test --filter
     NotesSyncAcceptanceTests`.
-  - Go: `server/acceptance_test.go` (build tag `acc`, HTTP only).
+  - The server: `server/Tests/AcceptanceTests/`. Alone: `cd server && swift test --filter AcceptanceTests`.
   - The store's file from outside the store (an earlier build's file, a refused write): through OneDB, as the store
     does; no target imports the system's `SQLite3`.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.

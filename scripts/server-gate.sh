@@ -1,19 +1,23 @@
-#!/bin/sh
-set -e
-cd "$(dirname "$0")/../server"
-go tool golangci-lint run ./...
-# govulncheck asks vuln.go.dev, so the gate needs the network.
-go tool govulncheck ./...
-go test -count=1 ./...
-if grep -nE 'openStore|store\.' acceptance_test.go; then
-	echo "acceptance_test.go names store internals" >&2
-	exit 1
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== swift-format lint"
+scripts/swift-format.sh lint
+
+echo "== swift build (server)"
+(cd server && swift build)
+
+echo "== swift test (server)"
+(cd server && swift test)
+
+# Support.swift, the harness, makes the store the server serves; a test's own file goes in through HTTP alone.
+if grep -rnE --exclude=Support.swift '@testable|Store\(path:|store\.(putNote|deleteNote|putKeyring|keyring|changes)\(|SQLiteDatabase\(|import OneDB' server/Tests/AcceptanceTests/; then
+    echo "a test in AcceptanceTests reaches past the server's HTTP entry point" >&2
+    exit 1
 fi
-if grep -rnIE --exclude=go.sum '[(]user 20|[(]user$|[(]audit 20' .; then
-	echo "a dated record of a decision stands where a test should hold it" >&2
-	exit 1
+
+if grep -rnIE --exclude-dir=.build '[(]user 20|[(]user$|[(]audit 20' server scripts PLAN.md CLAUDE.md README.md; then
+    echo "a dated record of a decision stands where a test should hold it" >&2
+    exit 1
 fi
-go tool golangci-lint run --build-tags acc ./...
-go test -count=1 -tags acc ./...
-go tool golangci-lint run --build-tags rehearsal ./...
-go vet -tags rehearsal ./...
