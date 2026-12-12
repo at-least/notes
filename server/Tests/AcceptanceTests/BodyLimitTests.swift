@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+
+/// A PUT's body of exactly `size` bytes, its blob as long as the room left.
+private func notePutBody(ofSize size: Int) -> Data {
+    let fixed = Data(#"{"base_version":0,"deleted":false,"blob":""}"#.utf8).count
+    let b64 = size - fixed
+    let pad = b64 % 4
+    let blob = Data(repeating: 0, count: (b64 - pad) / 4 * 3)
+    let text =
+        "{\"base_version\":0" + String(repeating: " ", count: pad) + ",\"deleted\":false,\"blob\":\""
+        + blob.base64EncodedString() + "\"}"
+    return Data(text.utf8)
+}
+
+private func putHead(_ path: String, contentLength: Int) -> Data {
+    Data("PUT \(path) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(contentLength)\r\n\r\n".utf8)
+}
+
+@Test func bodyOver4MiBIs413() async throws {
+    try await withServer { s in
+        let answer = try await s.client.putNote(id: noteA, base: 0, blob: Data(repeating: 120, count: 5 << 20))
+        #expect(answer.status == 413 && answer.refusal == "body over 4 MiB", "\(answer.status) \(answer.text)")
+    }
+}
+
+@Test func bodyUnder4MiBIsAccepted() async throws {
+    try await withServer { s in
+        let answer = try await s.client.putNote(id: noteA, base: 0, blob: Data(repeating: 120, count: 3_000_000))
+        #expect(answer.status == 200, "a 4,000,044-byte body: \(answer.status)")
+        #expect(answer.decoded(VersionAnswer.self)?.version == 1)
+    }
+}
+
+@Test func bodyCapIs4MiBToTheByte() async throws {
+    try await withServer { s in
+        let port = try #require(s.client.baseURL.port)
+        let connection = try RawConnection(host: "127.0.0.1", port: port)
+        defer { connection.end() }
+
+        let limit = Data(putHead("/v1/notes/\(noteA)", contentLength: 4 << 20) + notePutBody(ofSize: 4 << 20))
+        try connection.send(limit)
+        let accepted = try connection.readResponse()
+        #expect(accepted.status == 200, "a 4,194,304-byte body: \(accepted.status) \(accepted.text)")
+        #expect(accepted.decoded(VersionAnswer.self)?.version == 1)
+
+        // The same connection: the cap reads the body to its end, so it stays for the client's next request.
+        let oversized = 4 << 20 + 1
+        let over = Data(putHead("/v1/notes/\(noteB)", contentLength: oversized) + notePutBody(ofSize: oversized))
+        try connection.send(over)
+        let refused = try connection.readResponse()
+        #expect(refused.status == 413 && refused.refusal == "body over 4 MiB", "\(refused.status) \(refused.text)")
+        try connection.send(Data("GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8))
+        let kept = try connection.readResponse()
+        #expect(kept.status == 200 && kept.text == "ok\n", "the connection was not kept: \(kept.status)")
+    }
+}

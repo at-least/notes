@@ -1,7 +1,7 @@
 # Notes: architecture and implementation plan
 
 A Markdown note app for one person (the user), native on macOS and iOS, readable and writable offline, end-to-end
-encrypted, synced through a small Go server on lab. This file is the implementer's brief: build it stage by stage, in
+encrypted, synced through a small Swift server on lab. This file is the implementer's brief: build it stage by stage, in
 order, and commit at the end of each stage with its gate in the `Gate:` trailer (global CLAUDE.md, "Commits and
 pushes").
 
@@ -30,7 +30,7 @@ These are settled; do not reopen them in code or in questions.
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
-| lab has Go 1.27.3; notes.service serves 127.0.0.1:8790 | measured 2026-11-26 |
+| lab has Swift 6.4.3, installed by swiftly; notes.service serves 127.0.0.1:8790 | measured 2026-12-13 |
 | A hung connection holds the editor and the forms for at most 20 s (the app's own `URLSession`, idle between packets) | guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 
@@ -64,19 +64,23 @@ One repo, cloned on the mini and on lab. Swift builds and tests on the mini alon
 ```
 README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
-server/                 Go module `notes/server`
-  main.go               no flags; constants for the listen address and database path
-  store.go              SQLite schema and queries
-  api.go                HTTP handlers
-  acceptance_test.go    the contract's tests (build tag `acc`, HTTP only)
-  server_test.go        the store's unit tests
-  testing_test.go       fixtures both suites share
-  testing_acc_test.go   fixtures the acceptance suite alone builds (behind the `acc` tag)
-  rehearsal_test.go     the rehearsal's server alone (build tag `rehearsal`; no gate's `go test` runs it)
-scripts/deploy.sh       run on lab: build ~/go/bin/notes, restart notes.service
-scripts/server-gate.sh  run on the mini or lab
+server/                 Swift package `notes-server`, built and tested on the mini and on lab
+  Package.swift         OneDB, Hummingbird 2 (HTTP), swift-log; every dependency at an exact version
+  Sources/NotesStore/   Store.swift: the schema and the queries, over OneDB
+  Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
+                        serves until stopped
+  Sources/notes/        the deployed executable: no flags; constants for the listen address and database path
+  Sources/RehearsalServer/
+                        the rehearsal's server alone (the app's end-to-end test starts it; no gate runs it)
+  Sources/CBuild/       the revision a release binary was built from, which it says when it starts
+  Tests/AcceptanceTests/
+                        the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures
+  Tests/NotesStoreTests/
+                        the store's unit tests
+scripts/deploy.sh       run on lab: build the release binary, install ~/.local/bin/notes, restart notes.service
+
 scripts/app-gate.sh     run on the mini
-scripts/swift-format.sh lint|format: every Swift file under app/, with .swift-format
+scripts/swift-format.sh lint|format: every Swift file under app/ and server/, with .swift-format
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -92,12 +96,13 @@ app/
 
 ## Server contract
 
-JSON over HTTPS at `https://notes.least.at`. Blobs are standard base64 (Go `[]byte` and Swift `Data` JSON defaults).
+JSON over HTTPS at `https://notes.least.at`. Blobs are standard base64 (the JSON default of `Data` on both sides).
 `deleted` is a JSON bool. Ids are lowercase UUIDs created by clients (`UUID().uuidString.lowercased()`), sent as made:
 the local store's one insert of a new note (create, conflict copy, pulled row) refuses an id with a capital
 (`NoteIDNotLowercase`), so the id in a blob's authenticated data is the one on the wire. An id not matching
 `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400 `{"error":"id must be a lowercase UUID"}`, and the app's fake
-server refuses it the same way. Every request body is at most 4 MiB (`http.MaxBytesReader`); larger is 413.
+server refuses it the same way. Every request body is at most 4 MiB; larger is 413, and the rest of it is read before the connection's next
+request, so that caddy may keep the connection.
 
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.
@@ -131,11 +136,11 @@ CREATE TABLE keyring (
 );
 ```
 
-Open with `journal_mode=WAL`, `busy_timeout=5000`, and one `*sql.DB` with `SetMaxOpenConns(1)`: writes are
-serialized, so `max(seq)+1` cannot race. Each write is one `BEGIN IMMEDIATE` transaction, waiting `busy_timeout` for
-the database's write lock at its begin, and is never cancelled by its client leaving: it is committed or rolled back
-whole. A commit SQLite refuses answers 500 and is rolled back, so the next write succeeds; a connection whose
-rollback is refused, or that a panicking write leaves, is discarded.
+Through OneDB, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign keys
+enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
+`max(seq)+1` cannot race. Each write is one `BEGIN IMMEDIATE` transaction that is never cancelled by its client leaving (Hummingbird cancels no
+request whose client went away, and a test holds it): it is committed or rolled back whole. A commit SQLite refuses answers 500 and is
+rolled back, so the next write succeeds.
 
 ### Endpoints
 
@@ -172,7 +177,7 @@ Every error the handlers answer (400, 404 before setup, 413, 500) has the body `
 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause
 and the step that failed go to the log.
 
-Any other path or method is 404 or 405 from `http.ServeMux` patterns (`"GET /v1/changes"`, …).
+Any other path or method is 404 or 405 from the server's routes; a 405 names the methods in `Allow`.
 
 ## Crypto (NotesCrypto)
 
@@ -596,17 +601,19 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 
 Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6 on the mini.
 
-1. **Server** (`server/`). Schema, handlers, `main.go`. The contract's tests are `server/acceptance_test.go`
-   (build tag `acc`), one per rule of the contract above; the store's unit tests are `server/server_test.go`; the
-   fixtures both suites build are in `server/testing_test.go`, the acceptance suite's own in
-   `server/testing_acc_test.go`. Gate: `scripts/server-gate.sh`.
+1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneDB), `NotesHTTP` (the
+   routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
+   `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
+   harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
+   `scripts/server-gate.sh`.
 2. **Deploy**. The apps are installed on every device before the server is deployed: a build from before a change
    to an answer's shape still decodes the old one (one from before the keyring PUT's answers became `{}` looks for
    their `version` and takes a setup that landed for a failed one). Then `scripts/deploy.sh` on lab builds
-   `~/go/bin/notes` and restarts `notes.service`, a unit in dotfiles `nixos/lab/services.nix` copying ferry's
-   (`User = newlix`); a `notes.least.at` block in dotfiles `config/caddy/Caddyfile` copies ferry's. The database's backups are the NAS's hourly zrepl pull of lab's
-   `rpool/db` (dotfiles `nixos/nas/zrepl.nix`, `lab_home_pull`), the dataset `/srv/db` sits on — there is no `notes`
-   entry in `pull.nix` (the dataset's ZFS snapshots are its backup).
+   the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
+   `notes.service`, a unit in dotfiles `debian/lab/services/system/` (`User = newlix`); a `notes.least.at` block in
+   dotfiles `debian/lab/Caddyfile`. The database's backups are the NAS's hourly zrepl pull of lab's
+   `rpool/db` (dotfiles `debian/nas/services/system/`, its pull units), the dataset `/srv/db` sits on — there is no `notes`
+   entry among them (the dataset's ZFS snapshots are its backup).
    Gate: from the mini, `curl -fsS https://notes.least.at/healthz` prints `ok`, and `systemctl is-active notes` on
    lab prints `active`.
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
@@ -614,9 +621,8 @@ Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
    `NotesCore/Tests/NotesSyncAcceptanceTests`, unit tests in `NotesCore/Tests/NotesSyncTests`. End-to-end test
    (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
-   the server's test binary on lab over ssh, starts `TestServeForTheRehearsal` of it (`server/rehearsal_test.go`,
-   build tag `rehearsal`: a port the system picks, a database in its own directory) and runs two `Sync` instances
-   with separate stores against it.
+   `notes-rehearsal` on lab over ssh, starts it (a port the system picks, a database in its own directory) and runs
+   two `Sync` instances with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each checkout's own simulator device, `notes-<checkout folder>`, made by the gate and passed by id.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. A test that reaches the store's file from outside the
@@ -638,12 +644,13 @@ What is kept, and the query that reads it:
 
 - Requests: the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
-  409, the `base_version` sent and the stored version; a 404 or 405 `http.ServeMux` answers has none). A store
+  409, the `base_version` sent and the stored version; a 404 or 405 the routes answer has none). A store
   failure's cause is its own line before it, in the same journal. No body, blob or key.
   `ssh lab journalctl -u notes --since -7d`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
   `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
-- The running build: `ssh lab go version -m ~/go/bin/notes` (module versions and `vcs.revision`).
+- The running build: the server says the revision it was built from when it starts, in its `listening` line
+  (`ssh lab journalctl -u notes -g listening`).
 - App gate runs: `scripts/app-gate.sh` appends a line per step to `~/.cache/notes-gate/runs.tsv` on the machine
   that ran it, and one at exit: UTC time, short HEAD, `clean` or `dirty`, the checkout's path, the step (at exit,
   `exit <status> after <last step>`).

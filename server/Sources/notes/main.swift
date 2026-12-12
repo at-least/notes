@@ -1,0 +1,29 @@
+import CBuild
+import Foundation
+import Logging
+import NotesHTTP
+import NotesStore
+
+/// The one deployment's values, not settings: caddy is the only client, and it reaches the server on the loopback.
+let listenHost = "127.0.0.1"
+let listenPort = 8790
+let databasePath = "/srv/db/notes/notes.db"
+
+@main
+struct Notes {
+    static func main() async {
+        let log = Logger(label: "notes")
+        do {
+            let store = try await Store(path: databasePath)
+            let server = Server(store: store, now: wallClock, log: log)
+            let revision = String(cString: notes_revision())
+            let listening = try await listen(server, host: listenHost, port: listenPort, logger: log) { port in
+                log.info("listening on \(listenHost):\(port), built from \(revision)")
+            }
+            try await listening.run()
+        } catch {
+            log.critical("serve: \(String(describing: error))")
+            exit(1)
+        }
+    }
+}

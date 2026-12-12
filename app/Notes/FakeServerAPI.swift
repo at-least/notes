@@ -120,7 +120,7 @@ import NotesSync
         }
 
         func putNote(id: String, baseVersion: Int, content: NoteContent) throws -> PutNoteOutcome {
-            // The server's idPattern (server/api.go): another id is its 400 "id must be a lowercase UUID", which the
+            // The server's id pattern (`isLowercaseUUID` in NotesHTTP): another id is its 400 "id must be a lowercase UUID", which the
             // client reads as badRequest.
             guard id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil else {
                 throw NotesAPIError.badRequest

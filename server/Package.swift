@@ -1,0 +1,61 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
+
+let package = Package(
+    name: "notes-server",
+    platforms: [.macOS(.v26)],
+    products: [
+        .executable(name: "notes", targets: ["notes"]),
+        .executable(name: "notes-rehearsal", targets: ["RehearsalServer"]),
+    ],
+    dependencies: [
+        .package(url: "git@github.com:newlix/OneDB.git", exact: "0.5.0"),
+        // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, and only NotesHTTP imports it
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
+        // Hummingbird's base, named for the HTTP field types the HTTP target reads (a header by its name)
+        .package(url: "https://github.com/apple/swift-http-types.git", exact: "1.8.0"),
+        // the logging API Hummingbird logs through, and the server's own lines
+        .package(url: "https://github.com/apple/swift-log.git", exact: "1.18.0"),
+        // the server's run and stop: a service group takes a signal and shuts every service down gracefully
+        .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", exact: "2.13.0"),
+    ],
+    targets: [
+        .target(
+            name: "NotesStore", dependencies: [.product(name: "OneDB", package: "OneDB")], swiftSettings: strict),
+        .target(
+            name: "NotesHTTP",
+            dependencies: [
+                "NotesStore", .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "HTTPTypes", package: "swift-http-types"),
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+                .product(name: "UnixSignals", package: "swift-service-lifecycle"),
+            ],
+            swiftSettings: strict),
+        .executableTarget(name: "notes", dependencies: ["CBuild", "NotesHTTP", "NotesStore"], swiftSettings: strict),
+        // What the binary says it was built from: a C macro carries a string from the build's environment, which no
+        // Swift setting does, so a release is stamped without a tracked file edited
+        .target(
+            name: "CBuild",
+            cSettings: [
+                .define("NOTES_REVISION", to: "\"\(Context.environment["NOTES_REVISION"] ?? "dev")\"")
+            ]),
+        // The app's rehearsal's server (NotesCore's EndToEndTests): a port the system picks, the database it is given
+        .executableTarget(
+            name: "RehearsalServer", dependencies: ["NotesHTTP", "NotesStore"], path: "Sources/RehearsalServer",
+            swiftSettings: strict),
+        .testTarget(
+            name: "NotesStoreTests", dependencies: ["NotesStore", .product(name: "OneDB", package: "OneDB")],
+            swiftSettings: strict),
+        .testTarget(
+            name: "AcceptanceTests",
+            dependencies: [
+                "NotesHTTP", "NotesStore", .product(name: "OneDB", package: "OneDB"),
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "UnixSignals", package: "swift-service-lifecycle"),
+            ],
+            swiftSettings: strict),
+    ]
+)
