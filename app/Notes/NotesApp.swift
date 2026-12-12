@@ -30,19 +30,27 @@ struct NotesApp: App {
         private static let uiTestHooks = UITestHooks(launchArguments: ProcessInfo.processInfo.arguments)
     #endif
     @State private var model: AppModel?
-    @Environment(\.scenePhase) private var scenePhase
-
-    init() {
-        _model = State(initialValue: Self.openModel())
+    private enum Opening {
+        /// Not tried, under way (the window shows a progress indicator), or refused: Try Again alone tries more, so
+        /// a window that appears again retries nothing by itself.
+        case untried, underWay, refused
     }
 
+    @State private var opening = Opening.untried
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Opens the store and makes the model, unless a model is made or an opening is under way.
     @MainActor
-    private static func openModel() -> AppModel? {
+    private func openModel() async {
+        guard model == nil, opening != .underWay else { return }
+        opening = .underWay
+        let directory: URL
+        let keychain: MasterKeychain
+        let api: NotesAPI
         #if DEBUG
-            let hooks = uiTestHooks
-            let directory = hooks?.tempStoreDirectory ?? storeDirectory
-            let keychain = MasterKeychain(tempStoreSuffix: hooks?.keychainServiceSuffix)
-            let api: NotesAPI
+            let hooks = Self.uiTestHooks
+            directory = hooks?.tempStoreDirectory ?? storeDirectory
+            keychain = MasterKeychain(tempStoreSuffix: hooks?.keychainServiceSuffix)
             if let tempStore = hooks?.tempStoreDirectory {
                 api = FakeServerAPI(
                     directory: tempStore,
@@ -51,18 +59,21 @@ struct NotesApp: App {
                 api = URLSessionNotesAPI(baseURL: serverURL)
             }
         #else
-            let directory = storeDirectory
-            let keychain = MasterKeychain(tempStoreSuffix: nil)
-            let api = URLSessionNotesAPI(baseURL: serverURL)
+            directory = storeDirectory
+            keychain = MasterKeychain(tempStoreSuffix: nil)
+            api = URLSessionNotesAPI(baseURL: serverURL)
         #endif
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let store = try LocalStore(path: directory.appendingPathComponent("notes.sqlite"))
-            return AppModel(api: api, store: store, keychain: keychain)
+            let store = try await LocalStore.open(path: directory.appendingPathComponent("notes.sqlite"))
+            model = AppModel(api: api, store: store, keychain: keychain)
+        } catch is CancellationError {
+            // The view went away mid-opening (a closed window): the next appearance opens again.
+            opening = .untried
         } catch {
             Logger(subsystem: "com.newlix.notesapp", category: "store")
                 .error("the local store did not open: \(String(describing: error), privacy: .public)")
-            return nil
+            opening = .refused
         }
     }
 
@@ -75,7 +86,9 @@ struct NotesApp: App {
                 .commands {
                     CommandGroup(replacing: .newItem) {
                         Button("New Note") {
-                            model?.openNewNote()
+                            if let model {
+                                model.act { await model.openNewNote() }
+                            }
                         }
                         .keyboardShortcut("n")
                         .disabled(model?.isNewNoteEnabled != true)
@@ -112,20 +125,27 @@ struct NotesApp: App {
                 #else
                     AppRootView(model: model, isUITestLaunch: false)
                 #endif
+            } else if opening == .refused {
+                CantOpenNotesView { await openModel() }
             } else {
-                CantOpenNotesView { model = Self.openModel() }
+                ProgressView()
+            }
+        }
+        .task {
+            if opening == .untried {
+                await openModel()
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, let model {
-                model.appBecameActive()
+                Task { await model.appBecameActive() }
             }
         }
     }
 }
 
 private struct CantOpenNotesView: View {
-    let retry: () -> Void
+    let retry: @MainActor () async -> Void
 
     var body: some View {
         ContentUnavailableView {
@@ -133,8 +153,12 @@ private struct CantOpenNotesView: View {
         } description: {
             Text(Message.cantOpenNotesDetail.text)
         } actions: {
-            Button(Message.tryAgain.text, action: retry)
-                .accessibilityIdentifier("TryAgain")
+            Button {
+                Task { await retry() }
+            } label: {
+                Text(Message.tryAgain.text)
+            }
+            .accessibilityIdentifier("TryAgain")
         }
     }
 }

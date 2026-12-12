@@ -1,7 +1,8 @@
 import CryptoKit
 import Foundation
 import NotesSyncTestSupport
-import SQLite3
+import OneDB
+import Synchronization
 import Testing
 
 @testable import NotesAPI
@@ -411,10 +412,10 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
     let api = HeldKeyringAPI(fake)
-    let store = try LocalStore(path: tempStoreURL("unit"))
+    let store = try await LocalStore.open(path: tempStoreURL("unit"))
     let sync = Sync(store: store, api: api, locale: english, calendar: utcCalendar, now: { testNow }, masterKey: { key })
     let id = testID()
-    try store.createNote(id: id, text: "typed before the window closed", now: 1)
+    try await store.createNote(id: id, text: "typed before the window closed", now: 1)
 
     let caller = Task { await sync.syncNow() }
     await api.untilHeld()
@@ -428,16 +429,16 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
 @Test func aRebasedNoteIsPushedAgainOnceHoweverOftenTheServerMoves() async throws {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
-    let store = try LocalStore(path: tempStoreURL("unit"))
+    let store = try await LocalStore.open(path: tempStoreURL("unit"))
     let sync = Sync(
         store: store, api: EditsArrivingAPI(fake), locale: english, calendar: utcCalendar, now: { testNow }, masterKey: { key })
     let id = testID()
-    try store.createNote(id: id, text: "local", now: 1)
+    try await store.createNote(id: id, text: "local", now: 1)
     #expect(await sync.syncNow() == .idle)
-    try #require(try store.setText(id: id, text: "local v2", now: 2))
+    try #require(try await store.setText(id: id, text: "local v2", now: 2))
 
     #expect(await sync.syncNow() == .idle)
-    let note = try #require(try store.note(id: id))
+    let note = try #require(try await store.note(id: id))
     #expect(note.base == 3, "the note stands on version \(note.base), not on the server's third")
     #expect(note.isDirty, "the rebase of the second push went up in the same sync")
     #expect(await fake.putCalls().filter { $0 == id }.count == 3, "the first upload and two pushes after a rebase")
@@ -457,7 +458,7 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
 
     func status(in calendar: Calendar) async throws -> SyncStatus {
         let sync = Sync(
-            store: try LocalStore(path: tempStoreURL("unit")), api: fake, locale: english, calendar: calendar,
+            store: try await LocalStore.open(path: tempStoreURL("unit")), api: fake, locale: english, calendar: calendar,
             now: { now }, masterKey: { key })
         return await sync.syncNow()
     }
@@ -619,31 +620,31 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync, fake: FakeNotesAPI) {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
-    let (store, sync) = try NotesSyncTestSupport.makeClient(fake: fake, key: key)
+    let (store, sync) = try await NotesSyncTestSupport.makeClient(fake: fake, key: key)
     return (store, sync, fake)
 }
 
 @Test func conflictEditedEditedKeepsLocalTextAndAddsCopy() async throws {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
-    let store = try LocalStore(path: tempStoreURL("unit"))
+    let store = try await LocalStore.open(path: tempStoreURL("unit"))
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
     let sync = Sync(store: store, api: fake, locale: english, calendar: calendar, now: { testNow }, masterKey: { key })
 
     let id = testID()
-    try store.createNote(id: id, text: "original", now: 1)
+    try await store.createNote(id: id, text: "original", now: 1)
     #expect(await sync.syncNow() == .idle)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: try sealed("server text", id: id))
     let currentUpdatedAt = try #require(await fake.row(id: id)?.updatedAt)
-    try #require(try store.setText(id: id, text: "local text", now: 2))
+    try #require(try await store.setText(id: id, text: "local text", now: 2))
 
     #expect(await sync.syncNow() == .idle)
-    let original = try #require(try store.note(id: id))
+    let original = try #require(try await store.note(id: id))
     #expect(original.text == "local text")
     #expect(original.base == 3)
     #expect(!original.isDirty)
-    let copy = try #require(try store.notes().first { $0.id != id })
+    let copy = try #require(try await store.notes().first { $0.id != id })
     #expect(copy.id == copy.id.lowercased())
     #expect(copy.text == "Conflicted copy of “local text”, 2023-11-15 07:13\n\nserver text")
     #expect(copy.base == 1)
@@ -659,13 +660,13 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
 @Test func conflictEditedDeletedLocalTextWinsAndUndeletes() async throws {
     let (store, sync, fake) = try await makeUnlockedClient()
     let id = testID()
-    try store.createNote(id: id, text: "original", now: 1)
+    try await store.createNote(id: id, text: "original", now: 1)
     #expect(await sync.syncNow() == .idle)
     await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
-    try #require(try store.setText(id: id, text: "local text", now: 2))
+    try #require(try await store.setText(id: id, text: "local text", now: 2))
 
     #expect(await sync.syncNow() == .idle)
-    let note = try #require(try store.note(id: id))
+    let note = try #require(try await store.note(id: id))
     #expect(note.text == "local text")
     #expect(note.base == 3)
     #expect(!note.isDirty)
@@ -681,7 +682,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     await fake.setMaxPageSize(1)
     let path = tempStoreURL("resume-point")
 
-    let firstStore = try LocalStore(path: path)
+    let firstStore = try await LocalStore.open(path: path)
     let firstSync = Sync(
         store: firstStore, api: fake, locale: english, calendar: utcCalendar, now: { testNow },
         masterKey: { key })
@@ -691,10 +692,10 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
             id: id, version: 1, deleted: false, blob: try sealed("note \(index)", id: id))
     }
     #expect(await firstSync.syncNow() == .idle)
-    let resumeAfterFirst = try firstStore.pullPoint().resume
+    let resumeAfterFirst = try await firstStore.pullPoint().resume
     #expect(resumeAfterFirst == 3)
 
-    let reopened = try LocalStore(path: path)
+    let reopened = try await LocalStore.open(path: path)
     let lateID = testID()
     await fake.overwriteRow(id: lateID, version: 1, deleted: false, blob: try sealed("late", id: lateID))
     let lateSync = Sync(
@@ -702,25 +703,25 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
         masterKey: { key })
     #expect(await lateSync.syncNow() == .idle)
     #expect(await fake.changeCalls() == [0, 1, 2, 3, Int(resumeAfterFirst), Int(resumeAfterFirst) + 1])
-    #expect(try reopened.notes().compactMap(\.text).sorted() == ["late", "note 0", "note 1", "note 2"])
+    #expect(try await reopened.notes().compactMap(\.text).sorted() == ["late", "note 0", "note 1", "note 2"])
 }
 
 @Test func restoredServerReuploadsNewerAndLostNotes() async throws {
     let (store, sync, fake) = try await makeUnlockedClient()
     let newerID = testID()
     let lostID = testID()
-    try store.createNote(id: newerID, text: "v2 text", now: 1)
+    try await store.createNote(id: newerID, text: "v2 text", now: 1)
     #expect(await sync.syncNow() == .idle)
     await fake.overwriteRow(id: newerID, version: 2, deleted: false, blob: try sealed("v2 text", id: newerID))
-    try store.createNote(id: lostID, text: "lost note", now: 2)
+    try await store.createNote(id: lostID, text: "lost note", now: 2)
     #expect(await sync.syncNow() == .idle)
 
     await fake.replaceEpoch("epoch-2", rows: [(newerID, 1, false, try sealed("old text", id: newerID))])
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.note(id: newerID)?.text == "v2 text")
-    #expect(try store.notes().allSatisfy { !$0.isDirty }, "the sync that found the restore left a note waiting")
-    #expect(try store.pullPoint().isResyncing == false)
+    #expect(try await store.note(id: newerID)?.text == "v2 text")
+    #expect(try await store.notes().allSatisfy { !$0.isDirty }, "the sync that found the restore left a note waiting")
+    #expect(try await store.pullPoint().isResyncing == false)
     #expect(try NotesCrypto.decryptNote(try #require(await fake.row(id: newerID)?.blob), id: newerID, key: key) == "v2 text")
     #expect(try NotesCrypto.decryptNote(try #require(await fake.row(id: lostID)?.blob), id: lostID, key: key) == "lost note")
 }
@@ -734,7 +735,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     #expect(
         await sync.syncNow()
             == .failed("A note last edited 2 days ago couldn't be decrypted. Notes stopped syncing."))
-    #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, isResyncing: false))
+    #expect(try await store.pullPoint() == PullPoint(resume: 0, epoch: nil, isResyncing: false))
     #expect(await fake.changeCalls() == [0])
 }
 
@@ -747,7 +748,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     }
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.pullPoint() == PullPoint(resume: 2, epoch: "epoch-1", isResyncing: false))
+    #expect(try await store.pullPoint() == PullPoint(resume: 2, epoch: "epoch-1", isResyncing: false))
 }
 
 @Test func anOrdinaryPageMovesTheResumePointAndLeavesNoWalkPending() async throws {
@@ -756,17 +757,17 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     await fake.overwriteRow(id: id, version: 1, deleted: false, blob: try sealed("pulled", id: id))
 
     #expect(await sync.syncNow() == .idle)
-    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: false))
+    #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: false))
 }
 
 @Test func aServerProblemFailsTheSyncAndKeepsTheNoteDirty() async throws {
     let (store, sync, fake) = try await makeUnlockedClient()
     let id = testID()
-    try store.createNote(id: id, text: "kept", now: 1)
+    try await store.createNote(id: id, text: "kept", now: 1)
     await fake.setPutError(id: id, error: .serverError(500))
 
     #expect(await sync.syncNow() == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
-    let note = try #require(try store.note(id: id))
+    let note = try #require(try await store.note(id: id))
     #expect(note.isDirty)
     #expect(note.base == 0)
 }
@@ -775,8 +776,8 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     let (store, sync, fake) = try await makeUnlockedClient()
     let large = testID()
     let malformed = testID()
-    try store.createNote(id: large, text: "large", now: 1)
-    try store.createNote(id: malformed, text: "malformed", now: 2)
+    try await store.createNote(id: large, text: "large", now: 1)
+    try await store.createNote(id: malformed, text: "malformed", now: 2)
     await fake.setPutError(id: large, error: .tooLarge)
     await fake.setPutError(id: malformed, error: .badRequest)
 
@@ -788,8 +789,8 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
     // The ids sort against the edit order, so an order by id alone uploads the newer note first.
     let older = "b"
     let newer = "a"
-    try store.createNote(id: older, text: "older", now: 1)
-    try store.createNote(id: newer, text: "newer", now: 2)
+    try await store.createNote(id: older, text: "older", now: 1)
+    try await store.createNote(id: newer, text: "newer", now: 2)
 
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.putCalls() == [older, newer])
@@ -797,8 +798,8 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
 
 @Test func notesWithOneEditTimeArePushedByTheirID() async throws {
     let (store, sync, fake) = try await makeUnlockedClient()
-    try store.createNote(id: "b", text: "second", now: 1)
-    try store.createNote(id: "a", text: "first", now: 1)
+    try await store.createNote(id: "b", text: "second", now: 1)
+    try await store.createNote(id: "a", text: "first", now: 1)
 
     #expect(await sync.syncNow() == .idle)
     #expect(await fake.putCalls() == ["a", "b"])
@@ -807,8 +808,8 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
 @Test func aKeyringSealedForAnotherKeyEndsTheSyncAsNeedingUnlock() async throws {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: NotesCrypto.makeMasterKey()))
-    let (store, sync) = try NotesSyncTestSupport.makeClient(fake: fake, key: key)
-    try store.createNote(id: testID(), text: "kept", now: 1)
+    let (store, sync) = try await NotesSyncTestSupport.makeClient(fake: fake, key: key)
+    try await store.createNote(id: testID(), text: "kept", now: 1)
 
     #expect(await sync.syncNow() == .needsUnlock)
     #expect(await fake.putCalls() == [])
@@ -817,8 +818,8 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
 
 @Test func noKeyringOnTheServerEndsTheSyncAsNeedingUnlock() async throws {
     let fake = FakeNotesAPI()
-    let (store, sync) = try NotesSyncTestSupport.makeClient(fake: fake, key: key)
-    try store.createNote(id: testID(), text: "kept", now: 1)
+    let (store, sync) = try await NotesSyncTestSupport.makeClient(fake: fake, key: key)
+    try await store.createNote(id: testID(), text: "kept", now: 1)
 
     #expect(await sync.syncNow() == .needsUnlock)
     #expect(await fake.putCalls() == [])
@@ -827,7 +828,7 @@ private func makeUnlockedClient() async throws -> (store: LocalStore, sync: Sync
 @Test func noKeyInTheKeychainEndsTheSyncAsNeedingUnlock() async throws {
     let fake = FakeNotesAPI()
     await fake.setKeyring(try makeKeyringData(key: key))
-    let store = try LocalStore(path: tempStoreURL("unit"))
+    let store = try await LocalStore.open(path: tempStoreURL("unit"))
     let sync = Sync(store: store, api: fake, locale: english, calendar: utcCalendar, now: { testNow }, masterKey: { nil })
 
     #expect(await sync.syncNow() == .needsUnlock)
@@ -911,17 +912,17 @@ private actor EditsArrivingAPI: NotesAPI {
 }
 
 @Test func aLocalFailureEndsTheSyncRetrying() async throws {
-    let store = try LocalStore(path: tempStoreURL("unit"))
+    let store = try await LocalStore.open(path: tempStoreURL("unit"))
     let sync = Sync(store: store, api: FailingAPI(), locale: english, calendar: utcCalendar, now: { testNow }, masterKey: { key })
 
     #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
 }
 
-@Test func aNewNoteStartsNeverUploadedAndDirtyAtTheCallersEditTime() throws {
-    let store = try LocalStore(path: tempStoreURL("create"))
+@Test func aNewNoteStartsNeverUploadedAndDirtyAtTheCallersEditTime() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("create"))
     let id = testID()
-    try store.createNote(id: id, text: "first", now: 5)
-    let note = try #require(try store.note(id: id))
+    try await store.createNote(id: id, text: "first", now: 5)
+    let note = try #require(try await store.note(id: id))
     #expect(note.text == "first")
     #expect(note.base == 0)
     #expect(note.isDirty)
@@ -929,51 +930,51 @@ private actor EditsArrivingAPI: NotesAPI {
     #expect(note.revision != Note.syncInsertRevision)
 }
 
-@Test func aTextWriteMovesTheEditTime() throws {
-    let store = try LocalStore(path: tempStoreURL("edit-time"))
+@Test func aTextWriteMovesTheEditTime() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("edit-time"))
     let id = testID()
-    try store.createNote(id: id, text: "first", now: 5)
-    try #require(try store.setText(id: id, text: "second", now: 6))
-    #expect(try store.note(id: id)?.updatedAt == 6)
+    try await store.createNote(id: id, text: "first", now: 5)
+    try #require(try await store.setText(id: id, text: "second", now: 6))
+    #expect(try await store.note(id: id)?.updatedAt == 6)
 }
 
-@Test func setTextOnALockedNoteWritesNothingAndSaysSo() throws {
-    let store = try LocalStore(path: tempStoreURL("text-on-locked"))
+@Test func setTextOnALockedNoteWritesNothingAndSaysSo() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("text-on-locked"))
     let id = testID()
-    try store.createNote(id: id, text: "secret", now: 1)
+    try await store.createNote(id: id, text: "secret", now: 1)
     let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
-    try lockNote(store, id, blob: blob, now: 2)
-    let locked = try #require(try store.note(id: id))
+    try await lockNote(store, id, blob: blob, now: 2)
+    let locked = try #require(try await store.note(id: id))
 
-    #expect(try store.setText(id: id, text: "typed over the lock", now: 3) == false)
-    #expect(try store.note(id: id) == locked)
+    #expect(try await store.setText(id: id, text: "typed over the lock", now: 3) == false)
+    #expect(try await store.note(id: id) == locked)
 }
 
-@Test func setTextOnATombstoneWritesNothingAndSaysSo() throws {
-    let store = try LocalStore(path: tempStoreURL("text-on-tombstone"))
+@Test func setTextOnATombstoneWritesNothingAndSaysSo() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("text-on-tombstone"))
     let id = testID()
-    try store.createNote(id: id, text: "kept", now: 1)
-    #expect(try answer(store, try #require(try store.note(id: id)), .stand(base: 1)))
-    _ = try #require(try store.deleteNote(id: id, now: 2))
-    let tombstone = try #require(try store.note(id: id))
+    try await store.createNote(id: id, text: "kept", now: 1)
+    #expect(try await answer(store, try #require(try await store.note(id: id)), .stand(base: 1)))
+    _ = try #require(try await store.deleteNote(id: id, now: 2))
+    let tombstone = try #require(try await store.note(id: id))
 
-    #expect(try store.setText(id: id, text: "typed after the delete", now: 3) == false)
-    #expect(try store.note(id: id) == tombstone)
+    #expect(try await store.setText(id: id, text: "typed after the delete", now: 3) == false)
+    #expect(try await store.note(id: id) == tombstone)
 }
 
-@Test func sealingAPlainNoteSealsTheTextTheRowHolds() throws {
-    let store = try LocalStore(path: tempStoreURL("seal"))
+@Test func sealingAPlainNoteSealsTheTextTheRowHolds() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("seal"))
     let id = testID()
-    try store.createNote(id: id, text: "secret", now: 1)
-    let plain = try #require(try store.note(id: id))
-    var sealed = ""
-    let landed = try store.sealPlainNote(id: id, now: 2) { text in
-        sealed = text
+    try await store.createNote(id: id, text: "secret", now: 1)
+    let plain = try #require(try await store.note(id: id))
+    let sealed = Mutex("")
+    let landed = try await store.sealPlainNote(id: id, now: 2) { text in
+        sealed.withLock { $0 = text }
         return try makeLockedNoteData(text, id: id, password: lockPassword).blob
     }
     #expect(landed)
-    #expect(sealed == "secret")
-    let note = try #require(try store.note(id: id))
+    #expect(sealed.withLock { $0 } == "secret")
+    let note = try #require(try await store.note(id: id))
     #expect(note.text == nil)
     #expect(note.isLocked)
     #expect(note.isDirty)
@@ -981,69 +982,69 @@ private actor EditsArrivingAPI: NotesAPI {
     #expect(note.revision > plain.revision)
 }
 
-@Test func sealingAnAlreadyLockedNoteWritesNothing() throws {
-    let store = try LocalStore(path: tempStoreURL("double-lock"))
+@Test func sealingAnAlreadyLockedNoteWritesNothing() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("double-lock"))
     let id = testID()
-    try store.createNote(id: id, text: "secret", now: 100)
+    try await store.createNote(id: id, text: "secret", now: 100)
     let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
-    try lockNote(store, id, blob: blob, now: 200)
+    try await lockNote(store, id, blob: blob, now: 200)
 
-    #expect(try store.sealPlainNote(id: id, now: 300) { _ in Data([2, 9, 9]) } == false)
-    #expect(try store.note(id: id)?.blob == blob)
+    #expect(try await store.sealPlainNote(id: id, now: 300) { _ in Data([2, 9, 9]) } == false)
+    #expect(try await store.note(id: id)?.blob == blob)
 }
 
-@Test func aLockedBlobWriteLandsOnlyAgainstTheBlobTheRowHoldsAndNamesOnlyWhatItWrote() throws {
-    let store = try LocalStore(path: tempStoreURL("blob-cas"))
+@Test func aLockedBlobWriteLandsOnlyAgainstTheBlobTheRowHoldsAndNamesOnlyWhatItWrote() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("blob-cas"))
     let id = testID()
-    try store.createNote(id: id, text: "secret", now: 1)
+    try await store.createNote(id: id, text: "secret", now: 1)
     let held = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
-    try lockNote(store, id, blob: held, now: 2)
+    try await lockNote(store, id, blob: held, now: 2)
     let next = try makeLockedNoteData("rewrapped", id: id, password: lockPassword).blob
     let stale = try makeLockedNoteData("typed before", id: id, password: lockPassword).blob
 
-    #expect(try store.replaceLockedBlobs([BlobChange(id: id, expected: stale, blob: next)], now: 3) == [])
-    let locked = try #require(try store.note(id: id))
+    #expect(try await store.replaceLockedBlobs([BlobChange(id: id, expected: stale, blob: next)], now: 3) == [])
+    let locked = try #require(try await store.note(id: id))
     #expect(locked.blob == held)
-    #expect(try store.replaceLockedBlobs([BlobChange(id: id, expected: held, blob: next)], now: 3) == [id])
-    let note = try #require(try store.note(id: id))
+    #expect(try await store.replaceLockedBlobs([BlobChange(id: id, expected: held, blob: next)], now: 3) == [id])
+    let note = try #require(try await store.note(id: id))
     #expect(note.blob == next)
     #expect(note.isDirty)
     #expect(note.updatedAt == 3)
     #expect(note.revision > locked.revision)
 }
 
-@Test func aRewrapLandsOnlyAgainstTheBlobTheRowHoldsAndKeepsTheRowsEditDate() throws {
-    let store = try LocalStore(path: tempStoreURL("blob-rewrap"))
+@Test func aRewrapLandsOnlyAgainstTheBlobTheRowHoldsAndKeepsTheRowsEditDate() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("blob-rewrap"))
     let id = testID()
-    try store.createNote(id: id, text: "secret", now: 1)
+    try await store.createNote(id: id, text: "secret", now: 1)
     let held = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
-    try lockNote(store, id, blob: held, now: 2)
+    try await lockNote(store, id, blob: held, now: 2)
     let next = try makeLockedNoteData("secret", id: id, password: "another").blob
 
-    #expect(try store.rewrapLockedBlobs([BlobChange(id: id, expected: next, blob: next)]) == [])
-    #expect(try store.rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: next)]) == [id])
-    let note = try #require(try store.note(id: id))
+    #expect(try await store.rewrapLockedBlobs([BlobChange(id: id, expected: next, blob: next)]) == [])
+    #expect(try await store.rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: next)]) == [id])
+    let note = try #require(try await store.note(id: id))
     #expect(note.blob == next)
     #expect(note.isDirty)
     #expect(note.updatedAt == 2)
 }
 
-@Test func deletingANoteNeverUploadedRemovesTheRow() throws {
-    let store = try LocalStore(path: tempStoreURL("delete-fresh"))
+@Test func deletingANoteNeverUploadedRemovesTheRow() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("delete-fresh"))
     let id = testID()
-    try store.createNote(id: id, text: "gone", now: 1)
-    _ = try #require(try store.deleteNote(id: id, now: 2))
-    #expect(try store.note(id: id) == nil)
+    try await store.createNote(id: id, text: "gone", now: 1)
+    _ = try #require(try await store.deleteNote(id: id, now: 2))
+    #expect(try await store.note(id: id) == nil)
 }
 
-@Test func deletingAnUploadedNoteLeavesADirtyTombstoneDatedByTheDelete() throws {
-    let store = try LocalStore(path: tempStoreURL("delete-uploaded"))
+@Test func deletingAnUploadedNoteLeavesADirtyTombstoneDatedByTheDelete() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("delete-uploaded"))
     let id = testID()
-    try store.createNote(id: id, text: "kept", now: 1)
-    let uploaded = try #require(try store.note(id: id))
-    #expect(try answer(store, uploaded, .stand(base: 1)))
-    _ = try #require(try store.deleteNote(id: id, now: 2))
-    let tombstone = try #require(try store.note(id: id))
+    try await store.createNote(id: id, text: "kept", now: 1)
+    let uploaded = try #require(try await store.note(id: id))
+    #expect(try await answer(store, uploaded, .stand(base: 1)))
+    _ = try #require(try await store.deleteNote(id: id, now: 2))
+    let tombstone = try #require(try await store.note(id: id))
     #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.blob == nil)
@@ -1053,77 +1054,78 @@ private actor EditsArrivingAPI: NotesAPI {
     #expect(tombstone.revision > uploaded.revision)
 }
 
-@Test func anEmptyNoteIsDiscardedByEitherDeleteShape() throws {
-    let store = try LocalStore(path: tempStoreURL("discard"))
+@Test func anEmptyNoteIsDiscardedByEitherDeleteShape() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("discard"))
     let neverUploaded = testID()
-    try store.createNote(id: neverUploaded, text: "", now: 1)
-    #expect(try store.discardEmptyNote(id: neverUploaded, now: 2))
-    #expect(try store.note(id: neverUploaded) == nil)
+    try await store.createNote(id: neverUploaded, text: "", now: 1)
+    #expect(try await store.discardEmptyNote(id: neverUploaded, now: 2))
+    #expect(try await store.note(id: neverUploaded) == nil)
 
     let uploaded = testID()
-    try store.createNote(id: uploaded, text: "", now: 1)
-    let empty = try #require(try store.note(id: uploaded))
-    #expect(try answer(store, empty, .stand(base: 1)))
-    #expect(try store.discardEmptyNote(id: uploaded, now: 3))
-    let tombstone = try #require(try store.note(id: uploaded))
+    try await store.createNote(id: uploaded, text: "", now: 1)
+    let empty = try #require(try await store.note(id: uploaded))
+    #expect(try await answer(store, empty, .stand(base: 1)))
+    #expect(try await store.discardEmptyNote(id: uploaded, now: 3))
+    let tombstone = try #require(try await store.note(id: uploaded))
     #expect(tombstone.isDeleted)
     #expect(tombstone.isDirty)
     #expect(tombstone.revision > empty.revision)
     #expect(tombstone.updatedAt == 3)
-    #expect(try store.notes().isEmpty)
+    #expect(try await store.notes().isEmpty)
 }
 
-@Test func discardingANoteWithTextALockOrATombstoneSaysFalseAndWritesNothing() throws {
-    let store = try LocalStore(path: tempStoreURL("discard-stays"))
+@Test func discardingANoteWithTextALockOrATombstoneSaysFalseAndWritesNothing() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("discard-stays"))
     let withText = testID()
     let locked = testID()
     let tombstone = testID()
     for id in [withText, locked, tombstone] {
-        try store.createNote(id: id, text: "kept", now: 1)
+        try await store.createNote(id: id, text: "kept", now: 1)
     }
     let blob = try makeLockedNoteData("kept", id: locked, password: lockPassword).blob
-    try lockNote(store, locked, blob: blob, now: 2)
-    #expect(try answer(store, try #require(try store.note(id: tombstone)), .stand(base: 1)))
-    _ = try #require(try store.deleteNote(id: tombstone, now: 3))
-    let before = [try store.note(id: withText), try store.note(id: locked), try store.note(id: tombstone)]
+    try await lockNote(store, locked, blob: blob, now: 2)
+    #expect(try await answer(store, try #require(try await store.note(id: tombstone)), .stand(base: 1)))
+    _ = try #require(try await store.deleteNote(id: tombstone, now: 3))
+    let before = [try await store.note(id: withText), try await store.note(id: locked), try await store.note(id: tombstone)]
 
     for id in [withText, locked, tombstone] {
-        #expect(try store.discardEmptyNote(id: id, now: 4) == false, "discarding \(id)")
+        #expect(try await store.discardEmptyNote(id: id, now: 4) == false, "discarding \(id)")
     }
-    #expect([try store.note(id: withText), try store.note(id: locked), try store.note(id: tombstone)] == before)
+    #expect(
+        [try await store.note(id: withText), try await store.note(id: locked), try await store.note(id: tombstone)] == before)
 }
 
-@Test func aConflictCopyUnderAnIDWithCapitalsIsRefusedAndNothingLands() throws {
-    let store = try LocalStore(path: tempStoreURL("copy-id-capitals"))
+@Test func aConflictCopyUnderAnIDWithCapitalsIsRefusedAndNothingLands() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("copy-id-capitals"))
     let id = testID()
-    try store.createNote(id: id, text: "mine", now: 1)
-    let note = try #require(try store.note(id: id))
+    try await store.createNote(id: id, text: "mine", now: 1)
+    let note = try #require(try await store.note(id: id))
     let copyID = "0B79EC50-1111-4FBD-8654-4566A6B1A111"
 
-    #expect(throws: NoteIDNotLowercase(id: copyID)) {
-        _ = try answer(store, note, .rebase(base: 2), copy: ConflictCopy(id: copyID, text: "theirs", editedAt: 2))
+    await #expect(throws: NoteIDNotLowercase(id: copyID)) {
+        _ = try await answer(store, note, .rebase(base: 2), copy: ConflictCopy(id: copyID, text: "theirs", editedAt: 2))
     }
-    #expect(try store.note(id: copyID) == nil)
-    #expect(try store.note(id: id) == note)
+    #expect(try await store.note(id: copyID) == nil)
+    #expect(try await store.note(id: id) == note)
 }
 
-private func answer(_ store: LocalStore, _ note: Note, _ edit: Edit, copy: ConflictCopy? = nil) throws -> Bool {
-    try store.writePushAnswer(NoteWrite(id: note.id, read: note, edit: edit, copy: copy))
+private func answer(_ store: LocalStore, _ note: Note, _ edit: Edit, copy: ConflictCopy? = nil) async throws -> Bool {
+    try await store.writePushAnswer(NoteWrite(id: note.id, read: note, edit: edit, copy: copy))
 }
 
-private func capturedNote(_ store: LocalStore, text: String) throws -> (id: String, captured: Note) {
+private func capturedNote(_ store: LocalStore, text: String) async throws -> (id: String, captured: Note) {
     let id = testID()
-    try store.createNote(id: id, text: text, now: 100)
-    try #require(try answer(store, try #require(try store.note(id: id)), .stand(base: 1)))
-    return (id, try #require(try store.note(id: id)))
+    try await store.createNote(id: id, text: text, now: 100)
+    try await #require(try answer(store, try #require(try await store.note(id: id)), .stand(base: 1)))
+    return (id, try #require(try await store.note(id: id)))
 }
 
-@Test func restoringACapturedNoteWritesItsTextBackDirtyOnItsCapturedVersionAndTime() throws {
-    let store = try LocalStore(path: tempStoreURL("restore-tombstone"))
-    let (id, captured) = try capturedNote(store, text: "kept")
-    _ = try #require(try store.deleteNote(id: id, now: 200))
-    try store.restore(captured)
-    let restored = try #require(try store.note(id: id))
+@Test func restoringACapturedNoteWritesItsTextBackDirtyOnItsCapturedVersionAndTime() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("restore-tombstone"))
+    let (id, captured) = try await capturedNote(store, text: "kept")
+    _ = try #require(try await store.deleteNote(id: id, now: 200))
+    try await store.restore(captured)
+    let restored = try #require(try await store.note(id: id))
     #expect(!restored.isDeleted)
     #expect(restored.text == "kept")
     #expect(restored.isDirty)
@@ -1131,75 +1133,75 @@ private func capturedNote(_ store: LocalStore, text: String) throws -> (id: Stri
     #expect(restored.updatedAt == 100)
 }
 
-@Test func restoringACapturedNoteWhoseRowThePushRemovedRecreatesItDirty() throws {
-    let store = try LocalStore(path: tempStoreURL("restore-removed"))
-    let (id, captured) = try capturedNote(store, text: "gone")
-    _ = try #require(try store.deleteNote(id: id, now: 200))
-    #expect(try answer(store, try #require(try store.note(id: id)), .remove))
-    #expect(try store.note(id: id) == nil)
+@Test func restoringACapturedNoteWhoseRowThePushRemovedRecreatesItDirty() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("restore-removed"))
+    let (id, captured) = try await capturedNote(store, text: "gone")
+    _ = try #require(try await store.deleteNote(id: id, now: 200))
+    #expect(try await answer(store, try #require(try await store.note(id: id)), .remove))
+    #expect(try await store.note(id: id) == nil)
 
-    try store.restore(captured)
-    let recreated = try #require(try store.note(id: id))
+    try await store.restore(captured)
+    let recreated = try #require(try await store.note(id: id))
     #expect(recreated.text == "gone")
     #expect(recreated.isDirty)
     #expect(recreated.base == 1)
     #expect(recreated.updatedAt == 100)
 }
 
-@Test func restoringATombstoneCaptureIsRefusedBeforeAnyWrite() throws {
-    let store = try LocalStore(path: tempStoreURL("restore-tombstone-capture"))
-    let (id, _) = try capturedNote(store, text: "kept")
-    _ = try #require(try store.deleteNote(id: id, now: 200))
-    let tombstone = try #require(try store.note(id: id))
+@Test func restoringATombstoneCaptureIsRefusedBeforeAnyWrite() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("restore-tombstone-capture"))
+    let (id, _) = try await capturedNote(store, text: "kept")
+    _ = try #require(try await store.deleteNote(id: id, now: 200))
+    let tombstone = try #require(try await store.note(id: id))
 
-    let refusal = try #require(throws: LocalStoreError.self) {
-        try store.restore(tombstone)
+    let refusal = try await #require(throws: LocalStoreError.self) {
+        try await store.restore(tombstone)
     }
     #expect("\(refusal)".contains("restore of a deleted note \(id)"), "the restore threw \(refusal)")
-    let after = try #require(try store.note(id: id))
+    let after = try #require(try await store.note(id: id))
     #expect(after.isDeleted)
     #expect(after.revision == tombstone.revision)
 }
 
-@Test func aGuardedWriteWithAStaleRevisionWritesNothing() throws {
-    let store = try LocalStore(path: tempStoreURL("cas"))
+@Test func aGuardedWriteWithAStaleRevisionWritesNothing() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("cas"))
     let id = testID()
-    try store.createNote(id: id, text: "v1", now: 1)
-    let read = try #require(try store.note(id: id))
-    try #require(try store.setText(id: id, text: "v2", now: 2))
+    try await store.createNote(id: id, text: "v1", now: 1)
+    let read = try #require(try await store.note(id: id))
+    try #require(try await store.setText(id: id, text: "v2", now: 2))
 
-    #expect(try answer(store, read, .stand(base: 3)) == false)
-    #expect(try answer(store, read, .rebase(base: 4)) == false)
-    #expect(try answer(store, read, .take(.text("server"), base: 4, editedAt: 9)) == false)
-    #expect(try answer(store, read, .remove) == false)
-    #expect(try answer(store, read, .rebase(base: 4), copy: ConflictCopy(id: "copy", text: "server", editedAt: 9)) == false)
-    let after = try #require(try store.note(id: id))
+    #expect(try await answer(store, read, .stand(base: 3)) == false)
+    #expect(try await answer(store, read, .rebase(base: 4)) == false)
+    #expect(try await answer(store, read, .take(.text("server"), base: 4, editedAt: 9)) == false)
+    #expect(try await answer(store, read, .remove) == false)
+    #expect(try await answer(store, read, .rebase(base: 4), copy: ConflictCopy(id: "copy", text: "server", editedAt: 9)) == false)
+    let after = try #require(try await store.note(id: id))
     #expect(after.text == "v2")
     #expect(after.base == 3)
     #expect(after.isDirty)
-    #expect(try store.note(id: "copy") == nil)
+    #expect(try await store.note(id: "copy") == nil)
 
-    #expect(try answer(store, after, .stand(base: 4)))
-    let caught = try #require(try store.note(id: id))
+    #expect(try await answer(store, after, .stand(base: 4)))
+    let caught = try #require(try await store.note(id: id))
     #expect(caught.base == 4)
     #expect(!caught.isDirty)
 }
 
-private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) throws -> String {
+private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) async throws -> String {
     let id = testID()
-    try store.createNote(id: id, text: text, now: now)
-    try #require(try answer(store, try #require(try store.note(id: id)), .stand(base: 1)))
+    try await store.createNote(id: id, text: text, now: now)
+    try await #require(try answer(store, try #require(try await store.note(id: id)), .stand(base: 1)))
     return id
 }
 
-@Test func aResurrectedNoteStandsOnTheServersVersionCleanAndLiving() throws {
-    let store = try LocalStore(path: tempStoreURL("resurrect"))
-    let id = try uploadedNote(store, "kept")
-    _ = try #require(try store.deleteNote(id: id, now: 2))
-    let tombstone = try #require(try store.note(id: id))
+@Test func aResurrectedNoteStandsOnTheServersVersionCleanAndLiving() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("resurrect"))
+    let id = try await uploadedNote(store, "kept")
+    _ = try #require(try await store.deleteNote(id: id, now: 2))
+    let tombstone = try #require(try await store.note(id: id))
 
-    #expect(try answer(store, tombstone, .take(.text("server"), base: 4, editedAt: 9)))
-    let note = try #require(try store.note(id: id))
+    #expect(try await answer(store, tombstone, .take(.text("server"), base: 4, editedAt: 9)))
+    let note = try #require(try await store.note(id: id))
     #expect(!note.isDeleted)
     #expect(note.text == "server")
     #expect(note.base == 4)
@@ -1208,158 +1210,160 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) thr
     #expect(note.revision == tombstone.revision)
 }
 
-@Test func aNeverUploadedNoteDeletedDuringItsFirstUploadLeavesADirtyTombstoneOnTheAppliedVersion() throws {
-    let store = try LocalStore(path: tempStoreURL("first-upload-tombstone"))
+@Test func aNeverUploadedNoteDeletedDuringItsFirstUploadLeavesADirtyTombstoneOnTheAppliedVersion() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("first-upload-tombstone"))
     let id = testID()
-    try store.createNote(id: id, text: "gone", now: 1)
-    let sent = try #require(try store.note(id: id))
-    _ = try #require(try store.deleteNote(id: id, now: 2))
-    #expect(try store.note(id: id) == nil)
+    try await store.createNote(id: id, text: "gone", now: 1)
+    let sent = try #require(try await store.note(id: id))
+    _ = try #require(try await store.deleteNote(id: id, now: 2))
+    #expect(try await store.note(id: id) == nil)
 
-    #expect(try answer(store, sent, .stand(base: 1)) == false)
-    let tombstone = try #require(try store.note(id: id), "the delete must reach the server, which now holds the note")
+    #expect(try await answer(store, sent, .stand(base: 1)) == false)
+    let tombstone = try #require(try await store.note(id: id), "the delete must reach the server, which now holds the note")
     #expect(tombstone.isDeleted)
     #expect(tombstone.isDirty)
     #expect(tombstone.base == 1)
     #expect(tombstone.updatedAt == sent.updatedAt)
 }
 
-@Test func anAcceptedAnswerStandsARowEditedThenDeletedDuringTheUploadOnTheAppliedVersionStillDirty() throws {
-    let store = try LocalStore(path: tempStoreURL("cas-tombstone"))
+@Test func anAcceptedAnswerStandsARowEditedThenDeletedDuringTheUploadOnTheAppliedVersionStillDirty() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("cas-tombstone"))
     let id = testID()
-    try store.createNote(id: id, text: "v1", now: 1)
-    #expect(try answer(store, try #require(try store.note(id: id)), .stand(base: 1)))
-    try #require(try store.setText(id: id, text: "v2", now: 2))
-    let read = try #require(try store.note(id: id))
-    _ = try #require(try store.deleteNote(id: id, now: 3))
+    try await store.createNote(id: id, text: "v1", now: 1)
+    #expect(try await answer(store, try #require(try await store.note(id: id)), .stand(base: 1)))
+    try #require(try await store.setText(id: id, text: "v2", now: 2))
+    let read = try #require(try await store.note(id: id))
+    _ = try #require(try await store.deleteNote(id: id, now: 3))
 
-    #expect(try answer(store, read, .stand(base: 2)) == false)
-    let tombstone = try #require(try store.note(id: id))
+    #expect(try await answer(store, read, .stand(base: 2)) == false)
+    let tombstone = try #require(try await store.note(id: id))
     #expect(tombstone.isDeleted)
     #expect(tombstone.base == 2)
     #expect(tombstone.isDirty)
 
-    try store.restore(read)
-    #expect(try answer(store, read, .stand(base: 3)) == false)
-    let restored = try #require(try store.note(id: id))
+    try await store.restore(read)
+    #expect(try await answer(store, read, .stand(base: 3)) == false)
+    let restored = try #require(try await store.note(id: id))
     #expect(restored.text == "v2")
     #expect(restored.base == 3)
     #expect(restored.isDirty)
 
-    #expect(try answer(store, read, .stand(base: 9)) == false)
-    #expect(try store.note(id: id)?.base == 3)
+    #expect(try await answer(store, read, .stand(base: 9)) == false)
+    #expect(try await store.note(id: id)?.base == 3)
 }
 
-private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) throws {
-    try store.writePullPage(writes: writes, resume: resume, epoch: "epoch", resync: .none)
+private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) async throws {
+    try await store.writePullPage(writes: writes, resume: resume, epoch: "epoch", resync: .none)
 }
 
-@Test func syncWritesKeepTheRevisionAndEveryAppWriteMovesIt() throws {
-    let store = try LocalStore(path: tempStoreURL("revisions"))
+@Test func syncWritesKeepTheRevisionAndEveryAppWriteMovesIt() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("revisions"))
     let id = testID()
-    try store.createNote(id: id, text: "v1", now: 1)
-    let created = try #require(try store.note(id: id))
-    try #require(try store.setText(id: id, text: "v2", now: 2))
-    let edited = try #require(try store.note(id: id))
+    try await store.createNote(id: id, text: "v1", now: 1)
+    let created = try #require(try await store.note(id: id))
+    try #require(try await store.setText(id: id, text: "v2", now: 2))
+    let edited = try #require(try await store.note(id: id))
     #expect(edited.revision != created.revision, "a text write")
 
-    try page(store, NoteWrite(id: id, read: edited, edit: .take(.text("server"), base: 5, editedAt: 3), copy: nil))
-    let pulled = try #require(try store.note(id: id))
+    try await page(store, NoteWrite(id: id, read: edited, edit: .take(.text("server"), base: 5, editedAt: 3), copy: nil))
+    let pulled = try #require(try await store.note(id: id))
     #expect(pulled.revision == edited.revision, "a pulled row")
-    #expect(try answer(store, pulled, .stand(base: 5)))
-    #expect(try store.note(id: id)?.revision == edited.revision, "an accepted upload")
-    try page(store, NoteWrite(id: id, read: pulled, edit: .rebase(base: 6), copy: nil), resume: 2)
-    #expect(try store.note(id: id)?.revision == edited.revision, "a rebase")
+    #expect(try await answer(store, pulled, .stand(base: 5)))
+    #expect(try await store.note(id: id)?.revision == edited.revision, "an accepted upload")
+    try await page(store, NoteWrite(id: id, read: pulled, edit: .rebase(base: 6), copy: nil), resume: 2)
+    #expect(try await store.note(id: id)?.revision == edited.revision, "a rebase")
 
     var taken = [("a create", created.revision), ("a text write", edited.revision)]
     let blob = try makeLockedNoteData("sealed", id: id, password: lockPassword).blob
-    try lockNote(store, id, blob: blob, now: 4)
-    let locked = try #require(try store.note(id: id))
+    try await lockNote(store, id, blob: blob, now: 4)
+    let locked = try #require(try await store.note(id: id))
     taken.append(("a seal", locked.revision))
     let next = try makeLockedNoteData("resealed", id: id, password: lockPassword).blob
-    try setLockedBlob(store, id, from: blob, blob: next, now: 5)
-    taken.append(("a new blob", try #require(try store.note(id: id)).revision))
-    _ = try #require(try store.deleteNote(id: id, now: 6))
-    taken.append(("a delete", try #require(try store.note(id: id)).revision))
-    try store.restore(locked)
-    taken.append(("a restore", try #require(try store.note(id: id)).revision))
+    try await setLockedBlob(store, id, from: blob, blob: next, now: 5)
+    taken.append(("a new blob", try #require(try await store.note(id: id)).revision))
+    _ = try #require(try await store.deleteNote(id: id, now: 6))
+    taken.append(("a delete", try #require(try await store.note(id: id)).revision))
+    try await store.restore(locked)
+    taken.append(("a restore", try #require(try await store.note(id: id)).revision))
     #expect(Set(taken.map(\.1)).count == taken.count, "each app write took a revision of its own: \(taken)")
 }
 
-@Test func aRevisionIsNeverTakenAgainAfterItsRowIsRemoved() throws {
+@Test func aRevisionIsNeverTakenAgainAfterItsRowIsRemoved() async throws {
     let path = tempStoreURL("revision-counter")
-    let store = try LocalStore(path: path)
+    let store = try await LocalStore.open(path: path)
     let id = testID()
-    try store.createNote(id: id, text: "typed", now: 1)
-    try #require(try store.setText(id: id, text: "typed again", now: 2))
-    let edited = try #require(try store.note(id: id))
-    _ = try #require(try store.deleteNote(id: id, now: 3))
-    #expect(try store.note(id: id) == nil)
+    try await store.createNote(id: id, text: "typed", now: 1)
+    try #require(try await store.setText(id: id, text: "typed again", now: 2))
+    let edited = try #require(try await store.note(id: id))
+    _ = try #require(try await store.deleteNote(id: id, now: 3))
+    #expect(try await store.note(id: id) == nil)
 
-    try store.restore(edited)
-    let restored = try #require(try store.note(id: id))
+    try await store.restore(edited)
+    let restored = try #require(try await store.note(id: id))
     #expect(restored.revision > edited.revision)
-    _ = try #require(try store.deleteNote(id: id, now: 4))
+    _ = try #require(try await store.deleteNote(id: id, now: 4))
     let other = testID()
-    try LocalStore(path: path).createNote(id: other, text: "after a relaunch", now: 5)
-    #expect(try #require(try store.note(id: other)).revision > restored.revision)
+    try await LocalStore.open(path: path).createNote(id: other, text: "after a relaunch", now: 5)
+    #expect(try #require(try await store.note(id: other)).revision > restored.revision)
 }
 
-@Test func aPullWriteWithAStaleRevisionWritesNothing() throws {
-    let store = try LocalStore(path: tempStoreURL("pull-cas"))
+@Test func aPullWriteWithAStaleRevisionWritesNothing() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("pull-cas"))
     let id = testID()
-    try store.createNote(id: id, text: "v1", now: 1)
-    #expect(try answer(store, try #require(try store.note(id: id)), .stand(base: 3)))
-    let read = try #require(try store.note(id: id))
-    try #require(try store.setText(id: id, text: "typed during the pull", now: 2))
-    let edited = try #require(try store.note(id: id))
+    try await store.createNote(id: id, text: "v1", now: 1)
+    #expect(try await answer(store, try #require(try await store.note(id: id)), .stand(base: 3)))
+    let read = try #require(try await store.note(id: id))
+    try #require(try await store.setText(id: id, text: "typed during the pull", now: 2))
+    let edited = try #require(try await store.note(id: id))
 
-    try page(store, NoteWrite(id: id, read: read, edit: .rebase(base: 1), copy: nil))
-    try page(store, NoteWrite(id: id, read: read, edit: .remove, copy: nil), resume: 2)
-    try page(store, NoteWrite(id: id, read: read, edit: .take(.text("server"), base: 4, editedAt: 3), copy: nil), resume: 3)
-    #expect(try store.note(id: id) == edited)
+    try await page(store, NoteWrite(id: id, read: read, edit: .rebase(base: 1), copy: nil))
+    try await page(store, NoteWrite(id: id, read: read, edit: .remove, copy: nil), resume: 2)
+    try await page(store, NoteWrite(id: id, read: read, edit: .take(.text("server"), base: 4, editedAt: 3), copy: nil), resume: 3)
+    #expect(try await store.note(id: id) == edited)
 
-    try page(store, NoteWrite(id: id, read: edited, edit: .rebase(base: 1), copy: nil), resume: 4)
-    #expect(try store.note(id: id)?.base == 1)
-    try page(store, NoteWrite(id: id, read: edited, edit: .remove, copy: nil), resume: 5)
-    #expect(try store.note(id: id) == nil)
+    try await page(store, NoteWrite(id: id, read: edited, edit: .rebase(base: 1), copy: nil), resume: 4)
+    #expect(try await store.note(id: id)?.base == 1)
+    try await page(store, NoteWrite(id: id, read: edited, edit: .remove, copy: nil), resume: 5)
+    #expect(try await store.note(id: id) == nil)
 }
 
-@Test func aPulledNoteTheStoreLacksIsInsertedCleanOnTheRowsVersionAndEditTime() throws {
-    let store = try LocalStore(path: tempStoreURL("pulled-insert"))
+@Test func aPulledNoteTheStoreLacksIsInsertedCleanOnTheRowsVersionAndEditTime() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("pulled-insert"))
     let id = testID()
 
-    try page(store, NoteWrite(id: id, read: nil, edit: .take(.text("server"), base: 3, editedAt: 5), copy: nil))
-    let note = try #require(try store.note(id: id))
+    try await page(store, NoteWrite(id: id, read: nil, edit: .take(.text("server"), base: 3, editedAt: 5), copy: nil))
+    let note = try #require(try await store.note(id: id))
     #expect(note.text == "server")
     #expect(note.base == 3)
     #expect(note.updatedAt == 5)
     #expect(note.isDirty == false)
 }
 
-@Test func aPulledLockedRowKeepsTheServersBlob() throws {
-    let store = try LocalStore(path: tempStoreURL("pulled-locked"))
+@Test func aPulledLockedRowKeepsTheServersBlob() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("pulled-locked"))
     let fresh = testID()
-    let known = try #require(try store.note(id: try uploadedNote(store, "known")))
+    let known = try #require(try await store.note(id: try uploadedNote(store, "known")))
     let held = Data([2, 5])
 
-    try page(store, NoteWrite(id: fresh, read: nil, edit: .take(.locked(held), base: 3, editedAt: 5), copy: nil))
-    #expect(try store.note(id: fresh)?.blob == held)
-    try page(store, NoteWrite(id: known.id, read: known, edit: .take(.locked(held), base: 3, editedAt: 5), copy: nil), resume: 2)
-    #expect(try store.note(id: known.id)?.blob == held)
+    try await page(store, NoteWrite(id: fresh, read: nil, edit: .take(.locked(held), base: 3, editedAt: 5), copy: nil))
+    #expect(try await store.note(id: fresh)?.blob == held)
+    try await page(
+        store, NoteWrite(id: known.id, read: known, edit: .take(.locked(held), base: 3, editedAt: 5), copy: nil), resume: 2)
+    #expect(try await store.note(id: known.id)?.blob == held)
 }
 
-@Test func aPulledPlainRowUnlocksALockedCleanNote() throws {
-    let store = try LocalStore(path: tempStoreURL("pulled-unlock"))
+@Test func aPulledPlainRowUnlocksALockedCleanNote() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("pulled-unlock"))
     let id = testID()
-    try store.createNote(id: id, text: "secret", now: 1)
+    try await store.createNote(id: id, text: "secret", now: 1)
     let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
-    try lockNote(store, id, blob: blob, now: 2)
-    #expect(try answer(store, try #require(try store.note(id: id)), .stand(base: 2)))
-    let locked = try #require(try store.note(id: id))
+    try await lockNote(store, id, blob: blob, now: 2)
+    #expect(try await answer(store, try #require(try await store.note(id: id)), .stand(base: 2)))
+    let locked = try #require(try await store.note(id: id))
 
-    try page(store, NoteWrite(id: id, read: locked, edit: .take(.text("unlocked elsewhere"), base: 3, editedAt: 5), copy: nil))
-    let note = try #require(try store.note(id: id))
+    try await page(
+        store, NoteWrite(id: id, read: locked, edit: .take(.text("unlocked elsewhere"), base: 3, editedAt: 5), copy: nil))
+    let note = try #require(try await store.note(id: id))
     #expect(note.isLocked == false)
     #expect(note.text == "unlocked elsewhere")
     #expect(note.blob == nil)
@@ -1368,216 +1372,210 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
     #expect(note.isDirty == false)
 }
 
-@Test func aPageHoldingTwoRowsForANoteItInsertsLandsBoth() throws {
-    let store = try LocalStore(path: tempStoreURL("page-insert-replace"))
+@Test func aPageHoldingTwoRowsForANoteItInsertsLandsBoth() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("page-insert-replace"))
     let id = testID()
     let rows = [
         NoteRow(id: id, version: 3, content: .live(try sealed("v3", id: id)), updatedAt: 5),
         NoteRow(id: id, version: 4, content: .live(try sealed("v4", id: id)), updatedAt: 6),
     ]
 
-    try store.writePullPage(
+    try await store.writePullPage(
         writes: try SyncDecisions.pullWrites(local: [:], rows: rows, key: key), resume: 1, epoch: "epoch", resync: .none)
-    let note = try #require(try store.note(id: id))
+    let note = try #require(try await store.note(id: id))
     #expect(note.text == "v4")
     #expect(note.base == 4)
     #expect(note.updatedAt == 6)
 }
 
-@Test func aPageIsOneTransactionARowWriteFailsAndNothingOfItLands() throws {
-    let store = try LocalStore(path: tempStoreURL("page-transaction"))
+@Test func aPageIsOneTransactionARowWriteFailsAndNothingOfItLands() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("page-transaction"))
     let other = testID()
     let colliding = testID()
-    try store.createNote(id: colliding, text: "typed", now: 1)
+    try await store.createNote(id: colliding, text: "typed", now: 1)
     let server = Edit.take(.text("server"), base: 1, editedAt: 2)
 
-    #expect(throws: LocalStoreError.self) {
-        try store.writePullPage(
+    await #expect(throws: SQLiteError.self) {
+        try await store.writePullPage(
             writes: [
                 NoteWrite(id: other, read: nil, edit: server, copy: nil),
                 NoteWrite(id: colliding, read: nil, edit: server, copy: nil),
             ],
             resume: 9, epoch: "epoch-1", resync: .started(ids: [other]))
     }
-    #expect(try store.note(id: other) == nil)
-    #expect(try store.note(id: colliding)?.text == "typed")
-    #expect(try store.pullPoint() == PullPoint(resume: 0, epoch: nil, isResyncing: false))
+    #expect(try await store.note(id: other) == nil)
+    #expect(try await store.note(id: colliding)?.text == "typed")
+    #expect(try await store.pullPoint() == PullPoint(resume: 0, epoch: nil, isResyncing: false))
 
-    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-1", resync: .none)
-    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: false))
+    try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-1", resync: .none)
+    #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: false))
 }
 
-@Test func aPageReadsTheRowsItNamesWithTheirRevisions() throws {
-    let store = try LocalStore(path: tempStoreURL("page-rows"))
+@Test func aPageReadsTheRowsItNamesWithTheirRevisions() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("page-rows"))
     let plain = testID()
     let edited = testID()
     let unnamed = testID()
-    try store.createNote(id: plain, text: "plain", now: 1)
-    try store.createNote(id: edited, text: "edited", now: 2)
-    try #require(try store.setText(id: edited, text: "v2", now: 3))
-    try store.createNote(id: unnamed, text: "not on the page", now: 4)
+    try await store.createNote(id: plain, text: "plain", now: 1)
+    try await store.createNote(id: edited, text: "edited", now: 2)
+    try #require(try await store.setText(id: edited, text: "v2", now: 3))
+    try await store.createNote(id: unnamed, text: "not on the page", now: 4)
 
-    let found = try store.notes(ids: [plain, edited, "missing", plain])
+    let found = try await store.notes(ids: [plain, edited, "missing", plain])
     #expect(Set(found.keys) == [plain, edited])
-    #expect(found[plain] == (try store.note(id: plain)))
-    #expect(found[edited] == (try store.note(id: edited)))
-    #expect(try store.notes(ids: []).isEmpty)
+    #expect(found[plain] == (try await store.note(id: plain)))
+    #expect(found[edited] == (try await store.note(id: edited)))
+    #expect(try await store.notes(ids: []).isEmpty)
 }
 
-@Test func theSweepMarksExactlyTheCleanUploadedNotesTheWalkNeverReturned() throws {
-    let store = try LocalStore(path: tempStoreURL("sweep"))
-    let lost = try uploadedNote(store, "lost")
-    let returned = try uploadedNote(store, "returned")
-    let stillDirty = try uploadedNote(store, "edited offline")
-    try #require(try store.setText(id: stillDirty, text: "typed", now: 2))
-    let tombstone = try uploadedNote(store, "deleted offline")
-    _ = try #require(try store.deleteNote(id: tombstone, now: 2))
+@Test func theSweepMarksExactlyTheCleanUploadedNotesTheWalkNeverReturned() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("sweep"))
+    let lost = try await uploadedNote(store, "lost")
+    let returned = try await uploadedNote(store, "returned")
+    let stillDirty = try await uploadedNote(store, "edited offline")
+    try #require(try await store.setText(id: stillDirty, text: "typed", now: 2))
+    let tombstone = try await uploadedNote(store, "deleted offline")
+    _ = try #require(try await store.deleteNote(id: tombstone, now: 2))
     let neverUploaded = testID()
-    try store.createNote(id: neverUploaded, text: "new", now: 3)
+    try await store.createNote(id: neverUploaded, text: "new", now: 3)
 
-    try store.writePullPage(writes: [], resume: 4, epoch: "epoch-2", resync: .ended(ids: [returned]))
+    try await store.writePullPage(writes: [], resume: 4, epoch: "epoch-2", resync: .ended(ids: [returned]))
 
-    let lostNote = try #require(try store.note(id: lost))
+    let lostNote = try #require(try await store.note(id: lost))
     #expect(lostNote.base == 0)
     #expect(lostNote.isDirty)
     #expect(lostNote.text == "lost")
-    #expect(try store.note(id: returned)?.isDirty == false)
-    let dirtyNote = try #require(try store.note(id: stillDirty))
+    #expect(try await store.note(id: returned)?.isDirty == false)
+    let dirtyNote = try #require(try await store.note(id: stillDirty))
     #expect(dirtyNote.base == 1)
     #expect(dirtyNote.text == "typed")
-    let deletedNote = try #require(try store.note(id: tombstone))
+    let deletedNote = try #require(try await store.note(id: tombstone))
     #expect(deletedNote.isDeleted)
     #expect(deletedNote.base == 1)
-    #expect(try store.note(id: neverUploaded)?.base == 0)
-    #expect(try store.pullPoint() == PullPoint(resume: 4, epoch: "epoch-2", isResyncing: false))
+    #expect(try await store.note(id: neverUploaded)?.base == 0)
+    #expect(try await store.pullPoint() == PullPoint(resume: 4, epoch: "epoch-2", isResyncing: false))
 }
 
-@Test func aOnePageWalkAfterAnInterruptedOneSweepsAgainstItsOwnIds() throws {
-    let store = try LocalStore(path: tempStoreURL("walk-restart"))
-    let lost = try uploadedNote(store, "lost")
+@Test func aOnePageWalkAfterAnInterruptedOneSweepsAgainstItsOwnIds() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("walk-restart"))
+    let lost = try await uploadedNote(store, "lost")
 
-    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-1", resync: .started(ids: [lost]))
-    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: true))
+    try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-1", resync: .started(ids: [lost]))
+    #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: true))
 
-    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .startedAndEnded(ids: []))
-    let note = try #require(try store.note(id: lost))
+    try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .startedAndEnded(ids: []))
+    let note = try #require(try await store.note(id: lost))
     #expect(note.base == 0)
     #expect(note.isDirty)
-    #expect(try store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-2", isResyncing: false))
+    #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-2", isResyncing: false))
 }
 
-@Test func aOnePageWalkKeepsTheNotesItsPageReturned() throws {
-    let store = try LocalStore(path: tempStoreURL("walk-one-page"))
-    let returned = try uploadedNote(store, "returned")
+@Test func aOnePageWalkKeepsTheNotesItsPageReturned() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("walk-one-page"))
+    let returned = try await uploadedNote(store, "returned")
 
-    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .startedAndEnded(ids: [returned]))
-    let note = try #require(try store.note(id: returned))
+    try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .startedAndEnded(ids: [returned]))
+    let note = try #require(try await store.note(id: returned))
     #expect(note.base == 1)
     #expect(note.isDirty == false)
 }
 
-@Test func aPagesIdsAreRememberedUntilTheWalkEnds() throws {
-    let store = try LocalStore(path: tempStoreURL("walk-ids"))
-    let returned = try uploadedNote(store, "returned")
+@Test func aPagesIdsAreRememberedUntilTheWalkEnds() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("walk-ids"))
+    let returned = try await uploadedNote(store, "returned")
 
-    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .started(ids: []))
-    try store.writePullPage(writes: [], resume: 2, epoch: "epoch-2", resync: .continued(ids: [returned]))
-    try store.writePullPage(writes: [], resume: 3, epoch: "epoch-2", resync: .ended(ids: []))
-    let note = try #require(try store.note(id: returned))
+    try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .started(ids: []))
+    try await store.writePullPage(writes: [], resume: 2, epoch: "epoch-2", resync: .continued(ids: [returned]))
+    try await store.writePullPage(writes: [], resume: 3, epoch: "epoch-2", resync: .ended(ids: []))
+    let note = try #require(try await store.note(id: returned))
     #expect(note.base == 1)
     #expect(note.isDirty == false)
 }
 
-@Test func aNewWalkForgetsTheIdsOfTheWalkItReplaces() throws {
-    let store = try LocalStore(path: tempStoreURL("walk-new"))
-    let lost = try uploadedNote(store, "lost")
+@Test func aNewWalkForgetsTheIdsOfTheWalkItReplaces() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("walk-new"))
+    let lost = try await uploadedNote(store, "lost")
 
-    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .started(ids: [lost]))
-    try store.writePullPage(writes: [], resume: 1, epoch: "epoch-3", resync: .startedAndEnded(ids: []))
-    let note = try #require(try store.note(id: lost))
+    try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .started(ids: [lost]))
+    try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-3", resync: .startedAndEnded(ids: []))
+    let note = try #require(try await store.note(id: lost))
     #expect(note.base == 0)
     #expect(note.isDirty)
 }
 
-@Test func theListIsNewestEditFirst() throws {
-    let store = try LocalStore(path: tempStoreURL("list-order"))
+@Test func theListIsNewestEditFirst() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("list-order"))
     let older = testID()
     let newer = testID()
-    try store.createNote(id: older, text: "older", now: 1)
-    try store.createNote(id: newer, text: "newer", now: 2)
-    #expect(try store.notes().map(\.id) == [newer, older])
+    try await store.createNote(id: older, text: "older", now: 1)
+    try await store.createNote(id: newer, text: "newer", now: 2)
+    #expect(try await store.notes().map(\.id) == [newer, older])
 }
 
-@Test func notesWithOneEditTimeListByTheirID() throws {
-    let store = try LocalStore(path: tempStoreURL("list-tie"))
-    try store.createNote(id: "b", text: "second", now: 1)
-    try store.createNote(id: "a", text: "first", now: 1)
-    #expect(try store.notes().map(\.id) == ["a", "b"])
+@Test func notesWithOneEditTimeListByTheirID() async throws {
+    let store = try await LocalStore.open(path: tempStoreURL("list-tie"))
+    try await store.createNote(id: "b", text: "second", now: 1)
+    try await store.createNote(id: "a", text: "first", now: 1)
+    #expect(try await store.notes().map(\.id) == ["a", "b"])
 }
 
-private func writeLegacyStore(name: String, sql: String) throws -> URL {
-    let url = tempStoreURL(name)
-    var db: OpaquePointer?
-    guard
-        sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
-        let opened = db
-    else {
-        throw LocalStoreError.sqlite("cannot create \(url.path)")
+/// The store's file through a connection of its own, closed once `work` returns or throws.
+@discardableResult
+private func withFile<T>(_ url: URL, _ work: (SQLiteDatabase) async throws -> T) async throws -> T {
+    let db = try SQLiteDatabase(path: url.path)
+    do {
+        let value = try await work(db)
+        await db.close()
+        return value
+    } catch {
+        await db.close()
+        throw error
     }
-    defer { sqlite3_close_v2(opened) }
-    var error: UnsafeMutablePointer<CChar>?
-    guard sqlite3_exec(opened, sql, nil, nil, &error) == SQLITE_OK else {
-        let message = error.map { String(cString: $0) } ?? "unknown error"
-        sqlite3_free(error)
-        throw LocalStoreError.sqlite(message)
+}
+
+/// A file as a build before this one left it: `script`'s statements, each ending in a semicolon.
+private func writeLegacyStore(name: String, script: String) async throws -> URL {
+    let url = tempStoreURL(name)
+    try await withFile(url) { db in
+        try await db.write { tx in
+            for statement in script.split(separator: ";").map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+            where !statement.isEmpty {
+                try tx.execute(SQL(trusted: statement))
+            }
+        }
     }
     return url
 }
 
-private func fileUserVersion(_ url: URL) throws -> Int {
-    var db: OpaquePointer?
-    guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let opened = db else {
-        throw LocalStoreError.sqlite("cannot open \(url.path)")
+private func fileUserVersion(_ url: URL) async throws -> Int {
+    try await withFile(url) { db in
+        let version: Int = try await db.read { tx in try tx.value("PRAGMA user_version") } ?? 0
+        return version
     }
-    defer { sqlite3_close_v2(opened) }
-    var stmt: OpaquePointer?
-    guard sqlite3_prepare_v2(opened, "PRAGMA user_version", -1, &stmt, nil) == SQLITE_OK, let prepared = stmt else {
-        throw LocalStoreError.sqlite("cannot prepare user_version")
-    }
-    defer { sqlite3_finalize(prepared) }
-    guard sqlite3_step(prepared) == SQLITE_ROW else {
-        throw LocalStoreError.sqlite("cannot read user_version")
-    }
-    return Int(sqlite3_column_int64(prepared, 0))
 }
 
-@Test func aFreshFileIsStampedWithTheCurrentVersion() throws {
+@Test func aFreshFileIsStampedWithTheCurrentVersion() async throws {
     let path = tempStoreURL("fresh")
-    _ = try LocalStore(path: path)
-    #expect(try fileUserVersion(path) == 1)
+    _ = try await LocalStore.open(path: path)
+    #expect(try await fileUserVersion(path) == 1)
 }
 
-@Test func theSchemaRefusesRowsThatBreakTheLockingInvariant() throws {
+@Test func theSchemaRefusesRowsThatBreakTheLockingInvariant() async throws {
     let path = tempStoreURL("check")
-    _ = try LocalStore(path: path)
-    var db: OpaquePointer?
-    guard sqlite3_open_v2(path.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let opened = db else {
-        throw LocalStoreError.sqlite("cannot reopen \(path.path) for the raw writes")
-    }
-    defer { sqlite3_close_v2(opened) }
-
-    #expect(
-        sqlite3_exec(
-            opened,
-            "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES ('ok', 'text', NULL, 1, 0, 0, 1, 1)",
-            nil, nil, nil) == SQLITE_OK)
-    let refused = [
-        "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES ('x', 'text', X'02', 1, 0, 0, 1, 1)",
-        "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES ('y', NULL, NULL, 1, 0, 0, 1, 1)",
-        "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES ('z', 'text', NULL, 1, 0, 1, 1, 1)",
-    ]
-    for sql in refused {
-        #expect(sqlite3_exec(opened, sql, nil, nil, nil) != SQLITE_OK, "accepted: \(sql)")
+    _ = try await LocalStore.open(path: path)
+    let columns = "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES "
+    try await withFile(path) { db in
+        try await db.write { tx in try tx.execute(SQL(trusted: columns + "('ok', 'text', NULL, 1, 0, 0, 1, 1)")) }
+        let refused = [
+            "('x', 'text', X'02', 1, 0, 0, 1, 1)",
+            "('y', NULL, NULL, 1, 0, 0, 1, 1)",
+            "('z', 'text', NULL, 1, 0, 1, 1, 1)",
+        ]
+        for row in refused {
+            await #expect(throws: SQLiteError.self, "accepted: \(columns)\(row)") {
+                try await db.write { tx in try tx.execute(SQL(trusted: columns + row)) }
+            }
+        }
     }
 }
 
@@ -1599,36 +1597,36 @@ private let preLockingNotes = """
 
     """
 
-@Test func aPreLockingFileCarriesAcrossWithItsRowsIntact() throws {
-    let url = try writeLegacyStore(name: "legacy-prelocking", sql: preLockingNotes)
-    let store = try LocalStore(path: url)
+@Test func aPreLockingFileCarriesAcrossWithItsRowsIntact() async throws {
+    let url = try await writeLegacyStore(name: "legacy-prelocking", script: preLockingNotes)
+    let store = try await LocalStore.open(path: url)
 
-    let clean = try #require(try store.note(id: "a"))
+    let clean = try #require(try await store.note(id: "a"))
     #expect(clean.text == "clean")
     #expect(clean.base == 3)
     #expect(clean.isDirty == false)
     #expect(clean.updatedAt == 100)
-    let dirty = try #require(try store.note(id: "b"))
+    let dirty = try #require(try await store.note(id: "b"))
     #expect(dirty.text == "edited offline")
     #expect(dirty.isDirty)
     #expect(dirty.updatedAt == 200)
-    let tombstone = try #require(try store.note(id: "c"))
+    let tombstone = try #require(try await store.note(id: "c"))
     #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
-    let cleanByTheOldRule = try #require(try store.note(id: "d"))
+    let cleanByTheOldRule = try #require(try await store.note(id: "d"))
     #expect(cleanByTheOldRule.isDeleted)
     #expect(cleanByTheOldRule.isDirty)
     let revisions = [clean.revision, dirty.revision, tombstone.revision, cleanByTheOldRule.revision]
     #expect(revisions == Array(1...4), "a carried row keeps the place it had")
-    #expect(try store.notes().count == 2)
-    #expect(try fileUserVersion(url) == 1)
+    #expect(try await store.notes().count == 2)
+    #expect(try await fileUserVersion(url) == 1)
 }
 
-@Test func aFileAnInterruptedOpenLeftAlteredCarriesItsNotes() throws {
-    let url = try writeLegacyStore(
+@Test func aFileAnInterruptedOpenLeftAlteredCarriesItsNotes() async throws {
+    let url = try await writeLegacyStore(
         name: "legacy-altered",
-        sql: """
+        script: """
             CREATE TABLE notes (
               id           TEXT PRIMARY KEY,
               text         TEXT NOT NULL,
@@ -1644,20 +1642,20 @@ private let preLockingNotes = """
             INSERT INTO notes (id, text, deleted, base_version, local_rev, synced_rev, updated_at, locked, blob)
               VALUES ('m', 'kept text', 0, 2, 3, 2, 100, 0, NULL);
             """)
-    let store = try LocalStore(path: url)
+    let store = try await LocalStore.open(path: url)
 
-    let carried = try #require(try store.note(id: "m"))
+    let carried = try #require(try await store.note(id: "m"))
     #expect(carried.text == "kept text")
     #expect(carried.base == 2)
     #expect(carried.isDirty)
     #expect(carried.updatedAt == 100)
-    #expect(try fileUserVersion(url) == 1)
+    #expect(try await fileUserVersion(url) == 1)
 }
 
-@Test func theCurrentShapeFileCarriesAcrossWithItsCursorRenamed() throws {
-    let url = try writeLegacyStore(
+@Test func theCurrentShapeFileCarriesAcrossWithItsCursorRenamed() async throws {
+    let url = try await writeLegacyStore(
         name: "legacy-current",
-        sql: """
+        script: """
             CREATE TABLE notes (
               id           TEXT PRIMARY KEY,
               text         TEXT,
@@ -1676,30 +1674,30 @@ private let preLockingNotes = """
             INSERT INTO sync_state VALUES ('cursor', '42');
             INSERT INTO sync_state VALUES ('epoch', 'epoch-9');
             """)
-    let store = try LocalStore(path: url)
+    let store = try await LocalStore.open(path: url)
 
-    let clean = try #require(try store.note(id: "k"))
+    let clean = try #require(try await store.note(id: "k"))
     #expect(clean.text == "clean")
     #expect(clean.isDirty == false)
-    let locked = try #require(try store.note(id: "m"))
+    let locked = try #require(try await store.note(id: "m"))
     #expect(locked.isLocked)
     #expect(locked.blob == Data([2, 1, 2, 3, 4]))
     #expect(locked.isDirty == false)
-    let tombstone = try #require(try store.note(id: "t"))
+    let tombstone = try #require(try await store.note(id: "t"))
     #expect(tombstone.isDeleted)
     #expect(tombstone.text == nil)
     #expect(tombstone.isDirty)
-    #expect(try store.pullPoint() == PullPoint(resume: 42, epoch: "epoch-9", isResyncing: false))
-    #expect(try fileUserVersion(url) == 1)
+    #expect(try await store.pullPoint() == PullPoint(resume: 42, epoch: "epoch-9", isResyncing: false))
+    #expect(try await fileUserVersion(url) == 1)
 }
 
-@Test func aFileStampedByALaterBuildIsRefused() throws {
-    let url = try writeLegacyStore(name: "later-build", sql: "PRAGMA user_version = 2;")
-    let refusal = try #require(throws: LocalStoreError.self) {
-        _ = try LocalStore(path: url)
+@Test func aFileStampedByALaterBuildIsRefused() async throws {
+    let url = try await writeLegacyStore(name: "later-build", script: "PRAGMA user_version = 2;")
+    let refusal = try await #require(throws: LocalStoreError.self) {
+        _ = try await LocalStore.open(path: url)
     }
     #expect("\(refusal)".contains("version 2 is newer"), "the open threw \(refusal)")
-    #expect(try fileUserVersion(url) == 2)
+    #expect(try await fileUserVersion(url) == 2)
 }
 
 @Test func theAppsOwnSessionGivesUpAfterTwentyIdleSeconds() {
@@ -1718,36 +1716,36 @@ private let preLockingNotes = """
     #expect(URLSessionNotesAPI.appSession.configuration.urlCredentialStorage == nil)
 }
 
-@Test func aReleasedStoreClosesItsFileAndEmptiesItsWriteAheadLog() throws {
+@Test func aClosedStoreEmptiesItsWriteAheadLogAndTheNextOpenReadsItsNotes() async throws {
     let url = tempStoreURL("unit")
     let wal = URL(fileURLWithPath: url.path + "-wal")
-    var store: LocalStore? = try LocalStore(path: url)
-    try store?.createNote(id: testID(), text: "kept", now: 1)
+    let store = try await LocalStore.open(path: url)
+    try await store.createNote(id: testID(), text: "kept", now: 1)
     #expect(FileManager.default.fileExists(atPath: wal.path), "the store wrote no -wal file to begin with")
-    store = nil
-    let walSize = try FileManager.default.attributesOfItem(atPath: wal.path)[.size] as? Int
-    #expect(walSize == 0, "the released store left \(walSize ?? -1) bytes in its -wal file: it was never closed")
-    #expect(try LocalStore(path: url).notes().map(\.text) == ["kept"])
+    await store.close()
+    #expect(!FileManager.default.fileExists(atPath: wal.path), "the closed store left its -wal file behind")
+    #expect(try await LocalStore.open(path: url).notes().map(\.text) == ["kept"])
 }
 
-@Test func aFileWithNoRevisionCounterTakesRevisionsAboveEveryRowsOwn() throws {
+@Test func aFileWithNoRevisionCounterTakesRevisionsAboveEveryRowsOwn() async throws {
     let path = tempStoreURL("revision-start")
     let id = testID()
     do {
-        let store = try LocalStore(path: path)
-        try store.createNote(id: id, text: "v1", now: 1)
-        for edit in 2...5 { try #require(try store.setText(id: id, text: "v\(edit)", now: edit)) }
+        let store = try await LocalStore.open(path: path)
+        try await store.createNote(id: id, text: "v1", now: 1)
+        for edit in 2...5 { try #require(try await store.setText(id: id, text: "v\(edit)", now: edit)) }
     }
-    var db: OpaquePointer?
-    #expect(sqlite3_open(path.path, &db) == SQLITE_OK)
-    #expect(sqlite3_exec(db, "DELETE FROM sync_state WHERE key = 'revision'", nil, nil, nil) == SQLITE_OK)
-    sqlite3_close(db)
+    try await withFile(path) { db in
+        try await db.write { tx in
+            try tx.execute(SQL(trusted: "DELETE FROM sync_state WHERE key = 'revision'"))
+        }
+    }
 
-    let store = try LocalStore(path: path)
-    let before = try #require(try store.note(id: id)).revision
-    try #require(try store.setText(id: id, text: "after the counter went missing", now: 6))
+    let store = try await LocalStore.open(path: path)
+    let before = try #require(try await store.note(id: id)).revision
+    try #require(try await store.setText(id: id, text: "after the counter went missing", now: 6))
     #expect(
-        try #require(try store.note(id: id)).revision > before,
+        try #require(try await store.note(id: id)).revision > before,
         "a file with no revision counter (one an older build wrote) handed out a revision a row already holds: a sync's read made before this write would match the row it leaves and overwrite the edit"
     )
 }
@@ -1755,13 +1753,13 @@ private let preLockingNotes = """
 @Test func aPushAnswerAnAppEditBeatIsNeitherCountedNorRecordedAsACopy() async throws {
     let (store, sync, fake) = try await makeUnlockedClient()
     let id = testID()
-    try store.createNote(id: id, text: "first", now: 1)
+    try await store.createNote(id: id, text: "first", now: 1)
     #expect(await sync.syncNow() == .idle)
     await fake.overwriteRow(id: id, version: 2, deleted: false, blob: try sealed("from elsewhere", id: id))
-    try #require(try store.setText(id: id, text: "mine", now: 2))
+    try #require(try await store.setText(id: id, text: "mine", now: 2))
     await fake.setEditDuringPut { put in
-        guard put == id, (try? store.note(id: id))??.text == "mine" else { return }
-        _ = try? store.setText(id: id, text: "typed during the upload", now: 3)
+        guard put == id, await (try? store.note(id: id))??.text == "mine" else { return }
+        _ = try? await store.setText(id: id, text: "typed during the upload", now: 3)
     }
 
     let beaten = await sync.run()
@@ -1769,7 +1767,7 @@ private let preLockingNotes = """
     #expect(beaten.copies == [])
 
     let landed = await sync.run()
-    let copy = try #require(try store.notes().first { $0.id != id })
+    let copy = try #require(try await store.notes().first { $0.id != id })
     #expect(landed.pushed == 1)
     #expect(landed.copies == [WrittenCopy(noteID: id, serverVersion: 2, copyID: copy.id)])
 }

@@ -59,31 +59,32 @@ func twoDevicesSyncThroughLabServer() async throws {
     let keyringData = try makeKeyringData(key: key, password: "e2e password 12")
     #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied)
 
-    func makeDevice() throws -> (store: LocalStore, sync: Sync) {
-        let store = try LocalStore(path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))
+    func makeDevice() async throws -> (store: LocalStore, sync: Sync) {
+        let store = try await LocalStore.open(
+            path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))
         let sync = Sync(
             store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent, now: { testNow },
             masterKey: { key })
         return (store, sync)
     }
-    let deviceA = try makeDevice()
-    let deviceB = try makeDevice()
+    let deviceA = try await makeDevice()
+    let deviceB = try await makeDevice()
 
     let id = UUID().uuidString.lowercased()
-    try deviceA.store.createNote(id: id, text: "hello from A", now: 1)
+    try await deviceA.store.createNote(id: id, text: "hello from A", now: 1)
     #expect(await deviceA.sync.syncNow() == .idle)
     #expect(await deviceB.sync.syncNow() == .idle)
-    #expect(try deviceB.store.notes().map(\.text) == ["hello from A" as String?])
+    #expect(try await deviceB.store.notes().map(\.text) == ["hello from A" as String?])
 
-    try #require(try deviceA.store.setText(id: id, text: "A text", now: 2))
-    try #require(try deviceB.store.setText(id: id, text: "B text", now: 3))
+    try await #require(try deviceA.store.setText(id: id, text: "A text", now: 2))
+    try await #require(try deviceB.store.setText(id: id, text: "B text", now: 3))
     #expect(await deviceA.sync.syncNow() == .idle)
     #expect(await deviceB.sync.syncNow() == .idle)
     #expect(await deviceB.sync.syncNow() == .idle)
     #expect(await deviceA.sync.syncNow() == .idle)
 
-    let textsA = Set(try deviceA.store.notes().compactMap(\.text))
-    let textsB = Set(try deviceB.store.notes().compactMap(\.text))
+    let textsA = try await Set(deviceA.store.notes().compactMap(\.text))
+    let textsB = try await Set(deviceB.store.notes().compactMap(\.text))
     #expect(textsA == textsB)
     #expect(textsA.contains("B text"))
     #expect(textsA.contains { $0.hasPrefix("Conflicted copy of “B text”, ") && $0.contains("A text") })

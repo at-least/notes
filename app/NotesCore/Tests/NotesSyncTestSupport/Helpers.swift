@@ -36,8 +36,8 @@ public func makeLockedNoteData(
 }
 
 /// The client's settings are fixed ones, so no sentence it makes depends on the machine's.
-public func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: LocalStore, sync: Sync) {
-    let store = try LocalStore(path: tempStoreURL("unit"))
+public func makeClient(fake: FakeNotesAPI, key: SymmetricKey) async throws -> (store: LocalStore, sync: Sync) {
+    let store = try await LocalStore.open(path: tempStoreURL("unit"))
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = .gmt
     let sync = Sync(
@@ -48,7 +48,7 @@ public func makeClient(fake: FakeNotesAPI, key: SymmetricKey) throws -> (store: 
 extension FakeNotesAPI {
     public func setNetworkDown(_ down: Bool) { self.networkDown = down }
     public func setLoseResponseAfterApply(_ lose: Bool) { self.losesResponseAfterApply = lose }
-    public func setEditDuringPut(_ hook: (@Sendable (String) -> Void)?) { self.editDuringPut = hook }
+    public func setEditDuringPut(_ hook: (@Sendable (String) async -> Void)?) { self.editDuringPut = hook }
     public func setChangesWait(_ wait: (@Sendable () async -> Void)?) { self.changesWait = wait }
     public func setPutError(id: String, error: NotesAPIError?) { self.putErrors[id] = error }
     public func setMaxPageSize(_ size: Int) { self.maxPageSize = size }
@@ -58,14 +58,14 @@ struct FixtureWriteRefused: Error, CustomStringConvertible {
     let description: String
 }
 
-public func lockNote(_ store: LocalStore, _ id: String, blob: Data, now: Int) throws {
-    guard try store.sealPlainNote(id: id, now: now, seal: { _ in blob }) else {
+public func lockNote(_ store: LocalStore, _ id: String, blob: Data, now: Int) async throws {
+    guard try await store.sealPlainNote(id: id, now: now, seal: { _ in blob }) else {
         throw FixtureWriteRefused(description: "the fixture's seal of \(id) did not land")
     }
 }
 
-public func setLockedBlob(_ store: LocalStore, _ id: String, from old: Data, blob: Data, now: Int) throws {
-    guard try store.replaceLockedBlobs([BlobChange(id: id, expected: old, blob: blob)], now: now) == [id] else {
+public func setLockedBlob(_ store: LocalStore, _ id: String, from old: Data, blob: Data, now: Int) async throws {
+    guard try await store.replaceLockedBlobs([BlobChange(id: id, expected: old, blob: blob)], now: now) == [id] else {
         throw FixtureWriteRefused(description: "the fixture's new blob for \(id) did not land")
     }
 }

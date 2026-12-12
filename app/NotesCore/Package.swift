@@ -9,13 +9,16 @@ let package = Package(
     products: [
         .library(name: "NotesCore", targets: ["NotesCrypto", "NotesAPI", "NotesSync"])
     ],
+    dependencies: [
+        .package(url: "git@github.com:newlix/OneDB.git", exact: "0.5.0")
+    ],
     targets: [
         .target(name: "NotesCrypto", swiftSettings: warningsAreErrors),
         .target(name: "NotesAPI", swiftSettings: warningsAreErrors),
         // One target for the store and the sync: the sync rules read store internals (base, revision, isDirty) that must
         // not be public.
         .target(
-            name: "NotesSync", dependencies: ["NotesCrypto", "NotesAPI"],
+            name: "NotesSync", dependencies: ["NotesCrypto", "NotesAPI", .product(name: "OneDB", package: "OneDB")],
             swiftSettings: warningsAreErrors
         ),
         .target(
@@ -33,7 +36,8 @@ let package = Package(
             swiftSettings: warningsAreErrors
         ),
         .testTarget(
-            name: "NotesSyncTests", dependencies: ["NotesSync", "NotesSyncTestSupport"],
+            name: "NotesSyncTests",
+            dependencies: ["NotesSync", "NotesSyncTestSupport", .product(name: "OneDB", package: "OneDB")],
             swiftSettings: warningsAreErrors
         ),
     ]

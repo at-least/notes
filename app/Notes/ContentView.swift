@@ -16,7 +16,7 @@ struct ContentView: View {
                     guard let offset = offsets.first,
                         let note = model.visibleNotes.indices.contains(offset) ? model.visibleNotes[offset] : nil
                     else { return }
-                    model.delete(note)
+                    model.act { await model.delete(note) }
                 }
             }
             .searchable(text: $model.searchQuery)
@@ -56,7 +56,7 @@ struct ContentView: View {
                             text: Binding(
                                 get: { text },
                                 set: { text in
-                                    model.saveEdit(id: note.id, to: text)
+                                    model.editTyped(id: note.id, to: text)
                                 })
                         )
                         .disabled(model.lockPress?.isWorking == true)
@@ -167,7 +167,7 @@ struct ContentView: View {
 
     private var newNoteButton: some View {
         Button {
-            model.openNewNote()
+            model.act { await model.openNewNote() }
         } label: {
             Label("New Note", systemImage: "square.and.pencil")
         }
@@ -203,7 +203,9 @@ private struct AttentionRow: View {
             Text(words).foregroundStyle(line.isError ? Color.red : Color.secondary)
             if model.undoOffer != nil {
                 Spacer()
-                Button(action: model.undoDelete) {
+                Button {
+                    model.act { await model.undoDelete() }
+                } label: {
                     // The frame is the target.
                     #if os(iOS)
                         Text("Undo")

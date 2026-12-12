@@ -25,6 +25,8 @@ session and cannot read out of the code.
   - Swift: `app/NotesCore/Tests/NotesSyncAcceptanceTests/`. Alone: `cd app/NotesCore && swift test --filter
     NotesSyncAcceptanceTests`.
   - Go: `server/acceptance_test.go` (build tag `acc`, HTTP only).
+  - The store's file from outside the store (an earlier build's file, a refused write): through OneDB, as the store
+    does; no target imports the system's `SQLite3`.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never `notes.example.com` or the user's master key.

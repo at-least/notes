@@ -18,7 +18,7 @@ public actor FakeNotesAPI: NotesAPI {
     var maxPageSize = 500
     var networkDown = false
     var losesResponseAfterApply = false
-    var editDuringPut: (@Sendable (String) -> Void)?
+    var editDuringPut: (@Sendable (String) async -> Void)?
     var changesWait: (@Sendable () async -> Void)?
     var putErrors: [String: NotesAPIError] = [:]
 
@@ -56,7 +56,7 @@ public actor FakeNotesAPI: NotesAPI {
         if networkDown { throw NotesAPIError.network }
         putNoteIDs.append(id)
         if let forced = putErrors[id] { throw forced }
-        editDuringPut?(id)
+        await editDuringPut?(id)
         let existing = notes[id]
         if let existing, existing.version != baseVersion {
             return .conflict(current: noteRow(id, existing))
