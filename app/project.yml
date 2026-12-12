@@ -11,6 +11,10 @@ settings:
 packages:
   NotesCore:
     path: NotesCore
+  # The same release NotesCore's manifest names: the unit tests reach the store's file through it from outside.
+  OneDB:
+    url: git@github.com:newlix/OneDB.git
+    exactVersion: 0.5.0
 targets:
   # xcodegen's platform-list split left the iOS target on iphoneos only, and a simulator destination then demanded a provisioning profile.
   Notes_iOS:
@@ -100,6 +104,7 @@ targets:
       - NotesTests
     dependencies:
       - target: Notes_iOS
+      - package: OneDB
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes.unittests

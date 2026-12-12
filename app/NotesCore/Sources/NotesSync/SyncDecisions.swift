@@ -5,7 +5,7 @@ import NotesCrypto
 
 /// One sync write to one note. It lands only where the note still holds the revision it was read with: a write the app
 /// made meanwhile stands, and the next sync handles the note.
-struct NoteWrite: Equatable {
+struct NoteWrite: Equatable, Sendable {
     let id: String
     /// The note as read before deciding; nil when the store held none, and then `take` inserts it.
     let read: Note?
@@ -20,7 +20,7 @@ struct NoteWrite: Equatable {
     }
 }
 
-enum Edit: Equatable {
+enum Edit: Equatable, Sendable {
     /// The server holds what the note holds: it stands on that version and stops waiting.
     case stand(base: Int)
     /// The note keeps its content, moves onto the server's version and waits to go up again.
@@ -30,14 +30,14 @@ enum Edit: Equatable {
     case remove
 }
 
-struct ConflictCopy: Equatable {
+struct ConflictCopy: Equatable, Sendable {
     let id: String
     let text: String
     let editedAt: Int
 }
 
 /// What an accepted upload leaves of a note the app wrote meanwhile, which keeps waiting.
-enum AcceptedOverAppWrite: Equatable {
+enum AcceptedOverAppWrite: Equatable, Sendable {
     /// The note stands on the version its own upload made, so its next push does not meet that upload.
     case moveOnto(base: Int)
     /// A never-accepted note deleted meanwhile left no row: a delete waiting on the new version keeps the same sync's
@@ -45,7 +45,7 @@ enum AcceptedOverAppWrite: Equatable {
     case deleteWaiting(base: Int, editedAt: Int)
 }
 
-enum ResyncWrite: Equatable {
+enum ResyncWrite: Equatable, Sendable {
     case none
     case started(ids: [String])
     case continued(ids: [String])

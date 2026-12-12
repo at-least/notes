@@ -4,6 +4,7 @@ import NotesAPI
 import NotesCrypto
 import NotesSync
 import Observation
+import Synchronization
 import os
 
 private let storeLog = Logger(subsystem: "com.newlix.notesapp", category: "store")
@@ -241,6 +242,9 @@ struct Selected {
     var locked: LockedState?
     /// The typing of an edit the store refused.
     var unsaved: String?
+    /// The text of the last edit handed to the store while no read of the list holds it yet: the editor shows it
+    /// over the row's text, which a read that started before the edit's write may still hold.
+    var typed: String?
     /// Each New Note press over this note is a new number, so an editor already showing it tells a press from the
     /// one before.
     var focus: UInt?
@@ -424,6 +428,21 @@ struct Session {
     var search = ""
     var selected: Selected?
     var openCopies: [String: OpenCopy] = [:]
+
+    /// Opens `id` from `copy`: nothing typed on the copy before is shown over its text.
+    mutating func show(_ copy: OpenCopy, for id: String) {
+        openCopies[id] = copy
+        if selected?.id == id {
+            selected?.typed = nil
+        }
+    }
+
+    mutating func closeCopy(_ id: String) {
+        openCopies[id] = nil
+        if selected?.id == id {
+            selected?.typed = nil
+        }
+    }
     var sealedHere: [String: Data] = [:]
     var opening: Set<String> = []
     var seal: Seal?
@@ -461,6 +480,13 @@ final class AppModel {
     private var leftNotes: [LeftNote] = []
     /// Bumped by every entry to a route: a result that began under another generation lands nothing.
     private var routeGeneration: UInt = 0
+    /// The number of the last read of the list issued. The store reads side by side, so a later read may land
+    /// first: one issued before it then lands nothing.
+    private var lastListRead: UInt = 0
+    /// The last act asked for, each begun once the one before it ended.
+    private var lastAct: Task<Void, Never>?
+    /// The notes whose open copy has a write of its own in flight.
+    private var copyWrites: Set<String> = []
 
     private let store: LocalStore
     private let sync: Sync
@@ -538,10 +564,10 @@ final class AppModel {
     var detail: Detail? {
         guard let session, let selected = session.selected, let note = selectedNote else { return nil }
         if let copy = session.openCopies[note.id] {
-            return .copy(text: selected.unsaved ?? copy.text)
+            return .copy(text: selected.typed ?? selected.unsaved ?? copy.text)
         }
         if let text = note.text {
-            return .plain(text: selected.unsaved ?? text)
+            return .plain(text: selected.typed ?? selected.unsaved ?? text)
         }
         return Decisions.lockedDetail(
             selected.locked ?? LockedState(), isSealedHere: isSealedHere(note.id), hasPassword: session.password != nil,
@@ -680,7 +706,7 @@ final class AppModel {
             let destination = await launchRoute()
         #endif
         guard generation == routeGeneration else { return }
-        go(destination)
+        await go(destination)
         await syncNow()
     }
 
@@ -689,10 +715,10 @@ final class AppModel {
         return Decisions.route(after: await readRecord(), prompt: prompt)
     }
 
-    private func go(_ destination: Decisions.LaunchRoute) {
+    private func go(_ destination: Decisions.LaunchRoute) async {
         switch destination {
         case .notes:
-            enterNotes(password: nil)
+            await enterNotes(password: nil)
         case .unlock(let prompt, let keyring):
             enter(.unlock(prompt, keyring, FormState(failure: prompt.keychainFailure)))
         case .setup:
@@ -720,7 +746,7 @@ final class AppModel {
         guard generation == routeGeneration, case .noConnection(let prompt) = route else { return }
         let answer = await readRecord()
         guard generation == routeGeneration else { return }
-        go(Decisions.route(after: answer, prompt: prompt))
+        await go(Decisions.route(after: answer, prompt: prompt))
     }
 
     func beginSetup(password: String) async {
@@ -738,13 +764,13 @@ final class AppModel {
             switch outcome {
             case .applied:
                 keychain.save(key)
-                enterNotes(password: password)
+                await enterNotes(password: password)
                 await syncNow()
             case .conflict:
                 let answer = await readRecord()
                 guard generation == routeGeneration else { return }
                 let destination = Decisions.route(after: answer, prompt: .firstDevice)
-                go(destination)
+                await go(destination)
                 if case .unlock = destination {
                     await unlock(with: password)
                 }
@@ -764,7 +790,7 @@ final class AppModel {
             let masterKey = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password) }
             guard generation == routeGeneration else { return }
             keychain.save(masterKey)
-            enterNotes(password: password)
+            await enterNotes(password: password)
             await syncNow()
         } catch {
             logFailure(error)
@@ -773,11 +799,39 @@ final class AppModel {
         }
     }
 
-    private func enterNotes(password: String?) {
-        enter(.notes(Session(password: password)))
+    /// The list is read, and each empty note discarded, before the screen is entered, so no frame of it shows the
+    /// notes empty, an empty note, or no selection.
+    private func enterNotes(password: String?) async {
         let generation = routeGeneration
-        readList(generation)
-        discardEmptyNotes(generation)
+        var rows: [Note] = []
+        var refused: [(attempt: StoreRefusal, error: any Error)] = []
+        do {
+            rows = try await store.notes()
+        } catch {
+            refused.append((.read, error))
+        }
+        var shown: [Note] = []
+        var discarded = false
+        for note in rows {
+            do {
+                if note.text == "", try await store.discardEmptyNote(id: note.id, now: now()) {
+                    discarded = true
+                } else {
+                    shown.append(note)
+                }
+            } catch {
+                shown.append(note)
+                refused.append((.delete, error))
+            }
+        }
+        guard generation == routeGeneration else { return }
+        enter(.notes(Session(password: password, notes: shown)))
+        for refusal in refused {
+            recordRefusal(refusal.attempt, refusal.error, routeGeneration)
+        }
+        if discarded {
+            scheduleSync(routeGeneration)
+        }
         if idiom == .mac {
             select(notes.first?.id)
         }
@@ -935,7 +989,7 @@ final class AppModel {
     /// Rewraps in a task group: one note after another would hold the form for every note's derivations.
     private func rewrapLockedNotes(current: String, new: String) async throws -> [RewrappedNote] {
         let copies = session?.openCopies ?? [:]
-        let locked = try store.notes().filter(\.isLocked)
+        let locked = try await store.notes().filter(\.isLocked)
         return try await withThrowingTaskGroup(of: RewrappedNote?.self) { group in
             for row in locked {
                 guard let oldBlob = row.blob else {
@@ -984,10 +1038,10 @@ final class AppModel {
         guard generation == routeGeneration else { return false }
         let written: [String]
         do {
-            written = try store.rewrapLockedBlobs(
+            written = try await store.rewrapLockedBlobs(
                 kept.notes.map { BlobChange(id: $0.id, expected: $0.oldBlob, blob: $0.newBlob) })
         } catch {
-            storeLog.error("commit's rewrapped blobs were refused: \(String(describing: error), privacy: .public)")
+            storeLog.error("commit's rewrapped blobs were refused: \(storeErrorDescription(error), privacy: .public)")
             land(generation) { $0.keptCommit = kept }
             return true
         }
@@ -998,15 +1052,15 @@ final class AppModel {
             }
             session.selected?.locked = nil
         }
-        readList(generation)
-        setUpDetail(generation)
+        await readList(generation)
+        await setUpDetail(generation)
         scheduleSync(generation)
         guard let left = await settle(notes.filter(\.isLocked), written: written, kept: kept, generation) else {
             return false
         }
         leftNotes = left
-        readList(generation)
-        setUpDetail(generation)
+        await readList(generation)
+        await setUpDetail(generation)
         scheduleSync(generation)
         return true
     }
@@ -1038,7 +1092,7 @@ final class AppModel {
                 }
                 guard generation == routeGeneration else { return nil }
                 let sealed = try NotesCrypto.sealLockedNote(text, key: key)
-                guard try store.rewrapLockedBlobs([BlobChange(id: row.id, expected: blob, blob: sealed)]) == [row.id]
+                guard try await store.rewrapLockedBlobs([BlobChange(id: row.id, expected: blob, blob: sealed)]) == [row.id]
                 else {
                     left.append(LeftNote(id: row.id, blob: blob))
                     continue
@@ -1055,6 +1109,7 @@ final class AppModel {
 
     // MARK: The list, selection, edits
 
+    /// Selects `id` at once. The note left is discarded and the detail read as an act, after the acts before it.
     func select(_ id: String?) {
         guard let session, session.selected?.id != id else { return }
         let generation = routeGeneration
@@ -1065,14 +1120,16 @@ final class AppModel {
                 session.seal = nil
             }
         }
-        if let left, discard(left, generation) {
-            readList(generation)
-            scheduleSync(generation)
+        act {
+            if let left, await self.discard(left, generation) {
+                await self.readList(generation)
+                self.scheduleSync(generation)
+            }
+            await self.setUpDetail(generation)
         }
-        setUpDetail(generation)
     }
 
-    func openNewNote() {
+    func openNewNote() async {
         guard session != nil else { return }
         let generation = routeGeneration
         land(generation) { $0.search = "" }
@@ -1086,21 +1143,22 @@ final class AppModel {
         }
         let id = UUID().uuidString.lowercased()
         do {
-            try store.createNote(id: id, text: "", now: now())
+            try await store.createNote(id: id, text: "", now: now())
         } catch {
             recordRefusal(.create, error, generation)
             return
         }
         endRefusal(of: .create, generation)
-        readList(generation)
-        setUpDetail(generation)
+        await readList(generation)
+        await setUpDetail(generation)
+        guard generation == routeGeneration else { return }
         select(id)
         land(generation) { $0.selected?.focus = 1 }
     }
 
     private func recordRefusal(_ attempt: StoreRefusal, _ error: any Error, _ generation: UInt) {
         storeLog.error(
-            "the store refused the \(String(describing: attempt), privacy: .public): \(String(describing: error), privacy: .public)"
+            "the store refused the \(String(describing: attempt), privacy: .public): \(storeErrorDescription(error), privacy: .public)"
         )
         land(generation) { $0.storeRefusal = attempt }
     }
@@ -1114,71 +1172,111 @@ final class AppModel {
     }
 
     /// True when an empty note was discarded.
-    private func discard(_ id: String, _ generation: UInt) -> Bool {
+    private func discard(_ id: String, _ generation: UInt) async -> Bool {
         do {
-            return try store.discardEmptyNote(id: id, now: now())
+            return try await store.discardEmptyNote(id: id, now: now())
         } catch {
             recordRefusal(.delete, error, generation)
             return false
         }
     }
 
-    private func discardEmptyNotes(_ generation: UInt) {
-        let discarded = notes.filter { $0.text == "" }.map { discard($0.id, generation) }
-        if discarded.contains(true) {
-            readList(generation)
-            scheduleSync(generation)
+    /// Runs an act once the acts asked for before it ended, so the store hears them in the order made: a Task started
+    /// for each reaches it in no set order (two started one after the other were seen reversed). An act asked for in
+    /// a session that ended before its turn is not run: it would land in the next one.
+    func act(_ act: @escaping @MainActor () async -> Void) {
+        let generation = routeGeneration
+        let before = lastAct
+        lastAct = Task {
+            await before?.value
+            guard generation == routeGeneration else { return }
+            await act()
         }
     }
 
-    func saveEdit(id: String, to text: String) {
+    /// Returns once every act asked for so far ended.
+    func settled() async {
+        await lastAct?.value
+    }
+
+    /// An edit typed: shown at once over the row's text or the open copy's, and written as an act.
+    func editTyped(id: String, to text: String) {
+        land(routeGeneration) { session in
+            guard session.selected?.id == id else { return }
+            session.selected?.typed = text
+        }
+        act { await self.saveEdit(id: id, to: text) }
+    }
+
+    func saveEdit(id: String, to text: String) async {
         let generation = routeGeneration
         let written: Bool
         do {
-            written = try write(id: id, to: text, generation)
+            written = try await write(id: id, to: text, generation)
         } catch {
-            storeLog.error("the store refused an edit: \(String(describing: error), privacy: .public)")
+            storeLog.error("the store refused an edit: \(storeErrorDescription(error), privacy: .public)")
             land(generation) { session in
                 if session.selected?.id == id {
                     session.selected?.unsaved = text
+                    if session.selected?.typed == text {
+                        session.selected?.typed = nil
+                    }
                 }
             }
             return
         }
-        guard written else { return }
+        guard written else {
+            land(generation) { session in
+                if session.selected?.id == id, session.selected?.typed == text {
+                    session.selected?.typed = nil
+                }
+            }
+            return
+        }
         land(generation) { session in
             if session.selected?.id == id {
                 session.selected?.unsaved = nil
             }
         }
-        readList(generation)
-        setUpDetail(generation)
+        await readList(generation)
+        await setUpDetail(generation)
         scheduleSync(generation)
     }
 
     /// False when the row moved meanwhile (locked, deleted, gone, or a copy's blob replaced): the keystroke is dropped.
-    private func write(id: String, to text: String, _ generation: UInt) throws -> Bool {
-        if let copy = session?.openCopies[id] {
-            let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
-            guard
-                try store.replaceLockedBlobs(
+    private func write(id: String, to text: String, _ generation: UInt) async throws -> Bool {
+        if session?.openCopies[id] != nil {
+            // A change's commit gives an open copy its new blob: one that came while this write waited is written
+            // against once more.
+            copyWrites.insert(id)
+            defer { copyWrites.remove(id) }
+            for _ in 1...2 {
+                guard let copy = session?.openCopies[id] else { break }
+                let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
+                if try await store.replaceLockedBlobs(
                     [BlobChange(id: id, expected: copy.blob, blob: blob)], now: now()
-                ) == [id]
-            else {
-                land(generation) { $0.openCopies[id] = nil }
-                readList(generation)
-                setUpDetail(generation)
-                return false
+                ) == [id] {
+                    // The copy was closed or given another blob meanwhile (a relock): the row keeps what was written.
+                    land(generation) { session in
+                        guard session.openCopies[id]?.blob == copy.blob else { return }
+                        session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
+                        if session.selected?.typed == text {
+                            session.selected?.typed = nil
+                        }
+                        Self.adopt(blob, key: nil, of: id, in: &session)
+                    }
+                    return true
+                }
+                if session?.openCopies[id]?.blob == copy.blob { break }
             }
-            land(generation) { session in
-                session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
-                Self.adopt(blob, key: nil, of: id, in: &session)
-            }
-            return true
+            land(generation) { $0.closeCopy(id) }
+            await readList(generation)
+            await setUpDetail(generation)
+            return false
         }
-        guard try store.setText(id: id, text: text, now: now()) else {
-            readList(generation)
-            setUpDetail(generation)
+        guard try await store.setText(id: id, text: text, now: now()) else {
+            await readList(generation)
+            await setUpDetail(generation)
             return false
         }
         return true
@@ -1192,7 +1290,7 @@ final class AppModel {
         switch Decisions.lockRoute(noteIsOpen: isOpen(note.id), verifiedPassword: session.password) {
         case .relock:
             land(generation) { session in
-                session.openCopies[note.id] = nil
+                session.closeCopy(note.id)
                 session.selected?.locked = LockedState(isRelocked: true)
             }
         case .sheet:
@@ -1226,31 +1324,32 @@ final class AppModel {
         case .present(let fetched):
             keyring = fetched
         case .missing(let answer):
-            return landSeal(Decisions.sealEnd(answer), made: nil, of: id, with: password, generation)
+            return await landSeal(Decisions.sealEnd(answer), made: nil, of: id, with: password, generation)
         }
         do {
             _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password.text) }
         } catch {
             logFailure(error)
-            return landSeal(Decisions.sealEnd(verificationFailed: error), made: nil, of: id, with: password, generation)
+            return await landSeal(Decisions.sealEnd(verificationFailed: error), made: nil, of: id, with: password, generation)
         }
         do {
             let key = try await runCrypto { try NotesCrypto.makeLockedNoteKey(id: id, password: password.text) }
             guard generation == routeGeneration else { return }
-            var made: Data?
-            let sealed = try store.sealPlainNote(id: id, now: now()) { text in
+            let made = Mutex<Data?>(nil)
+            let sealed = try await store.sealPlainNote(id: id, now: now()) { text in
                 let blob = try NotesCrypto.sealLockedNote(text, key: key)
-                made = blob
+                made.withLock { $0 = blob }
                 return blob
             }
-            landSeal(sealed ? .sealed : .gone, made: sealed ? made : nil, of: id, with: password, generation)
+            await landSeal(
+                sealed ? .sealed : .gone, made: sealed ? made.withLock { $0 } : nil, of: id, with: password, generation)
         } catch {
             logFailure(error)
-            landSeal(.failed, made: nil, of: id, with: password, generation)
+            await landSeal(.failed, made: nil, of: id, with: password, generation)
         }
     }
 
-    private func landSeal(_ end: SealEnd, made blob: Data?, of id: String, with password: KeyPassword, _ generation: UInt) {
+    private func landSeal(_ end: SealEnd, made blob: Data?, of id: String, with password: KeyPassword, _ generation: UInt) async {
         let outcome = Decisions.sealOutcome(end, of: id, password: password, selectedID: selectedNoteID)
         guard
             land(
@@ -1260,14 +1359,14 @@ final class AppModel {
                     session.sealedHere[id] = blob ?? session.sealedHere[id]
                 })
         else { return }
-        readList(generation)
-        setUpDetail(generation)
+        await readList(generation)
+        await setUpDetail(generation)
         trigger(outcome.sync, generation)
     }
 
     // MARK: Open a locked note
 
-    private func setUpDetail(_ generation: UInt) {
+    private func setUpDetail(_ generation: UInt) async {
         guard generation == routeGeneration, let session, let selected = session.selected, let note = selectedNote
         else { return }
         let setup = Decisions.detailSetup(
@@ -1275,7 +1374,7 @@ final class AppModel {
             isSealedHere: isSealedHere(note.id), hasPassword: session.password != nil,
             isOpening: session.opening.contains(note.id))
         land(generation) { $0.selected?.locked = setup.state }
-        guard setup.startsOpen, let password = session.password, let blob = beginOpen(note.id, generation) else { return }
+        guard setup.startsOpen, let password = session.password, let blob = await beginOpen(note.id, generation) else { return }
         Task {
             await finishOpen(note.id, from: blob, with: .session(password), generation)
         }
@@ -1283,19 +1382,19 @@ final class AppModel {
 
     func openLockedNote(id: String, password: String) async {
         let generation = routeGeneration
-        guard let blob = beginOpen(id, generation) else { return }
+        guard let blob = await beginOpen(id, generation) else { return }
         await finishOpen(id, from: blob, with: .typed(password), generation)
     }
 
     func openLockedNote(id: String) async {
         let generation = routeGeneration
-        guard let password = session?.password, let blob = beginOpen(id, generation) else { return }
+        guard let password = session?.password, let blob = await beginOpen(id, generation) else { return }
         await finishOpen(id, from: blob, with: .session(password), generation)
     }
 
     /// The blob an open derives from, or nil when no open begins: one open per note, for the selected note's
     /// locked state alone.
-    private func beginOpen(_ id: String, _ generation: UInt) -> Data? {
+    private func beginOpen(_ id: String, _ generation: UInt) async -> Data? {
         guard let session, session.selected?.id == id, session.selected?.locked != nil, !session.opening.contains(id)
         else { return nil }
         land(generation) { session in
@@ -1303,7 +1402,7 @@ final class AppModel {
             session.selected?.locked?.failure = nil
         }
         do {
-            if let blob = try lockedBlob(of: id) {
+            if let blob = try await lockedBlob(of: id) {
                 return blob
             }
             landOpen(.gone, of: id, generation)
@@ -1338,7 +1437,7 @@ final class AppModel {
             guard generation == routeGeneration else { return }
             let stored: Data?
             do {
-                stored = try lockedBlob(of: id)
+                stored = try await lockedBlob(of: id)
             } catch {
                 logFailure(error)
                 end = .rowUnreadable
@@ -1358,7 +1457,7 @@ final class AppModel {
                 guard let moved = await moveToSessionsPassword(id, copy, under: held, generation) else { return }
                 end = moved
             } else {
-                land(generation) { $0.openCopies[id] = copy }
+                land(generation) { $0.show(copy, for: id) }
                 end = .opened
             }
             break
@@ -1418,13 +1517,13 @@ final class AppModel {
                 let key = try await runCrypto { try NotesCrypto.makeLockedNoteKey(id: id, password: current) }
                 guard generation == routeGeneration else { return nil }
                 let sealed = try NotesCrypto.sealLockedNote(copy.text, key: key)
-                guard try store.rewrapLockedBlobs([BlobChange(id: id, expected: copy.blob, blob: sealed)]) == [id]
+                guard try await store.rewrapLockedBlobs([BlobChange(id: id, expected: copy.blob, blob: sealed)]) == [id]
                 else {
                     return .moved
                 }
-                land(generation) { $0.openCopies[id] = OpenCopy(key: key, text: copy.text, blob: sealed) }
-                readList(generation)
-                setUpDetail(generation)
+                land(generation) { $0.show(OpenCopy(key: key, text: copy.text, blob: sealed), for: id) }
+                await readList(generation)
+                await setUpDetail(generation)
                 scheduleSync(generation)
                 return .opened
             } catch {
@@ -1433,17 +1532,17 @@ final class AppModel {
             }
         }
         do {
-            guard try lockedBlob(of: id) == copy.blob else { return .moved }
+            guard try await lockedBlob(of: id) == copy.blob else { return .moved }
         } catch {
             logFailure(error)
             return .rowUnreadable
         }
-        land(generation) { $0.openCopies[id] = copy }
+        land(generation) { $0.show(copy, for: id) }
         return .opened
     }
 
-    private func lockedBlob(of id: String) throws -> Data? {
-        guard let row = try store.note(id: id), row.isLocked else { return nil }
+    private func lockedBlob(of id: String) async throws -> Data? {
+        guard let row = try await store.note(id: id), row.isLocked else { return nil }
         return row.blob
     }
 
@@ -1463,32 +1562,32 @@ final class AppModel {
 
     // MARK: Delete and undo
 
-    func delete(_ row: Note) {
+    func delete(_ row: Note) async {
         guard let session else { return }
         let generation = routeGeneration
-        let clearedSelection = session.selected?.id == row.id
         let neighbor =
             idiom == .mac
             ? Decisions.selectionAfterDelete(deletedID: row.id, in: visibleNotes.map(\.id), selectedID: session.selected?.id)
             : nil
         let deleted: Note?
         do {
-            deleted = try store.deleteNote(id: row.id, now: now())
+            deleted = try await store.deleteNote(id: row.id, now: now())
         } catch {
             recordRefusal(.delete, error, generation)
             return
         }
         guard let deleted else {
-            readList(generation)
-            setUpDetail(generation)
+            await readList(generation)
+            await setUpDetail(generation)
             return
         }
         endRefusal(of: .delete, generation)
+        let clearedSelection = selectedNoteID == row.id
         offerUndo(UndoOffer(note: deleted, clearedSelection: clearedSelection), generation)
-        land(generation) { $0.openCopies[row.id] = nil }
-        readList(generation)
-        setUpDetail(generation)
-        if clearedSelection {
+        land(generation) { $0.closeCopy(row.id) }
+        await readList(generation)
+        await setUpDetail(generation)
+        if clearedSelection, generation == routeGeneration {
             select(neighbor)
         }
         scheduleSync(generation)
@@ -1514,23 +1613,25 @@ final class AppModel {
         }
     }
 
-    func undoDelete() {
+    func undoDelete() async {
         guard let offer = session?.undoOffer else { return }
         let generation = routeGeneration
         do {
-            try store.restore(offer.note)
+            try await store.restore(offer.note)
         } catch {
             recordRefusal(.undo, error, generation)
             return
         }
         land(generation) { session in
+            guard session.undoOffer?.token == offer.token else { return }
             session.undoOffer = nil
             if session.storeRefusal == .undo {
                 session.storeRefusal = nil
             }
         }
-        readList(generation)
-        setUpDetail(generation)
+        await readList(generation)
+        await setUpDetail(generation)
+        guard generation == routeGeneration else { return }
         if selectedNoteID == nil, offer.clearedSelection {
             select(offer.note.id)
         }
@@ -1539,7 +1640,7 @@ final class AppModel {
 
     // MARK: Becoming active, sync, a stale key
 
-    func appBecameActive() {
+    func appBecameActive() async {
         switch route {
         case .notes:
             trigger(.atOnce, routeGeneration)
@@ -1547,7 +1648,7 @@ final class AppModel {
             let generation = routeGeneration
             Task { await recheck(generation) }
         case .unlock(_, _, let form) where !form.isWorking:
-            unlockFromKeychain()
+            await unlockFromKeychain()
         case .launching, .setup, .unlock, .ending:
             break
         }
@@ -1557,9 +1658,9 @@ final class AppModel {
     ///
     /// A device unlocked since the launch's read gives the key up now. Only a launch whose read failed reaches the
     /// unlock screen with the item in place, so any other unlock screen reads nothing here.
-    private func unlockFromKeychain() {
+    private func unlockFromKeychain() async {
         guard Decisions.unlockPrompt(after: keychain.read()) == nil else { return }
-        enterNotes(password: nil)
+        await enterNotes(password: nil)
         trigger(.atOnce, routeGeneration)
     }
 
@@ -1576,14 +1677,25 @@ final class AppModel {
             return await loseSession()
         }
         land(generation) { $0.status = answer }
-        let read = readList(generation)
-        land(generation) { session in
-            let rows = session.notes
-            session.openCopies = session.openCopies.filter { id, copy in
-                read && rows.contains { $0.id == id && $0.blob == copy.blob }
+        await readList(generation)
+        await closeCopiesWhoseRowMoved(generation)
+        await setUpDetail(generation)
+    }
+
+    /// Closes each copy whose row holds another blob than it was opened from (the server sent another), none, or
+    /// cannot be read. A copy whose own write is in flight is left alone: its row already holds what it wrote.
+    private func closeCopiesWhoseRowMoved(_ generation: UInt) async {
+        for (id, copy) in session?.openCopies ?? [:] where !copyWrites.contains(id) {
+            do {
+                guard try await lockedBlob(of: id) == copy.blob else {
+                    land(generation) { $0.closeCopy(id) }
+                    continue
+                }
+            } catch {
+                logFailure(error)
+                land(generation) { $0.closeCopy(id) }
             }
         }
-        setUpDetail(generation)
     }
 
     private func trigger(_ sync: SyncTrigger, _ generation: UInt) {
@@ -1616,17 +1728,29 @@ final class AppModel {
         let generation = routeGeneration
         let answer = await readRecord()
         guard generation == routeGeneration else { return }
-        go(Decisions.route(after: answer, prompt: .changedElsewhere))
+        await go(Decisions.route(after: answer, prompt: .changedElsewhere))
     }
 
     // MARK: Reads
 
     /// True when the read landed.
     @discardableResult
-    private func readList(_ generation: UInt) -> Bool {
+    private func readList(_ generation: UInt) async -> Bool {
+        guard generation == routeGeneration else { return true }
+        lastListRead &+= 1
+        let read = lastListRead
         do {
-            let rows = try store.notes()
-            land(generation) { $0.notes = rows }
+            let rows = try await store.notes()
+            // Superseded by a read issued after it in the same session, which lands a list at least as new.
+            guard read == lastListRead else { return true }
+            land(generation) { session in
+                session.notes = rows
+                if let selected = session.selected,
+                    rows.contains(where: { $0.id == selected.id && $0.text == selected.typed })
+                {
+                    session.selected?.typed = nil
+                }
+            }
         } catch {
             recordRefusal(.read, error, generation)
             return false

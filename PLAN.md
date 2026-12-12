@@ -85,7 +85,7 @@ app/
   NotesTests/           unit tests of the app's decisions and of the model over a store of its own
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
-                        target); no UI, no third-party dependency. Test targets: NotesSyncAcceptanceTests
+                        target); no UI, and one dependency, OneDB. Test targets: NotesSyncAcceptanceTests
                         (entry points only), NotesSyncTests, NotesCryptoTests, and NotesSyncTestSupport,
                         which holds the fake server (FakeNotesAPI)
 ```
@@ -312,10 +312,29 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ## Client store and sync (NotesSync: LocalStore, Sync)
 
-System SQLite through `import SQLite3`, in the app container; no third-party dependency. A store file is stamped with
-the format's version (`PRAGMA user_version`) when it is made or rebuilt. A file with no stamp gets the schema when it
-is new and is rebuilt in place when it holds a `notes` table; one stamped by a later build is refused, so the store
-does not open.
+SQLite through [OneDB](https://github.com/newlix/OneDB), the release `Package.swift` names; it carries its own
+SQLite, so no target imports the system's (`SQLite3`). One file in the app container: a writer and four readers, each
+on a thread of its own, WAL, foreign keys enforced, every commit synced. Every store call is awaited and runs off the
+main actor; a write is one transaction, and the seal of a lock runs inside it, so no other write lands between the
+read of the text and the row's new blob. A read is ordered after a write only once that write was awaited: two calls
+awaited side by side may read the file as it stood before either.
+
+`LocalStore.open(path:)` makes the file and its schema, and answers `LocalStoreError.newerFile` for one stamped by a
+later build; the app opens it when its window first appears, behind a progress indicator, and shows "Can't Open
+Notes" when the opening fails. The stamp is the format's version (`PRAGMA user_version`), written when the file is
+made or rebuilt. A file with no stamp gets the schema when it is new and is rebuilt in place when it holds a `notes`
+table. The app never closes its store; `close()` returns once the file is closed and its `-wal` gone, for a caller
+that reads the file afterwards.
+
+**Order**: a view starts no task of its own. An act the user asks for (a delete, a new note, an undo, an edit) goes
+to the model's one chain, `act`, and begins once the acts before it ended, so the store hears them as they were made:
+a Task started for each was seen reaching it in the other order. A selection lands the moment it is made; the note it
+leaves is discarded and the detail read as an act. An edit's text is shown the moment it is typed (`editTyped`), on
+an open copy as on a plain note and over a refused edit's text: the detail shows it until the store is read holding
+it, since a read that began before the edit's write may land the text before it. A read of the list lands only when
+no later one was issued in the session, the store's reads running side by side. The notes screen is entered only
+once its list is read and its empty notes discarded, so no frame shows it empty or without a selection. After a sync
+a copy is closed only against a read of its own row made after the sync's read of the list.
 
 ```sql
 CREATE TABLE notes (
@@ -344,7 +363,7 @@ a note created, edited, deleted (removed, never uploaded) and undone during its 
 the revision the upload read, or the answer would mark the undone edit clean. A row a sync inserts (a pulled note, a
 conflict copy, the first-upload tombstone) takes `revision = 0`, which no editor write takes. A text write lands only on a living plain row (`setText` says whether it did):
 a keystroke on a row that was locked or deleted meanwhile writes nothing, and the list and the detail are read again
-from the store. The editor's text is the store's: a sync that replaces a clean open note's text (another device's
+from the store. The editor's text is the store's once the edit is stored (Order, above): a sync that replaces a clean open note's text (another device's
 edit) is followed by the editor, which shows the new text with the caret at its end, so the next keystroke never
 writes the old text over the pulled one; a sync that removes the open note closes its editor. An empty note is
 discarded when it is left (the selection moves off it or clears) and each time the notes screen is entered, by the
@@ -600,9 +619,12 @@ Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6
    with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each checkout's own simulator device, `notes-<checkout folder>`, made by the gate and passed by id.
-   Unit tests in `app/NotesTests`, UI tests in `app/UITests`.
+   Unit tests in `app/NotesTests`, UI tests in `app/UITests`. A test that reaches the store's file from outside the
+   store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
+   bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    Gate `scripts/app-gate.sh` on the mini: `scripts/swift-format.sh lint`, `swift test` in `NotesCore`, the
-   script's grep refusals, `xcodegen generate`, then `xcodebuild` (never `/usr/bin/xcodebuild`) build on the macOS
+   script's grep refusals (`@testable` and `import SQLite3` in no target under `app`; a Task a view starts for an
+   act), `xcodegen generate`, then `xcodebuild` (never `/usr/bin/xcodebuild`) build on the macOS
    destination and on the checkout's simulator, and test on it, a run that xcodebuild restarted after a crash failing
    the gate; macOS UI tests stay out of the gate (macOS 27.2 beta XCUITest infrastructure is unreliable — see the
    script).
@@ -633,7 +655,8 @@ What is kept, and the query that reads it:
   run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id
   and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy written.
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
-  did not open, a lost session. `store`: each store refusal with its SQLite error. `keychain`: a failed read or add
+  did not open, a lost session. `store`: each store refusal with the store's error (a value a row holds is left
+  out). `keychain`: a failed read or add
   with its OSStatus. No password, key, note text, title or blob.
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
   device connected).

@@ -79,7 +79,7 @@ public actor Sync {
             record.failure = String(describing: error)
             end = SyncEnd(error)
         } catch {
-            record.failure = String(describing: error)
+            record.failure = storeErrorDescription(error)
             end = .cantSync
         }
         record.end = end
@@ -106,15 +106,15 @@ public actor Sync {
     private func push(
         key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals, record: inout SyncRun
     ) async throws {
-        for id in try store.dirtyNoteIDs() {
-            guard let note = try store.note(id: id) else { continue }
+        for id in try await store.dirtyNoteIDs() {
+            guard let note = try await store.note(id: id) else { continue }
             let content = try SyncDecisions.wireContent(of: note, key: key)
             do {
                 let outcome = try await api.putNote(id: note.id, baseVersion: note.base, content: content)
                 let write = try SyncDecisions.pushWrite(
                     local: note, outcome: outcome, key: key, timeZone: timeZone,
                     newID: { UUID().uuidString.lowercased() })
-                let landed = try store.writePushAnswer(write)
+                let landed = try await store.writePushAnswer(write)
                 if landed { record.pushed += 1 }
                 if landed, let copy = write.copy, case .conflict(let current?) = outcome {
                     record.copies.append(WrittenCopy(noteID: note.id, serverVersion: current.version, copyID: copy.id))
@@ -131,7 +131,7 @@ public actor Sync {
 
     /// A note the pull leaves waiting (a rebase on a restored server, or the sweep at a resync's end) goes in the record.
     private func pull(key: SymmetricKey, record: inout SyncRun) async throws {
-        var point = try store.pullPoint()
+        var point = try await store.pullPoint()
         var since = point.resume
         while true {
             let page = try await api.changes(since: since)
@@ -145,9 +145,9 @@ public actor Sync {
             case .apply(let write):
                 resync = write
             }
-            let local = try store.notes(ids: page.notes.map(\.id))
+            let local = try await store.notes(ids: page.notes.map(\.id))
             let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
-            let written = try store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
+            let written = try await store.writePullPage(writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
             record.pulled += page.notes.count
             if written.markedDirty > 0 { record.leftDirty = true }
             point = written.point

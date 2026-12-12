@@ -30,8 +30,20 @@ step "swift test (NotesCore)"
 ( cd app/NotesCore && swift test )
 
 step "grep refusals"
-if grep -rnE '@testable|import SQLite3' app/NotesCore/Tests/NotesSyncAcceptanceTests/; then
+if grep -rn '@testable' app/NotesCore/Tests/NotesSyncAcceptanceTests/; then
     echo "NotesSyncAcceptanceTests reaches past the entry points" >&2
+    exit 1
+fi
+
+if grep -rln --include='*.swift' --exclude-dir=.build --exclude-dir=SourcePackages 'import SQLite3' app; then
+    echo "a target imports the system's SQLite: the store's file is reached through OneDB alone" >&2
+    exit 1
+fi
+
+# A view that starts a Task for an act sends it to the store in no set order: model.act { await model.… }, or
+# model.editTyped for an edit (PLAN.md, Order).
+if grep -rnE --include='*.swift' --exclude=AppModel.swift 'Task \{ await model\.(select|delete|openNewNote|undoDelete|saveEdit)\(' app/Notes; then
+    echo "a view starts a Task for an act: it goes through model.act, an edit through model.editTyped" >&2
     exit 1
 fi
 
