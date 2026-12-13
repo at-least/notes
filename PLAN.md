@@ -58,8 +58,8 @@ These are settled; do not reopen them in code or in questions.
 
 ## Repository layout
 
-One repo, cloned on the mini and on lab. Swift builds and tests on the mini alone; the server's gate runs on either
-(global CLAUDE.md, "Machines").
+One repo, cloned on the mini and on lab. The gate runs on the mini (Swift builds and tests there alone); the server's
+gate runs on lab too, as a builder's check (global CLAUDE.md, "Machines").
 
 ```
 README.md               the one file for people; opens by saying agents write the project
@@ -77,9 +77,11 @@ server/                 Swift package `notes-server`, built and tested on the mi
                         the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures
   Tests/NotesStoreTests/
                         the store's unit tests
+scripts/gate.sh         the gate: the server's then the app's, once; --checks for a builder, passed for the record
+scripts/gate-lib.sh     the steps a gate is made of and the pass record; gate-lib-test.sh holds them
+scripts/server-gate.sh  8 s once built; alone on lab too
+scripts/app-gate.sh     about 40 min alone
 scripts/deploy.sh       run on lab: build the release binary, install ~/.local/bin/notes, restart notes.service
-
-scripts/app-gate.sh     run on the mini
 scripts/swift-format.sh lint|format: every Swift file under app/ and server/, with .swift-format
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
@@ -606,6 +608,12 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 
 Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6 on the mini.
 
+The gate is `scripts/gate.sh`, the whole suite once for every change ready, and nobody else runs the whole suite: a
+builder beside others runs `scripts/gate.sh --checks` and the tests of what it touched. A format, build or rule check
+that fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows
+every failure; the last line names them all and nothing is recorded. A pass records the working copy's tree, and a
+change whose tree is recorded is merged on that record.
+
 1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneDB), `NotesHTTP` (the
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
@@ -633,12 +641,12 @@ Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. A test that reaches the store's file from outside the
    store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
-   Gate `scripts/app-gate.sh` on the mini: `scripts/swift-format.sh lint`, `swift test` in `NotesCore`, the
-   script's grep refusals (`@testable` and `import SQLite3` in no target under `app`; a Task a view starts for an
-   act), `xcodegen generate`, then `xcodebuild` (never `/usr/bin/xcodebuild`) build on the macOS
-   destination and on the checkout's simulator, and test on it, a run that xcodebuild restarted after a crash failing
-   the gate; macOS UI tests stay out of the gate (macOS 27.2 beta XCUITest infrastructure is unreliable — see the
-   script).
+   The app's gate, `scripts/app-gate.sh`, on the mini, ends at once at a failing `scripts/swift-format.sh lint`, rule
+   check (`@testable` and `import SQLite3` in no target under `app`; a Task a view starts for an act), `xcodegen
+   generate` or `xcodebuild` build (never `/usr/bin/xcodebuild`) on the macOS destination and on the checkout's
+   simulator; then its test steps run, each to its end: `swift test` in `NotesCore`, and `xcodebuild test` on the
+   simulator, a run that xcodebuild restarted after a crash failing that step. macOS UI tests stay out (macOS 27.2
+   beta XCUITest infrastructure is unreliable — see the script).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.
@@ -656,9 +664,9 @@ What is kept, and the query that reads it:
   `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh lab journalctl -u notes -g listening`).
-- App gate runs: `scripts/app-gate.sh` appends a line per step to `~/.cache/notes-gate/runs.tsv` on the machine
-  that ran it, and one at exit: UTC time, short HEAD, `clean` or `dirty`, the checkout's path, the step (at exit,
-  `exit <status> after <last step>`).
+- Gate passes: each gate appends one line to `~/.cache/notes-gate/passes.tsv` on the machine that ran it, when
+  every step passed: UTC time, the gate (`server` or `app`), the tree of the working copy, the checkout's path. A
+  failing run records nothing.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed.
