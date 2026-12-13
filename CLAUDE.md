@@ -12,10 +12,18 @@ session and cannot read out of the code.
 
 ## Gates
 
-- `scripts/app-gate.sh`, on the mini: about 40 min alone.
-- `scripts/server-gate.sh`, on the mini or lab: 8 s once built (2026-12-13, the mini); a cold build takes minutes.
-- The app gate outlives a 10-minute background shell: `nohup scripts/app-gate.sh > gate.log 2>&1 &`, then read
-  the log for `app gate: OK`.
+- `scripts/gate.sh` is the gate: the whole suite, once, for every change ready. It runs `scripts/server-gate.sh`
+  (8 s once built, a cold build takes minutes) and then `scripts/app-gate.sh` (about 40 min alone), on the mini.
+  On lab `scripts/server-gate.sh` runs alone.
+- A format, build or rule check that fails ends the gate at once. A test step that fails is named and the other test
+  steps run; the last line names every step that failed, and nothing is recorded. A pass records the working copy's
+  tree in `~/.cache/notes-gate/passes.tsv`, and `scripts/gate.sh passed` says whether a tree is there: a change whose
+  tree is recorded is merged on that and not gated again.
+- A builder working beside others runs `scripts/gate.sh --checks` and its own tests with their neighbours, writes
+  how many ran in `Gate:`, and leaves the test steps to the gate. `scripts/gate-lib-test.sh` holds the gate's own
+  behavior (`scripts/gate-lib.sh`).
+- The gate outlives a 10-minute background shell: `nohup scripts/gate.sh > gate.log 2>&1 &`, then read the log
+  for `gate: OK`.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one.
 
 ## Where a new test goes

@@ -42,15 +42,19 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 
 @Test func aWriteIsNotCancelledByItsRequest() async throws {
     try await withServer { s in
-        // Another connection holds the writer: the request's write waits for it, and the client leaves meanwhile.
+        // Another connection holds the writer, so the request's write waits for it.
         let (held, holder) = try await holdTheWriter(of: s)
-        let request = Task { try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x")) }
-        try await Task.sleep(for: .milliseconds(50))
-        request.cancel()
-        _ = try? await request.value
+        let port = try #require(s.client.baseURL.port)
+        // The whole request goes out on a connection of the test's own, which is then closed at once: the client is
+        // gone before the server can answer. (URLSession, cancelled on a clock, was sometimes gone before it had
+        // sent anything, under the gate's load.)
+        let connection = try RawConnection(host: "127.0.0.1", port: port)
+        let body = try noteBody(base: 0, deleted: false, blob: blobOf("x"))
+        let head = "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+        try connection.send(Data(head.utf8) + body)
+        connection.end()
         try await held.value
         await holder.close()
-        // The request that asked is gone, so nothing can be awaited for its write: the feed is read until it lands.
         for _ in 0..<200 {
             let changes = try await s.client.changes(since: 0)
             if try changePage(changes).notes.map(\.id) == [noteA] { return }
