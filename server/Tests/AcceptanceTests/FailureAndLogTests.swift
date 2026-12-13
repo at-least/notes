@@ -226,7 +226,9 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     let served = try await serve(database: path, signals: [.sigusr1])
     #expect(try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
     #expect(FileManager.default.fileExists(atPath: path + "-wal"), "the served database kept no -wal file")
-    raise(SIGUSR1)
+    // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
+    // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
+    kill(getpid(), SIGUSR1)
     do {
         try await served.running.value
     } catch {
