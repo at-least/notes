@@ -8,6 +8,13 @@ options:
 settings:
   base:
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    # The compiler settings every Swift package's targets take (/style's swift.md): a warning fails the build, an
+    # existential writes `any`, a member is seen through an import the file writes itself, an import is internal to
+    # the file's module, and an unsafe construct is marked `unsafe` where it stands.
+    SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY: YES
+    SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY: YES
+    SWIFT_UPCOMING_FEATURE_INTERNAL_IMPORTS_BY_DEFAULT: YES
+    SWIFT_STRICT_MEMORY_SAFETY: YES
 packages:
   NotesCore:
     path: NotesCore
