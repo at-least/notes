@@ -1041,7 +1041,7 @@ final class AppModel {
             written = try await store.rewrapLockedBlobs(
                 kept.notes.map { BlobChange(id: $0.id, expected: $0.oldBlob, blob: $0.newBlob) })
         } catch {
-            storeLog.error("commit's rewrapped blobs were refused: \(storeErrorDescription(error), privacy: .public)")
+            storeLog.error("commit's rewrapped blobs were refused: \(String(describing: error), privacy: .public)")
             land(generation) { $0.keptCommit = kept }
             return true
         }
@@ -1158,7 +1158,7 @@ final class AppModel {
 
     private func recordRefusal(_ attempt: StoreRefusal, _ error: any Error, _ generation: UInt) {
         storeLog.error(
-            "the store refused the \(String(describing: attempt), privacy: .public): \(storeErrorDescription(error), privacy: .public)"
+            "the store refused the \(String(describing: attempt), privacy: .public): \(String(describing: error), privacy: .public)"
         )
         land(generation) { $0.storeRefusal = attempt }
     }
@@ -1214,7 +1214,7 @@ final class AppModel {
         do {
             written = try await write(id: id, to: text, generation)
         } catch {
-            storeLog.error("the store refused an edit: \(storeErrorDescription(error), privacy: .public)")
+            storeLog.error("the store refused an edit: \(String(describing: error), privacy: .public)")
             land(generation) { session in
                 if session.selected?.id == id {
                     session.selected?.unsaved = text

@@ -79,7 +79,7 @@ public actor Sync {
             record.failure = String(describing: error)
             end = SyncEnd(error)
         } catch {
-            record.failure = storeErrorDescription(error)
+            record.failure = String(describing: error)
             end = .cantSync
         }
         record.end = end

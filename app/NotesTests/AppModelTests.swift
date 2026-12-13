@@ -187,7 +187,7 @@ struct AppModelTests {
 
     /// The store's file through a connection of the test's own, closed once `work` returns or throws.
     private func withFile<T>(_ work: (SQLiteDatabase) async throws -> T) async throws -> T {
-        let db = try SQLiteDatabase(path: storePath.path)
+        let db = try SQLiteDatabase(path: storePath.path, file: .mustExist)
         do {
             let value = try await work(db)
             await db.close()
@@ -1644,7 +1644,7 @@ struct AppModelTests {
 
     /// Holds the store's writer for `seconds` from another connection, and returns once it holds it.
     private func holdTheWriter(_ seconds: Double) async throws -> Task<Void, Error> {
-        let holder = try SQLiteDatabase(path: storePath.path)
+        let holder = try SQLiteDatabase(path: storePath.path, file: .mustExist)
         let held = Task { try await holder.write { _ in Thread.sleep(forTimeInterval: seconds) } }
         try await Task.sleep(for: .milliseconds(50))
         return held

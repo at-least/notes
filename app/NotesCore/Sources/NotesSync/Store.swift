@@ -29,15 +29,6 @@ enum LocalStoreError: Error, CustomStringConvertible, LocalizedError {
 
 private let noteColumns: SQL = "id, text, blob, edited_at, base_version, deleted, dirty, revision"
 
-/// An error as a log line shows it. A column the store found of another type is named without what it holds: that
-/// may be a note's text, and the app's log lines are public.
-public func storeErrorDescription(_ error: any Error) -> String {
-    guard case SQLiteError.mismatch(let column, let sql, let wanted, _) = error else {
-        return String(describing: error)
-    }
-    return "column \(column) of \(sql) does not read as \(wanted)"
-}
-
 private let resumeKey = "resume"
 private let epochKey = "epoch"
 private let resyncKey = "resync"
@@ -107,7 +98,7 @@ public final class LocalStore: Sendable {
     /// Opens the store file at `path`, creating it when missing; a file with notes and no version stamp is rebuilt into
     /// this build's table, its notes kept.
     public static func open(path: URL) async throws -> LocalStore {
-        let database = try SQLiteDatabase(path: path.path)
+        let database = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
         let version: Int = try await database.read { tx in try tx.value("PRAGMA user_version") } ?? 0
         switch version {
         case LocalStore.fileVersion:

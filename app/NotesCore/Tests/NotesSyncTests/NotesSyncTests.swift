@@ -1521,8 +1521,8 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
 
 /// The store's file through a connection of its own, closed once `work` returns or throws.
 @discardableResult
-private func withFile<T>(_ url: URL, _ work: (SQLiteDatabase) async throws -> T) async throws -> T {
-    let db = try SQLiteDatabase(path: url.path)
+private func withFile<T>(_ url: URL, file: SQLiteFile, _ work: (SQLiteDatabase) async throws -> T) async throws -> T {
+    let db = try SQLiteDatabase(path: url.path, file: file)
     do {
         let value = try await work(db)
         await db.close()
@@ -1536,7 +1536,7 @@ private func withFile<T>(_ url: URL, _ work: (SQLiteDatabase) async throws -> T)
 /// A file as a build before this one left it: `script`'s statements, each ending in a semicolon.
 private func writeLegacyStore(name: String, script: String) async throws -> URL {
     let url = tempStoreURL(name)
-    try await withFile(url) { db in
+    try await withFile(url, file: .mustBeNew) { db in
         try await db.write { tx in
             for statement in script.split(separator: ";").map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
             where !statement.isEmpty {
@@ -1548,7 +1548,7 @@ private func writeLegacyStore(name: String, script: String) async throws -> URL 
 }
 
 private func fileUserVersion(_ url: URL) async throws -> Int {
-    try await withFile(url) { db in
+    try await withFile(url, file: .mustExist) { db in
         let version: Int = try await db.read { tx in try tx.value("PRAGMA user_version") } ?? 0
         return version
     }
@@ -1564,7 +1564,7 @@ private func fileUserVersion(_ url: URL) async throws -> Int {
     let path = tempStoreURL("check")
     _ = try await LocalStore.open(path: path)
     let columns = "INSERT INTO notes (id, text, blob, edited_at, base_version, deleted, dirty, revision) VALUES "
-    try await withFile(path) { db in
+    try await withFile(path, file: .mustExist) { db in
         try await db.write { tx in try tx.execute(SQL(trusted: columns + "('ok', 'text', NULL, 1, 0, 0, 1, 1)")) }
         let refused = [
             "('x', 'text', X'02', 1, 0, 0, 1, 1)",
@@ -1735,7 +1735,7 @@ private let preLockingNotes = """
         try await store.createNote(id: id, text: "v1", now: 1)
         for edit in 2...5 { try #require(try await store.setText(id: id, text: "v\(edit)", now: edit)) }
     }
-    try await withFile(path) { db in
+    try await withFile(path, file: .mustExist) { db in
         try await db.write { tx in
             try tx.execute(SQL(trusted: "DELETE FROM sync_state WHERE key = 'revision'"))
         }

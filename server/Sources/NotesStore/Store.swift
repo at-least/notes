@@ -81,7 +81,7 @@ public final class Store: Sendable {
 
     /// Opens the database at `path`, making it and its tables when they are not there.
     public init(path: String) async throws {
-        database = try SQLiteDatabase(path: path)
+        database = try SQLiteDatabase(path: path, file: .madeIfMissing)
         try await database.write { tx in
             try tx.execute(
                 """
