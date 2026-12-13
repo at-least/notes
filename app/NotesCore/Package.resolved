@@ -1,13 +1,13 @@
 {
-  "originHash" : "6eae07f99df23c1ea71a8b638a4508dc8ae75ff89b3a2417bb100b3bf8d8da1e",
+  "originHash" : "08ee3003c1c81dbd99415cb0f189164fec2ae782a1e18ad80535434bceeabcca",
   "pins" : [
     {
       "identity" : "onedb",
       "kind" : "remoteSourceControl",
       "location" : "git@github.com:newlix/OneDB.git",
       "state" : {
-        "revision" : "ef253c0e9a0f8a97baee47ddabcfa7ea2dfa4bee",
-        "version" : "0.9.0"
+        "revision" : "75c011c23378a135a86bd69610c95463d881ea74",
+        "version" : "0.10.0"
       }
     }
   ],
