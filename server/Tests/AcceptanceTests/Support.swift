@@ -322,7 +322,7 @@ func newDatabasePath() throws -> String {
 
 /// Statements on the served database from outside the server, through a connection of the test's own.
 func statements(_ served: Served, _ sql: [String]) async throws {
-    let db = try SQLiteDatabase(path: served.databasePath)
+    let db = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
     do {
         try await db.write { tx in
             for statement in sql {
@@ -355,7 +355,7 @@ func refuseCommitsOfRevisions(_ served: Served) async throws {
 /// Another connection holds the served database's writer for `seconds`: a write the server makes meanwhile waits for
 /// it. The test ends the hold with `held.value` and closes the connection with `holder.close()`.
 func holdTheWriter(of served: Served, for seconds: Double = 1) async throws -> (held: Task<Void, Error>, holder: SQLiteDatabase) {
-    let holder = try SQLiteDatabase(path: served.databasePath)
+    let holder = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
     let held = Task { try await holder.write { _ in Thread.sleep(forTimeInterval: seconds) } }
     try await Task.sleep(for: .milliseconds(50))
     return (held, holder)

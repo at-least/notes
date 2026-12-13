@@ -28,7 +28,7 @@ private struct Revision: Equatable {
 private func readInAWrite(_ path: String, _ read: @escaping @Sendable (SQLiteReadTx) throws -> String) async throws
     -> String
 {
-    let db = try SQLiteDatabase(path: path)
+    let db = try SQLiteDatabase(path: path, file: .mustExist)
     do {
         let value: String = try await db.write(read)
         await db.close()
@@ -41,7 +41,7 @@ private func readInAWrite(_ path: String, _ read: @escaping @Sendable (SQLiteRea
 
 /// The rows of `revisions` for a note, oldest version first.
 private func revisions(of note: String, in path: String) async throws -> [Revision] {
-    let db = try SQLiteDatabase(path: path)
+    let db = try SQLiteDatabase(path: path, file: .mustExist)
     do {
         let rows: [Revision] = try await db.read { tx in
             try tx.rows("SELECT version, deleted, blob, created_at FROM revisions WHERE note_id = \(note) ORDER BY version")
