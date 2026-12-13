@@ -1,97 +1,102 @@
-import CryptoKit
-import Foundation
+public import CryptoKit
+public import Foundation
 
 public struct LockedNoteKey: Sendable, Equatable {
-    let id: String
-    let symmetricKey: SymmetricKey
-    let header: Data
+  let id: String
+  let symmetricKey: SymmetricKey
+  let header: Data
 }
 
 extension NotesCrypto {
-    static let lockedFormatVersion: UInt8 = 0x02
-    static let saltLength = 16
-    static let lockedIterationsLength = 4
-    private static let gcmNonceLength = 12
-    private static let noteKeyLength = 32
-    private static let gcmTagLength = 16
-    static let lockedWrapLength = gcmNonceLength + noteKeyLength + gcmTagLength
-    private static let lockedHeaderLength = 1 + saltLength + lockedIterationsLength + lockedWrapLength
+  static let lockedFormatVersion: UInt8 = 0x02
+  static let saltLength = 16
+  static let lockedIterationsLength = 4
+  private static let gcmNonceLength = 12
+  private static let noteKeyLength = 32
+  private static let gcmTagLength = 16
+  static let lockedWrapLength = gcmNonceLength + noteKeyLength + gcmTagLength
+  private static let lockedHeaderLength = 1 + saltLength + lockedIterationsLength + lockedWrapLength
 
-    public static func makeLockedNoteKey(id: String, password: String) throws -> LockedNoteKey {
-        try makeLockedNoteKey(id: id, password: password, iterations: pbkdf2Iterations)
-    }
+  public static func makeLockedNoteKey(id: String, password: String) throws -> LockedNoteKey {
+    try makeLockedNoteKey(id: id, password: password, iterations: pbkdf2Iterations)
+  }
 
-    static func makeLockedNoteKey(id: String, password: String, iterations: Int) throws -> LockedNoteKey {
-        let salt = freshSalt()
-        let noteKey = SymmetricKey(size: .bits256)
-        let wrapped = try seal(
-            noteKey.withUnsafeBytes(Data.init), password: password,
-            salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
-        )
-        return LockedNoteKey(
-            id: id,
-            symmetricKey: noteKey,
-            header: Data([lockedFormatVersion]) + salt + bigEndianUInt32(iterations) + wrapped
-        )
-    }
+  static func makeLockedNoteKey(id: String, password: String, iterations: Int) throws
+    -> LockedNoteKey
+  {
+    let salt = freshSalt()
+    let noteKey = SymmetricKey(size: .bits256)
+    let wrapped = try seal(
+      bytes(of: noteKey), password: password,
+      salt: salt, iterations: iterations, aad: lockedWrapAAD(id)
+    )
+    return LockedNoteKey(
+      id: id,
+      symmetricKey: noteKey,
+      header: Data([lockedFormatVersion]) + salt + bigEndianUInt32(iterations) + wrapped
+    )
+  }
 
-    public static func sealLockedNote(_ text: String, key: LockedNoteKey) throws -> Data {
-        key.header + (try seal(Data(text.utf8), key: key.symmetricKey, aad: lockedNoteAAD(key.id)))
-    }
+  public static func sealLockedNote(_ text: String, key: LockedNoteKey) throws -> Data {
+    key.header + (try seal(Data(text.utf8), key: key.symmetricKey, aad: lockedNoteAAD(key.id)))
+  }
 
-    public static func unlockLockedNote(
-        _ blob: Data, id: String, password: String
-    ) throws -> (text: String, key: LockedNoteKey) {
-        let parsed = try parseLockedBlob(blob)
-        let noteKey = SymmetricKey(
-            data: try open(
-                parsed.wrap, password: password, salt: parsed.salt,
-                iterations: parsed.iterations, aad: lockedWrapAAD(id)
-            ))
-        let key = LockedNoteKey(id: id, symmetricKey: noteKey, header: Data(blob.prefix(lockedHeaderLength)))
-        return (try openLockedNote(blob, key: key), key)
-    }
+  public static func unlockLockedNote(
+    _ blob: Data, id: String, password: String
+  ) throws -> (text: String, key: LockedNoteKey) {
+    let parsed = try parseLockedBlob(blob)
+    let noteKey = SymmetricKey(
+      data: try open(
+        parsed.wrap, password: password, salt: parsed.salt,
+        iterations: parsed.iterations, aad: lockedWrapAAD(id)
+      ))
+    let key = LockedNoteKey(
+      id: id, symmetricKey: noteKey, header: Data(blob.prefix(lockedHeaderLength)))
+    return (try openLockedNote(blob, key: key), key)
+  }
 
-    static func openLockedNote(_ blob: Data, key: LockedNoteKey) throws -> String {
-        let parsed = try parseLockedBlob(blob)
-        return String(
-            decoding: try open(parsed.box, key: key.symmetricKey, aad: lockedNoteAAD(key.id)), as: UTF8.self)
-    }
+  static func openLockedNote(_ blob: Data, key: LockedNoteKey) throws -> String {
+    let parsed = try parseLockedBlob(blob)
+    return String(
+      decoding: try open(parsed.box, key: key.symmetricKey, aad: lockedNoteAAD(key.id)),
+      as: UTF8.self)
+  }
 
-    public static func isLockedNote(_ blob: Data) -> Bool {
-        blob.first == lockedFormatVersion
-    }
+  public static func isLockedNote(_ blob: Data) -> Bool {
+    blob.first == lockedFormatVersion
+  }
 
-    private static func bigEndianUInt32(_ value: Int) -> Data {
-        withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
-    }
+  private static func bigEndianUInt32(_ value: Int) -> Data {
+    // The value outlives the call, and Data($0) copies its bytes
+    withUnsafeBytes(of: UInt32(value).bigEndian) { unsafe Data($0) }
+  }
 
-    static func bigEndianUInt32Value(_ bytes: Data) -> Int {
-        bytes.reduce(0) { ($0 << 8) | Int($1) }
-    }
+  static func bigEndianUInt32Value(_ bytes: Data) -> Int {
+    bytes.reduce(0) { ($0 << 8) | Int($1) }
+  }
 
-    private static func parseLockedBlob(_ blob: Data) throws -> (
-        salt: Data, iterations: Int, wrap: Data, box: Data
-    ) {
-        guard blob.first == lockedFormatVersion, blob.count >= lockedHeaderLength else {
-            throw Error.unsupportedBlobFormat
-        }
-        let saltStart = 1
-        let iterationsStart = saltStart + saltLength
-        let wrapRange = iterationsStart + lockedIterationsLength..<lockedHeaderLength
-        return (
-            salt: blob.subdata(in: saltStart..<iterationsStart),
-            iterations: bigEndianUInt32Value(blob.subdata(in: iterationsStart..<wrapRange.lowerBound)),
-            wrap: blob.subdata(in: wrapRange),
-            box: Data(blob.dropFirst(lockedHeaderLength))
-        )
+  private static func parseLockedBlob(_ blob: Data) throws -> (
+    salt: Data, iterations: Int, wrap: Data, box: Data
+  ) {
+    guard blob.first == lockedFormatVersion, blob.count >= lockedHeaderLength else {
+      throw Error.unsupportedBlobFormat
     }
+    let saltStart = 1
+    let iterationsStart = saltStart + saltLength
+    let wrapRange = iterationsStart + lockedIterationsLength..<lockedHeaderLength
+    return (
+      salt: blob.subdata(in: saltStart..<iterationsStart),
+      iterations: bigEndianUInt32Value(blob.subdata(in: iterationsStart..<wrapRange.lowerBound)),
+      wrap: blob.subdata(in: wrapRange),
+      box: Data(blob.dropFirst(lockedHeaderLength))
+    )
+  }
 
-    private static func lockedWrapAAD(_ id: String) -> Data {
-        Data("notes/v1/lock/".utf8) + Data(id.utf8)
-    }
+  private static func lockedWrapAAD(_ id: String) -> Data {
+    Data("notes/v1/lock/".utf8) + Data(id.utf8)
+  }
 
-    private static func lockedNoteAAD(_ id: String) -> Data {
-        Data("notes/v1/lock-note/".utf8) + Data(id.utf8)
-    }
+  private static func lockedNoteAAD(_ id: String) -> Data {
+    Data("notes/v1/lock-note/".utf8) + Data(id.utf8)
+  }
 }

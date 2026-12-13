@@ -2,21 +2,26 @@ import Foundation
 import HTTPTypes
 import Hummingbird
 import HummingbirdCore
-import Logging
+public import Logging
 import NIOCore
 import NIOPosix
-import NotesStore
+public import NotesStore
 import ServiceLifecycle
 import Synchronization
-import UnixSignals
+public import UnixSignals
 
 /// The epoch every page of changes names: 16 random bytes as hex, made once per start. A database restored from a
 /// backup is served only after a restart, so a new epoch tells every client that seqs may have gone backwards.
 public enum Epoch {
-    public static func make() -> String {
-        var generator = SystemRandomNumberGenerator()
-        return (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
-    }
+  private static let hexDigits = Array("0123456789abcdef")
+
+  public static func make() -> String {
+    var generator = SystemRandomNumberGenerator()
+    return (0..<16).map { _ in
+      let byte = UInt8.random(in: .min ... .max, using: &generator)
+      return String(Self.hexDigits[Int(byte >> 4)]) + String(Self.hexDigits[Int(byte & 15)])
+    }.joined()
+  }
 }
 
 /// A request body larger than this is refused.
@@ -24,447 +29,461 @@ public let maxBodyBytes = 4 << 20
 
 /// The wall clock in unix ms: what the server stamps every write with when it is given no other clock.
 public func wallClock() -> Int64 {
-    Int64(Date().timeIntervalSince1970 * 1000)
+  Int64(Date().timeIntervalSince1970 * 1000)
 }
 
 /// What one request's handler answers: its status and body, and for a refusal the reason its log line gives.
 private struct Reply {
-    var status: HTTPResponse.Status
-    var body = Data()
-    var contentType = "application/json"
-    /// The methods a 405 names in `Allow`.
-    var allow: String?
-    var reason: String?
+  var status: HTTPResponse.Status
+  var body = Data()
+  var contentType = "application/json"
+  /// The methods a 405 names in `Allow`.
+  var allow: String?
+  var reason: String?
 
-    static func json(_ status: HTTPResponse.Status, _ value: some Encodable, reason: String? = nil) -> Reply {
-        var reply = Reply(status: status)
-        reply.body = Self.encoded(value) + Data([10])
-        reply.reason = reason
-        return reply
-    }
+  static func json(_ status: HTTPResponse.Status, _ value: some Encodable, reason: String? = nil)
+    -> Reply
+  {
+    var reply = Reply(status: status)
+    reply.body = Self.encoded(value) + Data([10])
+    reply.reason = reason
+    return reply
+  }
 
-    /// One line of JSON, no slash escaped: the app's decoders read base64 in it.
-    private static func encoded(_ value: some Encodable) -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
-        // Every answer is a struct of Data, strings and numbers, which JSON holds
-        guard let data = try? encoder.encode(value) else {
-            preconditionFailure("an answer of \(type(of: value)) did not encode as JSON")
-        }
-        return data
+  /// One line of JSON, no slash escaped: the app's decoders read base64 in it.
+  private static func encoded(_ value: some Encodable) -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .withoutEscapingSlashes
+    // Every answer is a struct of Data, strings and numbers, which JSON holds
+    guard let data = try? encoder.encode(value) else {
+      preconditionFailure("an answer of \(type(of: value)) did not encode as JSON")
     }
+    return data
+  }
 
-    static func text(_ status: HTTPResponse.Status, _ text: String, allow: String? = nil) -> Reply {
-        var reply = Reply(status: status)
-        reply.body = Data(text.utf8)
-        reply.contentType = "text/plain; charset=utf-8"
-        reply.allow = allow
-        return reply
-    }
+  static func text(_ status: HTTPResponse.Status, _ text: String, allow: String? = nil) -> Reply {
+    var reply = Reply(status: status)
+    reply.body = Data(text.utf8)
+    reply.contentType = "text/plain; charset=utf-8"
+    reply.allow = allow
+    return reply
+  }
 
-    static func refused(_ status: HTTPResponse.Status, _ message: String) -> Reply {
-        json(status, Refusal(error: message), reason: message)
-    }
+  static func refused(_ status: HTTPResponse.Status, _ message: String) -> Reply {
+    json(status, Refusal(error: message), reason: message)
+  }
 
-    var response: Response {
-        var fields = HTTPFields()
-        fields[.contentType] = contentType
-        if let allow {
-            fields[.allow] = allow
-        }
-        return Response(status: status, headers: fields, body: ResponseBody(byteBuffer: ByteBuffer(bytes: body)))
+  var response: Response {
+    var fields = HTTPFields()
+    fields[.contentType] = contentType
+    if let allow {
+      fields[.allow] = allow
     }
+    return Response(
+      status: status, headers: fields, body: ResponseBody(byteBuffer: ByteBuffer(bytes: body)))
+  }
 }
 
 private struct Refusal: Encodable {
-    var error: String
+  var error: String
 }
 
 /// A reply that refuses a request: what the body's reader answers instead of a body.
 private struct Refused: Error {
-    var reply: Reply
+  var reply: Reply
 }
 
 private struct VersionAnswer: Encodable {
-    var version: Int64
+  var version: Int64
 }
 
 /// A 409's body: `current` is the stored row, or null under its key when there is none.
 private struct ConflictAnswer: Encodable {
-    var current: NoteRow?
+  var current: NoteRow?
 
-    private enum CodingKeys: String, CodingKey {
-        case current
-    }
+  private enum CodingKeys: String, CodingKey {
+    case current
+  }
 
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(current, forKey: .current)
-    }
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(current, forKey: .current)
+  }
 }
 
 private struct Empty: Encodable {}
 
 private struct ChangesAnswer: Encodable {
-    var epoch: String
-    var notes: [NoteRow]
-    var next: Int64
-    var more: Bool
+  var epoch: String
+  var notes: [NoteRow]
+  var next: Int64
+  var more: Bool
 }
 
 /// A PUT's body. `base_version` is 0 when the client left it out, as a JSON decoder that fills a missing field with
 /// its zero value does; `deleted` is false then.
 private struct PutBody: Decodable {
-    var baseVersion: Int64
-    var blob: Data?
-    var deleted = false
+  var baseVersion: Int64
+  var blob: Data?
+  var deleted = false
 
-    private enum CodingKeys: String, CodingKey {
-        case baseVersion = "base_version"
-        case blob
-        case deleted
+  private enum CodingKeys: String, CodingKey {
+    case baseVersion = "base_version"
+    case blob
+    case deleted
+  }
+
+  /// The body of a PUT that names no field.
+  private static let empty = PutBody(baseVersion: 0, blob: nil, deleted: false)
+
+  private init(baseVersion: Int64, blob: Data?, deleted: Bool) {
+    self.baseVersion = baseVersion
+    self.blob = blob
+    self.deleted = deleted
+  }
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    baseVersion = try container.decodeIfPresent(Int64.self, forKey: .baseVersion) ?? 0
+    blob = try container.decodeIfPresent(Data.self, forKey: .blob)
+    deleted = try container.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
+  }
+
+  /// The body of `data` once it is a JSON object whose fields are of their types (`null` being an object with no
+  /// field); a refusal otherwise.
+  static func read(_ data: Data) -> Result<PutBody, Refused> {
+    let isNull =
+      String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      == "null"
+    if isNull {
+      return .success(.empty)
     }
-
-    /// The body of a PUT that names no field.
-    private static let empty = PutBody(baseVersion: 0, blob: nil, deleted: false)
-
-    private init(baseVersion: Int64, blob: Data?, deleted: Bool) {
-        self.baseVersion = baseVersion
-        self.blob = blob
-        self.deleted = deleted
+    guard let body = try? JSONDecoder().decode(PutBody.self, from: data) else {
+      return .failure(Refused(reply: .refused(.badRequest, "bad JSON body")))
     }
-
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        baseVersion = try container.decodeIfPresent(Int64.self, forKey: .baseVersion) ?? 0
-        blob = try container.decodeIfPresent(Data.self, forKey: .blob)
-        deleted = try container.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
+    guard body.baseVersion >= 0 else {
+      return .failure(Refused(reply: .refused(.badRequest, "base_version must be >= 0")))
     }
-
-    /// The body of `data` once it is a JSON object whose fields are of their types (`null` being an object with no
-    /// field); a refusal otherwise.
-    static func read(_ data: Data) -> Result<PutBody, Refused> {
-        let isNull = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "null"
-        if isNull {
-            return .success(.empty)
-        }
-        guard let body = try? JSONDecoder().decode(PutBody.self, from: data) else {
-            return .failure(Refused(reply: .refused(.badRequest, "bad JSON body")))
-        }
-        guard body.baseVersion >= 0 else {
-            return .failure(Refused(reply: .refused(.badRequest, "base_version must be >= 0")))
-        }
-        return .success(body)
-    }
+    return .success(body)
+  }
 }
 
 /// The server's whole API over one database: the routes, their answers, and one log line per request. It never logs
 /// a body: bodies hold blobs.
 public struct Server: Sendable {
-    let store: Store
-    private let epoch: String
-    private let now: @Sendable () -> Int64
-    private let log: Logger
+  let store: Store
+  private let epoch: String
+  private let now: @Sendable () -> Int64
+  private let log: Logger
 
-    /// `now` is the clock every `updated_at` and `created_at` is stamped by, in unix ms.
-    public init(store: Store, epoch: String = Epoch.make(), now: @escaping @Sendable () -> Int64, log: Logger) {
-        self.store = store
-        self.epoch = epoch
-        self.now = now
-        self.log = log
+  /// `now` is the clock every `updated_at` and `created_at` is stamped by, in unix ms.
+  public init(
+    store: Store, epoch: String = Epoch.make(), now: @escaping @Sendable () -> Int64, log: Logger
+  ) {
+    self.store = store
+    self.epoch = epoch
+    self.now = now
+    self.log = log
+  }
+
+  func answer(_ request: Request, from peer: String) async -> Response {
+    // caddy is the client of the loopback listener and sends the app's address itself
+    var from = peer
+    if let name = HTTPField.Name("X-Forwarded-For"),
+      let forwarded = request.headers[name], !forwarded.isEmpty
+    {
+      from = forwarded
     }
+    let started = ContinuousClock.now
+    let reply = await reply(to: request)
+    let took = Int((ContinuousClock.now - started) / .milliseconds(1))
+    let reason = reply.reason.map { ": " + $0 } ?? ""
+    log.info(
+      "\(request.method.rawValue) \(request.uri.path) \(reply.status.code) \(took)ms from \(from)\(reason)"
+    )
+    return reply.response
+  }
 
-    func answer(_ request: Request, from peer: String) async -> Response {
-        // caddy is the client of the loopback listener and sends the app's address itself
-        var from = peer
-        if let name = HTTPField.Name("X-Forwarded-For"),
-            let forwarded = request.headers[name], !forwarded.isEmpty
-        {
-            from = forwarded
-        }
-        let started = ContinuousClock.now
-        let reply = await reply(to: request)
-        let took = Int((ContinuousClock.now - started) / .milliseconds(1))
-        let reason = reply.reason.map { ": " + $0 } ?? ""
-        log.info(
-            "\(request.method.rawValue) \(request.uri.path) \(reply.status.code) \(took)ms from \(from)\(reason)")
-        return reply.response
+  private func reply(to request: Request) async -> Reply {
+    // A HEAD is answered as the GET beside it, without the body.
+    let method: HTTPRequest.Method = request.method == .head ? .get : request.method
+    let path = request.uri.path
+    switch (method, path) {
+    case (.get, "/healthz"):
+      return .text(.ok, "ok\n")
+    case (.get, "/v1/changes"):
+      return await changes(request)
+    case (.get, "/v1/keyring"):
+      return await keyring()
+    case (.put, "/v1/keyring"):
+      return await putKeyring(request)
+    case (.put, _):
+      if let id = Server.noteID(in: path) {
+        return await putNote(id, request)
+      }
+      return unrouted(method, path)
+    default:
+      return unrouted(method, path)
     }
+  }
 
-    private func reply(to request: Request) async -> Reply {
-        // A HEAD is answered as the GET beside it, without the body.
-        let method: HTTPRequest.Method = request.method == .head ? .get : request.method
-        let path = request.uri.path
-        switch (method, path) {
-        case (.get, "/healthz"):
-            return .text(.ok, "ok\n")
-        case (.get, "/v1/changes"):
-            return await changes(request)
-        case (.get, "/v1/keyring"):
-            return await keyring()
-        case (.put, "/v1/keyring"):
-            return await putKeyring(request)
-        case (.put, _):
-            if let id = Server.noteID(in: path) {
-                return await putNote(id, request)
-            }
-            return unrouted(method, path)
-        default:
-            return unrouted(method, path)
-        }
+  /// The paths of the API and the methods each answers: any other method on one of them is a 405.
+  private static let methodsByPath: [String: [HTTPRequest.Method]] = [
+    "/healthz": [.get],
+    "/v1/changes": [.get],
+    "/v1/keyring": [.get, .put],
+  ]
+
+  /// The id in a note's path, `/v1/notes/<id>`: nil for any other path.
+  private static func noteID(in path: String) -> String? {
+    guard path.hasPrefix("/v1/notes/") else { return nil }
+    let id = path.dropFirst("/v1/notes/".count)
+    return id.isEmpty || id.contains("/") ? nil : String(id)
+  }
+
+  private func unrouted(_ method: HTTPRequest.Method, _ path: String) -> Reply {
+    if Server.noteID(in: path) != nil {
+      return .text(.methodNotAllowed, "Method Not Allowed\n", allow: "PUT")
     }
-
-    /// The paths of the API and the methods each answers: any other method on one of them is a 405.
-    private static let methodsByPath: [String: [HTTPRequest.Method]] = [
-        "/healthz": [.get],
-        "/v1/changes": [.get],
-        "/v1/keyring": [.get, .put],
-    ]
-
-    /// The id in a note's path, `/v1/notes/<id>`: nil for any other path.
-    private static func noteID(in path: String) -> String? {
-        guard path.hasPrefix("/v1/notes/") else { return nil }
-        let id = path.dropFirst("/v1/notes/".count)
-        return id.isEmpty || id.contains("/") ? nil : String(id)
+    if let methods = Server.methodsByPath[path], !methods.contains(method) {
+      return .text(
+        .methodNotAllowed, "Method Not Allowed\n",
+        allow: methods.map(\.rawValue).joined(separator: ", "))
     }
+    return .text(.notFound, "404 page not found\n")
+  }
 
-    private func unrouted(_ method: HTTPRequest.Method, _ path: String) -> Reply {
-        if Server.noteID(in: path) != nil {
-            return .text(.methodNotAllowed, "Method Not Allowed\n", allow: "PUT")
-        }
-        if let methods = Server.methodsByPath[path], !methods.contains(method) {
-            return .text(
-                .methodNotAllowed, "Method Not Allowed\n", allow: methods.map(\.rawValue).joined(separator: ", "))
-        }
-        return .text(.notFound, "404 page not found\n")
+  private func changes(_ request: Request) async -> Reply {
+    var raw: Substring?
+    for (key, value) in request.uri.queryParameters where key == "since" {
+      raw = value
+      break
     }
+    guard let raw else {
+      return .refused(.badRequest, "since is required")
+    }
+    guard let since = nonNegative(raw) else {
+      return .refused(.badRequest, "since must be a non-negative integer")
+    }
+    let notes: [NoteRow]
+    do {
+      notes = try await store.changes(since: since)
+    } catch {
+      return storeFailed("read changes", error)
+    }
+    return .json(
+      .ok,
+      ChangesAnswer(
+        epoch: epoch, notes: notes, next: notes.last?.seq ?? since,
+        more: notes.count == Int(Store.changesPageSize)))
+  }
 
-    private func changes(_ request: Request) async -> Reply {
-        var raw: Substring?
-        for (key, value) in request.uri.queryParameters where key == "since" {
-            raw = value
-            break
-        }
-        guard let raw else {
-            return .refused(.badRequest, "since is required")
-        }
-        guard let since = nonNegative(raw) else {
-            return .refused(.badRequest, "since must be a non-negative integer")
-        }
-        let notes: [NoteRow]
-        do {
-            notes = try await store.changes(since: since)
-        } catch {
-            return storeFailed("read changes", error)
-        }
-        return .json(
-            .ok,
-            ChangesAnswer(
-                epoch: epoch, notes: notes, next: notes.last?.seq ?? since, more: notes.count == Int(Store.changesPageSize)))
+  private func putNote(_ id: String, _ request: Request) async -> Reply {
+    guard isLowercaseUUID(id) else {
+      return .refused(.badRequest, "id must be a lowercase UUID")
     }
+    let put: PutBody
+    switch await self.put(in: request) {
+    case .success(let body): put = body
+    case .failure(let refusal): return refusal.reply
+    }
+    guard (put.blob == nil) == put.deleted else {
+      return .refused(.badRequest, "blob must be null exactly when deleted is true")
+    }
+    let result: PutResult<NoteRow>
+    do {
+      if put.deleted {
+        result = try await store.deleteNote(id: id, base: put.baseVersion, now: now())
+      } else {
+        result = try await store.putNote(
+          id: id, base: put.baseVersion, blob: put.blob ?? Data(), now: now())
+      }
+    } catch StoreError.emptyBlob {
+      return .refused(.badRequest, "blob must not be empty")
+    } catch {
+      return storeFailed("write note", error)
+    }
+    guard result.conflict else {
+      return .json(.ok, VersionAnswer(version: result.version))
+    }
+    return .json(
+      .conflict, ConflictAnswer(current: result.current),
+      reason: "base_version \(put.baseVersion), stored \(result.current?.version ?? 0)")
+  }
 
-    private func putNote(_ id: String, _ request: Request) async -> Reply {
-        guard isLowercaseUUID(id) else {
-            return .refused(.badRequest, "id must be a lowercase UUID")
-        }
-        let put: PutBody
-        switch await self.put(in: request) {
-        case .success(let body): put = body
-        case .failure(let refusal): return refusal.reply
-        }
-        guard (put.blob == nil) == put.deleted else {
-            return .refused(.badRequest, "blob must be null exactly when deleted is true")
-        }
-        let result: PutResult<NoteRow>
-        do {
-            if put.deleted {
-                result = try await store.deleteNote(id: id, base: put.baseVersion, now: now())
-            } else {
-                result = try await store.putNote(id: id, base: put.baseVersion, blob: put.blob ?? Data(), now: now())
-            }
-        } catch StoreError.emptyBlob {
-            return .refused(.badRequest, "blob must not be empty")
-        } catch {
-            return storeFailed("write note", error)
-        }
-        guard result.conflict else {
-            return .json(.ok, VersionAnswer(version: result.version))
-        }
-        return .json(
-            .conflict, ConflictAnswer(current: result.current),
-            reason: "base_version \(put.baseVersion), stored \(result.current?.version ?? 0)")
+  private func keyring() async -> Reply {
+    let row: KeyringRow?
+    do {
+      row = try await store.keyring()
+    } catch {
+      return storeFailed("read keyring", error)
     }
+    guard let row else {
+      return .refused(.notFound, "keyring not set up")
+    }
+    return .json(.ok, row)
+  }
 
-    private func keyring() async -> Reply {
-        let row: KeyringRow?
-        do {
-            row = try await store.keyring()
-        } catch {
-            return storeFailed("read keyring", error)
-        }
-        guard let row else {
-            return .refused(.notFound, "keyring not set up")
-        }
-        return .json(.ok, row)
+  private func putKeyring(_ request: Request) async -> Reply {
+    let put: PutBody
+    switch await self.put(in: request) {
+    case .success(let body): put = body
+    case .failure(let refusal): return refusal.reply
     }
+    let result: PutResult<KeyringRow>
+    do {
+      guard let blob = put.blob else { throw StoreError.emptyBlob }
+      result = try await store.putKeyring(base: put.baseVersion, blob: blob)
+    } catch StoreError.emptyBlob {
+      return .refused(.badRequest, "blob is required")
+    } catch {
+      return storeFailed("write keyring", error)
+    }
+    guard result.conflict else {
+      return .json(.ok, Empty())
+    }
+    guard result.current != nil else {
+      return .refused(.badRequest, "base_version must be 0 when no keyring exists")
+    }
+    return .json(
+      .conflict, Empty(),
+      reason: "base_version \(put.baseVersion), stored \(result.current?.version ?? 0)")
+  }
 
-    private func putKeyring(_ request: Request) async -> Reply {
-        let put: PutBody
-        switch await self.put(in: request) {
-        case .success(let body): put = body
-        case .failure(let refusal): return refusal.reply
-        }
-        let result: PutResult<KeyringRow>
-        do {
-            guard let blob = put.blob else { throw StoreError.emptyBlob }
-            result = try await store.putKeyring(base: put.baseVersion, blob: blob)
-        } catch StoreError.emptyBlob {
-            return .refused(.badRequest, "blob is required")
-        } catch {
-            return storeFailed("write keyring", error)
-        }
-        guard result.conflict else {
-            return .json(.ok, Empty())
-        }
-        guard result.current != nil else {
-            return .refused(.badRequest, "base_version must be 0 when no keyring exists")
-        }
-        return .json(
-            .conflict, Empty(), reason: "base_version \(put.baseVersion), stored \(result.current?.version ?? 0)")
-    }
+  /// The request's body as a PUT's, or the refusal of one that is over the limit, unreadable or out of rule.
+  private func put(in request: Request) async -> Result<PutBody, Refused> {
+    await read(request).flatMap(PutBody.read)
+  }
 
-    /// The request's body as a PUT's, or the refusal of one that is over the limit, unreadable or out of rule.
-    private func put(in request: Request) async -> Result<PutBody, Refused> {
-        await read(request).flatMap(PutBody.read)
-    }
-
-    /// The request's body, or the refusal of one over the limit or left unread. Reading stops at the first part
-    /// past the limit; Hummingbird reads what is left of the body before the connection's next request.
-    private func read(_ request: Request) async -> Result<Data, Refused> {
-        var iterator = request.body.makeAsyncIterator()
-        var body = ByteBuffer()
-        do {
-            while let part = try await iterator.next() {
-                guard body.readableBytes + part.readableBytes <= maxBodyBytes else {
-                    return .failure(Refused(reply: .refused(.contentTooLarge, "body over 4 MiB")))
-                }
-                var part = part
-                body.writeBuffer(&part)
-            }
-        } catch {
-            return .failure(Refused(reply: .refused(.badRequest, "bad JSON body")))
+  /// The request's body, or the refusal of one over the limit or left unread. Reading stops at the first part
+  /// past the limit; Hummingbird reads what is left of the body before the connection's next request.
+  private func read(_ request: Request) async -> Result<Data, Refused> {
+    var iterator = request.body.makeAsyncIterator()
+    var body = ByteBuffer()
+    do {
+      while let part = try await iterator.next() {
+        guard body.readableBytes + part.readableBytes <= maxBodyBytes else {
+          return .failure(Refused(reply: .refused(.contentTooLarge, "body over 4 MiB")))
         }
-        return .success(Data(body.readableBytesView))
+        var part = part
+        body.writeBuffer(&part)
+      }
+    } catch {
+      return .failure(Refused(reply: .refused(.badRequest, "bad JSON body")))
     }
+    return .success(Data(body.readableBytesView))
+  }
 
-    private func storeFailed(_ operation: String, _ error: any Error) -> Reply {
-        log.error("\(operation): \(String(describing: error))")
-        return .refused(.internalServerError, operation)
-    }
+  private func storeFailed(_ operation: String, _ error: any Error) -> Reply {
+    log.error("\(operation): \(String(describing: error))")
+    return .refused(.internalServerError, operation)
+  }
 }
 
 /// A decimal integer with an optional sign, as the first server's `strconv.ParseInt` read one: nil for anything
 /// else, and for a negative one.
 private func nonNegative(_ text: Substring) -> Int64? {
-    let digits = text.hasPrefix("+") || text.hasPrefix("-") ? text.dropFirst() : text[...]
-    guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int64(text) else {
-        return nil
-    }
-    return value < 0 ? nil : value
+  let digits = text.hasPrefix("+") || text.hasPrefix("-") ? text.dropFirst() : text[...]
+  guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int64(text)
+  else {
+    return nil
+  }
+  return value < 0 ? nil : value
 }
 
 /// `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`: the client makes every id lowercase.
 private func isLowercaseUUID(_ id: String) -> Bool {
-    let groups = id.split(separator: "-", omittingEmptySubsequences: false)
-    guard groups.count == 5, [8, 4, 4, 4, 12] == groups.map(\.count) else { return false }
-    return groups.allSatisfy { group in
-        group.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
+  let groups = id.split(separator: "-", omittingEmptySubsequences: false)
+  guard groups.count == 5, [8, 4, 4, 4, 12] == groups.map(\.count) else { return false }
+  return groups.allSatisfy { group in
+    group.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+  }
 }
 
 /// A server listening on `host:port`: `run` serves until it is stopped or sent a signal, then closes the database,
 /// which empties its log file into it.
 public struct Listening: Sendable {
-    private let group: ServiceGroup
-    private let database: Store
-    private let ended = Ended()
+  private let group: ServiceGroup
+  private let database: Store
+  private let ended = Ended()
 
-    init(group: ServiceGroup, database: Store) {
-        self.group = group
-        self.database = database
-    }
+  init(group: ServiceGroup, database: Store) {
+    self.group = group
+    self.database = database
+  }
 
-    /// Serves until `stop` or one of `signals`, then closes the database.
-    public func run() async throws {
-        do {
-            try await group.run()
-        } catch {
-            await close()
-            throw error
-        }
-        await close()
+  /// Serves until `stop` or one of `signals`, then closes the database.
+  public func run() async throws {
+    do {
+      try await group.run()
+    } catch {
+      await close()
+      throw error
     }
+    await close()
+  }
 
-    /// Asks the server to stop and returns once `run` did: every request being answered is answered, and the
-    /// database is closed. Called before `run` began, it does not return.
-    public func stop() async {
-        await group.triggerGracefulShutdown()
-        await ended.wait()
-    }
+  /// Asks the server to stop and returns once `run` did: every request being answered is answered, and the
+  /// database is closed. Called before `run` began, it does not return.
+  public func stop() async {
+    await group.triggerGracefulShutdown()
+    await ended.wait()
+  }
 
-    private func close() async {
-        await database.close()
-        ended.signal()
-    }
+  private func close() async {
+    await database.close()
+    ended.signal()
+  }
 }
 
 /// Whether `run` ended, and whoever waits for that.
 private final class Ended: Sendable {
-    private let state = Mutex<(ended: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
+  private let state = Mutex<(ended: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
 
-    func signal() {
-        let waiting = state.withLock { state in
-            state.ended = true
-            let waiting = state.waiting
-            state.waiting = []
-            return waiting
-        }
-        for continuation in waiting {
-            continuation.resume()
-        }
+  func signal() {
+    let waiting = state.withLock { state in
+      state.ended = true
+      let waiting = state.waiting
+      state.waiting = []
+      return waiting
     }
+    for continuation in waiting {
+      continuation.resume()
+    }
+  }
 
-    func wait() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let ended = state.withLock { state in
-                if state.ended { return true }
-                state.waiting.append(continuation)
-                return false
-            }
-            if ended { continuation.resume() }
-        }
+  func wait() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      let ended = state.withLock { state in
+        if state.ended { return true }
+        state.waiting.append(continuation)
+        return false
+      }
+      if ended { continuation.resume() }
     }
+  }
 }
 
 /// Listens for the app's requests on `host:port` (0 for a port the system picks) and answers them from `server`.
 /// `listening` is told the port once it is bound.
 public func listen(
-    _ server: Server, host: String, port: Int, logger: Logger, signals: [UnixSignal] = [.sigterm, .sigint],
-    listening: @escaping @Sendable (Int) async -> Void = { _ in }
+  _ server: Server, host: String, port: Int, logger: Logger,
+  signals: [UnixSignal] = [.sigterm, .sigint],
+  listening: @escaping @Sendable (Int) async -> Void = { _ in }
 ) async throws -> Listening {
-    let responder = try HTTPServerBuilder.http1().buildServer(
-        configuration: ServerConfiguration(address: .hostname(host, port: port)),
-        eventLoopGroup: MultiThreadedEventLoopGroup.singleton,
-        logger: logger
-    ) { request, responseWriter, channel in
-        let peer = channel.remoteAddress.map { "\($0.ipAddress ?? ""):\($0.port ?? 0)" } ?? ""
-        let response = await server.answer(request, from: peer)
-        try await responseWriter.write(response: response.head, body: response.body)
-    } onServerRunning: { channel in
-        await listening(channel.localAddress?.port ?? 0)
-    }
-    return Listening(
-        group: ServiceGroup(
-            configuration: .init(services: [responder], gracefulShutdownSignals: signals, logger: logger)),
-        database: server.store)
+  let responder = try HTTPServerBuilder.http1().buildServer(
+    configuration: ServerConfiguration(address: .hostname(host, port: port)),
+    eventLoopGroup: MultiThreadedEventLoopGroup.singleton,
+    logger: logger
+  ) { request, responseWriter, channel in
+    let peer = channel.remoteAddress.map { "\($0.ipAddress ?? ""):\($0.port ?? 0)" } ?? ""
+    let response = await server.answer(request, from: peer)
+    try await responseWriter.write(response: response.head, body: response.body)
+  } onServerRunning: { channel in
+    await listening(channel.localAddress?.port ?? 0)
+  }
+  return Listening(
+    group: ServiceGroup(
+      configuration: .init(services: [responder], gracefulShutdownSignals: signals, logger: logger)),
+    database: server.store)
 }

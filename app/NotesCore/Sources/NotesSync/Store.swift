@@ -1,30 +1,30 @@
-import Foundation
+public import Foundation
 import NotesCrypto
 import OneDB
 
 /// A note id with a capital: the server takes lowercase ids alone, and the id in a blob's authenticated data must be
 /// the one on the wire.
 public struct NoteIDNotLowercase: Error, Equatable {
-    public let id: String
+  public let id: String
 
-    public init(id: String) {
-        self.id = id
-    }
+  public init(id: String) {
+    self.id = id
+  }
 }
 
 enum LocalStoreError: Error, CustomStringConvertible, LocalizedError {
-    /// A file stamped by a build later than this one.
-    case newerFile(version: Int)
-    case unexpectedState(String)
+  /// A file stamped by a build later than this one.
+  case newerFile(version: Int)
+  case unexpectedState(String)
 
-    var description: String {
-        switch self {
-        case .newerFile(let version): "store file version \(version) is newer than this build reads"
-        case .unexpectedState(let what): what
-        }
+  var description: String {
+    switch self {
+    case .newerFile(let version): "store file version \(version) is newer than this build reads"
+    case .unexpectedState(let what): what
     }
+  }
 
-    var errorDescription: String? { description }
+  var errorDescription: String? { description }
 }
 
 private let noteColumns: SQL = "id, text, blob, edited_at, base_version, deleted, dirty, revision"
@@ -37,463 +37,483 @@ private let revisionKey = "revision"
 
 private let notesOpening: SQL = "CREATE TABLE notes"
 private let noteColumnsDDL: SQL = """
-     (
-      id           TEXT PRIMARY KEY,
-      text         TEXT,
-      blob         BLOB,
-      edited_at    INTEGER NOT NULL,
-      base_version INTEGER NOT NULL,
-      deleted      INTEGER NOT NULL,
-      dirty        INTEGER NOT NULL,
-      revision     INTEGER NOT NULL,
-      CHECK (
-        (deleted = 1 AND text IS NULL AND blob IS NULL)
-        OR (deleted = 0 AND (text IS NULL) != (blob IS NULL))
-      )
+   (
+    id           TEXT PRIMARY KEY,
+    text         TEXT,
+    blob         BLOB,
+    edited_at    INTEGER NOT NULL,
+    base_version INTEGER NOT NULL,
+    deleted      INTEGER NOT NULL,
+    dirty        INTEGER NOT NULL,
+    revision     INTEGER NOT NULL,
+    CHECK (
+      (deleted = 1 AND text IS NULL AND blob IS NULL)
+      OR (deleted = 0 AND (text IS NULL) != (blob IS NULL))
     )
-    """
-private let syncStateTable: SQL = "CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+  )
+  """
+private let syncStateTable: SQL =
+  "CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
 private let resyncSeenTable: SQL = "CREATE TABLE resync_seen (id TEXT PRIMARY KEY)"
 private let listIndex: SQL = "CREATE INDEX notes_list ON notes(deleted, edited_at DESC)"
 private let pushIndex: SQL = "CREATE INDEX notes_push ON notes(dirty, edited_at)"
 private let restoreOver: SQL = """
-    ON CONFLICT(id) DO UPDATE SET
-      text = excluded.text, blob = excluded.blob, deleted = 0, dirty = 1,
-      base_version = excluded.base_version, edited_at = excluded.edited_at, revision = excluded.revision
-    """
+  ON CONFLICT(id) DO UPDATE SET
+    text = excluded.text, blob = excluded.blob, deleted = 0, dirty = 1,
+    base_version = excluded.base_version, edited_at = excluded.edited_at, revision = excluded.revision
+  """
 
 extension Body {
-    /// The row's `text`, `blob` and `deleted` columns.
-    fileprivate var columns: (text: SQL, blob: SQL, deleted: SQL) {
-        let text: SQL
-        let blob: SQL
-        let deleted: SQL
-        switch self {
-        case .text(let value):
-            text = "\(value)"
-            blob = "\(Data?.none)"
-            deleted = "\(0)"
-        case .locked(let value):
-            text = "\(String?.none)"
-            blob = "\(value)"
-            deleted = "\(0)"
-        case .deleted:
-            text = "\(String?.none)"
-            blob = "\(Data?.none)"
-            deleted = "\(1)"
-        }
-        return (text, blob, deleted)
+  /// The row's `text`, `blob` and `deleted` columns.
+  fileprivate var columns: (text: SQL, blob: SQL, deleted: SQL) {
+    let text: SQL
+    let blob: SQL
+    let deleted: SQL
+    switch self {
+    case .text(let value):
+      text = "\(value)"
+      blob = "\(Data?.none)"
+      deleted = "\(0)"
+    case .locked(let value):
+      text = "\(String?.none)"
+      blob = "\(value)"
+      deleted = "\(0)"
+    case .deleted:
+      text = "\(String?.none)"
+      blob = "\(Data?.none)"
+      deleted = "\(1)"
     }
+    return (text, blob, deleted)
+  }
 }
 
 public final class LocalStore: Sendable {
-    fileprivate static let fileVersion = 1
+  fileprivate static let fileVersion = 1
 
-    private let database: SQLiteDatabase
+  private let database: SQLiteDatabase
 
-    private init(database: SQLiteDatabase) {
-        self.database = database
-    }
+  private init(database: SQLiteDatabase) {
+    self.database = database
+  }
 
-    /// Opens the store file at `path`, creating it when missing; a file with notes and no version stamp is rebuilt into
-    /// this build's table, its notes kept.
-    public static func open(path: URL) async throws -> LocalStore {
-        let database = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
-        let version: Int = try await database.read { tx in try tx.value("PRAGMA user_version") } ?? 0
-        switch version {
-        case LocalStore.fileVersion:
-            break
-        case 0:
-            try await database.write { tx in
-                let exists: Bool =
-                    try tx.value(
-                        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes')"
-                    ) ?? false
-                if exists {
-                    try rebuild(tx)
-                } else {
-                    try makeSchema(tx)
-                }
-                try tx.execute("PRAGMA user_version = \(literal: LocalStore.fileVersion)")
-            }
-        case let newer:
-            throw LocalStoreError.newerFile(version: newer)
+  /// Opens the store file at `path`, creating it when missing; a file with notes and no version stamp is rebuilt into
+  /// this build's table, its notes kept.
+  public static func open(path: URL) async throws -> LocalStore {
+    let database = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
+    let version: Int = try await database.read { tx in try tx.value("PRAGMA user_version") } ?? 0
+    switch version {
+    case LocalStore.fileVersion:
+      break
+    case 0:
+      try await database.write { tx in
+        let exists: Bool =
+          try tx.value(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes')"
+          ) ?? false
+        if exists {
+          try rebuild(tx)
+        } else {
+          try makeSchema(tx)
         }
-        return LocalStore(database: database)
+        try tx.execute("PRAGMA user_version = \(literal: LocalStore.fileVersion)")
+      }
+    case let newer:
+      throw LocalStoreError.newerFile(version: newer)
     }
+    return LocalStore(database: database)
+  }
 
-    /// Returns once the file is no longer open here; a call made after it throws `SQLiteError.closed`. A store never
-    /// closed closes some time after its last reference goes.
-    public func close() async {
-        await database.close()
+  /// Returns once the file is no longer open here; a call made after it throws `SQLiteError.closed`. A store never
+  /// closed closes some time after its last reference goes.
+  public func close() async {
+    await database.close()
+  }
+
+  public func notes() async throws -> [Note] {
+    try await database.read { tx in
+      try tx.rows(
+        "SELECT \(sql: noteColumns) FROM notes WHERE deleted = 0 ORDER BY edited_at DESC, id"
+      )
+      .map(readNote)
     }
+  }
 
-    public func notes() async throws -> [Note] {
-        try await database.read { tx in
-            try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE deleted = 0 ORDER BY edited_at DESC, id")
-                .map(readNote)
+  public func note(id: String) async throws -> Note? {
+    try await database.read { tx in try readNote(id, in: tx) }
+  }
+
+  public func createNote(id: String, text: String, now: Int) async throws {
+    try await database.write { tx in
+      try insert(
+        tx, id: id, body: .text(text), editedAt: now, base: 0, waiting: true,
+        revision: nextRevision(tx))
+    }
+  }
+
+  /// Writes a living plain note's text; false when no living plain note has that id (locked, deleted or gone).
+  public func setText(id: String, text: String, now: Int) async throws -> Bool {
+    try await database.write { tx in
+      let revision = try nextRevision(tx)
+      return try tx.execute(
+        """
+        UPDATE notes SET text = \(text), dirty = 1, revision = \(revision), edited_at = \(now)
+          WHERE id = \(id) AND blob IS NULL AND deleted = 0
+        """) == 1
+    }
+  }
+
+  /// Seals a live plain note's text into a locked blob; false when no live plain note has that id.
+  ///
+  /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store.
+  public func sealPlainNote(id: String, now: Int, seal: @Sendable (String) throws -> Data)
+    async throws -> Bool
+  {
+    try await database.write { tx in
+      guard let text = try readNote(id, in: tx)?.text else { return false }
+      let blob = try seal(text)
+      requireLocked(blob, id: id)
+      let revision = try nextRevision(tx)
+      try tx.execute(
+        """
+        UPDATE notes SET text = NULL, blob = \(blob), dirty = 1, revision = \(revision), edited_at = \(now)
+          WHERE id = \(id)
+        """)
+      return true
+    }
+  }
+
+  public func replaceLockedBlobs(_ changes: [BlobChange], now: Int) async throws -> [String] {
+    try await writeLockedBlobs(changes, editedAt: now)
+  }
+
+  /// Writes each change whose row still holds its expected blob and returns their ids. A re-wrap under another
+  /// password edits nothing, so each row keeps its edit date and its place in the list.
+  public func rewrapLockedBlobs(_ changes: [BlobChange]) async throws -> [String] {
+    try await writeLockedBlobs(changes, editedAt: nil)
+  }
+
+  private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) async throws -> [String] {
+    for change in changes {
+      requireLocked(change.blob, id: change.id)
+    }
+    return try await database.write { tx in
+      var written: [String] = []
+      for change in changes {
+        let revision = try nextRevision(tx)
+        let changed = try tx.execute(
+          """
+          UPDATE notes SET blob = \(change.blob), dirty = 1, revision = \(revision),
+            edited_at = COALESCE(\(editedAt), edited_at)
+            WHERE id = \(change.id) AND blob = \(change.expected)
+          """)
+        if changed == 1 {
+          written.append(change.id)
         }
+      }
+      return written
     }
+  }
 
-    public func note(id: String) async throws -> Note? {
-        try await database.read { tx in try readNote(id, in: tx) }
+  /// Deletes a living note and returns it as it stood, which `restore` brings back; nil when no living note has
+  /// that id, and then nothing is written.
+  public func deleteNote(id: String, now: Int) async throws -> Note? {
+    try await database.write { tx in
+      guard let note = try readNote(id, in: tx), !note.isDeleted else { return nil }
+      try delete(tx, note, now: now)
+      return note
     }
+  }
 
-    public func createNote(id: String, text: String, now: Int) async throws {
-        try await database.write { tx in
-            try insert(tx, id: id, body: .text(text), editedAt: now, base: 0, waiting: true, revision: nextRevision(tx))
-        }
+  public func discardEmptyNote(id: String, now: Int) async throws -> Bool {
+    try await database.write { tx in
+      guard let note = try readNote(id, in: tx), note.body == .text("") else { return false }
+      try delete(tx, note, now: now)
+      return true
     }
+  }
 
-    /// Writes a living plain note's text; false when no living plain note has that id (locked, deleted or gone).
-    public func setText(id: String, text: String, now: Int) async throws -> Bool {
-        try await database.write { tx in
-            let revision = try nextRevision(tx)
-            return try tx.execute(
-                """
-                UPDATE notes SET text = \(text), dirty = 1, revision = \(revision), edited_at = \(now)
-                  WHERE id = \(id) AND blob IS NULL AND deleted = 0
-                """) == 1
-        }
+  /// Brings back a note as a read before its delete gave it; a read of a delete waiting to upload is refused.
+  public func restore(_ note: Note) async throws {
+    guard !note.isDeleted else {
+      throw LocalStoreError.unexpectedState("restore of a deleted note \(note.id)")
     }
+    try await database.write { tx in
+      try insert(
+        tx, id: note.id, body: note.body, editedAt: note.updatedAt, base: note.base, waiting: true,
+        revision: nextRevision(tx), onConflict: restoreOver)
+    }
+  }
 
-    /// Seals a live plain note's text into a locked blob; false when no live plain note has that id.
-    ///
-    /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store.
-    public func sealPlainNote(id: String, now: Int, seal: @Sendable (String) throws -> Data) async throws -> Bool {
-        try await database.write { tx in
-            guard let text = try readNote(id, in: tx)?.text else { return false }
-            let blob = try seal(text)
-            requireLocked(blob, id: id)
-            let revision = try nextRevision(tx)
-            try tx.execute(
-                """
-                UPDATE notes SET text = NULL, blob = \(blob), dirty = 1, revision = \(revision), edited_at = \(now)
-                  WHERE id = \(id)
-                """)
-            return true
-        }
+  func dirtyNoteIDs() async throws -> [String] {
+    try await database.read { tx in
+      try tx.values("SELECT id FROM notes WHERE dirty = 1 ORDER BY edited_at, id")
     }
+  }
 
-    public func replaceLockedBlobs(_ changes: [BlobChange], now: Int) async throws -> [String] {
-        try await writeLockedBlobs(changes, editedAt: now)
+  func pullPoint() async throws -> PullPoint {
+    try await database.read { tx in
+      var state: [String: String] = [:]
+      for row in try tx.rows("SELECT key, value FROM sync_state") {
+        let key: String = try row["key"]
+        state[key] = try row["value"]
+      }
+      return PullPoint(
+        resume: state[resumeKey].flatMap { Int($0) } ?? 0,
+        epoch: state[epochKey],
+        isResyncing: state[resyncKey] == "1")
     }
+  }
 
-    /// Writes each change whose row still holds its expected blob and returns their ids. A re-wrap under another
-    /// password edits nothing, so each row keeps its edit date and its place in the list.
-    public func rewrapLockedBlobs(_ changes: [BlobChange]) async throws -> [String] {
-        try await writeLockedBlobs(changes, editedAt: nil)
+  func notes(ids: [String]) async throws -> [String: Note] {
+    guard !ids.isEmpty else { return [:] }
+    return try await database.read { tx in
+      let found = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE id IN (\(ids))").map(
+        readNote)
+      return Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
     }
+  }
 
-    private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) async throws -> [String] {
-        for change in changes {
-            requireLocked(change.blob, id: change.id)
-        }
-        return try await database.write { tx in
-            var written: [String] = []
-            for change in changes {
-                let revision = try nextRevision(tx)
-                let changed = try tx.execute(
-                    """
-                    UPDATE notes SET blob = \(change.blob), dirty = 1, revision = \(revision),
-                      edited_at = COALESCE(\(editedAt), edited_at)
-                      WHERE id = \(change.id) AND blob = \(change.expected)
-                    """)
-                if changed == 1 {
-                    written.append(change.id)
-                }
-            }
-            return written
-        }
-    }
+  /// Whether the write landed, its copy with it: an app write made meanwhile leaves both unwritten.
+  func writePushAnswer(_ write: NoteWrite) async throws -> Bool {
+    try await database.write { tx in try apply(write, in: tx) }
+  }
 
-    /// Deletes a living note and returns it as it stood, which `restore` brings back; nil when no living note has
-    /// that id, and then nothing is written.
-    public func deleteNote(id: String, now: Int) async throws -> Note? {
-        try await database.write { tx in
-            guard let note = try readNote(id, in: tx), !note.isDeleted else { return nil }
-            try delete(tx, note, now: now)
-            return note
-        }
+  /// The pull point the page wrote, and the number of notes it left waiting: rebased over a restored server's older
+  /// row, or swept at a resync's end.
+  @discardableResult
+  func writePullPage(writes: [NoteWrite], resume: Int, epoch: String, resync: ResyncWrite)
+    async throws -> (
+      point: PullPoint, markedDirty: Int
+    )
+  {
+    try await database.write { tx in
+      var markedDirty = 0
+      for write in writes {
+        if try apply(write, in: tx), case .rebase = write.edit { markedDirty += 1 }
+      }
+      switch resync {
+      case .none:
+        break
+      case .started(let ids):
+        try tx.execute("DELETE FROM resync_seen")
+        try setSyncValue(resyncKey, to: "1", in: tx)
+        try recordSeen(ids, in: tx)
+      case .continued(let ids):
+        try recordSeen(ids, in: tx)
+      case .ended(let ids):
+        try recordSeen(ids, in: tx)
+        markedDirty += try sweep(tx)
+      case .startedAndEnded(let ids):
+        try tx.execute("DELETE FROM resync_seen")
+        try recordSeen(ids, in: tx)
+        markedDirty += try sweep(tx)
+      }
+      try setSyncValue(resumeKey, to: String(resume), in: tx)
+      try setSyncValue(epochKey, to: epoch, in: tx)
+      return (
+        PullPoint(resume: resume, epoch: epoch, isResyncing: resync.walkContinues), markedDirty
+      )
     }
-
-    public func discardEmptyNote(id: String, now: Int) async throws -> Bool {
-        try await database.write { tx in
-            guard let note = try readNote(id, in: tx), note.body == .text("") else { return false }
-            try delete(tx, note, now: now)
-            return true
-        }
-    }
-
-    /// Brings back a note as a read before its delete gave it; a read of a delete waiting to upload is refused.
-    public func restore(_ note: Note) async throws {
-        guard !note.isDeleted else {
-            throw LocalStoreError.unexpectedState("restore of a deleted note \(note.id)")
-        }
-        try await database.write { tx in
-            try insert(
-                tx, id: note.id, body: note.body, editedAt: note.updatedAt, base: note.base, waiting: true,
-                revision: nextRevision(tx), onConflict: restoreOver)
-        }
-    }
-
-    func dirtyNoteIDs() async throws -> [String] {
-        try await database.read { tx in try tx.values("SELECT id FROM notes WHERE dirty = 1 ORDER BY edited_at, id") }
-    }
-
-    func pullPoint() async throws -> PullPoint {
-        try await database.read { tx in
-            var state: [String: String] = [:]
-            for row in try tx.rows("SELECT key, value FROM sync_state") {
-                let key: String = try row["key"]
-                state[key] = try row["value"]
-            }
-            return PullPoint(
-                resume: state[resumeKey].flatMap { Int($0) } ?? 0,
-                epoch: state[epochKey],
-                isResyncing: state[resyncKey] == "1")
-        }
-    }
-
-    func notes(ids: [String]) async throws -> [String: Note] {
-        guard !ids.isEmpty else { return [:] }
-        return try await database.read { tx in
-            let found = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE id IN (\(ids))").map(readNote)
-            return Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
-        }
-    }
-
-    /// Whether the write landed, its copy with it: an app write made meanwhile leaves both unwritten.
-    func writePushAnswer(_ write: NoteWrite) async throws -> Bool {
-        try await database.write { tx in try apply(write, in: tx) }
-    }
-
-    /// The pull point the page wrote, and the number of notes it left waiting: rebased over a restored server's older
-    /// row, or swept at a resync's end.
-    @discardableResult
-    func writePullPage(writes: [NoteWrite], resume: Int, epoch: String, resync: ResyncWrite) async throws -> (
-        point: PullPoint, markedDirty: Int
-    ) {
-        try await database.write { tx in
-            var markedDirty = 0
-            for write in writes {
-                if try apply(write, in: tx), case .rebase = write.edit { markedDirty += 1 }
-            }
-            switch resync {
-            case .none:
-                break
-            case .started(let ids):
-                try tx.execute("DELETE FROM resync_seen")
-                try setSyncValue(resyncKey, to: "1", in: tx)
-                try recordSeen(ids, in: tx)
-            case .continued(let ids):
-                try recordSeen(ids, in: tx)
-            case .ended(let ids):
-                try recordSeen(ids, in: tx)
-                markedDirty += try sweep(tx)
-            case .startedAndEnded(let ids):
-                try tx.execute("DELETE FROM resync_seen")
-                try recordSeen(ids, in: tx)
-                markedDirty += try sweep(tx)
-            }
-            try setSyncValue(resumeKey, to: String(resume), in: tx)
-            try setSyncValue(epochKey, to: epoch, in: tx)
-            return (PullPoint(resume: resume, epoch: epoch, isResyncing: resync.walkContinues), markedDirty)
-        }
-    }
+  }
 }
 
 // MARK: - Statements
 
 private func readNote(_ row: SQLiteRow) throws -> Note {
-    let deleted: Int = try row["deleted"]
-    let body: Body
-    if deleted == 1 {
-        body = .deleted
-    } else if let blob: Data = try row["blob"] {
-        body = .locked(blob)
-    } else {
-        body = .text(try row["text"])
-    }
-    let dirty: Int = try row["dirty"]
-    return Note(
-        id: try row["id"], body: body, updatedAt: try row["edited_at"], base: try row["base_version"],
-        isDirty: dirty == 1, revision: try row["revision"])
+  let deleted: Int = try row["deleted"]
+  let body: Body
+  if deleted == 1 {
+    body = .deleted
+  } else if let blob: Data = try row["blob"] {
+    body = .locked(blob)
+  } else {
+    body = .text(try row["text"])
+  }
+  let dirty: Int = try row["dirty"]
+  return Note(
+    id: try row["id"], body: body, updatedAt: try row["edited_at"], base: try row["base_version"],
+    isDirty: dirty == 1, revision: try row["revision"])
 }
 
 private func readNote(_ id: String, in tx: SQLiteReadTx) throws -> Note? {
-    try tx.row("SELECT \(sql: noteColumns) FROM notes WHERE id = \(id)").map(readNote)
+  try tx.row("SELECT \(sql: noteColumns) FROM notes WHERE id = \(id)").map(readNote)
 }
 
 private func makeSchema(_ tx: SQLiteWriteTx) throws {
-    try tx.execute("\(sql: notesOpening) \(sql: noteColumnsDDL)")
-    try tx.execute(syncStateTable)
-    try tx.execute(resyncSeenTable)
-    try tx.execute(listIndex)
-    try tx.execute(pushIndex)
+  try tx.execute("\(sql: notesOpening) \(sql: noteColumnsDDL)")
+  try tx.execute(syncStateTable)
+  try tx.execute(resyncSeenTable)
+  try tx.execute(listIndex)
+  try tx.execute(pushIndex)
 }
 
 /// A file with notes and no stamp: its rows move into this build's table under the names they had.
 private func rebuild(_ tx: SQLiteWriteTx) throws {
-    // `blob` exists only in a file a build that knew locking had opened.
-    let columns: [String] = try tx.rows("PRAGMA table_info(\(identifier: "notes"))").map { try $0["name"] }
-    let blobColumn: SQL = columns.contains("blob") ? "blob" : "NULL"
-    try tx.execute("\(sql: notesOpening)_new \(sql: noteColumnsDDL)")
-    try tx.execute("CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    try tx.execute("CREATE TABLE IF NOT EXISTS resync_seen (id TEXT PRIMARY KEY)")
-    try tx.execute("UPDATE sync_state SET key = 'resume' WHERE key = 'cursor'")
-    try tx.execute(
-        """
-        INSERT INTO notes_new (id, text, blob, edited_at, base_version, deleted, dirty, revision)
-          SELECT id,
-                 CASE WHEN deleted = 1 THEN NULL ELSE text END,
-                 CASE WHEN deleted = 1 THEN NULL ELSE \(sql: blobColumn) END,
-                 updated_at,
-                 base_version,
-                 deleted,
-                 deleted = 1 OR local_rev > synced_rev,
-                 rowid
-          FROM notes
-        """)
-    try tx.execute("DROP TABLE notes")
-    try tx.execute("ALTER TABLE notes_new RENAME TO notes")
-    try tx.execute(listIndex)
-    try tx.execute(pushIndex)
+  // `blob` exists only in a file a build that knew locking had opened.
+  let columns: [String] = try tx.rows("PRAGMA table_info(\(identifier: "notes"))").map {
+    try $0["name"]
+  }
+  let blobColumn: SQL = columns.contains("blob") ? "blob" : "NULL"
+  try tx.execute("\(sql: notesOpening)_new \(sql: noteColumnsDDL)")
+  try tx.execute(
+    "CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+  try tx.execute("CREATE TABLE IF NOT EXISTS resync_seen (id TEXT PRIMARY KEY)")
+  try tx.execute("UPDATE sync_state SET key = 'resume' WHERE key = 'cursor'")
+  try tx.execute(
+    """
+    INSERT INTO notes_new (id, text, blob, edited_at, base_version, deleted, dirty, revision)
+      SELECT id,
+             CASE WHEN deleted = 1 THEN NULL ELSE text END,
+             CASE WHEN deleted = 1 THEN NULL ELSE \(sql: blobColumn) END,
+             updated_at,
+             base_version,
+             deleted,
+             deleted = 1 OR local_rev > synced_rev,
+             rowid
+      FROM notes
+    """)
+  try tx.execute("DROP TABLE notes")
+  try tx.execute("ALTER TABLE notes_new RENAME TO notes")
+  try tx.execute(listIndex)
+  try tx.execute(pushIndex)
 }
 
 private func delete(_ tx: SQLiteWriteTx, _ note: Note, now: Int) throws {
-    if note.base == 0 {
-        try tx.execute("DELETE FROM notes WHERE id = \(note.id)")
-    } else {
-        let revision = try nextRevision(tx)
-        try tx.execute(
-            """
-            UPDATE notes SET deleted = 1, text = NULL, blob = NULL, dirty = 1, revision = \(revision),
-              edited_at = \(now) WHERE id = \(note.id)
-            """)
-    }
+  if note.base == 0 {
+    try tx.execute("DELETE FROM notes WHERE id = \(note.id)")
+  } else {
+    let revision = try nextRevision(tx)
+    try tx.execute(
+      """
+      UPDATE notes SET deleted = 1, text = NULL, blob = NULL, dirty = 1, revision = \(revision),
+        edited_at = \(now) WHERE id = \(note.id)
+      """)
+  }
 }
 
 /// The revision the next app write takes: one past every revision taken before, removed rows' included.
 private func nextRevision(_ tx: SQLiteWriteTx) throws -> Int {
-    let next: Int =
-        try tx.value(
-            """
-            SELECT 1 + COALESCE(
-              (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = \(revisionKey)),
-              (SELECT MAX(revision) FROM notes),
-              0)
-            """) ?? 0
-    try setSyncValue(revisionKey, to: String(next), in: tx)
-    return next
+  let next: Int =
+    try tx.value(
+      """
+      SELECT 1 + COALESCE(
+        (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = \(revisionKey)),
+        (SELECT MAX(revision) FROM notes),
+        0)
+      """) ?? 0
+  try setSyncValue(revisionKey, to: String(next), in: tx)
+  return next
 }
 
 /// Every new note is written here (a restore brings back an id this wrote), so a note's id is lowercase.
 private func insert(
-    _ tx: SQLiteWriteTx, id: String, body: Body, editedAt: Int, base: Int, waiting: Bool, revision: Int,
-    onConflict: SQL = ""
+  _ tx: SQLiteWriteTx, id: String, body: Body, editedAt: Int, base: Int, waiting: Bool,
+  revision: Int,
+  onConflict: SQL = ""
 ) throws {
-    guard id == id.lowercased() else { throw NoteIDNotLowercase(id: id) }
-    let columns = body.columns
-    try tx.execute(
-        """
-        INSERT INTO notes (id, text, blob, deleted, edited_at, base_version, dirty, revision)
-          VALUES (\(id), \(sql: columns.text), \(sql: columns.blob), \(sql: columns.deleted), \(editedAt), \(base),
-                  \(waiting), \(revision))
-        \(sql: onConflict)
-        """)
+  guard id == id.lowercased() else { throw NoteIDNotLowercase(id: id) }
+  let columns = body.columns
+  try tx.execute(
+    """
+    INSERT INTO notes (id, text, blob, deleted, edited_at, base_version, dirty, revision)
+      VALUES (\(id), \(sql: columns.text), \(sql: columns.blob), \(sql: columns.deleted), \(editedAt), \(base),
+              \(waiting), \(revision))
+    \(sql: onConflict)
+    """)
 }
 
 /// Applies one sync write; false when an app write made meanwhile kept it from landing.
 private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
-    let revision = write.read?.revision
-    func guarded(_ setting: SQL) throws -> Bool {
-        try tx.execute("\(sql: setting) WHERE id = \(write.id) AND revision = \(revision)") == 1
+  let revision = write.read?.revision
+  func guarded(_ setting: SQL) throws -> Bool {
+    try tx.execute("\(sql: setting) WHERE id = \(write.id) AND revision = \(revision)") == 1
+  }
+  let landed: Bool
+  switch write.edit {
+  case .stand(let base):
+    landed = try guarded("UPDATE notes SET base_version = \(base), dirty = 0")
+    if !landed, let sent = write.read,
+      let after = SyncDecisions.acceptedOverAppWrite(
+        sent: sent, current: try readNote(sent.id, in: tx), version: base)
+    {
+      try keepWaiting(after, id: sent.id, in: tx)
     }
-    let landed: Bool
-    switch write.edit {
-    case .stand(let base):
-        landed = try guarded("UPDATE notes SET base_version = \(base), dirty = 0")
-        if !landed, let sent = write.read,
-            let after = SyncDecisions.acceptedOverAppWrite(
-                sent: sent, current: try readNote(sent.id, in: tx), version: base)
-        {
-            try keepWaiting(after, id: sent.id, in: tx)
-        }
-    case .rebase(let base):
-        landed = try guarded("UPDATE notes SET base_version = \(base), dirty = 1")
-    case .take(let body, let base, let editedAt) where write.read == nil:
-        try insert(
-            tx, id: write.id, body: body, editedAt: editedAt, base: base, waiting: false,
-            revision: Note.syncInsertRevision)
-        landed = true
-    case .take(let body, let base, let editedAt):
-        let columns = body.columns
-        landed = try guarded(
-            """
-            UPDATE notes SET text = \(sql: columns.text), blob = \(sql: columns.blob), deleted = \(sql: columns.deleted),
-              edited_at = \(editedAt), base_version = \(base), dirty = 0
-            """)
-    case .remove:
-        landed = try guarded("DELETE FROM notes")
-    }
-    guard landed else { return false }
-    if let copy = write.copy {
-        try insert(
-            tx, id: copy.id, body: .text(copy.text), editedAt: copy.editedAt, base: 0, waiting: true,
-            revision: Note.syncInsertRevision)
-    }
-    return true
+  case .rebase(let base):
+    landed = try guarded("UPDATE notes SET base_version = \(base), dirty = 1")
+  case .take(let body, let base, let editedAt) where write.read == nil:
+    try insert(
+      tx, id: write.id, body: body, editedAt: editedAt, base: base, waiting: false,
+      revision: Note.syncInsertRevision)
+    landed = true
+  case .take(let body, let base, let editedAt):
+    let columns = body.columns
+    landed = try guarded(
+      """
+      UPDATE notes SET text = \(sql: columns.text), blob = \(sql: columns.blob), deleted = \(sql: columns.deleted),
+        edited_at = \(editedAt), base_version = \(base), dirty = 0
+      """)
+  case .remove:
+    landed = try guarded("DELETE FROM notes")
+  }
+  guard landed else { return false }
+  if let copy = write.copy {
+    try insert(
+      tx, id: copy.id, body: .text(copy.text), editedAt: copy.editedAt, base: 0, waiting: true,
+      revision: Note.syncInsertRevision)
+  }
+  return true
 }
 
 private func keepWaiting(_ write: AcceptedOverAppWrite, id: String, in tx: SQLiteWriteTx) throws {
-    switch write {
-    case .moveOnto(let base):
-        try tx.execute("UPDATE notes SET base_version = \(base) WHERE id = \(id)")
-    case .deleteWaiting(let base, let editedAt):
-        try insert(
-            tx, id: id, body: .deleted, editedAt: editedAt, base: base, waiting: true,
-            revision: Note.syncInsertRevision)
-    }
+  switch write {
+  case .moveOnto(let base):
+    try tx.execute("UPDATE notes SET base_version = \(base) WHERE id = \(id)")
+  case .deleteWaiting(let base, let editedAt):
+    try insert(
+      tx, id: id, body: .deleted, editedAt: editedAt, base: base, waiting: true,
+      revision: Note.syncInsertRevision)
+  }
 }
 
 private func recordSeen(_ ids: [String], in tx: SQLiteWriteTx) throws {
-    for id in ids {
-        try tx.execute("INSERT OR REPLACE INTO resync_seen (id) VALUES (\(id))")
-    }
+  for id in ids {
+    try tx.execute("INSERT OR REPLACE INTO resync_seen (id) VALUES (\(id))")
+  }
 }
 
 private func sweep(_ tx: SQLiteWriteTx) throws -> Int {
-    let swept = try tx.execute(
-        """
-        UPDATE notes SET dirty = 1, base_version = 0
-        WHERE deleted = 0 AND base_version > 0 AND dirty = 0
-          AND id NOT IN (SELECT id FROM resync_seen)
-        """)
-    try tx.execute("DELETE FROM resync_seen")
-    try tx.execute("DELETE FROM sync_state WHERE key = \(resyncKey)")
-    return swept
+  let swept = try tx.execute(
+    """
+    UPDATE notes SET dirty = 1, base_version = 0
+    WHERE deleted = 0 AND base_version > 0 AND dirty = 0
+      AND id NOT IN (SELECT id FROM resync_seen)
+    """)
+  try tx.execute("DELETE FROM resync_seen")
+  try tx.execute("DELETE FROM sync_state WHERE key = \(resyncKey)")
+  return swept
 }
 
 private func setSyncValue(_ key: String, to value: String, in tx: SQLiteWriteTx) throws {
-    try tx.execute(
-        "INSERT INTO sync_state (key, value) VALUES (\(key), \(value)) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-    )
+  try tx.execute(
+    "INSERT INTO sync_state (key, value) VALUES (\(key), \(value)) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  )
 }
 
 /// A blob that is not a locked note's would be stored as one and sent as one: the process stops first.
 private func requireLocked(_ blob: Data, id: String) {
-    precondition(NotesCrypto.isLockedNote(blob), "a locked-blob write on \(id) with a blob without the 0x02 format byte")
+  precondition(
+    NotesCrypto.isLockedNote(blob),
+    "a locked-blob write on \(id) with a blob without the 0x02 format byte")
 }
 
 public struct BlobChange: Equatable, Sendable {
-    let id: String
-    let expected: Data
-    let blob: Data
+  let id: String
+  let expected: Data
+  let blob: Data
 
-    public init(id: String, expected: Data, blob: Data) {
-        self.id = id
-        self.expected = expected
-        self.blob = blob
-    }
+  public init(id: String, expected: Data, blob: Data) {
+    self.id = id
+    self.expected = expected
+    self.blob = blob
+  }
 }

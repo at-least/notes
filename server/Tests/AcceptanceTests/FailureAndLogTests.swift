@@ -4,236 +4,267 @@ import NIOCore
 import NotesHTTP
 import NotesStore
 import Testing
+import UnixSignals
 
 private func changePage(_ answer: Answer) throws -> ChangesAnswer {
-    try #require(answer.decoded(ChangesAnswer.self), "changes: \(answer.text)")
+  try #require(answer.decoded(ChangesAnswer.self), "changes: \(answer.text)")
 }
 
 private func updatedAt(_ c: Client) async throws -> Int64 {
-    try #require(changePage(try await c.changes(since: 0)).notes.first?.updatedAt, "no row in changes")
+  try #require(
+    changePage(try await c.changes(since: 0)).notes.first?.updatedAt, "no row in changes")
 }
 
 private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
-    (0..<puts).map { i in
-        let id = String(format: "0b79ec50-%04x-4fbd-8654-%012x", i, i)
-        return (id, Data(#"{"base_version":0,"deleted":false,"blob":"eA=="}"#.utf8))
-    }
+  (0..<puts).map { i in
+    let id = noteID(i)
+    return (id, Data(#"{"base_version":0,"deleted":false,"blob":"eA=="}"#.utf8))
+  }
 }
 
 @Test func concurrentPutsAllSucceedAndAllComeBack() async throws {
-    try await withServer { s in
-        let puts = 16
-        let bodies = createBodies(puts)
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            for put in bodies {
-                group.addTask {
-                    let answer = try await s.client.send("PUT", "/v1/notes/\(put.id)", body: put.body)
-                    #expect(
-                        answer.status == 200 && answer.decoded(VersionAnswer.self)?.version == 1, "\(put.id): \(answer.status)")
-                }
-            }
-            try await group.waitForAll()
+  try await withServer { s in
+    let puts = 16
+    let bodies = createBodies(puts)
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for put in bodies {
+        group.addTask {
+          let answer = try await s.client.send("PUT", "/v1/notes/\(put.id)", body: put.body)
+          #expect(
+            answer.status == 200 && answer.decoded(VersionAnswer.self)?.version == 1,
+            "\(put.id): \(answer.status)")
         }
-        let notes = try changePage(try await s.client.changes(since: 0)).notes
-        #expect(notes.count == puts)
-        #expect(Set(notes.map(\.id)) == Set(bodies.map(\.id)))
+      }
+      try await group.waitForAll()
     }
+    let notes = try changePage(try await s.client.changes(since: 0)).notes
+    #expect(notes.count == puts)
+    #expect(Set(notes.map(\.id)) == Set(bodies.map(\.id)))
+  }
 }
 
 @Test func aWriteIsNotCancelledByItsRequest() async throws {
-    try await withServer { s in
-        // Another connection holds the writer, so the request's write waits for it.
-        let (held, holder) = try await holdTheWriter(of: s)
-        let port = try #require(s.client.baseURL.port)
-        // The whole request goes out on a connection of the test's own, which is then closed at once: the client is
-        // gone before the server can answer. (URLSession, cancelled on a clock, was sometimes gone before it had
-        // sent anything, under the gate's load.)
-        let connection = try RawConnection(host: "127.0.0.1", port: port)
-        let body = try noteBody(base: 0, deleted: false, blob: blobOf("x"))
-        let head = "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
-        try connection.send(Data(head.utf8) + body)
-        connection.end()
-        try await held.value
-        await holder.close()
-        for _ in 0..<200 {
-            let changes = try await s.client.changes(since: 0)
-            if try changePage(changes).notes.map(\.id) == [noteA] { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        Issue.record("the write was not made")
+  try await withServer { s in
+    // Another connection holds the writer, so the request's write waits for it.
+    let hold = try await holdTheWriter(of: s)
+    let port = try #require(s.client.baseURL.port)
+    // The whole request goes out on a connection of the test's own, which is then closed at once: the client is
+    // gone before the server can answer. (URLSession, cancelled on a clock, was sometimes gone before it had
+    // sent anything, under the gate's load.)
+    let connection = try RawConnection(host: "127.0.0.1", port: port)
+    let body = try noteBody(base: 0, deleted: false, blob: blobOf("x"))
+    let head =
+      "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+    try connection.send(Data(head.utf8) + body)
+    connection.end()
+    await hold.end()
+    for _ in 0..<200 {
+      let changes = try await s.client.changes(since: 0)
+      if try changePage(changes).notes.map(\.id) == [noteA] { return }
+      try await Task.sleep(for: .milliseconds(10))
     }
+    Issue.record("the write was not made")
+  }
 }
 
 @Test func aRefusedCommitDoesNotRefuseTheNextWrite() async throws {
-    try await withServer { s in
-        // The trigger breaks a deferred foreign key at the commit, so the commit is refused and the write rolled back.
-        try await refuseCommitsOfRevisions(s)
-        let refused = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x"))
-        #expect(
-            refused.status == 500 && refused.refusal == "write note" && !refused.holds(key: "version"),
-            "\(refused.status) \(refused.text)")
-        let keyring = try await s.client.putKeyring(base: 0, blob: blobOf("k"))
-        #expect(keyring.status == 200 && keyring.text == "{}\n", "the keyring's put right after: \(keyring.status)")
-        #expect(try changePage(try await s.client.changes(since: 0)).notes.isEmpty, "the refused row is not stored")
-    }
+  try await withServer { s in
+    // The trigger breaks a deferred foreign key at the commit, so the commit is refused and the write rolled back.
+    try await refuseCommitsOfRevisions(s)
+    let refused = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x"))
+    #expect(
+      refused.status == 500 && refused.refusal == "write note" && !refused.holds(key: "version"),
+      "\(refused.status) \(refused.text)")
+    let keyring = try await s.client.putKeyring(base: 0, blob: blobOf("k"))
+    #expect(
+      keyring.status == 200 && keyring.text == "{}\n",
+      "the keyring's put right after: \(keyring.status)")
+    #expect(
+      try changePage(try await s.client.changes(since: 0)).notes.isEmpty,
+      "the refused row is not stored")
+  }
 }
 
 @Test func storeFailuresAnswer500() async throws {
-    try await withServer { s in
-        try await breakTheStore(s)
-        for (operation, method, path, body, message) in [
-            ("changes", "GET", "/v1/changes?since=0", nil, "read changes"),
-            ("put note", "PUT", "/v1/notes/\(noteA)", try noteBody(base: 0, deleted: false, blob: blobOf("x")), "write note"),
-            ("get keyring", "GET", "/v1/keyring", nil, "read keyring"),
-            ("put keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x")), "write keyring"),
-        ] {
-            let answer = try await s.client.send(method, path, body: body)
-            #expect(
-                answer.status == 500 && answer.refusal == message && !answer.holds(key: "version"),
-                "\(operation) on a failed store: \(answer.status) \(answer.text)")
-        }
+  try await withServer { s in
+    try await breakTheStore(s)
+    for (operation, method, path, body, message) in [
+      ("changes", "GET", "/v1/changes?since=0", nil, "read changes"),
+      (
+        "put note", "PUT", "/v1/notes/\(noteA)",
+        try noteBody(base: 0, deleted: false, blob: blobOf("x")), "write note"
+      ),
+      ("get keyring", "GET", "/v1/keyring", nil, "read keyring"),
+      (
+        "put keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x")),
+        "write keyring"
+      ),
+    ] {
+      let answer = try await s.client.send(method, path, body: body)
+      #expect(
+        answer.status == 500 && answer.refusal == message && !answer.holds(key: "version"),
+        "\(operation) on a failed store: \(answer.status) \(answer.text)")
     }
+  }
 }
 
 @Test func storeFailureIsLoggedWithItsCause() async throws {
-    try await withServer { s in
-        try await breakTheStore(s)
-        for (operation, method, path, body) in [
-            ("read changes", "GET", "/v1/changes?since=0", nil),
-            (
-                "write note", "PUT", "/v1/notes/\(noteA)",
-                try noteBody(base: 0, deleted: false, blob: blobOf("x"))
-            ),
-            ("write note", "PUT", "/v1/notes/\(noteA)", try noteBody(base: 0, deleted: true, blob: nil)),
-            ("read keyring", "GET", "/v1/keyring", nil),
-            ("write keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x"))),
-        ] {
-            _ = s.loggedLines()
-            _ = try await s.client.send(method, path, body: body)
-            // The store's line comes first; the request's own line follows it.
-            let lines = s.loggedLines()
-            let cause = try #require(lines.first, "\(method) \(path) logged no cause")
-            let requestLine = try #require(lines.count == 2 ? lines.last : nil, "\(method) \(path) logged \(lines)")
-            #expect(requestLine.hasPrefix(method + " "), "\(method) \(path) logged \(lines)")
-            #expect(cause.hasPrefix(operation + ": ") && cause.count > operation.count + 2, "logged \(cause)")
-        }
+  try await withServer { s in
+    try await breakTheStore(s)
+    for (operation, method, path, body) in [
+      ("read changes", "GET", "/v1/changes?since=0", nil),
+      (
+        "write note", "PUT", "/v1/notes/\(noteA)",
+        try noteBody(base: 0, deleted: false, blob: blobOf("x"))
+      ),
+      ("write note", "PUT", "/v1/notes/\(noteA)", try noteBody(base: 0, deleted: true, blob: nil)),
+      ("read keyring", "GET", "/v1/keyring", nil),
+      ("write keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x"))),
+    ] {
+      _ = s.loggedLines()
+      _ = try await s.client.send(method, path, body: body)
+      // The store's line comes first; the request's own line follows it.
+      let lines = s.loggedLines()
+      let cause = try #require(lines.first, "\(method) \(path) logged no cause")
+      let requestLine = try #require(
+        lines.count == 2 ? lines.last : nil, "\(method) \(path) logged \(lines)")
+      #expect(requestLine.hasPrefix(method + " "), "\(method) \(path) logged \(lines)")
+      #expect(
+        cause.hasPrefix(operation + ": ") && cause.count > operation.count + 2, "logged \(cause)")
     }
+  }
 }
 
 @Test func eachRequestLeavesOneLogLine() async throws {
-    try await withServer { s in
-        let blob = "c2VjcmV0"
-        let caddy = "203.0.113.7"
-        for (forwardedFor, method, path, body, want) in [
-            (
-                "\(caddy)", "PUT", "/v1/notes/\(noteA)", #"{"base_version":0,"deleted":false,"blob":"\#(blob)"}"#,
-                #"^PUT /v1/notes/\#(noteA) 200 \d+ms from 203\.0\.113\.7$"#
-            ),
-            (
-                "\(caddy)", "PUT", "/v1/notes/\(noteA)", #"{"base_version":5,"deleted":false,"blob":"\#(blob)"}"#,
-                #"^PUT /v1/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base_version 5, stored 1$"#
-            ),
-            (
-                "\(caddy)", "PUT", "/v1/notes/\(noteA)", #"{"base_version":-1,"deleted":false,"blob":"\#(blob)"}"#,
-                #"^PUT /v1/notes/\#(noteA) 400 \d+ms from 203\.0\.113\.7: base_version must be >= 0$"#
-            ),
-            (
-                "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":0,"blob":"\#(blob)"}"#,
-                #"^PUT /v1/keyring 200 \d+ms from 203\.0\.113\.7$"#
-            ),
-            (
-                "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":3,"blob":"\#(blob)"}"#,
-                #"^PUT /v1/keyring 409 \d+ms from 203\.0\.113\.7: base_version 3, stored 1$"#
-            ),
-            ("\(caddy)", "GET", "/v1/nothing", "", #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7$"#),
-            ("\(caddy)", "POST", "/v1/keyring", "", #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7$"#),
-            ("", "GET", "/healthz", "", #"^GET /healthz 200 \d+ms from 127\.0\.0\.1:\d+$"#),
-        ] {
-            let answer = try await s.client.send(
-                method, path, body: body.isEmpty ? nil : Data(body.utf8), from: forwardedFor.isEmpty ? nil : forwardedFor)
-            _ = answer
-            let lines = s.loggedLines()
-            let line = try #require(lines.count == 1 ? lines.first : nil, "\(method) \(path) logged \(lines)")
-            #expect(line.range(of: want, options: .regularExpression) != nil, "logged \(line), want \(want)")
-            #expect(!line.contains(blob), "logged \(line): no blob")
-        }
+  try await withServer { s in
+    let blob = "c2VjcmV0"
+    let caddy = "203.0.113.7"
+    for (forwardedFor, method, path, body, want) in [
+      (
+        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
+        #"{"base_version":0,"deleted":false,"blob":"\#(blob)"}"#,
+        #"^PUT /v1/notes/\#(noteA) 200 \d+ms from 203\.0\.113\.7$"#
+      ),
+      (
+        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
+        #"{"base_version":5,"deleted":false,"blob":"\#(blob)"}"#,
+        #"^PUT /v1/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base_version 5, stored 1$"#
+      ),
+      (
+        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
+        #"{"base_version":-1,"deleted":false,"blob":"\#(blob)"}"#,
+        #"^PUT /v1/notes/\#(noteA) 400 \d+ms from 203\.0\.113\.7: base_version must be >= 0$"#
+      ),
+      (
+        "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":0,"blob":"\#(blob)"}"#,
+        #"^PUT /v1/keyring 200 \d+ms from 203\.0\.113\.7$"#
+      ),
+      (
+        "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":3,"blob":"\#(blob)"}"#,
+        #"^PUT /v1/keyring 409 \d+ms from 203\.0\.113\.7: base_version 3, stored 1$"#
+      ),
+      ("\(caddy)", "GET", "/v1/nothing", "", #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7$"#),
+      ("\(caddy)", "POST", "/v1/keyring", "", #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7$"#),
+      ("", "GET", "/healthz", "", #"^GET /healthz 200 \d+ms from 127\.0\.0\.1:\d+$"#),
+    ] {
+      let answer = try await s.client.send(
+        method, path, body: body.isEmpty ? nil : Data(body.utf8),
+        from: forwardedFor.isEmpty ? nil : forwardedFor)
+      _ = answer
+      let lines = s.loggedLines()
+      let line = try #require(
+        lines.count == 1 ? lines.first : nil, "\(method) \(path) logged \(lines)")
+      #expect(
+        line.range(of: want, options: .regularExpression) != nil, "logged \(line), want \(want)")
+      #expect(!line.contains(blob), "logged \(line): no blob")
     }
+  }
 }
 
 @Test func refusalsAreNotHTMLEscaped() async throws {
-    try await withServer { s in
-        let answer = try await s.client.send("PUT", "/v1/keyring", body: Data(#"{"base_version":-1,"blob":"eA=="}"#.utf8))
-        #expect(answer.text == #"{"error":"base_version must be >= 0"}"# + "\n")
-    }
+  try await withServer { s in
+    let answer = try await s.client.send(
+      "PUT", "/v1/keyring", body: Data(#"{"base_version":-1,"blob":"eA=="}"#.utf8))
+    #expect(answer.text == #"{"error":"base_version must be >= 0"}"# + "\n")
+  }
 }
 
 @Test func serveStampsMillisecondsAndAFreshEpochPerStart() async throws {
-    let path = try newDatabasePath()
-    let first = try await serve(database: path)
-    #expect(try await first.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
-    let stamped = try await updatedAt(first.client)
-    let now = wallClock()
-    #expect((now - 30_000...now + 30_000).contains(stamped), "\(stamped) against now \(now)")
-    let epoch1 = try changePage(try await first.client.changes(since: 0)).epoch
-    #expect(epoch1.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil, "\(epoch1)")
-    await first.stop()
-    let second = try await serve(database: path)
-    let epoch2 = try changePage(try await second.client.changes(since: 0)).epoch
-    await second.stopAndRemoveDatabase()
-    #expect(epoch2 != epoch1, "a second start over the same database answered the first's epoch")
+  let path = try newDatabasePath()
+  let first = try await serve(database: path)
+  #expect(
+    try await first.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
+  let stamped = try await updatedAt(first.client)
+  let now = wallClock()
+  #expect((now - 30_000...now + 30_000).contains(stamped), "\(stamped) against now \(now)")
+  let epoch1 = try changePage(try await first.client.changes(since: 0)).epoch
+  #expect(epoch1.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil, "\(epoch1)")
+  await first.stop()
+  let second = try await serve(database: path)
+  let epoch2 = try changePage(try await second.client.changes(since: 0)).epoch
+  await second.stopAndRemoveDatabase()
+  #expect(epoch2 != epoch1, "a second start over the same database answered the first's epoch")
 }
 
 @Test func twoServersOnOneDatabaseAnswerEveryWrite() async throws {
-    let path = try newDatabasePath()
-    let servers = [try await serve(database: path), try await serve(database: path)]
-    do {
-        let bodies = createBodies(32)
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            for (i, put) in bodies.enumerated() {
-                group.addTask {
-                    let answer = try await servers[i % 2].client.send("PUT", "/v1/notes/\(put.id)", body: put.body)
-                    #expect(
-                        answer.status == 200 && answer.decoded(VersionAnswer.self)?.version == 1,
-                        "create \(put.id) on server \(i % 2): \(answer.status)")
-                }
-            }
-            try await group.waitForAll()
+  let path = try newDatabasePath()
+  let servers = [try await serve(database: path), try await serve(database: path)]
+  do {
+    let bodies = createBodies(32)
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for (i, put) in bodies.enumerated() {
+        group.addTask {
+          let answer = try await servers[i % 2].client.send(
+            "PUT", "/v1/notes/\(put.id)", body: put.body)
+          #expect(
+            answer.status == 200 && answer.decoded(VersionAnswer.self)?.version == 1,
+            "create \(put.id) on server \(i % 2): \(answer.status)")
         }
-        let notes = try changePage(try await servers[0].client.changes(since: 0)).notes
-        #expect(notes.count == 32, "changes after both servers' writes")
-    } catch {
-        for server in servers { await server.stop() }
-        await servers[0].stopAndRemoveDatabase()
-        throw error
+      }
+      try await group.waitForAll()
     }
+    let notes = try changePage(try await servers[0].client.changes(since: 0)).notes
+    #expect(notes.count == 32, "changes after both servers' writes")
+  } catch {
     for server in servers { await server.stop() }
     await servers[0].stopAndRemoveDatabase()
+    throw error
+  }
+  for server in servers { await server.stop() }
+  await servers[0].stopAndRemoveDatabase()
 }
 
 @Test func serveClosesItsDatabaseWhenItStops() async throws {
-    let path = try newDatabasePath()
-    let served = try await serve(database: path)
-    #expect(try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
-    #expect(FileManager.default.fileExists(atPath: path + "-wal"), "the served database kept no -wal file")
-    await served.stop()
-    #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "after serve stopped the database was left open")
-    await served.stopAndRemoveDatabase()
+  let path = try newDatabasePath()
+  let served = try await serve(database: path)
+  #expect(
+    try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
+  #expect(
+    FileManager.default.fileExists(atPath: path + "-wal"), "the served database kept no -wal file")
+  await served.stop()
+  #expect(
+    !FileManager.default.fileExists(atPath: path + "-wal"),
+    "after serve stopped the database was left open")
+  await served.stopAndRemoveDatabase()
 }
 
 /// The deployed server is stopped by its unit's signal: `run` then ends without an error, and closes the database.
 @Test func serveEndsOnItsSignalAndClosesItsDatabase() async throws {
-    let path = try newDatabasePath()
-    let served = try await serve(database: path, signals: [.sigusr1])
-    #expect(try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
-    #expect(FileManager.default.fileExists(atPath: path + "-wal"), "the served database kept no -wal file")
-    // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
-    // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
-    kill(getpid(), SIGUSR1)
-    do {
-        try await served.running.value
-    } catch {
-        Issue.record("run ended with \(error)")
-    }
-    #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "run ended and left the database open")
-    await served.stopAndRemoveDatabase()
+  let path = try newDatabasePath()
+  let served = try await serve(database: path, signals: [.sigusr1])
+  #expect(
+    try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
+  #expect(
+    FileManager.default.fileExists(atPath: path + "-wal"), "the served database kept no -wal file")
+  // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
+  // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
+  kill(getpid(), SIGUSR1)
+  do {
+    try await served.running.value
+  } catch {
+    Issue.record("run ended with \(error)")
+  }
+  #expect(
+    !FileManager.default.fileExists(atPath: path + "-wal"), "run ended and left the database open")
+  await served.stopAndRemoveDatabase()
 }

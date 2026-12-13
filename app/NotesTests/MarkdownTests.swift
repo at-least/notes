@@ -7,184 +7,189 @@ import UIKit
 
 @Suite
 struct MarkdownTests {
-    private typealias Tool = Markdown.Tool
+  private typealias Tool = Markdown.Tool
 
-    private func apply(_ tool: Tool, _ text: String, caret: Int) -> Markdown.Edited {
-        Markdown.apply(tool, text: text, selection: NSRange(location: caret, length: 0))
+  private func apply(_ tool: Tool, _ text: String, caret: Int) -> Markdown.Edited {
+    Markdown.apply(tool, text: text, selection: NSRange(location: caret, length: 0))
+  }
+
+  private func apply(_ tool: Tool, _ text: String, selecting range: NSRange) -> Markdown.Edited {
+    Markdown.apply(tool, text: text, selection: range)
+  }
+
+  private func typing(_ typed: String, into edited: Markdown.Edited) -> Markdown.Edited {
+    let text = edited.text as NSString
+    return Markdown.Edited(
+      text: text.replacingCharacters(in: edited.selection, with: typed),
+      selection: NSRange(
+        location: edited.selection.location + (typed as NSString).length, length: 0))
+  }
+
+  private func caret(_ edited: Markdown.Edited) -> Int {
+    edited.selection.location
+  }
+
+  @Test func boldWrapsASelectionAndKeepsItOnTheInnerText() {
+    let edited = apply(.bold, "hello world", selecting: NSRange(location: 6, length: 5))
+    #expect(edited.text == "hello **world**")
+    #expect(edited.selection == NSRange(location: 8, length: 5))
+  }
+
+  @Test func aLineStartingWithASpaceIsNoHeading() {
+    #expect(!Markdown.render(line: " indented").isHeading)
+  }
+
+  @Test func italicAndCodeWrapASelectionTheSameWay() {
+    let whole = NSRange(location: 0, length: 2)
+    #expect(apply(.italic, "hi", selecting: whole).text == "*hi*")
+    #expect(apply(.code, "hi", selecting: whole).text == "`hi`")
+  }
+
+  @Test func withNothingSelectedTheMarkersLandAtTheCaretAndTheCaretSitsBetween() {
+    for (tool, markers) in [(Tool.bold, "**"), (.italic, "*"), (.code, "`")] {
+      let edited = apply(tool, "ab", caret: 1)
+      #expect(edited.text == "a" + markers + markers + "b", "\(tool)")
+      #expect(
+        edited.selection == NSRange(location: 1 + (markers as NSString).length, length: 0),
+        "\(tool)")
     }
+  }
 
-    private func apply(_ tool: Tool, _ text: String, selecting range: NSRange) -> Markdown.Edited {
-        Markdown.apply(tool, text: text, selection: range)
+  @Test func aLinkWithNothingSelectedLandsWithTextLabelled() {
+    let edited = apply(.link, "see ", caret: 4)
+    #expect(edited.text == "see [text](url)")
+    #expect(edited.selection == NSRange(location: 5, length: 4))
+  }
+
+  @Test func aLinkOverASelectionMovesTheSelectionOntoTheURL() {
+    let edited = apply(.link, "see example.com now", selecting: NSRange(location: 4, length: 11))
+    #expect(edited.text == "see [example.com](url) now")
+    #expect(edited.selection == NSRange(location: 17, length: 3))
+  }
+
+  @Test func aListPrefixesTheCaretsLineAndShiftsTheSelection() {
+    let edited = apply(.list, "one\ntwo", selecting: NSRange(location: 5, length: 2))
+    #expect(edited.text == "one\n- two")
+    #expect(edited.selection == NSRange(location: 7, length: 2))
+  }
+
+  @Test func aSecondListPressInsertsASecondPrefix() {
+    let first = apply(.list, "one", caret: 0)
+    #expect(apply(.list, first.text, caret: caret(first)).text == "- - one")
+  }
+
+  @Test func aPlainLineGainsOneHeadingLevel() {
+    let edited = apply(.heading, "ab\ncd", caret: 4)
+    #expect(edited.text == "ab\n### cd")
+    #expect(edited.selection == NSRange(location: 8, length: 0))
+  }
+
+  @Test func aHeadingLineLosesItsMarker() {
+    let edited = apply(.heading, "### cd", caret: 6)
+    #expect(edited.text == "cd")
+    #expect(edited.selection == NSRange(location: 2, length: 0))
+  }
+
+  @Test func anyOtherMarkerCountNormalizesToThree() {
+    for line in ["# cd", "## cd", "#### cd", "##### cd"] {
+      let edited = apply(.heading, line, caret: (line as NSString).length)
+      #expect(edited.text == "### cd", "\(line)")
+      #expect(edited.selection == NSRange(location: 6, length: 0), "\(line)")
     }
+  }
 
-    private func typing(_ typed: String, into edited: Markdown.Edited) -> Markdown.Edited {
-        let text = edited.text as NSString
-        return Markdown.Edited(
-            text: text.replacingCharacters(in: edited.selection, with: typed),
-            selection: NSRange(location: edited.selection.location + (typed as NSString).length, length: 0))
+  @Test func aHashNotFollowedByASpaceIsNoMarker() {
+    #expect(apply(.heading, "#tag", caret: 4).text == "### #tag")
+  }
+
+  @Test func theHeadingActsOnTheLineTheSelectionStartsOnAndKeepsItsLength() {
+    let edited = apply(.heading, "one\ntwo", selecting: NSRange(location: 5, length: 3))
+    #expect(edited.text == "one\n### two")
+    #expect(edited.selection == NSRange(location: 9, length: 3))
+  }
+
+  @Test func theCaretNeverLandsBeforeTheLinesStart() {
+    let edited = apply(.heading, "### x", caret: 3)
+    #expect(edited.text == "x")
+    #expect(edited.selection == NSRange(location: 0, length: 0))
+  }
+
+  @Test func theElevenStepTraceHoldsItsTextAndCarets() {
+    var edited = Markdown.Edited(text: "", selection: NSRange(location: 0, length: 0))
+    edited = apply(.bold, edited.text, caret: caret(edited))
+    #expect(edited.text == "****", "1. Bold on a new note")
+    #expect(edited.selection == NSRange(location: 2, length: 0))
+    edited = typing("hi", into: edited)
+    #expect(edited.text == "**hi**", "2. Type hi")
+    edited = typing("\n", into: edited)
+    #expect(edited.text == "**hi\n**", "3. Type a newline")
+    edited = apply(.italic, edited.text, caret: caret(edited))
+    #expect(edited.text == "**hi\n****", "4. Italic")
+    #expect(edited.selection == NSRange(location: 6, length: 0))
+    edited = typing("yo", into: edited)
+    #expect(edited.text == "**hi\n*yo***", "5. Type yo")
+    edited = apply(.heading, edited.text, caret: caret(edited))
+    #expect(edited.text == "**hi\n### *yo***", "6. Heading on")
+    #expect(edited.selection == NSRange(location: 12, length: 0))
+    edited = apply(.heading, edited.text, caret: caret(edited))
+    #expect(edited.text == "**hi\n*yo***", "7. Heading off")
+    edited = apply(.heading, edited.text, caret: caret(edited))
+    #expect(edited.text == "**hi\n### *yo***", "8. Heading on again")
+    edited = apply(.link, edited.text, caret: caret(edited))
+    #expect(edited.text == "**hi\n### *yo[text](url)***", "9. Link")
+    #expect(edited.selection == NSRange(location: 13, length: 4), "9. text selected")
+    edited = typing("example.com", into: edited)
+    #expect(edited.text == "**hi\n### *yo[example.com](url)***", "10. Type example.com")
+    #expect(edited.selection == NSRange(location: 24, length: 0), "10. the caret before ](url)")
+    edited = apply(.list, edited.text, caret: caret(edited))
+    #expect(edited.text == "**hi\n- ### *yo[example.com](url)***", "11. List")
+    #expect(
+      edited.selection == NSRange(location: 26, length: 0), "11. the caret moved with the line")
+  }
+
+  @Test func aHeadingRendersWithoutItsMarkersAtItsLevelsSize() {
+    let (one, two, three) = (
+      Markdown.render(line: "# One"), Markdown.render(line: "## Two"),
+      Markdown.render(line: "### Three")
+    )
+    #expect(String(one.styled.characters) == "One")
+    #expect(String(two.styled.characters) == "Two")
+    #expect(String(three.styled.characters) == "Three")
+    #expect(one.isHeading && two.isHeading && three.isHeading)
+    #expect(one.styled.font == .title.weight(.bold))
+    #expect(two.styled.font == .title2.weight(.bold))
+    #expect(three.styled.font == .title3.weight(.semibold))
+  }
+
+  @Test func inlineSyntaxRendersStyledAndListsStayLiteral() {
+    let bold = Markdown.render(line: "**bold** move")
+    #expect(String(bold.styled.characters) == "bold move")
+    #expect(!bold.isHeading)
+    let literal = Markdown.render(line: "- plain item")
+    #expect(String(literal.styled.characters) == "- plain item")
+    #expect(!literal.isHeading)
+    #expect(String(Markdown.render(line: "```swift").styled.characters) == "```swift")
+    #expect(Markdown.render(line: "#### four").isHeading == false)
+  }
+
+  @Test func aBlankLineKeepsItsHeight() {
+    let blank = Markdown.render(line: "")
+    #expect(String(blank.styled.characters) == " ")
+  }
+
+  @Test func aHashNotFollowedByASpaceRendersAsNoHeading() {
+    #expect(Markdown.render(line: "#tag").isHeading == false)
+  }
+
+  #if os(iOS)
+    @MainActor
+    @Test func theKeyboardBarsButtonsTakeTheLabelColourNotTheAccent() {
+      let bar = MarkdownBar.make { _ in }
+      let buttons = bar.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
+      #expect(buttons.count == 6)
+      for button in buttons {
+        #expect(button.tintColor == .label)
+      }
     }
-
-    private func caret(_ edited: Markdown.Edited) -> Int {
-        edited.selection.location
-    }
-
-    @Test func boldWrapsASelectionAndKeepsItOnTheInnerText() {
-        let edited = apply(.bold, "hello world", selecting: NSRange(location: 6, length: 5))
-        #expect(edited.text == "hello **world**")
-        #expect(edited.selection == NSRange(location: 8, length: 5))
-    }
-
-    @Test func aLineStartingWithASpaceIsNoHeading() {
-        #expect(!Markdown.render(line: " indented").isHeading)
-    }
-
-    @Test func italicAndCodeWrapASelectionTheSameWay() {
-        let whole = NSRange(location: 0, length: 2)
-        #expect(apply(.italic, "hi", selecting: whole).text == "*hi*")
-        #expect(apply(.code, "hi", selecting: whole).text == "`hi`")
-    }
-
-    @Test func withNothingSelectedTheMarkersLandAtTheCaretAndTheCaretSitsBetween() {
-        for (tool, markers) in [(Tool.bold, "**"), (.italic, "*"), (.code, "`")] {
-            let edited = apply(tool, "ab", caret: 1)
-            #expect(edited.text == "a" + markers + markers + "b", "\(tool)")
-            #expect(edited.selection == NSRange(location: 1 + (markers as NSString).length, length: 0), "\(tool)")
-        }
-    }
-
-    @Test func aLinkWithNothingSelectedLandsWithTextLabelled() {
-        let edited = apply(.link, "see ", caret: 4)
-        #expect(edited.text == "see [text](url)")
-        #expect(edited.selection == NSRange(location: 5, length: 4))
-    }
-
-    @Test func aLinkOverASelectionMovesTheSelectionOntoTheURL() {
-        let edited = apply(.link, "see example.com now", selecting: NSRange(location: 4, length: 11))
-        #expect(edited.text == "see [example.com](url) now")
-        #expect(edited.selection == NSRange(location: 17, length: 3))
-    }
-
-    @Test func aListPrefixesTheCaretsLineAndShiftsTheSelection() {
-        let edited = apply(.list, "one\ntwo", selecting: NSRange(location: 5, length: 2))
-        #expect(edited.text == "one\n- two")
-        #expect(edited.selection == NSRange(location: 7, length: 2))
-    }
-
-    @Test func aSecondListPressInsertsASecondPrefix() {
-        let first = apply(.list, "one", caret: 0)
-        #expect(apply(.list, first.text, caret: caret(first)).text == "- - one")
-    }
-
-    @Test func aPlainLineGainsOneHeadingLevel() {
-        let edited = apply(.heading, "ab\ncd", caret: 4)
-        #expect(edited.text == "ab\n### cd")
-        #expect(edited.selection == NSRange(location: 8, length: 0))
-    }
-
-    @Test func aHeadingLineLosesItsMarker() {
-        let edited = apply(.heading, "### cd", caret: 6)
-        #expect(edited.text == "cd")
-        #expect(edited.selection == NSRange(location: 2, length: 0))
-    }
-
-    @Test func anyOtherMarkerCountNormalizesToThree() {
-        for line in ["# cd", "## cd", "#### cd", "##### cd"] {
-            let edited = apply(.heading, line, caret: (line as NSString).length)
-            #expect(edited.text == "### cd", "\(line)")
-            #expect(edited.selection == NSRange(location: 6, length: 0), "\(line)")
-        }
-    }
-
-    @Test func aHashNotFollowedByASpaceIsNoMarker() {
-        #expect(apply(.heading, "#tag", caret: 4).text == "### #tag")
-    }
-
-    @Test func theHeadingActsOnTheLineTheSelectionStartsOnAndKeepsItsLength() {
-        let edited = apply(.heading, "one\ntwo", selecting: NSRange(location: 5, length: 3))
-        #expect(edited.text == "one\n### two")
-        #expect(edited.selection == NSRange(location: 9, length: 3))
-    }
-
-    @Test func theCaretNeverLandsBeforeTheLinesStart() {
-        let edited = apply(.heading, "### x", caret: 3)
-        #expect(edited.text == "x")
-        #expect(edited.selection == NSRange(location: 0, length: 0))
-    }
-
-    @Test func theElevenStepTraceHoldsItsTextAndCarets() {
-        var edited = Markdown.Edited(text: "", selection: NSRange(location: 0, length: 0))
-        edited = apply(.bold, edited.text, caret: caret(edited))
-        #expect(edited.text == "****", "1. Bold on a new note")
-        #expect(edited.selection == NSRange(location: 2, length: 0))
-        edited = typing("hi", into: edited)
-        #expect(edited.text == "**hi**", "2. Type hi")
-        edited = typing("\n", into: edited)
-        #expect(edited.text == "**hi\n**", "3. Type a newline")
-        edited = apply(.italic, edited.text, caret: caret(edited))
-        #expect(edited.text == "**hi\n****", "4. Italic")
-        #expect(edited.selection == NSRange(location: 6, length: 0))
-        edited = typing("yo", into: edited)
-        #expect(edited.text == "**hi\n*yo***", "5. Type yo")
-        edited = apply(.heading, edited.text, caret: caret(edited))
-        #expect(edited.text == "**hi\n### *yo***", "6. Heading on")
-        #expect(edited.selection == NSRange(location: 12, length: 0))
-        edited = apply(.heading, edited.text, caret: caret(edited))
-        #expect(edited.text == "**hi\n*yo***", "7. Heading off")
-        edited = apply(.heading, edited.text, caret: caret(edited))
-        #expect(edited.text == "**hi\n### *yo***", "8. Heading on again")
-        edited = apply(.link, edited.text, caret: caret(edited))
-        #expect(edited.text == "**hi\n### *yo[text](url)***", "9. Link")
-        #expect(edited.selection == NSRange(location: 13, length: 4), "9. text selected")
-        edited = typing("example.com", into: edited)
-        #expect(edited.text == "**hi\n### *yo[example.com](url)***", "10. Type example.com")
-        #expect(edited.selection == NSRange(location: 24, length: 0), "10. the caret before ](url)")
-        edited = apply(.list, edited.text, caret: caret(edited))
-        #expect(edited.text == "**hi\n- ### *yo[example.com](url)***", "11. List")
-        #expect(edited.selection == NSRange(location: 26, length: 0), "11. the caret moved with the line")
-    }
-
-    @Test func aHeadingRendersWithoutItsMarkersAtItsLevelsSize() {
-        let (one, two, three) = (
-            Markdown.render(line: "# One"), Markdown.render(line: "## Two"), Markdown.render(line: "### Three")
-        )
-        #expect(String(one.styled.characters) == "One")
-        #expect(String(two.styled.characters) == "Two")
-        #expect(String(three.styled.characters) == "Three")
-        #expect(one.isHeading && two.isHeading && three.isHeading)
-        #expect(one.styled.font == .title.weight(.bold))
-        #expect(two.styled.font == .title2.weight(.bold))
-        #expect(three.styled.font == .title3.weight(.semibold))
-    }
-
-    @Test func inlineSyntaxRendersStyledAndListsStayLiteral() {
-        let bold = Markdown.render(line: "**bold** move")
-        #expect(String(bold.styled.characters) == "bold move")
-        #expect(!bold.isHeading)
-        let literal = Markdown.render(line: "- plain item")
-        #expect(String(literal.styled.characters) == "- plain item")
-        #expect(!literal.isHeading)
-        #expect(String(Markdown.render(line: "```swift").styled.characters) == "```swift")
-        #expect(Markdown.render(line: "#### four").isHeading == false)
-    }
-
-    @Test func aBlankLineKeepsItsHeight() {
-        let blank = Markdown.render(line: "")
-        #expect(String(blank.styled.characters) == " ")
-    }
-
-    @Test func aHashNotFollowedByASpaceRendersAsNoHeading() {
-        #expect(Markdown.render(line: "#tag").isHeading == false)
-    }
-
-    #if os(iOS)
-        @MainActor
-        @Test func theKeyboardBarsButtonsTakeTheLabelColourNotTheAccent() {
-            let bar = MarkdownBar.make { _ in }
-            let buttons = bar.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
-            #expect(buttons.count == 6)
-            for button in buttons {
-                #expect(button.tintColor == .label)
-            }
-        }
-    #endif
+  #endif
 }
