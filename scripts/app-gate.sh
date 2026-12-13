@@ -48,7 +48,7 @@ rule_checks() {
         return 1
     fi
 
-    if grep -rnIE --exclude-dir=Notes.xcodeproj --exclude-dir=.build '[(]user 20|[(]user$|[(]audit 20' app scripts PLAN.md CLAUDE.md README.md .swift-format; then
+    if grep -rnIE --exclude-dir=Notes.xcodeproj --exclude-dir=.build '[(]user 20|[(]user$|[(]audit 20' app scripts PLAN.md AGENTS.md README.md .swift-format; then
         echo "a dated record of a decision stands where a test should hold it" >&2
         return 1
     fi

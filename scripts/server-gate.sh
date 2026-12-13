@@ -27,7 +27,7 @@ rule_checks() {
         return 1
     fi
 
-    if grep -rnIE --exclude-dir=.build '[(]user 20|[(]user$|[(]audit 20' server scripts PLAN.md CLAUDE.md README.md; then
+    if grep -rnIE --exclude-dir=.build '[(]user 20|[(]user$|[(]audit 20' server scripts PLAN.md AGENTS.md README.md; then
         echo "a dated record of a decision stands where a test should hold it" >&2
         return 1
     fi
