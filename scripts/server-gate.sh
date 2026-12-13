@@ -17,6 +17,13 @@ if grep -rnE --exclude=Support.swift '@testable|Store\(path:|store\.(putNote|del
     exit 1
 fi
 
+# swift build takes one --product: given two on a line it builds the last alone (seen on lab, 2026-12-13: the
+# rehearsal binary was built, the deployed one was not)
+if grep -rnE 'swift build[^|;&]*--product[^|;&]*--product' scripts server/Tests app/NotesCore/Tests; then
+    echo "a swift build names two products: only the last is built; one build per product" >&2
+    exit 1
+fi
+
 if grep -rnIE --exclude-dir=.build '[(]user 20|[(]user$|[(]audit 20' server scripts PLAN.md CLAUDE.md README.md; then
     echo "a dated record of a decision stands where a test should hold it" >&2
     exit 1

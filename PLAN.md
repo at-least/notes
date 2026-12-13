@@ -106,6 +106,11 @@ request, so that caddy may keep the connection.
 
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.
+At each start under its unit the journal also holds one line from the Swift runtime, `Failed to set thread priority for
+worker thread`: its cooperative thread pool may not raise a thread's priority in a service without `CAP_SYS_NICE`.
+Nothing to act on (measured 2026-12-13 on lab: a program that only awaits prints it too, under a system unit and a
+user one, and not from a shell; `LimitNICE`, `Nice` and `CPUWeight` change nothing, `AmbientCapabilities=CAP_SYS_NICE`
+alone removes it, a capability the service has no other use for).
 At process start the server makes `epoch`, 16 random bytes as hex. A database restored from the NAS is only served
 after a restart, so a new epoch tells every client that seqs may have gone backwards.
 
