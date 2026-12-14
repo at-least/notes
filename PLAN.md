@@ -30,7 +30,8 @@ These are settled; do not reopen them in code or in questions.
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
-| lab has Swift 6.4.3, installed by swiftly; notes.service serves 127.0.0.1:8790 | measured 2026-12-13 |
+| lab has Swift 6.4.3, installed by swiftly | measured 2026-12-13 |
+| notes is not installed on lab: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled | told 2026-12-14 |
 | A hung connection holds the editor and the forms for at most 20 s (the app's own `URLSession`, idle between packets) | guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 
@@ -46,6 +47,11 @@ These are settled; do not reopen them in code or in questions.
                                                         │ hourly: zrepl snapshot, NAS pull
                                                         ▼
                                                   NAS vault/lab/rpool/db (snapshots)
+
+Not installed (since 2026-12-14, on the owner's word): the unit, the binary, the Caddy site and the dataset are gone
+from lab, and the NAS no longer pulls the database. The last copy of the database is on the NAS,
+`/vault/db/notes/notes.db`. The design above is what an install builds again: a dataset or folder for the database,
+the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 ```
 
 - The server stores opaque blobs plus the metadata it serves: id, version, deleted, updated_at, and an internal
@@ -628,7 +634,8 @@ change whose tree is recorded is merged on that record.
    `rpool/db` (dotfiles `debian/nas/services/system/`, its pull units), the dataset `/srv/db` sits on — there is no `notes`
    entry among them (the dataset's ZFS snapshots are its backup).
    Gate: from the mini, `curl -fsS https://notes.least.at/healthz` prints `ok`, and `systemctl is-active notes` on
-   lab prints `active`.
+   lab prints `active`. Since 2026-12-14 nothing is installed (the owner had it removed), so this gate applies when
+   notes is installed again.
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
 4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. The fake `NotesAPI` that applies the
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
@@ -655,7 +662,7 @@ change whose tree is recorded is merged on that record.
 
 What is kept, and the query that reads it:
 
-- Requests: the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
+- Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
   409, the `base_version` sent and the stored version; a 404 or 405 the routes answer has none). A store
   failure's cause is its own line before it, in the same journal. No body, blob or key.
