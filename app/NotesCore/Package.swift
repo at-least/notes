@@ -16,7 +16,7 @@ let package = Package(
     .library(name: "NotesCore", targets: ["NotesCrypto", "NotesAPI", "NotesSync"])
   ],
   dependencies: [
-    .package(url: "git@github.com:newlix/OneDB.git", exact: "0.11.0")
+    .package(url: "git@github.com:newlix/OneDB.git", exact: "0.12.0")
   ],
   targets: [
     .target(name: "NotesCrypto", swiftSettings: strict),
