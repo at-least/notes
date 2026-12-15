@@ -31,9 +31,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       for put in bodies {
         group.addTask {
           let answer = try await s.client.send("PUT", "/v1/notes/\(put.id)", body: put.body)
-          #expect(
-            answer.status == 200 && answer.decoded(VersionAnswer.self)?.version == 1,
-            "\(put.id): \(answer.status)")
+          #expect(answer.status == 200, "\(put.id): \(answer.status)")
+          #expect(answer.decoded(VersionAnswer.self)?.version == 1, "\(put.id): \(answer.status)")
         }
       }
       try await group.waitForAll()
@@ -73,13 +72,12 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     // The trigger breaks a deferred foreign key at the commit, so the commit is refused and the write rolled back.
     try await refuseCommitsOfRevisions(s)
     let refused = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x"))
-    #expect(
-      refused.status == 500 && refused.refusal == "write note" && !refused.holds(key: "version"),
-      "\(refused.status) \(refused.text)")
+    #expect(refused.status == 500, "\(refused.status) \(refused.text)")
+    #expect(refused.refusal == "write note", "\(refused.status) \(refused.text)")
+    #expect(!refused.holds(key: "version"), "\(refused.status) \(refused.text)")
     let keyring = try await s.client.putKeyring(base: 0, blob: blobOf("k"))
-    #expect(
-      keyring.status == 200 && keyring.text == "{}\n",
-      "the keyring's put right after: \(keyring.status)")
+    #expect(keyring.status == 200, "the keyring's put right after: \(keyring.status)")
+    #expect(keyring.text == "{}\n", "the keyring's put right after: \(keyring.status)")
     #expect(
       try changePage(try await s.client.changes(since: 0)).notes.isEmpty,
       "the refused row is not stored")
@@ -103,7 +101,12 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     ] {
       let answer = try await s.client.send(method, path, body: body)
       #expect(
-        answer.status == 500 && answer.refusal == message && !answer.holds(key: "version"),
+        answer.status == 500, "\(operation) on a failed store: \(answer.status) \(answer.text)")
+      #expect(
+        answer.refusal == message, "\(operation) on a failed store: \(answer.status) \(answer.text)"
+      )
+      #expect(
+        !answer.holds(key: "version"),
         "\(operation) on a failed store: \(answer.status) \(answer.text)")
     }
   }
@@ -130,8 +133,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       let requestLine = try #require(
         lines.count == 2 ? lines.last : nil, "\(method) \(path) logged \(lines)")
       #expect(requestLine.hasPrefix(method + " "), "\(method) \(path) logged \(lines)")
-      #expect(
-        cause.hasPrefix(operation + ": ") && cause.count > operation.count + 2, "logged \(cause)")
+      #expect(cause.hasPrefix(operation + ": "), "logged \(cause)")
+      #expect(cause.count > operation.count + 2, "logged \(cause)")
     }
   }
 }
@@ -222,8 +225,9 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
             group.addTask {
               let answer = try await servers[i % 2].client.send(
                 "PUT", "/v1/notes/\(put.id)", body: put.body)
+              #expect(answer.status == 200, "create \(put.id) on server \(i % 2): \(answer.status)")
               #expect(
-                answer.status == 200 && answer.decoded(VersionAnswer.self)?.version == 1,
+                answer.decoded(VersionAnswer.self)?.version == 1,
                 "create \(put.id) on server \(i % 2): \(answer.status)")
             }
           }

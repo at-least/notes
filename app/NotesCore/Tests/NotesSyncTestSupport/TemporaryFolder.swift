@@ -45,6 +45,11 @@ struct NoTemporaryFolder: Error, CustomStringConvertible {
     "this test has no temporary folder: write @Test(.temporaryFolder), or @Suite(.temporaryFolder) for each test of a suite"
 }
 
+struct NotInAnExitTest: Error, CustomStringConvertible {
+  let description =
+    "openStoreInExitTest(at:) was called outside an exit test: write openStore(at:), which closes the store"
+}
+
 public struct TemporaryFolderTrait: TestTrait, SuiteTrait, TestScoping {
   public var isRecursive: Bool { true }
 
@@ -84,9 +89,6 @@ public func openStore(at path: URL) async throws -> LocalStore {
 /// Opens the store at `path` in the child process of an exit test, where no trait runs: the test makes the path with
 /// `tempStoreURL` outside the exit test's body and captures it.
 public func openStoreInExitTest(at path: URL) async throws -> LocalStore {
-  precondition(
-    TemporaryFolder.current == nil,
-    "openStoreInExitTest(at:) was called outside an exit test: write openStore(at:), which closes the store"
-  )
+  guard TemporaryFolder.current == nil else { throw NotInAnExitTest() }
   return try await LocalStore.open(path: path)
 }

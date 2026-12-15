@@ -4,6 +4,7 @@ import NotesAPI
 import NotesCrypto
 import NotesSync
 import NotesSyncTestSupport
+import Synchronization
 import Testing
 
 @Test(.temporaryFolder) func anEditConflictKeepsBothTextsAndDoesNotLoop() async throws {
@@ -287,12 +288,11 @@ import Testing
   #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "keep")
 }
 
-private final class ChangesDrop: NotesAPI, @unchecked Sendable {
+private final class ChangesDrop: NotesAPI {
   private let inner: FakeNotesAPI
   private let drop: Int
   private let failure: NotesAPIError
-  private let lock = NSLock()
-  private var calls = 0
+  private let calls = Mutex(0)
 
   init(_ inner: FakeNotesAPI, drop: Int, failure: NotesAPIError = .network) {
     self.inner = inner
@@ -301,9 +301,9 @@ private final class ChangesDrop: NotesAPI, @unchecked Sendable {
   }
 
   func changes(since: Int) async throws -> ChangesResponse {
-    let callNumber = lock.withLock {
-      calls += 1
-      return calls
+    let callNumber = calls.withLock {
+      $0 += 1
+      return $0
     }
     if callNumber == drop { throw failure }
     return try await inner.changes(since: since)

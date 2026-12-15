@@ -1930,6 +1930,14 @@ private let preLockingNotes = """
   #expect(try await fileUserVersion(url) == 2)
 }
 
+@Test(.temporaryFolder) func aStoreNothingClosesIsRefusedOutsideAnExitTest() async throws {
+  let url = try tempStoreURL("no-exit-test")
+  let refusal = try await #require(throws: (any Error).self) {
+    _ = try await openStoreInExitTest(at: url)
+  }
+  #expect("\(refusal)".contains("write openStore(at:)"), "the open threw \(refusal)")
+}
+
 @Test func whatATestOpenedIsClosedBeforeItsFolderIsRemoved() async throws {
   let wasThereAtTheClose = Mutex<Bool?>(nil)
   let folder = Mutex<URL?>(nil)

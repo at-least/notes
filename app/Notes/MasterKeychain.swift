@@ -3,6 +3,7 @@ import Foundation
 import NotesCrypto
 import NotesSync
 import Security
+import Synchronization
 import os
 
 private let keychainLog = Logger(subsystem: "com.newlix.notesapp", category: "keychain")
@@ -116,21 +117,12 @@ struct MasterKeychain: Sendable {
 }
 
 /// The key a refused Keychain add keeps for this run: read on the sync's actor and written on the main actor, hence
-/// the lock.
-private final class MemoryKey: @unchecked Sendable {
-  private let lock = NSLock()
-  private var stored: SymmetricKey?
+/// the mutex.
+private final class MemoryKey: Sendable {
+  private let stored = Mutex<SymmetricKey?>(nil)
 
   var key: SymmetricKey? {
-    get {
-      lock.lock()
-      defer { lock.unlock() }
-      return stored
-    }
-    set {
-      lock.lock()
-      defer { lock.unlock() }
-      stored = newValue
-    }
+    get { stored.withLock { $0 } }
+    set { stored.withLock { $0 = newValue } }
   }
 }
