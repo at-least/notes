@@ -17,7 +17,7 @@ let package = Package(
     .executable(name: "notes-rehearsal", targets: ["RehearsalServer"]),
   ],
   dependencies: [
-    .package(url: "git@github.com:newlix/OneDB.git", exact: "0.12.0"),
+    .package(url: "git@github.com:newlix/OneDB.git", exact: "0.13.0"),
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, and only NotesHTTP imports it
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
     // Hummingbird's base, named for the HTTP field types the HTTP target reads (a header by its name)
