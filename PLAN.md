@@ -94,7 +94,7 @@ app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
   Notes/                SwiftUI sources; FakeServerAPI (the server contract in process) and UITestHooks
-                        exist for the UI tests
+                        exist for the UI tests, DebugLaunch tells a test's launch from a person's
   NotesTests/           unit tests of the app's decisions and of the model over a store of its own
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
@@ -646,7 +646,9 @@ the working copy's tree, and a change whose tree is recorded is merged on that r
    two `Sync` instances with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
-   Unit tests in `app/NotesTests`, UI tests in `app/UITests`. A test that reaches the store's file from outside the
+   Unit tests in `app/NotesTests`, UI tests in `app/UITests`. No test asks the real server: a UI test starts the app
+   with the fake one, and the app the unit tests are loaded into opens no store and makes no API client
+   (`app/Notes/DebugLaunch.swift`). A test that reaches the store's file from outside the
    store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's app part (`Gate/Sources/NotesGate/AppPart.swift`), on the mini, builds the app for both platforms and its
@@ -673,7 +675,7 @@ What is kept, and the query that reads it:
 - Gate passes: `gate test --all` records each pass for the tree it ran on, in the clone's own git folder; `gate passed`
   on the mini says whether the files as they are have one. A failing run records
   no pass of the tree.
-- The iOS test runs' output, the last run's alone: `~/.cache/notes-gate/<checkout folder>-ios-unit.log` and
+- The iOS test runs' output, the last run's alone: `~/Library/Logs/notes/<checkout folder>-ios-unit.log` and
   `…-ios-ui.log` on the mini.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of

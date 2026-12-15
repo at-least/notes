@@ -135,6 +135,10 @@ schemes:
       targets:
         Notes_iOS: all
     test:
+      # Read by app/Notes/DebugLaunch.swift: the app the unit tests are loaded into opens no store and asks no server.
+      # A UI test starts the app with arguments of its own in place of these.
+      commandLineArguments:
+        "-unit-test-host": true
       targets:
         - NotesUITests_iOS
         - NotesTests_iOS

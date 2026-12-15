@@ -87,6 +87,12 @@ private let onePlantEach = [
     rule: "launch-arguments-at-entry", path: view,
     line: "let arguments = ProcessInfo.processInfo.arguments"),
   Plant(
+    rule: "real-server-at-entry", path: appUnit,
+    line: #"let server = URL(string: "https://notes.example.com")"#),
+  Plant(
+    rule: "real-server-at-entry", path: "app/UITests/Plant.swift",
+    line: #"let server = URL(string: "https://notes.example.com/healthz")"#),
+  Plant(
     rule: "one-kdf-work-factor", path: view, line: "let key = derive(password, iterations: 1)"),
   Plant(
     rule: "one-kdf-work-factor", path: "app/NotesCore/Sources/NotesSync/Plant.swift",

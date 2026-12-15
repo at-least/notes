@@ -63,7 +63,19 @@ final class NotesUITests: XCTestCase {
     #if os(macOS)
       try spawnProcess(storeDirectory: storeDirectory)
       let app = XCUIApplication(bundleIdentifier: Self.bundleID)
+      // activate() starts an app that has died, which without the flag opens the person's store; and by the bundle id
+      // it may be an installed Release build, which reads no flag, so a dead one is refused below
+      app.launchArguments = ["-uitest-temp-store", storeDirectory.path]
       guard app.waitForExistence(timeout: 30) else { return app }
+      guard app.state != .notRunning else {
+        throw NSError(
+          domain: "NotesUITests", code: 2,
+          userInfo: [
+            NSLocalizedDescriptionKey:
+              "the spawned Notes ended before the test could activate it: read its crash report in "
+              + "~/Library/Logs/DiagnosticReports"
+          ])
+      }
       // The test runner holds the frontmost slot between tests, and synthesized events need activate() to take it.
       app.activate()
       sleep(2)  // the app's own activation and first paint

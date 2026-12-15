@@ -74,7 +74,7 @@ private func simulatorTests(
   _ chosen: [String], log: String, _ steps: Steps, count: (String) -> Int
 ) throws {
   let checkout = URL(filePath: FileManager.default.currentDirectoryPath).lastPathComponent
-  let log = "\(NSHomeDirectory())/.cache/notes-gate/\(checkout)-\(log).log"
+  let log = "\(NSHomeDirectory())/Library/Logs/notes/\(checkout)-\(log).log"
   try withSimulator("iPhone 17 Pro", iOS: .newest) { simulator in
     steps.say("what xcodebuild prints is in \(log), this run's alone")
     let (end, output) = try logged(
