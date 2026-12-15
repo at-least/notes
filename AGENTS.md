@@ -12,18 +12,19 @@ session and cannot read out of the code.
 
 ## Gates
 
-- `scripts/gate.sh` is the gate: the whole suite, once, for every change ready. It runs `scripts/server-gate.sh`
-  (8 s once built, a cold build takes minutes) and then `scripts/app-gate.sh` (about 40 min alone), on the mini.
-  On lab `scripts/server-gate.sh` runs alone.
-- A format, build or rule check that fails ends the gate at once. A test step that fails is named and the other test
-  steps run; the last line names every step that failed, and nothing is recorded. A pass records the working copy's
-  tree in `~/.cache/notes-gate/passes.tsv`, and `scripts/gate.sh passed` says whether a tree is there: a change whose
-  tree is recorded is merged on that and not gated again.
-- A builder working beside others runs `scripts/gate.sh --checks` and its own tests with their neighbours, writes
-  how many ran in `Gate:`, and leaves the test steps to the gate. `scripts/gate-lib-test.sh` holds the gate's own
-  behavior (`scripts/gate-lib.sh`).
-- The gate outlives a 10-minute background shell: `nohup scripts/gate.sh > gate.log 2>&1 &`, then read the log
-  for `gate: OK`.
+- `gate test`, OneGate's command, runs the gate, the package `Gate/`: on the mini the rules, the server's part and
+  the app's; on lab the rules and the server's part, as the app builds on macOS alone. It runs every check, and the
+  test steps that have not passed for the files they read: before each stage's commit. `gate test --all` is the
+  whole suite, once, for every change ready: on lab a timer runs it on main (OneGate's `onegate-background`) and no
+  agent does. It records its pass for the tree, and `gate passed`, on the mini, says whether the files as they are
+  have one: a change whose tree is recorded there is merged on that and not gated again.
+- A check that fails ends the gate at once; a failing test step is named and the other test steps run.
+- A rule of this repository's own is in `Gate/Sources/NotesGate/Rules.swift`, with a fault planted for it in
+  `Gate/Tests/NotesGateTests/RulesTests.swift`.
+- The iOS UI tests take about 35 minutes; run nothing heavy beside them, as a UI test fails under load. The gate
+  outlives a 10-minute background shell: `nohup gate test --all > gate.log 2>&1 &`, then wait for that process to end
+  and read the log's last lines: a pass says so, and a failed run's last line names the check it stopped at or the
+  steps that failed. What the iOS tests print is in a file the log names.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one.
 
 ## Where a new test goes
@@ -39,12 +40,12 @@ session and cannot read out of the code.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never `notes.example.com` or the user's master key.
 - Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on lab over ssh (the rehearsal);
-  the macOS UI tests (the reason is in `scripts/app-gate.sh`).
+  the macOS UI tests (the reason is in `Gate/Sources/NotesGate/AppPart.swift`).
 
 ## Conventions
 
 - Commit subject `<Area>: <sentence>`, Area one of App, NotesTests, NotesSync, NotesSyncTests, NotesCrypto, NotesAPI,
-  NotesCore, UITests, Acceptance, Server, Docs.
+  NotesCore, UITests, Acceptance, Server, Gate, Docs.
 - A comment says why, with a measured number's date. A comment that restates the code or PLAN.md or tells
   the history of a replaced design goes.
 - Text the user reads lives in one place per side: `Message` in `app/Notes/AppModel.swift` for the app's

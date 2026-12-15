@@ -64,8 +64,8 @@ the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 
 ## Repository layout
 
-One repo, cloned on the mini and on lab. The gate runs on the mini (Swift builds and tests there alone); the server's
-gate runs on lab too, as a builder's check (global CLAUDE.md, "Machines").
+One repo, cloned on the mini and on lab. The whole gate runs on the mini (the app builds and tests there alone); on lab
+it runs the rules and the server's part, as a builder's check (global CLAUDE.md, "Machines").
 
 ```
 README.md               the one file for people; opens by saying agents write the project
@@ -86,12 +86,10 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Tests/ServerTestSupport/
                         the temporary folder a test is given, removed once the test ends, and the store it is given,
                         closed then
-scripts/gate.sh         the gate: the server's then the app's, once; --checks for a builder, passed for the record
-scripts/gate-lib.sh     the steps a gate is made of and the pass record; gate-lib-test.sh holds them
-scripts/server-gate.sh  8 s once built; alone on lab too
-scripts/app-gate.sh     about 40 min alone
+Gate/                   Swift package on OneGate: what `gate test` runs on the mini and on lab
+  Sources/NotesGate/    the parts (Parts.swift, AppPart.swift) and the rules of this repository's own (Rules.swift)
+  Tests/NotesGateTests/ each rule's planted faults, and the steps the gate must hold
 scripts/deploy.sh       run on lab: build the release binary, install ~/.local/bin/notes, restart notes.service
-scripts/swift-format.sh lint|format: every Swift file under app/ and server/, with .swift-format
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -617,17 +615,17 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 
 Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6 on the mini.
 
-The gate is `scripts/gate.sh`, the whole suite once for every change ready, and nobody else runs the whole suite: a
-builder beside others runs `scripts/gate.sh --checks` and the tests of what it touched. A format, build or rule check
-that fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows
-every failure; the last line names them all and nothing is recorded. A pass records the working copy's tree, and a
-change whose tree is recorded is merged on that record.
+The gate is `gate test --all`, the whole suite once for every change ready, and nobody else runs the whole suite (on
+lab a timer runs it, not an agent): a builder runs `gate test`, every check and the test steps whose files changed. A
+format, build or rule check that fails ends the gate at once. A test step that fails is named and the other test steps
+run, so one run shows every failure; the last line names them all and no pass of the tree is recorded. A pass records
+the working copy's tree, and a change whose tree is recorded is merged on that record.
 
 1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneDB), `NotesHTTP` (the
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
-   `scripts/server-gate.sh`.
+   `gate test` on lab.
 2. **Deploy**. The apps are installed on every device before the server is deployed: a build from before a change
    to an answer's shape still decodes the old one (one from before the keyring PUT's answers became `{}` looks for
    their `version` and takes a setup that landed for a failed one). Then `scripts/deploy.sh` on lab builds
@@ -647,17 +645,14 @@ change whose tree is recorded is merged on that record.
    `notes-rehearsal` on lab over ssh, starts it (a port the system picks, a database in its own directory) and runs
    two `Sync` instances with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
-   platform. Each checkout's own simulator device, `notes-<checkout folder>`, made by the gate and passed by id.
+   platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. A test that reaches the store's file from outside the
    store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
-   The app's gate, `scripts/app-gate.sh`, on the mini, ends at once at a failing `scripts/swift-format.sh lint`, rule
-   check (`@testable` and `import SQLite3` in no target under `app`; a Task a view starts for an act; a test's temporary
-   file or store that nothing removes or closes), `xcodegen generate` or `xcodebuild` build (never
-   `/usr/bin/xcodebuild`) on the macOS destination and on the checkout's simulator; then its test steps run,
-   each to its end: `swift test` in `NotesCore`, and `xcodebuild test` on the simulator, a run that xcodebuild
-   restarted after a crash failing that step. macOS UI tests stay out (macOS 27.2 beta XCUITest infrastructure is
-   unreliable — see the script).
+   The gate's app part (`Gate/Sources/NotesGate/AppPart.swift`), on the mini, builds the app for both platforms and its
+   iOS tests, then runs NotesCore's tests, the iOS unit tests and the iOS UI tests, each a step of its own. A run that
+   xcodebuild started again after a crash fails its step. macOS UI tests stay out (macOS 27.2 beta XCUITest
+   infrastructure is unreliable: the reason is in that file).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.
@@ -675,9 +670,11 @@ What is kept, and the query that reads it:
   `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh lab journalctl -u notes -g listening`).
-- Gate passes: each gate appends one line to `~/.cache/notes-gate/passes.tsv` on the machine that ran it, when
-  every step passed: UTC time, the gate (`server` or `app`), the tree of the working copy, the checkout's path. A
-  failing run records nothing.
+- Gate passes: `gate test --all` records each pass for the tree it ran on, in the clone's own git folder; `gate passed`
+  on the mini says whether the files as they are have one. A failing run records
+  no pass of the tree.
+- The iOS test runs' output, the last run's alone: `~/.cache/notes-gate/<checkout folder>-ios-unit.log` and
+  `…-ios-ui.log` on the mini.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed. A line before 2026-12-16
