@@ -55,14 +55,16 @@ let package = Package(
       name: "RehearsalServer", dependencies: ["NotesHTTP", "NotesStore"],
       path: "Sources/RehearsalServer",
       swiftSettings: strict),
+    .target(
+      name: "ServerTestSupport", path: "Tests/ServerTestSupport", swiftSettings: strict),
     .testTarget(
       name: "NotesStoreTests",
-      dependencies: ["NotesStore", .product(name: "OneDB", package: "OneDB")],
+      dependencies: ["NotesStore", "ServerTestSupport", .product(name: "OneDB", package: "OneDB")],
       swiftSettings: strict),
     .testTarget(
       name: "AcceptanceTests",
       dependencies: [
-        "NotesHTTP", "NotesStore", .product(name: "OneDB", package: "OneDB"),
+        "NotesHTTP", "NotesStore", "ServerTestSupport", .product(name: "OneDB", package: "OneDB"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
       ],

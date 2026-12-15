@@ -83,6 +83,8 @@ server/                 Swift package `notes-server`, built and tested on the mi
                         the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures
   Tests/NotesStoreTests/
                         the store's unit tests
+  Tests/ServerTestSupport/
+                        the temporary folder a test is given, removed once the test ends
 scripts/gate.sh         the gate: the server's then the app's, once; --checks for a builder, passed for the record
 scripts/gate-lib.sh     the steps a gate is made of and the pass record; gate-lib-test.sh holds them
 scripts/server-gate.sh  8 s once built; alone on lab too
@@ -649,11 +651,12 @@ change whose tree is recorded is merged on that record.
    store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The app's gate, `scripts/app-gate.sh`, on the mini, ends at once at a failing `scripts/swift-format.sh lint`, rule
-   check (`@testable` and `import SQLite3` in no target under `app`; a Task a view starts for an act), `xcodegen
-   generate` or `xcodebuild` build (never `/usr/bin/xcodebuild`) on the macOS destination and on the checkout's
-   simulator; then its test steps run, each to its end: `swift test` in `NotesCore`, and `xcodebuild test` on the
-   simulator, a run that xcodebuild restarted after a crash failing that step. macOS UI tests stay out (macOS 27.2
-   beta XCUITest infrastructure is unreliable — see the script).
+   check (`@testable` and `import SQLite3` in no target under `app`; a Task a view starts for an act; a test's temporary
+   file or store that nothing removes or closes), `xcodegen generate` or `xcodebuild` build (never
+   `/usr/bin/xcodebuild`) on the macOS destination and on the checkout's simulator; then its test steps run,
+   each to its end: `swift test` in `NotesCore`, and `xcodebuild test` on the simulator, a run that xcodebuild
+   restarted after a crash failing that step. macOS UI tests stay out (macOS 27.2 beta XCUITest infrastructure is
+   unreliable — see the script).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.

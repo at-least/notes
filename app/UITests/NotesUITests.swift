@@ -19,21 +19,38 @@ final class NotesUITests: XCTestCase {
   override func tearDown() async throws {
     terminateRunningApp()
     let directory = try XCTUnwrap(tempDirectory, "the test never created its temp directory")
-    // Kept on failure: the fake server's file shows what a relaunch test lost.
-    if testRun?.failureCount == 0 {
-      try? FileManager.default.removeItem(at: directory)
-    } else {
-      print("UITEST TEMP DIR KEPT: \(directory.path)")
+    let attached = Result {
+      if testRun?.failureCount != 0 { try attachFiles(in: directory) }
+    }
+    try FileManager.default.removeItem(at: directory)
+    try attached.get()
+  }
+
+  /// The files a failed test leaves, kept in the run's result bundle: the fake server's shows what a relaunch test lost.
+  private func attachFiles(in directory: URL) throws {
+    for name in try FileManager.default.subpathsOfDirectory(atPath: directory.path) {
+      let file = directory.appendingPathComponent(name)
+      guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+        continue
+      }
+      let attachment = XCTAttachment(data: try Data(contentsOf: file))
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
     }
   }
 
-  /// A leftover instance is adopted by the next XCUIApplication(bundleIdentifier:), with the wrong temp directory and server.
+  /// On macOS a leftover instance is adopted by the next XCUIApplication(bundleIdentifier:), with the wrong temp
+  /// directory and server.
   private func terminateRunningApp() {
     #if os(macOS)
       for running in NSWorkspace.shared.runningApplications
       where running.bundleIdentifier == Self.bundleID {
         running.terminate()
       }
+    #else
+      let app = XCUIApplication()
+      if app.state != .notRunning { app.terminate() }
     #endif
   }
 

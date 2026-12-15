@@ -31,6 +31,13 @@ rule_checks() {
         return 1
     fi
 
+    # Each test's files are in the one folder that goes when the test ends, its stores closed first. The folders no test
+    # removed had come to 151,082 on the gate's simulator (2026-12-15). UITests makes and removes its own.
+    if grep -rnE --include='*.swift' --exclude-dir=.build --exclude=TemporaryFolder.swift 'emporaryDirectory|itemReplacementDirectory|mkdtemp|mkstemp|LocalStore\.open\(' app/NotesTests app/NotesCore/Tests; then
+        echo "a test makes a temporary file or opens a store that nothing removes or closes: write @Test(.temporaryFolder), then tempStoreURL(_:) and openStore(at:) (NotesSyncTestSupport/TemporaryFolder.swift)" >&2
+        return 1
+    fi
+
     # A view that starts a Task for an act sends it to the store in no set order: model.act { await model.… }, or
     # model.editTyped for an edit (PLAN.md, Order).
     if grep -rnE --include='*.swift' --exclude=AppModel.swift 'Task \{ await model\.(select|delete|openNewNote|undoDelete|saveEdit)\(' app/Notes; then

@@ -59,6 +59,9 @@ import NotesSync
       guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
       do {
         return try Data(contentsOf: fileURL)
+      } catch CocoaError.fileReadNoSuchFile {
+        // The test ended, and its folder was removed, after the check above.
+        return nil
       } catch {
         preconditionFailure("the fake server's state file \(fileURL.path) cannot be read: \(error)")
       }
