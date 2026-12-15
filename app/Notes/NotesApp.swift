@@ -28,7 +28,32 @@ private let storeDirectory: URL = {
 @main
 struct NotesApp: App {
   #if DEBUG
-    private static let uiTestHooks = UITestHooks(launchArguments: ProcessInfo.processInfo.arguments)
+    private static let launch = DebugLaunch(launchArguments: ProcessInfo.processInfo.arguments)
+    private static var isUITestLaunch: Bool {
+      if case .uiTest = launch { true } else { false }
+    }
+
+    /// What a launch opens the app on; nil for the unit tests' host, which opens no store and asks no server.
+    static func parts(for launch: DebugLaunch)
+      -> (directory: URL, keychain: MasterKeychain, api: any NotesAPI)?
+    {
+      switch launch {
+      case .person:
+        return (
+          storeDirectory, MasterKeychain(tempStoreSuffix: nil),
+          URLSessionNotesAPI(baseURL: serverURL)
+        )
+      case .uiTest(let hooks):
+        let keychain = MasterKeychain(tempStoreSuffix: hooks.keychainServiceSuffix)
+        let api = FakeServerAPI(
+          directory: hooks.tempStoreDirectory,
+          masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() }
+        )
+        return (hooks.tempStoreDirectory, keychain, api)
+      case .unitTestHost:
+        return nil
+      }
+    }
   #endif
   @State private var model: AppModel?
   private enum Opening {
@@ -40,7 +65,8 @@ struct NotesApp: App {
   @State private var opening = Opening.untried
   @Environment(\.scenePhase) private var scenePhase
 
-  /// Opens the store and makes the model, unless a model is made or an opening is under way.
+  /// Opens the store and makes the model, unless a model is made, an opening is under way or the app hosts the
+  /// unit tests.
   @MainActor
   private func openModel() async {
     guard model == nil, opening != .underWay else { return }
@@ -49,17 +75,13 @@ struct NotesApp: App {
     let keychain: MasterKeychain
     let api: any NotesAPI
     #if DEBUG
-      let hooks = Self.uiTestHooks
-      directory = hooks?.tempStoreDirectory ?? storeDirectory
-      keychain = MasterKeychain(tempStoreSuffix: hooks?.keychainServiceSuffix)
-      if let tempStore = hooks?.tempStoreDirectory {
-        api = FakeServerAPI(
-          directory: tempStore,
-          masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() }
-        )
-      } else {
-        api = URLSessionNotesAPI(baseURL: serverURL)
+      guard let parts = Self.parts(for: Self.launch) else {
+        // `opening` stays under way: the window keeps its progress indicator, and no later appearance opens
+        Logger(subsystem: "com.newlix.notesapp", category: "store")
+          .notice("launched with -unit-test-host: no store is opened and no server is asked")
+        return
       }
+      (directory, keychain, api) = parts
     #else
       directory = storeDirectory
       keychain = MasterKeychain(tempStoreSuffix: nil)
@@ -123,7 +145,7 @@ struct NotesApp: App {
     Group {
       if let model {
         #if DEBUG
-          AppRootView(model: model, isUITestLaunch: Self.uiTestHooks != nil)
+          AppRootView(model: model, isUITestLaunch: Self.isUITestLaunch)
         #else
           AppRootView(model: model, isUITestLaunch: false)
         #endif

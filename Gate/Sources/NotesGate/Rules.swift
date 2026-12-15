@@ -79,6 +79,15 @@ public let rules = [
     fix:
       "the launch arguments are read in app/Notes/NotesApp.swift alone: take the value as a parameter from there"
   ),
+  // What a test could ask the real server through. That the app a test runs in does not is DebugLaunchTests'.
+  Rule(
+    name: "real-server-at-entry",
+    folders: ["app"], exceptions: ["app/Notes/NotesApp.swift"],
+    pattern: #"notes\.least\.at"#,
+    fix:
+      "the real server is named in app/Notes/NotesApp.swift alone, and no test asks it: use a stub, FakeServerAPI or "
+      + "an address of notes.invalid"
+  ),
   Rule(
     name: "one-kdf-work-factor",
     folders: ["app/Notes", "app/NotesCore/Sources"], exceptions: [],

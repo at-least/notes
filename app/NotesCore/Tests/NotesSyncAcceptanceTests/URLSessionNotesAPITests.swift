@@ -339,7 +339,7 @@ struct URLSessionNotesAPITests {
 
   @Test func aNonHTTPResponseIsABadResponseWhateverItsBody() async throws {
     stub.rawResponse = URLResponse(
-      url: try #require(URL(string: "https://notes.least.at/v1/keyring")),
+      url: try #require(URL(string: "https://notes.invalid/v1/keyring")),
       mimeType: nil, expectedContentLength: 0, textEncodingName: nil
     )
     stub.rawBody = Data(#"{"version":3,"blob":"AAEC"}"#.utf8)

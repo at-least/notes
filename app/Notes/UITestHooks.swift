@@ -1,7 +1,7 @@
 import Foundation
 
 #if DEBUG
-  struct UITestHooks: Sendable {
+  struct UITestHooks: Equatable, Sendable {
     private static let tempStoreFlag = "-uitest-temp-store"
 
     let tempStoreDirectory: URL
