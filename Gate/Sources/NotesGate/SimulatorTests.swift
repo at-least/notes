@@ -2,13 +2,10 @@ import Foundation
 import OneGate
 
 /// Runs a program with what it prints in the file `log`, so that a long run can be read while it runs and after it.
-/// The file is made anew: a program adds to what its output file holds, and what an earlier run printed would be read
-/// as this one's.
 func logged(_ words: [String], to log: String) throws -> (end: End, output: String) {
   let file = URL(filePath: log)
   try FileManager.default.createDirectory(
     at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try Data().write(to: file)
   let end = try Running(words, output: log, errors: log).wait(stoppingAfter: 2 * programBound)
   return (end, try String(contentsOfFile: log, encoding: .utf8))
 }

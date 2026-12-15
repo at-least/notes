@@ -104,15 +104,6 @@ public let rules = [
     fix:
       "a swift build names two products and builds the last alone: write one swift build for each product"
   ),
-  // OneGate refuses the same of the user's word
-  Rule(
-    name: "no-dated-audit",
-    folders: ["app", "server", "scripts", "Gate/Sources", "PLAN.md", "AGENTS.md", "README.md"],
-    exceptions: [],
-    pattern: "[(]audit 20",
-    fix:
-      "the line gives an audit's date as its authority: delete that, and hold the behavior with a test named for it"
-  ),
 ]
 
 /// What breaks `rule` in `repository`, each as `path:line: the line`.
