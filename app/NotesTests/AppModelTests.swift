@@ -202,9 +202,11 @@ struct AppModelTests {
     try await storedRows().first { $0.id == id }
   }
 
-  private func waitUntil(_ what: String, _ condition: @MainActor () async -> Bool) async throws {
+  private func waitUntil(_ what: String, _ condition: @MainActor () async throws -> Bool)
+    async throws
+  {
     for _ in 0..<1_000 {
-      if await condition() { return }
+      if try await condition() { return }
       try await Task.sleep(for: .milliseconds(10))
     }
     throw DidNot("timed out waiting for \(what)")
@@ -3349,12 +3351,19 @@ struct AppModelTests {
     let model = try await launched(waits: Self.shortWaits)
     let id = try await noted(model, "typed")
     try await Task.sleep(for: Self.shortWaits.syncDelay * 0.6)
+    let lastKeystroke = ContinuousClock.now
     await model.saveEdit(id: id, to: "typed more")
-    try await Task.sleep(for: Self.shortWaits.syncDelay * 0.7)
 
+    let other = try await otherStore()
+    try await waitUntil("the last keystroke's push") {
+      try await other.note(id: id)?.isDirty == false
+    }
+    // The first keystroke's sync would come 0.4 of the delay after the last one. A busy machine only lengthens this:
+    // where it held the last keystroke back until that sync had run, the note is dirty again and waits a whole delay.
+    let waited = ContinuousClock.now - lastKeystroke
     #expect(
-      await api.row(id) == nil, "the first keystroke's sync ran though a later keystroke came")
-    try await waitUntil("the last keystroke's push") { await api.row(id) != nil }
+      waited >= Self.shortWaits.syncDelay,
+      "the first keystroke's sync ran though a later keystroke came")
   }
 
   @Test
