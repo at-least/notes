@@ -1,5 +1,6 @@
 import Foundation
 import NotesStore
+import ServerTestSupport
 import Testing
 
 private func changePage(_ answer: Answer) throws -> ChangesAnswer {
@@ -149,13 +150,15 @@ private func object(_ answer: Answer) throws -> [String: Any] {
 }
 
 @Test func epochChangesOnRestart() async throws {
-  let path = try newDatabasePath()
-  let first = try await serve(database: path)
-  let firstEpoch = try changePage(try await first.client.changes(since: 0)).epoch
-  await first.stop()
-  let second = try await serve(database: path)
-  let secondEpoch = try changePage(try await second.client.changes(since: 0)).epoch
-  await second.stopAndRemoveDatabase()
-  #expect(!firstEpoch.isEmpty)
-  #expect(secondEpoch != firstEpoch, "\(firstEpoch) repeated across restarts")
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let firstEpoch = try await withServer(database: path) { s in
+      try changePage(try await s.client.changes(since: 0)).epoch
+    }
+    let secondEpoch = try await withServer(database: path) { s in
+      try changePage(try await s.client.changes(since: 0)).epoch
+    }
+    #expect(!firstEpoch.isEmpty)
+    #expect(secondEpoch != firstEpoch, "\(firstEpoch) repeated across restarts")
+  }
 }

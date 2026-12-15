@@ -5,6 +5,7 @@ import NIOCore
 import NotesHTTP
 import NotesStore
 import OneDB
+import ServerTestSupport
 import Synchronization
 import Testing
 import UnixSignals
@@ -67,23 +68,21 @@ final class KeptLog: LogHandler, @unchecked Sendable {
   }
 }
 
-/// A server over one database, on a port the system picked, until `stop`, which removes the database's folder.
+/// A server over one database, on a port the system picked, until `stop`.
 struct Served: Sendable {
   let client: Client
   let databasePath: String
-  private let folder: URL?
   private let lines: KeptLines
   private let listening: Listening
   /// Ends once `run` did: with nil, or the error `run` threw.
   let running: Task<Void, any Error>
 
   init(
-    client: Client, databasePath: String, folder: URL?, lines: KeptLines, listening: Listening,
+    client: Client, databasePath: String, lines: KeptLines, listening: Listening,
     running: Task<Void, any Error>
   ) {
     self.client = client
     self.databasePath = databasePath
-    self.folder = folder
     self.lines = lines
     self.listening = listening
     self.running = running
@@ -97,14 +96,6 @@ struct Served: Sendable {
   func stop() async {
     await listening.stop()
     _ = try? await running.value
-  }
-
-  /// Stops the server and removes the database's folder: for a server no later one opens that database.
-  func stopAndRemoveDatabase() async {
-    await stop()
-    if let folder {
-      try? FileManager.default.removeItem(at: folder)
-    }
   }
 }
 
@@ -126,7 +117,7 @@ final class Stamps: Sendable {
 
 /// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens.
 func serve(
-  store: Store, databasePath: String, folder: URL? = nil,
+  store: Store, databasePath: String,
   now: @escaping @Sendable () -> Int64 = wallClock,
   signals: [UnixSignal] = []
 ) async throws -> Served {
@@ -148,7 +139,7 @@ func serve(
     if let bound = port.withLock({ $0 }) {
       let base = try #require(URL(string: "http://127.0.0.1:\(bound)"))
       return Served(
-        client: Client(baseURL: base), databasePath: databasePath, folder: folder, lines: lines,
+        client: Client(baseURL: base), databasePath: databasePath, lines: lines,
         listening: listening, running: running)
     }
     try await Task.sleep(for: .milliseconds(1))
@@ -157,45 +148,32 @@ func serve(
   throw DidNot("the server did not listen in 5 s")
 }
 
-/// Serves a new database in a folder of its own.
-func serve(now: @escaping @Sendable () -> Int64 = wallClock) async throws -> Served {
-  let directory = FileManager.default.temporaryDirectory
-    .appendingPathComponent("notes-acc-\(UUID().uuidString)", isDirectory: true)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  return try await serve(database: directory.appendingPathComponent("notes.db").path, now: now)
-}
-
-func serve(
-  database path: String, now: @escaping @Sendable () -> Int64 = wallClock,
-  signals: [UnixSignal] = []
-) async throws -> Served {
-  let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
-  let store = try await Store(path: path)
-  return try await serve(
-    store: store, databasePath: path, folder: folder, now: now, signals: signals)
-}
-
-/// Runs `test` over a server that is stopped once it returns or throws.
+/// Runs `test` over a server on a new database. Once `test` returns or throws, the server is stopped and the database
+/// removed.
 func withServer(
   now: @escaping @Sendable () -> Int64 = wallClock, _ test: (Served) async throws -> Void
 ) async throws {
-  let served = try await serve(now: now)
-  try await withServer(served, test)
+  try await withTemporaryFolder { folder in
+    try await withServer(
+      database: folder.appendingPathComponent("notes.db").path, now: now, test)
+  }
 }
 
-func withServer(database path: String, _ test: (Served) async throws -> Void) async throws {
-  let served = try await serve(database: path)
-  try await withServer(served, test)
-}
-
-private func withServer(_ served: Served, _ test: (Served) async throws -> Void) async throws {
+/// Runs `test` over a server on the database at `path`, stopped once `test` returns or throws.
+func withServer<T>(
+  database path: String, now: @escaping @Sendable () -> Int64 = wallClock,
+  signals: [UnixSignal] = [], _ test: (Served) async throws -> T
+) async throws -> T {
+  let served = try await serve(
+    store: try await Store(path: path), databasePath: path, now: now, signals: signals)
   do {
-    try await test(served)
+    let value = try await test(served)
+    await served.stop()
+    return value
   } catch {
-    await served.stopAndRemoveDatabase()
+    await served.stop()
     throw error
   }
-  await served.stopAndRemoveDatabase()
 }
 
 /// What the server answered.
@@ -317,13 +295,6 @@ struct Client: Sendable {
   func changes(since: Int64) async throws -> Answer {
     try await send("GET", "/v1/changes?since=\(since)")
   }
-}
-
-func newDatabasePath() throws -> String {
-  let directory = FileManager.default.temporaryDirectory
-    .appendingPathComponent("notes-acc-\(UUID().uuidString)", isDirectory: true)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  return directory.appendingPathComponent("notes.db").path
 }
 
 /// Statements on the served database from outside the server, through a connection of the test's own.

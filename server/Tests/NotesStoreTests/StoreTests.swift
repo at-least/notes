@@ -1,6 +1,7 @@
 import Foundation
 import NotesStore
 import OneDB
+import ServerTestSupport
 import Testing
 
 private let noteA = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
@@ -10,11 +11,19 @@ private func blobOf(_ text: String) -> Data {
   Data(text.utf8)
 }
 
-private func newDatabasePath() throws -> String {
-  let directory = FileManager.default.temporaryDirectory
-    .appendingPathComponent("notes-store-\(UUID().uuidString)", isDirectory: true)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  return directory.appendingPathComponent("notes.db").path
+/// Runs `test` over a store on a new database, closed once `test` returns or throws, before its folder is removed.
+private func withStore(_ test: (_ store: Store, _ path: String) async throws -> Void) async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let store = try await Store(path: path)
+    do {
+      try await test(store, path)
+    } catch {
+      await store.close()
+      throw error
+    }
+    await store.close()
+  }
 }
 
 private struct Revision: Equatable {
@@ -66,73 +75,99 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
 }
 
 @Test func eachWriteStoresItsRevision() async throws {
-  let path = try newDatabasePath()
-  let store = try await Store(path: path)
-  _ = try await store.putNote(id: noteA, base: 0, blob: blobOf("v1"), now: 1000)
-  _ = try await store.putNote(id: noteA, base: 1, blob: blobOf("v2"), now: 2000)
-  _ = try await store.deleteNote(id: noteA, base: 2, now: 3000)
-  #expect(
-    try await revisions(of: noteA, in: path) == [
-      Revision(version: 1, deleted: false, blob: blobOf("v1"), createdAt: 1000),
-      Revision(version: 2, deleted: false, blob: blobOf("v2"), createdAt: 2000),
-      Revision(version: 3, deleted: true, blob: nil, createdAt: 3000),
-    ])
+  try await withStore { store, path in
+    _ = try await store.putNote(id: noteA, base: 0, blob: blobOf("v1"), now: 1000)
+    _ = try await store.putNote(id: noteA, base: 1, blob: blobOf("v2"), now: 2000)
+    _ = try await store.deleteNote(id: noteA, base: 2, now: 3000)
+    #expect(
+      try await revisions(of: noteA, in: path) == [
+        Revision(version: 1, deleted: false, blob: blobOf("v1"), createdAt: 1000),
+        Revision(version: 2, deleted: false, blob: blobOf("v2"), createdAt: 2000),
+        Revision(version: 3, deleted: true, blob: nil, createdAt: 3000),
+      ])
+  }
 }
 
 @Test func putNoteRefusesAnEmptyBlob() async throws {
-  let store = try await Store(path: newDatabasePath())
-  await #expect(throws: StoreError.emptyBlob) {
-    try await store.putNote(id: noteA, base: 0, blob: Data(), now: 0)
+  try await withStore { store, _ async throws in
+    await #expect(throws: StoreError.emptyBlob) {
+      try await store.putNote(id: noteA, base: 0, blob: Data(), now: 0)
+    }
+    #expect(try await store.changes(since: 0).isEmpty, "a refused put left a note")
   }
-  #expect(try await store.changes(since: 0).isEmpty, "a refused put left a note")
 }
 
 @Test func putKeyringRefusesAnEmptyBlob() async throws {
-  let store = try await Store(path: newDatabasePath())
-  await #expect(throws: StoreError.emptyBlob) { try await store.putKeyring(base: 0, blob: Data()) }
-  #expect(try await store.keyring() == nil, "a refused put left a keyring")
+  try await withStore { store, _ async throws in
+    await #expect(throws: StoreError.emptyBlob) {
+      try await store.putKeyring(base: 0, blob: Data())
+    }
+    #expect(try await store.keyring() == nil, "a refused put left a keyring")
+  }
 }
 
 @Test func eachWriteTakesASeqAboveEveryEarlierOne() async throws {
-  let store = try await Store(path: newDatabasePath())
-  var last: Int64 = 0
-  for write in [
-    (id: noteA, base: Int64(0), deleted: false), (id: noteB, base: Int64(0), deleted: false),
-    (id: noteA, base: Int64(1), deleted: false), (id: noteA, base: Int64(2), deleted: false),
-    (id: noteB, base: Int64(1), deleted: true), (id: noteB, base: Int64(2), deleted: false),
-  ] {
-    let result =
-      write.deleted
-      ? try await store.deleteNote(id: write.id, base: write.base, now: 0)
-      : try await store.putNote(id: write.id, base: write.base, blob: blobOf("x"), now: 0)
-    #expect(!result.conflict, "\(write.id) base \(write.base) was not written")
-    let after = try await store.changes(since: last)
-    try #require(
-      after.count == 1, "changes(\(last)) after \(write.id) base \(write.base): \(after.count) rows"
-    )
-    #expect(after[0].id == write.id && after[0].version == write.base + 1 && after[0].seq > last)
-    last = after[0].seq
+  try await withStore { store, _ in
+    var last: Int64 = 0
+    for write in [
+      (id: noteA, base: Int64(0), deleted: false), (id: noteB, base: Int64(0), deleted: false),
+      (id: noteA, base: Int64(1), deleted: false), (id: noteA, base: Int64(2), deleted: false),
+      (id: noteB, base: Int64(1), deleted: true), (id: noteB, base: Int64(2), deleted: false),
+    ] {
+      let result =
+        write.deleted
+        ? try await store.deleteNote(id: write.id, base: write.base, now: 0)
+        : try await store.putNote(id: write.id, base: write.base, blob: blobOf("x"), now: 0)
+      #expect(!result.conflict, "\(write.id) base \(write.base) was not written")
+      let after = try await store.changes(since: last)
+      try #require(
+        after.count == 1,
+        "changes(\(last)) after \(write.id) base \(write.base): \(after.count) rows"
+      )
+      #expect(after[0].id == write.id && after[0].version == write.base + 1 && after[0].seq > last)
+      last = after[0].seq
+    }
   }
 }
 
 @Test func aStoreKeepsAWal() async throws {
-  let path = try newDatabasePath()
-  _ = try await Store(path: path)
-  // OneDB answers the journal mode of a write alone: a read's connection is set to read only
-  let mode: String = try await readInAWrite(path) { tx in
-    let value: String = try tx.value("PRAGMA journal_mode") ?? ""
-    return value
+  try await withStore { _, path in
+    // OneDB answers the journal mode of a write alone: a read's connection is set to read only
+    let mode: String = try await readInAWrite(path) { tx in
+      let value: String = try tx.value("PRAGMA journal_mode") ?? ""
+      return value
+    }
+    #expect(mode == "wal")
   }
-  #expect(mode == "wal")
 }
 
 @Test func aStoreRefusesADatabaseItCannotOpen() async throws {
-  let path = FileManager.default.temporaryDirectory
-    .appendingPathComponent("notes-store-\(UUID().uuidString)/missing/notes.db").path
-  do {
-    _ = try await Store(path: path)
-    Issue.record("a store opened a database in a folder that does not exist")
-  } catch {
-    #expect("\(error)".contains(path), "the error names the database's path: \(error)")
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("missing/notes.db").path
+    do {
+      _ = try await Store(path: path)
+      Issue.record("a store opened a database in a folder that does not exist")
+    } catch {
+      #expect("\(error)".contains(path), "the error names the database's path: \(error)")
+    }
+  }
+}
+
+@Test func aTemporaryFolderIsGoneOnceItsTestReturnsOrThrows() async throws {
+  struct Thrown: Error {}
+  var folders: [URL] = []
+  for error in [nil, Thrown()] {
+    do {
+      try await withTemporaryFolder { folder in
+        folders.append(folder)
+        try Data("left".utf8).write(to: folder.appendingPathComponent("left"))
+        if let error { throw error }
+      }
+      #expect(error == nil, "what the test threw was lost")
+    } catch is Thrown {}
+  }
+  #expect(folders.count == 2)
+  for folder in folders {
+    #expect(!FileManager.default.fileExists(atPath: folder.path), "\(folder.path) was left behind")
   }
 }

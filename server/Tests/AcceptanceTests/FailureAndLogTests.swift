@@ -3,6 +3,7 @@ import Logging
 import NIOCore
 import NotesHTTP
 import NotesStore
+import ServerTestSupport
 import Testing
 import UnixSignals
 
@@ -190,81 +191,91 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 }
 
 @Test func serveStampsMillisecondsAndAFreshEpochPerStart() async throws {
-  let path = try newDatabasePath()
-  let first = try await serve(database: path)
-  #expect(
-    try await first.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
-  let stamped = try await updatedAt(first.client)
-  let now = wallClock()
-  #expect((now - 30_000...now + 30_000).contains(stamped), "\(stamped) against now \(now)")
-  let epoch1 = try changePage(try await first.client.changes(since: 0)).epoch
-  #expect(epoch1.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil, "\(epoch1)")
-  await first.stop()
-  let second = try await serve(database: path)
-  let epoch2 = try changePage(try await second.client.changes(since: 0)).epoch
-  await second.stopAndRemoveDatabase()
-  #expect(epoch2 != epoch1, "a second start over the same database answered the first's epoch")
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let epoch1 = try await withServer(database: path) { s in
+      #expect(
+        try await s.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
+      let stamped = try await updatedAt(s.client)
+      let now = wallClock()
+      #expect((now - 30_000...now + 30_000).contains(stamped), "\(stamped) against now \(now)")
+      let epoch = try changePage(try await s.client.changes(since: 0)).epoch
+      #expect(epoch.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil, "\(epoch)")
+      return epoch
+    }
+    let epoch2 = try await withServer(database: path) { s in
+      try changePage(try await s.client.changes(since: 0)).epoch
+    }
+    #expect(epoch2 != epoch1, "a second start over the same database answered the first's epoch")
+  }
 }
 
 @Test func twoServersOnOneDatabaseAnswerEveryWrite() async throws {
-  let path = try newDatabasePath()
-  let servers = [try await serve(database: path), try await serve(database: path)]
-  do {
-    let bodies = createBodies(32)
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      for (i, put) in bodies.enumerated() {
-        group.addTask {
-          let answer = try await servers[i % 2].client.send(
-            "PUT", "/v1/notes/\(put.id)", body: put.body)
-          #expect(
-            answer.status == 200 && answer.decoded(VersionAnswer.self)?.version == 1,
-            "create \(put.id) on server \(i % 2): \(answer.status)")
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withServer(database: path) { first in
+      try await withServer(database: path) { second in
+        let servers = [first, second]
+        let bodies = createBodies(32)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+          for (i, put) in bodies.enumerated() {
+            group.addTask {
+              let answer = try await servers[i % 2].client.send(
+                "PUT", "/v1/notes/\(put.id)", body: put.body)
+              #expect(
+                answer.status == 200 && answer.decoded(VersionAnswer.self)?.version == 1,
+                "create \(put.id) on server \(i % 2): \(answer.status)")
+            }
+          }
+          try await group.waitForAll()
         }
+        let notes = try changePage(try await servers[0].client.changes(since: 0)).notes
+        #expect(notes.count == 32, "changes after both servers' writes")
       }
-      try await group.waitForAll()
     }
-    let notes = try changePage(try await servers[0].client.changes(since: 0)).notes
-    #expect(notes.count == 32, "changes after both servers' writes")
-  } catch {
-    for server in servers { await server.stop() }
-    await servers[0].stopAndRemoveDatabase()
-    throw error
   }
-  for server in servers { await server.stop() }
-  await servers[0].stopAndRemoveDatabase()
 }
 
 @Test func serveClosesItsDatabaseWhenItStops() async throws {
-  let path = try newDatabasePath()
-  let served = try await serve(database: path)
-  #expect(
-    try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
-  #expect(
-    FileManager.default.fileExists(atPath: path + "-wal"), "the served database kept no -wal file")
-  await served.stop()
-  #expect(
-    !FileManager.default.fileExists(atPath: path + "-wal"),
-    "after serve stopped the database was left open")
-  await served.stopAndRemoveDatabase()
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withServer(database: path) { served async throws in
+      #expect(
+        try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200,
+        "create")
+      #expect(
+        FileManager.default.fileExists(atPath: path + "-wal"),
+        "the served database kept no -wal file")
+      await served.stop()
+      #expect(
+        !FileManager.default.fileExists(atPath: path + "-wal"),
+        "after serve stopped the database was left open")
+    }
+  }
 }
 
 /// The deployed server is stopped by its unit's signal: `run` then ends without an error, and closes the database.
 @Test func serveEndsOnItsSignalAndClosesItsDatabase() async throws {
-  let path = try newDatabasePath()
-  let served = try await serve(database: path, signals: [.sigusr1])
-  #expect(
-    try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
-  #expect(
-    FileManager.default.fileExists(atPath: path + "-wal"), "the served database kept no -wal file")
-  // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
-  // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
-  kill(getpid(), SIGUSR1)
-  do {
-    try await served.running.value
-  } catch {
-    Issue.record("run ended with \(error)")
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withServer(database: path, signals: [.sigusr1]) { served async throws in
+      #expect(
+        try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200,
+        "create")
+      #expect(
+        FileManager.default.fileExists(atPath: path + "-wal"),
+        "the served database kept no -wal file")
+      // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
+      // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
+      kill(getpid(), SIGUSR1)
+      do {
+        try await served.running.value
+      } catch {
+        Issue.record("run ended with \(error)")
+      }
+      #expect(
+        !FileManager.default.fileExists(atPath: path + "-wal"),
+        "run ended and left the database open")
+    }
   }
-  #expect(
-    !FileManager.default.fileExists(atPath: path + "-wal"), "run ended and left the database open")
-  await served.stopAndRemoveDatabase()
 }

@@ -7,6 +7,7 @@ import NotesSyncTestSupport
 import Testing
 
 @Test(
+  .temporaryFolder,
   .enabled(
     if: ProcessInfo.processInfo.environment["NOTES_E2E"] == "1", "rehearsal: run with NOTES_E2E=1"))
 func twoDevicesSyncThroughLabServer() async throws {
@@ -76,8 +77,7 @@ func twoDevicesSyncThroughLabServer() async throws {
   #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied)
 
   func makeDevice() async throws -> (store: LocalStore, sync: Sync) {
-    let store = try await LocalStore.open(
-      path: FileManager.default.temporaryDirectory.appendingPathComponent("e2e-\(UUID()).sqlite3"))
+    let store = try await openStore(at: tempStoreURL("e2e"))
     let sync = Sync(
       store: store, api: api, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
       now: { testNow },

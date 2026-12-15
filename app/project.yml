@@ -109,6 +109,8 @@ targets:
     platform: iOS
     sources:
       - NotesTests
+      # The bundle links no NotesSyncTestSupport: that would put a second NotesSync beside the app's.
+      - NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift
     dependencies:
       - target: Notes_iOS
       - package: OneDB

@@ -6,7 +6,7 @@ import NotesSync
 import NotesSyncTestSupport
 import Testing
 
-@Test func offlineEditsQueueAndUploadInOneSync() async throws {
+@Test(.temporaryFolder) func offlineEditsQueueAndUploadInOneSync() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -34,7 +34,7 @@ import Testing
   }
 }
 
-@Test func pagingWalksEveryPage() async throws {
+@Test(.temporaryFolder) func pagingWalksEveryPage() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -56,14 +56,16 @@ import Testing
   #expect(await fake.changeCalls() == [0, 2, 4])
 }
 
-@Test func aReopenedStoreDoesNotRepullRowsItsResumePointAlreadyCovers() async throws {
+@Test(.temporaryFolder) func aReopenedStoreDoesNotRepullRowsItsResumePointAlreadyCovers()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
   await fake.setMaxPageSize(2)
-  let path = tempStoreURL("resume-point-advance")
+  let path = try tempStoreURL("resume-point-advance")
 
-  let first = try await LocalStore.open(path: path)
+  let first = try await openStore(at: path)
   let firstSync = Sync(
     store: first, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
     now: { testNow },
@@ -77,7 +79,7 @@ import Testing
   #expect(await firstSync.syncNow() == .idle)
   #expect(await fake.changeCalls() == [0, 2])
 
-  let reopened = try await LocalStore.open(path: path)
+  let reopened = try await openStore(at: path)
   let reopenedSync = Sync(
     store: reopened, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
     now: { testNow },
@@ -87,7 +89,7 @@ import Testing
   #expect(try await reopened.notes().count == 3)
 }
 
-@Test func neverUploadedDeletedNoteSendsNothing() async throws {
+@Test(.temporaryFolder) func neverUploadedDeletedNoteSendsNothing() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -102,7 +104,7 @@ import Testing
   #expect(await fake.putCalls().isEmpty)
 }
 
-@Test func tombstoneDeleteRemovesRowAfterAcceptedPush() async throws {
+@Test(.temporaryFolder) func tombstoneDeleteRemovesRowAfterAcceptedPush() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -120,7 +122,9 @@ import Testing
   #expect(row.blob == nil)
 }
 
-@Test func discardingAnEmptyNoteNeverUploadedRemovesTheRowAndSendsNothing() async throws {
+@Test(.temporaryFolder) func discardingAnEmptyNoteNeverUploadedRemovesTheRowAndSendsNothing()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -136,7 +140,9 @@ import Testing
   #expect(await fake.putCalls().isEmpty)
 }
 
-@Test func discardingAnUploadedEmptyNoteLeavesATombstoneTheNextSyncPushes() async throws {
+@Test(.temporaryFolder) func discardingAnUploadedEmptyNoteLeavesATombstoneTheNextSyncPushes()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -158,8 +164,8 @@ import Testing
   #expect(row.blob == nil)
 }
 
-@Test func discardingWritesNothingForANoteWithText() async throws {
-  let store = try await LocalStore.open(path: tempStoreURL("discard-text"))
+@Test(.temporaryFolder) func discardingWritesNothingForANoteWithText() async throws {
+  let store = try await openStore(at: tempStoreURL("discard-text"))
   let id = testID()
   try await store.createNote(id: id, text: "kept", now: 1)
   #expect(try await !store.discardEmptyNote(id: id, now: 2))
@@ -168,8 +174,8 @@ import Testing
   #expect(note.updatedAt == 1)
 }
 
-@Test func discardingWritesNothingForALockedNote() async throws {
-  let store = try await LocalStore.open(path: tempStoreURL("discard-locked"))
+@Test(.temporaryFolder) func discardingWritesNothingForALockedNote() async throws {
+  let store = try await openStore(at: tempStoreURL("discard-locked"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 100)
   let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
@@ -182,7 +188,7 @@ import Testing
   #expect(note.updatedAt == 200)
 }
 
-@Test func aDeleteRacingAServerDeleteRemovesTheLocalRow() async throws {
+@Test(.temporaryFolder) func aDeleteRacingAServerDeleteRemovesTheLocalRow() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -200,7 +206,7 @@ import Testing
   #expect(await fake.row(id: id)?.version == 2)
 }
 
-@Test func changedKeyIDStopsSyncAndAsksToUnlock() async throws {
+@Test(.temporaryFolder) func changedKeyIDStopsSyncAndAsksToUnlock() async throws {
   let keychainKey = NotesCrypto.makeMasterKey()
   let currentKey = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
@@ -217,7 +223,7 @@ import Testing
   #expect(note.isDirty)
 }
 
-@Test func anUnreadableKeyringStopsTheSyncWithItsOwnMessage() async throws {
+@Test(.temporaryFolder) func anUnreadableKeyringStopsTheSyncWithItsOwnMessage() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(Data("not a keyring".utf8))
@@ -236,9 +242,9 @@ import Testing
   #expect(note.isDirty)
 }
 
-@Test func aKeychainReadThatFailsStopsTheSyncWithItsOwnMessage() async throws {
+@Test(.temporaryFolder) func aKeychainReadThatFailsStopsTheSyncWithItsOwnMessage() async throws {
   let fake = FakeNotesAPI(epoch: "epoch-1")
-  let store = try await LocalStore.open(path: tempStoreURL("keychain-unreadable"))
+  let store = try await openStore(at: tempStoreURL("keychain-unreadable"))
   let sync = Sync(
     store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
     now: { testNow },
@@ -255,8 +261,8 @@ import Testing
   #expect(await fake.changeCalls().isEmpty)
 }
 
-@Test func setTextOnALockedNoteWritesNothingAndTheBlobStands() async throws {
-  let store = try await LocalStore.open(path: tempStoreURL("text-on-locked"))
+@Test(.temporaryFolder) func setTextOnALockedNoteWritesNothingAndTheBlobStands() async throws {
+  let store = try await openStore(at: tempStoreURL("text-on-locked"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 100)
   let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
@@ -270,8 +276,8 @@ import Testing
   #expect(note.updatedAt == 200)
 }
 
-@Test func sealingAPlainNoteSealsTheTextTheRowHoldsWhenItRuns() async throws {
-  let store = try await LocalStore.open(path: tempStoreURL("seal-latest"))
+@Test(.temporaryFolder) func sealingAPlainNoteSealsTheTextTheRowHoldsWhenItRuns() async throws {
+  let store = try await openStore(at: tempStoreURL("seal-latest"))
   let id = testID()
   try await store.createNote(id: id, text: "first", now: 1)
   let key = try makeLockedNoteData("", id: id, password: "lock password 12").key
@@ -290,7 +296,7 @@ import Testing
       == "typed since")
 }
 
-@Test func sealingSealsNothingOnALockedRowATombstoneOrAMissingRow() async throws {
+@Test(.temporaryFolder) func sealingSealsNothingOnALockedRowATombstoneOrAMissingRow() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -320,7 +326,7 @@ import Testing
   #expect(await fake.row(id: deleted)?.isDeleted == true)
 }
 
-@Test func deletingALockedNoteSendsABloblessTombstone() async throws {
+@Test(.temporaryFolder) func deletingALockedNoteSendsABloblessTombstone() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -340,7 +346,9 @@ import Testing
   #expect(try await store.note(id: id) == nil)
 }
 
-@Test func aLockedBlobTheServerAlreadyHoldsIsAcceptedAfterALostResponse() async throws {
+@Test(.temporaryFolder) func aLockedBlobTheServerAlreadyHoldsIsAcceptedAfterALostResponse()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -365,7 +373,9 @@ import Testing
   #expect(try await store.notes().count == 1)
 }
 
-@Test func restoreOfALockedNoteKeepsTheLockedPairingAndReuploadsTheBlob() async throws {
+@Test(.temporaryFolder) func restoreOfALockedNoteKeepsTheLockedPairingAndReuploadsTheBlob()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -392,8 +402,8 @@ import Testing
   #expect(try await store.notes().count == 1)
 }
 
-@Test func storeListsNewestFirst() async throws {
-  let store = try await LocalStore.open(path: tempStoreURL("order"))
+@Test(.temporaryFolder) func storeListsNewestFirst() async throws {
+  let store = try await openStore(at: tempStoreURL("order"))
   let a = testID()
   let b = testID()
   try await store.createNote(id: a, text: "older", now: 100)
@@ -401,7 +411,7 @@ import Testing
   #expect(try await store.notes().map(\.id) == [b, a])
 }
 
-@Test func notesThatShareAnEditTimeListAndUploadByTheirId() async throws {
+@Test(.temporaryFolder) func notesThatShareAnEditTimeListAndUploadByTheirId() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -415,11 +425,11 @@ import Testing
   #expect(await fake.putCalls() == ["apple", "zebra"])
 }
 
-@Test func syncWithoutAUsableKeyStopsBeforeAnyRequest() async throws {
+@Test(.temporaryFolder) func syncWithoutAUsableKeyStopsBeforeAnyRequest() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
 
-  let lockedStore = try await LocalStore.open(path: tempStoreURL("locked"))
+  let lockedStore = try await openStore(at: tempStoreURL("locked"))
   let locked = Sync(
     store: lockedStore, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
     now: { testNow },
@@ -428,7 +438,7 @@ import Testing
   #expect(await fake.changeCalls().isEmpty)
 
   let noKeyring = FakeNotesAPI(epoch: "epoch-1")
-  let freshStore = try await LocalStore.open(path: tempStoreURL("fresh-server"))
+  let freshStore = try await openStore(at: tempStoreURL("fresh-server"))
   let fresh = Sync(
     store: freshStore, api: noKeyring, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
     now: { testNow },
@@ -507,7 +517,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   )
 }
 
-@Test func aSecondSyncWhileOneRunsWaitsForItAndOneMoreRuns() async throws {
+@Test(.temporaryFolder) func aSecondSyncWhileOneRunsWaitsForItAndOneMoreRuns() async throws {
   let run = try await requireASecondCallerDuringAHeldSync()
 
   #expect(await run.fake.changeCalls() == [0, 1])
@@ -515,7 +525,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try await #require(try run.store.note(id: run.held)).isDirty == false)
 }
 
-@Test func aWaitingCallerGetsTheStatusOfTheSyncThatRanForIt() async throws {
+@Test(.temporaryFolder) func aWaitingCallerGetsTheStatusOfTheSyncThatRanForIt() async throws {
   let run = try await requireASecondCallerDuringAHeldSync()
 
   let refusal = "“typed during the sync” is too large to sync. Shorten it or split it."
@@ -523,7 +533,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(run.statuses.1 == .failed(refusal))
 }
 
-@Test func rejectedNoteMarksFailedAndOthersStillUpload() async throws {
+@Test(.temporaryFolder) func rejectedNoteMarksFailedAndOthersStillUpload() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -560,7 +570,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try await store.notes().allSatisfy { !$0.isDirty })
 }
 
-@Test func aTooLargeAndABadRequestNoteNameTheTooLargeOne() async throws {
+@Test(.temporaryFolder) func aTooLargeAndABadRequestNoteNameTheTooLargeOne() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -579,7 +589,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try #require(try await store.note(id: tooLargeID)).isDirty)
 }
 
-@Test func aServerErrorDuringPushReportsTheServerProblem() async throws {
+@Test(.temporaryFolder) func aServerErrorDuringPushReportsTheServerProblem() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -598,7 +608,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await sync.syncNow() == .idle)
 }
 
-@Test func pulledDeleteRemovesTheLocalRow() async throws {
+@Test(.temporaryFolder) func pulledDeleteRemovesTheLocalRow() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -614,7 +624,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.putCalls() == [id])
 }
 
-@Test func editAfterARebasedPushStaysDirty() async throws {
+@Test(.temporaryFolder) func editAfterARebasedPushStaysDirty() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -636,7 +646,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v4")
 }
 
-@Test func lockedPushUploadsTheStoredBlobVerbatim() async throws {
+@Test(.temporaryFolder) func lockedPushUploadsTheStoredBlobVerbatim() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -658,7 +668,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(!note.isDirty)
 }
 
-@Test func theDevicesOwnUploadKeepsItsEditTime() async throws {
+@Test(.temporaryFolder) func theDevicesOwnUploadKeepsItsEditTime() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -675,7 +685,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(row.updatedAt != 5)
 }
 
-@Test func aPageThatNeverAdvancesEndsTheSyncAsAServerProblem() async throws {
+@Test(.temporaryFolder) func aPageThatNeverAdvancesEndsTheSyncAsAServerProblem() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -688,8 +698,8 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.changeCalls() == [0])
 }
 
-@Test func anEditMovesTheNoteToTheTopOfTheList() async throws {
-  let store = try await LocalStore.open(path: tempStoreURL("edit-order"))
+@Test(.temporaryFolder) func anEditMovesTheNoteToTheTopOfTheList() async throws {
+  let store = try await openStore(at: tempStoreURL("edit-order"))
   let a = testID()
   let b = testID()
   try await store.createNote(id: a, text: "older", now: 100)
@@ -701,8 +711,8 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try await store.note(id: a)?.updatedAt == 300)
 }
 
-@Test func aWriteToANoteThatIsGoneOrDeletedWritesNothingAndSaysSo() async throws {
-  let store = try await LocalStore.open(path: tempStoreURL("missing-note"))
+@Test(.temporaryFolder) func aWriteToANoteThatIsGoneOrDeletedWritesNothingAndSaysSo() async throws {
+  let store = try await openStore(at: tempStoreURL("missing-note"))
   let gone = testID()
   try await store.createNote(id: gone, text: "temp", now: 1)
   #expect(
@@ -714,7 +724,9 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try await store.note(id: gone) == nil, "a write to a gone note made a row")
 }
 
-@Test func aSecondDeleteOfANoteWaitingToUploadItsDeleteWritesNothing() async throws {
+@Test(.temporaryFolder) func aSecondDeleteOfANoteWaitingToUploadItsDeleteWritesNothing()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -732,7 +744,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try await store.note(id: id) == waiting, "the second delete wrote the row")
 }
 
-@Test func aNeverUploadedNoteDeletedDuringThePushSendsNothing() async throws {
+@Test(.temporaryFolder) func aNeverUploadedNoteDeletedDuringThePushSendsNothing() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -760,7 +772,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.putCalls() == [first])
 }
 
-@Test func aDeleteDuringItsOwnUploadIsStillUploaded() async throws {
+@Test(.temporaryFolder) func aDeleteDuringItsOwnUploadIsStillUploaded() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -789,7 +801,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
-@Test func aDeleteDuringTheUploadOfItsOwnEditStillDeletes() async throws {
+@Test(.temporaryFolder) func aDeleteDuringTheUploadOfItsOwnEditStillDeletes() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -814,7 +826,9 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
-@Test func aNeverUploadedNoteDeletedDuringItsOwnFirstUploadStaysDeleted() async throws {
+@Test(.temporaryFolder) func aNeverUploadedNoteDeletedDuringItsOwnFirstUploadStaysDeleted()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -838,7 +852,8 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
-@Test func aNeverUploadedNoteEditedDuringItsFirstUploadThenDeletedIsDeletedOnTheServer()
+@Test(.temporaryFolder)
+func aNeverUploadedNoteEditedDuringItsFirstUploadThenDeletedIsDeletedOnTheServer()
   async throws
 {
   let key = NotesCrypto.makeMasterKey()
@@ -864,7 +879,8 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
-@Test func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsTheEdit()
+@Test(.temporaryFolder)
+func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsTheEdit()
   async throws
 {
   let key = NotesCrypto.makeMasterKey()
@@ -897,7 +913,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(note.isDirty == false)
 }
 
-@Test func aLockDuringItsOwnUploadIsStillUploaded() async throws {
+@Test(.temporaryFolder) func aLockDuringItsOwnUploadIsStillUploaded() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -927,7 +943,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try #require(try await store.note(id: id)).isDirty == false)
 }
 
-@Test func aBlobWriteOnATombstoneLandsNothing() async throws {
+@Test(.temporaryFolder) func aBlobWriteOnATombstoneLandsNothing() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -946,7 +962,9 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.row(id: id)?.isDeleted == true)
 }
 
-@Test func anUndoAfterTheDeleteUploadedRecreatesTheNoteAndTheNextSyncUploadsIt() async throws {
+@Test(.temporaryFolder) func anUndoAfterTheDeleteUploadedRecreatesTheNoteAndTheNextSyncUploadsIt()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -971,7 +989,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try #require(try await store.note(id: id)).isDirty == false)
 }
 
-@Test func ofTwoTooLargeNotesTheFirstSentIsNamed() async throws {
+@Test(.temporaryFolder) func ofTwoTooLargeNotesTheFirstSentIsNamed() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -988,7 +1006,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await sync.syncNow() == .failed("“older edit” is too large to sync. Shorten it or split it."))
 }
 
-@Test func ofTwoRejectedNotesTheFirstSentIsNamed() async throws {
+@Test(.temporaryFolder) func ofTwoRejectedNotesTheFirstSentIsNamed() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1005,7 +1023,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await sync.syncNow() == .failed("“older edit” couldn't sync. Copy its text into a new note."))
 }
 
-@Test func aRefusedNoteIsNamedByItsFirstLine() async throws {
+@Test(.temporaryFolder) func aRefusedNoteIsNamedByItsFirstLine() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1019,7 +1037,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await sync.syncNow() == .failed("“title line” is too large to sync. Shorten it or split it."))
 }
 
-@Test func aRefusedNoteIsNamedByItsFirstLineThatIsNotBlank() async throws {
+@Test(.temporaryFolder) func aRefusedNoteIsNamedByItsFirstLineThatIsNotBlank() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1033,7 +1051,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
     await sync.syncNow() == .failed("“title line” is too large to sync. Shorten it or split it."))
 }
 
-@Test func aNetworkErrorOnOneNotesUploadEndsTheSyncThere() async throws {
+@Test(.temporaryFolder) func aNetworkErrorOnOneNotesUploadEndsTheSyncThere() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1054,7 +1072,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.putCalls() == [first, first, second])
 }
 
-@Test func aTextWriteOnATombstoneWritesNothingAndSaysSo() async throws {
+@Test(.temporaryFolder) func aTextWriteOnATombstoneWritesNothingAndSaysSo() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1076,7 +1094,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(row.blob == nil)
 }
 
-@Test func aServerDeleteAtTheNotesOwnVersionStillRemovesTheNote() async throws {
+@Test(.temporaryFolder) func aServerDeleteAtTheNotesOwnVersionStillRemovesTheNote() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1091,7 +1109,9 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(try await store.note(id: id) == nil)
 }
 
-@Test func aDeleteMadeDuringAFirstUploadKeepsTheEditsPlaceInThePushOrder() async throws {
+@Test(.temporaryFolder) func aDeleteMadeDuringAFirstUploadKeepsTheEditsPlaceInThePushOrder()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1120,10 +1140,12 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.row(id: deleted)?.isDeleted == true)
 }
 
-@Test(arguments: [
-  (NotesAPIError.tooLarge, " is too large to sync. Shorten it or split it."),
-  (NotesAPIError.badRequest, " couldn't sync. Copy its text into a new note."),
-])
+@Test(
+  .temporaryFolder,
+  arguments: [
+    (NotesAPIError.tooLarge, " is too large to sync. Shorten it or split it."),
+    (NotesAPIError.badRequest, " couldn't sync. Copy its text into a new note."),
+  ])
 func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String) async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
@@ -1139,7 +1161,7 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
   #expect(await sync.syncNow() == .failed("A locked note last edited 2 days ago" + rest))
 }
 
-@Test func aRefusedNoteIsNamedAsTheListShowsIt() async throws {
+@Test(.temporaryFolder) func aRefusedNoteIsNamedAsTheListShowsIt() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1154,7 +1176,9 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
     await sync.syncNow() == .failed("“Trip plan” is too large to sync. Shorten it or split it."))
 }
 
-@Test func aCallerCancelledWhileItsSyncRunsLeavesTheSyncRunningToItsEnd() async throws {
+@Test(.temporaryFolder) func aCallerCancelledWhileItsSyncRunsLeavesTheSyncRunningToItsEnd()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1214,12 +1238,12 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
   }
 }
 
-@Test func aNoteLeftDirtyAgainByTheOnceMoreRunWaitsForTheNextSync() async throws {
+@Test(.temporaryFolder) func aNoteLeftDirtyAgainByTheOnceMoreRunWaitsForTheNextSync() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
   let api = ConflictsFirst(fake, conflicts: 3)
-  let store = try await LocalStore.open(path: tempStoreURL("conflicts-first"))
+  let store = try await openStore(at: tempStoreURL("conflicts-first"))
   let sync = Sync(
     store: store, api: api, locale: Locale(identifier: "en_US"), calendar: .current,
     now: { testNow }, masterKey: { key })
@@ -1231,7 +1255,9 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
   #expect(try #require(try await store.note(id: id)).isDirty)
 }
 
-@Test func aRefusedNoteWhoseFirstLineReadsBlankIsNamedByTheLineAsWritten() async throws {
+@Test(.temporaryFolder) func aRefusedNoteWhoseFirstLineReadsBlankIsNamedByTheLineAsWritten()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1246,8 +1272,10 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
       == .failed("“[](https://example.com)” is too large to sync. Shorten it or split it."))
 }
 
-@Test func aPasswordChangesRewrapKeepsEachLockedNotesEditDateAndPlaceInTheList() async throws {
-  let store = try await LocalStore.open(path: tempStoreURL("rewrap"))
+@Test(.temporaryFolder) func aPasswordChangesRewrapKeepsEachLockedNotesEditDateAndPlaceInTheList()
+  async throws
+{
+  let store = try await openStore(at: tempStoreURL("rewrap"))
   let older = testID()
   try await store.createNote(id: older, text: "older", now: 1)
   let (blob, _) = try makeLockedNoteData("older", id: older, password: "old password 12")
@@ -1268,7 +1296,9 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
   #expect(try await store.notes().map(\.id) == [newer, older])
 }
 
-@Test func aLockedBlobReplacedDuringItsOwnUploadStaysDirtyAndGoesUpNext() async throws {
+@Test(.temporaryFolder) func aLockedBlobReplacedDuringItsOwnUploadStaysDirtyAndGoesUpNext()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1302,15 +1332,15 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
   #expect(try #require(try await store.note(id: id)).isDirty == false)
 }
 
-@Test func sealingAPlainNoteWithABlobThatIsNoLockedNotesStopsTheProcess() async {
+@Test(.temporaryFolder) func sealingAPlainNoteWithABlobThatIsNoLockedNotesStopsTheProcess() async {
   await #expect(processExitsWith: .failure) {
-    let store = try await LocalStore.open(path: tempStoreURL("seal-precondition"))
+    let store = try await openStore(at: tempStoreURL("seal-precondition"))
     try await store.createNote(id: "plain", text: "plain", now: 1)
     _ = try await store.sealPlainNote(id: "plain", now: 2) { _ in Data([0x01, 0x02, 0x03]) }
   }
 }
 
-@Test func aDeleteMeetingAnotherDevicesEditTakesItsTextInOneRun() async throws {
+@Test(.temporaryFolder) func aDeleteMeetingAnotherDevicesEditTakesItsTextInOneRun() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1329,7 +1359,9 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
   #expect(await fake.changeCalls().count == 2)
 }
 
-@Test func aDeleteMeetingAnotherDevicesLockTakesTheLockedNoteBackInOneRun() async throws {
+@Test(.temporaryFolder) func aDeleteMeetingAnotherDevicesLockTakesTheLockedNoteBackInOneRun()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1354,7 +1386,7 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
   #expect(await fake.changeCalls().count == 2)
 }
 
-@Test func aNoteIDWithCapitalsIsRefusedWhereTheNoteIsMade() async throws {
+@Test(.temporaryFolder) func aNoteIDWithCapitalsIsRefusedWhereTheNoteIsMade() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1368,7 +1400,7 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
   #expect(await fake.putCalls().isEmpty)
 }
 
-@Test func aPulledRowUnderAnIDWithCapitalsIsNotStored() async throws {
+@Test(.temporaryFolder) func aPulledRowUnderAnIDWithCapitalsIsNotStored() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))

@@ -17,17 +17,16 @@ private func paddedHex(_ number: Int, _ width: Int) -> String {
 }
 
 @MainActor
-@Suite
+@Suite(.temporaryFolder)
 struct AppModelTests {
-  private let directory = FileManager.default.temporaryDirectory
-    .appendingPathComponent("notes-model-tests-" + UUID().uuidString, isDirectory: true)
+  private let directory: URL
   private let keychain = MasterKeychain(tempStoreSuffix: ".tests." + UUID().uuidString)
   private let api: FakeServerAPI
   private let line: Line
   private let storePath: URL
 
   init() throws {
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    directory = try TemporaryFolder.ofThisTest().url
     let keychain = keychain
     api = FakeServerAPI(
       directory: directory,
@@ -110,7 +109,7 @@ struct AppModelTests {
     try FileManager.default.createDirectory(at: storeFolder, withIntermediateDirectories: true)
     return AppModel(
       api: line,
-      store: try await LocalStore.open(path: storeFolder.appendingPathComponent("notes.sqlite")),
+      store: try await openStore(at: storeFolder.appendingPathComponent("notes.sqlite")),
       keychain: keychain, idiom: idiom, waits: waits)
   }
 
@@ -170,7 +169,7 @@ struct AppModelTests {
 
   private func otherStore() async throws -> LocalStore {
     if let store = heldStore.withLock({ $0 }) { return store }
-    let store = try await LocalStore.open(path: storePath)
+    let store = try await openStore(at: storePath)
     heldStore.withLock { $0 = store }
     return store
   }
@@ -1331,7 +1330,7 @@ struct AppModelTests {
     var utc = Calendar(identifier: .gregorian)
     utc.timeZone = .gmt
     let model = AppModel(
-      api: line, store: try await LocalStore.open(path: storePath), keychain: keychain,
+      api: line, store: try await openStore(at: storePath), keychain: keychain,
       idiom: .phone,
       now: { clock.withLock { $0 } }, locale: Locale(identifier: "de_DE"), calendar: utc)
     await model.start()

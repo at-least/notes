@@ -20,6 +20,12 @@ rule_checks() {
         return 1
     fi
 
+    # Each test's files are in a folder that goes when the test ends, however it ends
+    if grep -rnE --include='*.swift' --exclude=TemporaryFolder.swift 'emporaryDirectory|itemReplacementDirectory|mkdtemp|mkstemp' server/Tests; then
+        echo "a test makes a temporary file that nothing removes: use withTemporaryFolder (server/Tests/ServerTestSupport/TemporaryFolder.swift)" >&2
+        return 1
+    fi
+
     # swift build takes one --product: given two on a line it builds the last alone (seen on lab, 2026-12-13: the
     # rehearsal binary was built, the deployed one was not)
     if grep -rnE 'swift build[^|;&]*--product[^|;&]*--product' scripts server/Tests app/NotesCore/Tests; then
