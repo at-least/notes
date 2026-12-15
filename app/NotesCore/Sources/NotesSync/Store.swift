@@ -100,6 +100,18 @@ public final class LocalStore: Sendable {
   /// this build's table, its notes kept.
   public static func open(path: URL) async throws -> LocalStore {
     let database = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
+    do {
+      try await prepare(database)
+    } catch {
+      // Closed before the caller hears of it: the caller may open, move or remove the file at once.
+      await database.close()
+      throw error
+    }
+    return LocalStore(database: database)
+  }
+
+  /// Makes the schema in a new file and rebuilds an older one's table; a later build's file is refused.
+  private static func prepare(_ database: SQLiteDatabase) async throws {
     let version: Int = try await database.read { tx in try tx.value("PRAGMA user_version") } ?? 0
     switch version {
     case LocalStore.fileVersion:
@@ -120,7 +132,6 @@ public final class LocalStore: Sendable {
     case let newer:
       throw LocalStoreError.newerFile(version: newer)
     }
-    return LocalStore(database: database)
   }
 
   /// Returns once the file is no longer open here; a call made after it throws `SQLiteError.closed`. A store never

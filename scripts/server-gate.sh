@@ -26,6 +26,12 @@ rule_checks() {
         return 1
     fi
 
+    # Support.swift's store is closed by the server it is given to
+    if grep -rnE --include='*.swift' --exclude=TemporaryFolder.swift --exclude=Support.swift '(^|[^A-Za-z])Store(\.init)?\((path:|$)|\.init\(path:' server/Tests; then
+        echo "a test opens a store that nothing closes: use withStore(at:) (server/Tests/ServerTestSupport/TemporaryFolder.swift)" >&2
+        return 1
+    fi
+
     # swift build takes one --product: given two on a line it builds the last alone (seen on lab, 2026-12-13: the
     # rehearsal binary was built, the deployed one was not)
     if grep -rnE 'swift build[^|;&]*--product[^|;&]*--product' scripts server/Tests app/NotesCore/Tests; then

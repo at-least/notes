@@ -15,14 +15,7 @@ private func blobOf(_ text: String) -> Data {
 private func withStore(_ test: (_ store: Store, _ path: String) async throws -> Void) async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    let store = try await Store(path: path)
-    do {
-      try await test(store, path)
-    } catch {
-      await store.close()
-      throw error
-    }
-    await store.close()
+    try await withStore(at: path) { store in try await test(store, path) }
   }
 }
 
@@ -145,8 +138,9 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("missing/notes.db").path
     do {
-      _ = try await Store(path: path)
-      Issue.record("a store opened a database in a folder that does not exist")
+      try await withStore(at: path) { _ in
+        Issue.record("a store opened a database in a folder that does not exist")
+      }
     } catch {
       #expect("\(error)".contains(path), "the error names the database's path: \(error)")
     }

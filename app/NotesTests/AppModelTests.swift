@@ -26,11 +26,15 @@ struct AppModelTests {
   private let storePath: URL
 
   init() throws {
-    directory = try TemporaryFolder.ofThisTest().url
+    let folder = try TemporaryFolder.ofThisTest()
+    directory = folder.url
     let keychain = keychain
-    api = FakeServerAPI(
+    let api = FakeServerAPI(
       directory: directory,
       masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
+    self.api = api
+    // A sync the model started can outlive the test, and the fake server writes its files for each call.
+    folder.atTheTestsEnd { await api.stop() }
     line = Line(to: api)
     storePath = directory.appendingPathComponent("notes.sqlite")
   }
@@ -41,6 +45,22 @@ struct AppModelTests {
       try await api.putNote(id: id, baseVersion: 0, content: .live(Data([1])))
     }
     #expect(await api.row(id) == nil, "the fake stored a row under \(id)")
+  }
+
+  @Test func aStoppedFakeServerAnswersNothingAndWritesNothing() async throws {
+    _ = try await api.changes(since: 0)
+    let served = directory.appendingPathComponent("fake-server-changes-served")
+    try FileManager.default.removeItem(at: served)
+    await api.stop()
+    await #expect(throws: NotesAPIError.network) { try await api.changes(since: 0) }
+    await #expect(throws: NotesAPIError.network) {
+      try await api.putNote(id: UUID().uuidString.lowercased(), baseVersion: 0, content: .deleted)
+    }
+    await #expect(throws: NotesAPIError.network) { try await api.keyring() }
+    await #expect(throws: NotesAPIError.network) {
+      try await api.putKeyring(baseVersion: 0, blob: Data([1]))
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [])
   }
 
   @Test func theFakeServerAppliesScriptedEditsInTheOrderOfTheirIDs() async throws {
@@ -1800,6 +1820,7 @@ struct AppModelTests {
   /// Holds the store's writer for `seconds` from another connection, and returns once it holds it.
   private func holdTheWriter(_ seconds: Double) async throws -> Task<Void, any Error> {
     let holder = try SQLiteDatabase(path: storePath.path, file: .mustExist)
+    try TemporaryFolder.ofThisTest().atTheTestsEnd { await holder.close() }
     let held = Task { try await holder.write { _ in Thread.sleep(forTimeInterval: seconds) } }
     try await Task.sleep(for: .milliseconds(50))
     return held

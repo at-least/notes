@@ -40,6 +40,7 @@ import NotesSync
     private let servedMarkerURL: URL
     private let masterKey: @Sendable () throws(KeychainReadFailure) -> SymmetricKey?
     private var fileData: Data?
+    private var isStopped = false
 
     init(
       directory: URL, masterKey: @escaping @Sendable () throws(KeychainReadFailure) -> SymmetricKey?
@@ -55,13 +56,16 @@ import NotesSync
       }
     }
 
+    /// Every call of `NotesAPI` from now on is refused as one that cannot reach the server, and writes no file: a test
+    /// that removes the folder stops the server first.
+    func stop() {
+      isStopped = true
+    }
+
     private static func contents(of fileURL: URL) -> Data? {
       guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
       do {
         return try Data(contentsOf: fileURL)
-      } catch CocoaError.fileReadNoSuchFile {
-        // The test ended, and its folder was removed, after the check above.
-        return nil
       } catch {
         preconditionFailure("the fake server's state file \(fileURL.path) cannot be read: \(error)")
       }
@@ -77,7 +81,10 @@ import NotesSync
     }
 
     /// A test's rewrite lands only while the app has no write in flight: the app's own save would replace it.
-    private func reloadIfRewritten() {
+    ///
+    /// Every call of the API begins here, so a stopped server is refused here.
+    private func reloadIfRewritten() throws {
+      guard !isStopped else { throw NotesAPIError.network }
       guard let data = Self.contents(of: fileURL), data != fileData else { return }
       state = Self.decoded(data, from: fileURL)
       fileData = data
@@ -90,7 +97,7 @@ import NotesSync
     }
 
     func changes(since: Int) throws -> ChangesResponse {
-      reloadIfRewritten()
+      try reloadIfRewritten()
       try applyEdits()
       let matching = state.notes
         .filter { $0.value.seq > since }
@@ -132,7 +139,7 @@ import NotesSync
       else {
         throw NotesAPIError.badRequest
       }
-      reloadIfRewritten()
+      try reloadIfRewritten()
       let existing = state.notes[id]
       if let existing, existing.version != baseVersion {
         return .conflict(current: noteRow(id: id, row: existing))
@@ -161,14 +168,14 @@ import NotesSync
     }
 
     func keyring() async throws -> KeyringState {
-      reloadIfRewritten()
+      try reloadIfRewritten()
       try await waitOutHold(\.holdKeyringRead, marker: readHeldMarkerURL)
       guard let blob = state.keyringBlob else { return .absent }
       return .present(KeyringResponse(version: state.keyringVersion, blob: blob))
     }
 
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
-      reloadIfRewritten()
+      try reloadIfRewritten()
       try await waitOutHold(\.holdKeyringPut, marker: putHeldMarkerURL)
       if state.keyringBlob != nil, state.keyringVersion != baseVersion {
         return .conflict
@@ -194,7 +201,7 @@ import NotesSync
         } catch {
           throw NotesAPIError.cancelled
         }
-        reloadIfRewritten()
+        try reloadIfRewritten()
       }
       do {
         try FileManager.default.removeItem(at: marker)

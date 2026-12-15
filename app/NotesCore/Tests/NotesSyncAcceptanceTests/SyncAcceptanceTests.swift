@@ -1332,12 +1332,19 @@ private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
   #expect(try #require(try await store.note(id: id)).isDirty == false)
 }
 
-@Test(.temporaryFolder) func sealingAPlainNoteWithABlobThatIsNoLockedNotesStopsTheProcess() async {
-  await #expect(processExitsWith: .failure) {
-    let store = try await openStore(at: tempStoreURL("seal-precondition"))
+@Test(.temporaryFolder) func sealingAPlainNoteWithABlobThatIsNoLockedNotesStopsTheProcess()
+  async throws
+{
+  let path = try tempStoreURL("seal-precondition")
+  let ended = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+    [path = path as URL] in
+    let store = try await openStoreInExitTest(at: path)
     try await store.createNote(id: "plain", text: "plain", now: 1)
     _ = try await store.sealPlainNote(id: "plain", now: 2) { _ in Data([0x01, 0x02, 0x03]) }
   }
+  // The child can fail before it seals anything: its own words say which failure ended it.
+  let said = String(decoding: try #require(ended).standardErrorContent, as: UTF8.self)
+  #expect(said.contains("without the 0x02 format byte"), "the process ended saying: \(said)")
 }
 
 @Test(.temporaryFolder) func aDeleteMeetingAnotherDevicesEditTakesItsTextInOneRun() async throws {

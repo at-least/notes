@@ -56,7 +56,8 @@ let package = Package(
       path: "Sources/RehearsalServer",
       swiftSettings: strict),
     .target(
-      name: "ServerTestSupport", path: "Tests/ServerTestSupport", swiftSettings: strict),
+      name: "ServerTestSupport", dependencies: ["NotesStore"], path: "Tests/ServerTestSupport",
+      swiftSettings: strict),
     .testTarget(
       name: "NotesStoreTests",
       dependencies: ["NotesStore", "ServerTestSupport", .product(name: "OneDB", package: "OneDB")],
