@@ -672,9 +672,9 @@ What is kept, and the query that reads it:
   `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh lab journalctl -u notes -g listening`).
-- Gate passes: `gate test --all` records each pass for the tree it ran on, in the clone's own git folder; `gate passed`
-  on the mini says whether the files as they are have one. A failing run records
-  no pass of the tree.
+- Gate passes: the timer's full run on each machine writes a git note of its pass on the commit and pushes it
+  (`refs/notes/gate/linux` and `refs/notes/gate/macos`); a failing run writes none. `gate passed [<commit>]` refuses
+  until both are there.
 - The iOS test runs' output, the last run's alone: `~/Library/Logs/notes/<checkout folder>-ios-unit.log` and
   `…-ios-ui.log` on the mini.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC

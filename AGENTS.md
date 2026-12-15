@@ -15,14 +15,14 @@ session and cannot read out of the code.
 - `gate test`, OneGate's command, runs the gate, the package `Gate/`: on the mini the rules, the server's part and
   the app's; on lab the rules and the server's part, as the app builds on macOS alone. It runs every check, and the
   test steps that have not passed for the files they read: before each stage's commit. `gate test --all` is the
-  whole suite, once, for every change ready: on lab a timer runs it on main (OneGate's `onegate-background`) and no
-  agent does. It records its pass for the tree, and `gate passed`, on the mini, says whether the files as they are
-  have one: a change whose tree is recorded there is merged on that and not gated again.
+  whole suite, once, for every change ready: on each machine a timer runs it on main (OneGate's `onegate-background`) and
+  no agent does. `gate passed [<commit>]`, on either machine, says whether the commit has a full pass on both, and what is
+  missing when it has not: a commit that has both is not gated again, and an app release asks it first.
 - A check that fails ends the gate at once; a failing test step is named and the other test steps run.
 - A rule of this repository's own is in `Gate/Sources/NotesGate/Rules.swift`, with a fault planted for it in
   `Gate/Tests/NotesGateTests/RulesTests.swift`.
 - The iOS UI tests take about 35 minutes; run nothing heavy beside them, as a UI test fails under load. The gate
-  outlives a 10-minute background shell: `nohup gate test --all > gate.log 2>&1 &`, then wait for that process to end
+  outlives a 10-minute background shell: `nohup gate test > gate.log 2>&1 &`, then wait for that process to end
   and read the log's last lines: a pass says so, and a failed run's last line names the check it stopped at or the
   steps that failed. What the iOS tests print is in a file the log names.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one.

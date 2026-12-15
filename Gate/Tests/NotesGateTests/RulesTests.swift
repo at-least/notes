@@ -100,9 +100,6 @@ private let onePlantEach = [
   Plant(
     rule: "one-product-a-build", path: "scripts/plant.sh",
     line: "swift build -c release --product notes --product notes-rehearsal"),
-  Plant(
-    rule: "no-dated-audit", path: "PLAN.md", line: "The store closes first (audit 2026-12-01)."),
-  Plant(rule: "no-dated-audit", path: view, line: "// closed first (audit 2026-12-01)"),
 ]
 
 /// Gives `work` a repository of the rules' folders and the files they leave out, with `files` in it.

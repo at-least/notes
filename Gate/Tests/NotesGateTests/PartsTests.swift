@@ -32,23 +32,6 @@ import Testing
     let files = parts.flatMap { $0.tests }.map { URL(filePath: $0.file).lastPathComponent }
     #expect(files == ["Parts.swift", "AppPart.swift", "AppPart.swift", "AppPart.swift"])
   }
-
-  @Test func aPassIsRecordedForTheFilesThatPassedAlone() throws {
-    try withRecordedPass(of: parts.map { Part($0.name) { _ in } }) { folder in
-      #expect(try whyNotPassed(repository: folder, runsEveryPart: true) == nil)
-      try run(["sh", "-c", "echo changed > a"], in: folder)
-      #expect(
-        try whyNotPassed(repository: folder, runsEveryPart: true)?.contains("gate test --all")
-          == true)
-    }
-  }
-
-  @Test func aSystemThatLeavesTheAppOutRecordsNoPassOfTheWholeGate() throws {
-    let why = try withRecordedPass(of: parts.map { Part($0.name) { _ in } }) {
-      try whyNotPassed(repository: $0, runsEveryPart: false)
-    }
-    #expect(why?.contains("leaves the app part to macOS") == true)
-  }
 }
 
 @Suite struct SimulatorTestsTests {

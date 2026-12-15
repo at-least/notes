@@ -1,5 +1,5 @@
 // swift-tools-version: 6.2
-// The gate `gate test` runs, and its `passed` command. Its own package: neither the app nor the server resolves OneGate.
+// The gate `gate test` runs. Its own package: neither the app nor the server resolves OneGate.
 import PackageDescription
 
 let strict: [SwiftSetting] = [
@@ -14,7 +14,7 @@ let package = Package(
   name: "notes-gate",
   platforms: [.macOS(.v26)],
   dependencies: [
-    .package(url: "https://github.com/newlix/OneGate.git", exact: "0.24.0")
+    .package(url: "https://github.com/newlix/OneGate.git", exact: "0.25.0")
   ],
   targets: [
     .target(name: "NotesGate", dependencies: ["OneGate"], swiftSettings: strict),
