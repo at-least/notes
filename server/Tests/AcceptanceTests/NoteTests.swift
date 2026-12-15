@@ -73,9 +73,8 @@ private func readUpdatedAt(_ c: Client, id: String) async throws -> Int64 {
     _ = try await c.putNote(id: noteA, base: 0, blob: blobOf("v1"))
     #expect(try await c.deleteNote(id: noteA, base: 1).status == 200, "delete")
     let back = try await c.putNote(id: noteA, base: 2, blob: blobOf("again"))
-    #expect(
-      back.status == 200 && back.decoded(VersionAnswer.self)?.version == 3,
-      "put over the tombstone: \(back.text)")
+    #expect(back.status == 200, "put over the tombstone: \(back.text)")
+    #expect(back.decoded(VersionAnswer.self)?.version == 3, "put over the tombstone: \(back.text)")
     let row = try onlyRow(try await c.changes(since: 0))
     #expect(row.deleted == false)
     #expect(row.version == 3)

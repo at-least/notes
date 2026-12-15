@@ -21,9 +21,8 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
   try await withServer { s in
     let answer = try await s.client.putNote(
       id: noteA, base: 0, blob: Data(repeating: 120, count: 5 << 20))
-    #expect(
-      answer.status == 413 && answer.refusal == "body over 4 MiB", "\(answer.status) \(answer.text)"
-    )
+    #expect(answer.status == 413, "\(answer.status) \(answer.text)")
+    #expect(answer.refusal == "body over 4 MiB", "\(answer.status) \(answer.text)")
   }
 }
 
@@ -55,12 +54,11 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
       putHead("/v1/notes/\(noteB)", contentLength: oversized) + notePutBody(ofSize: oversized))
     try connection.send(over)
     let refused = try connection.readResponse()
-    #expect(
-      refused.status == 413 && refused.refusal == "body over 4 MiB",
-      "\(refused.status) \(refused.text)")
+    #expect(refused.status == 413, "\(refused.status) \(refused.text)")
+    #expect(refused.refusal == "body over 4 MiB", "\(refused.status) \(refused.text)")
     try connection.send(Data("GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8))
     let kept = try connection.readResponse()
-    #expect(
-      kept.status == 200 && kept.text == "ok\n", "the connection was not kept: \(kept.status)")
+    #expect(kept.status == 200, "the connection was not kept: \(kept.status)")
+    #expect(kept.text == "ok\n", "the connection was not kept: \(kept.status)")
   }
 }

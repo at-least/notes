@@ -680,7 +680,8 @@ What is kept, and the query that reads it:
   failing run records nothing.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
-  `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed.
+  `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed. A line before 2026-12-16
+  says `clean` whatever the files were.
   `ssh lab cat .local/state/notes/deploys.tsv`
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
   run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id

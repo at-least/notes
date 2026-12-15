@@ -23,29 +23,26 @@ struct DidNot: Error, CustomStringConvertible {
 }
 
 /// The server's log lines, kept for the test that reads them.
-final class KeptLines: @unchecked Sendable {
-  private let lock = NSLock()
-  private var lines: [String] = []
+final class KeptLines: Sendable {
+  private let lines = Mutex<[String]>([])
 
   /// The lines logged since this was last asked.
   func take() -> [String] {
-    lock.lock()
-    defer { lock.unlock() }
-    let taken = lines
-    lines = []
-    return taken
+    lines.withLock { lines in
+      let taken = lines
+      lines = []
+      return taken
+    }
   }
 
   func keep(_ line: String) {
-    lock.lock()
-    lines.append(line)
-    lock.unlock()
+    lines.withLock { $0.append(line) }
   }
 }
 
-/// A log handler keeping every line it is given in a `KeptLines`. One per logger, since a logger's level is its
-/// handler's.
-final class KeptLog: LogHandler, @unchecked Sendable {
+/// A log handler keeping every line it is given in a `KeptLines`. A value, as swift-log asks of a handler: a logger's
+/// level is its own handler's.
+struct KeptLog: LogHandler {
   private let lines: KeptLines
   var logLevel: Logger.Level = .trace
 
@@ -399,8 +396,8 @@ func blobOf(_ text: String) -> Data {
 /// One TCP connection of the test's own, for what URLSession keeps to itself: whether the server kept it.
 ///
 /// Each pointer is into an address, a socket option or a byte buffer that outlives the call it is given to, and
-/// never leaves it; the socket is used by one test at a time.
-final class RawConnection: @unchecked Sendable {
+/// never leaves it.
+final class RawConnection {
   private let descriptor: Int32
 
   init(host: String, port: Int) throws {

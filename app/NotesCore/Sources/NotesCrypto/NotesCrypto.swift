@@ -2,7 +2,7 @@ import CommonCrypto
 public import CryptoKit
 public import Foundation
 
-public enum NotesCrypto {
+public enum NotesCrypto: Sendable {
   private static let noteFormatVersion: UInt8 = 0x01
 
   public enum Error: Swift.Error, Equatable {

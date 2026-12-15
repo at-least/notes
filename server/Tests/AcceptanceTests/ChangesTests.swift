@@ -16,9 +16,8 @@ private func object(_ answer: Answer) throws -> [String: Any] {
 @Test func emptyBlobWithLiveNoteIs400() async throws {
   try await withServer { s in
     let answer = try await s.client.putNote(id: noteA, base: 0, blob: Data())
-    #expect(
-      answer.status == 400 && answer.refusal == "blob must not be empty",
-      "\(answer.status) \(answer.text)")
+    #expect(answer.status == 400, "\(answer.status) \(answer.text)")
+    #expect(answer.refusal == "blob must not be empty", "\(answer.status) \(answer.text)")
   }
 }
 
@@ -29,8 +28,9 @@ private func object(_ answer: Answer) throws -> [String: Any] {
       try noteBody(base: 0, deleted: true, blob: blobOf("x")),
     ] {
       let answer = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: body)
+      #expect(answer.status == 400, "\(answer.status) \(answer.text)")
       #expect(
-        answer.status == 400 && answer.refusal == "blob must be null exactly when deleted is true",
+        answer.refusal == "blob must be null exactly when deleted is true",
         "\(answer.status) \(answer.text)")
     }
   }
@@ -45,9 +45,9 @@ private func object(_ answer: Answer) throws -> [String: Any] {
     ] {
       let body = try noteBody(base: 0, deleted: false, blob: blobOf("x"))
       let answer = try await s.client.send("PUT", "/v1/notes/\(id)", body: body)
+      #expect(answer.status == 400, "\(id): \(answer.status) \(answer.text)")
       #expect(
-        answer.status == 400 && answer.refusal == "id must be a lowercase UUID",
-        "\(id): \(answer.status) \(answer.text)")
+        answer.refusal == "id must be a lowercase UUID", "\(id): \(answer.status) \(answer.text)")
     }
   }
 }
@@ -62,9 +62,8 @@ private func object(_ answer: Answer) throws -> [String: Any] {
       ("/v1/changes?since=", "since must be a non-negative integer"),
     ] {
       let answer = try await s.client.send("GET", path)
-      #expect(
-        answer.status == 400 && answer.refusal == message,
-        "\(path): \(answer.status) \(answer.text)")
+      #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
+      #expect(answer.refusal == message, "\(path): \(answer.status) \(answer.text)")
     }
   }
 }
@@ -101,8 +100,8 @@ private func object(_ answer: Answer) throws -> [String: Any] {
     ] {
       let answer = try changePage(try await c.send("GET", path))
       #expect(
-        answer.notes.count == 500 && answer.more,
-        "\(path): \(answer.notes.count) notes, more \(answer.more)")
+        answer.notes.count == 500, "\(path): \(answer.notes.count) notes, more \(answer.more)")
+      #expect(answer.more, "\(path): \(answer.notes.count) notes, more \(answer.more)")
     }
   }
 }

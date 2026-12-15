@@ -138,18 +138,9 @@ struct URLSessionNotesAPITests {
   }
 
   @Test func aFailingCallSendsExactlyOneRequest() async throws {
-    final class Counter: @unchecked Sendable {
-      let lock = NSLock()
-      var count = 0
-      func bump() {
-        lock.lock()
-        count += 1
-        lock.unlock()
-      }
-    }
-    let counter = Counter()
+    let requests = Mutex(0)
     stub.handler = { _ in
-      counter.bump()
+      requests.withLock { $0 += 1 }
       return (500, Data())
     }
     do {
@@ -158,7 +149,7 @@ struct URLSessionNotesAPITests {
     } catch let error as NotesAPIError {
       #expect(error == .serverError(500))
     }
-    #expect(counter.count == 1)
+    #expect(requests.withLock { $0 } == 1)
   }
 
   @Test func putNotePutsTheNoteIDInThePath() async throws {

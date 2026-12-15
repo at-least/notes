@@ -9,6 +9,9 @@ let strict: [SwiftSetting] = [
   .strictMemorySafety(),
 ]
 
+// What a library's target takes too: each public type says whether it is Sendable.
+let library = strict + [.treatWarning("ExplicitSendable", as: .error)]
+
 let package = Package(
   name: "NotesCore",
   platforms: [.macOS(.v26), .iOS(.v26)],
@@ -19,14 +22,14 @@ let package = Package(
     .package(url: "git@github.com:newlix/OneDB.git", exact: "0.13.0")
   ],
   targets: [
-    .target(name: "NotesCrypto", swiftSettings: strict),
-    .target(name: "NotesAPI", swiftSettings: strict),
+    .target(name: "NotesCrypto", swiftSettings: library),
+    .target(name: "NotesAPI", swiftSettings: library),
     // One target for the store and the sync: the sync rules read store internals (base, revision, isDirty) that must
     // not be public.
     .target(
       name: "NotesSync",
       dependencies: ["NotesCrypto", "NotesAPI", .product(name: "OneDB", package: "OneDB")],
-      swiftSettings: strict
+      swiftSettings: library
     ),
     .target(
       name: "NotesSyncTestSupport",

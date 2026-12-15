@@ -117,7 +117,9 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
         after.count == 1,
         "changes(\(last)) after \(write.id) base \(write.base): \(after.count) rows"
       )
-      #expect(after[0].id == write.id && after[0].version == write.base + 1 && after[0].seq > last)
+      #expect(after[0].id == write.id)
+      #expect(after[0].version == write.base + 1)
+      #expect(after[0].seq > last)
       last = after[0].seq
     }
   }

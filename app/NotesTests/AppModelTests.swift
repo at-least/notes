@@ -2973,7 +2973,8 @@ struct AppModelTests {
     defer { right.keychain.delete() }
     await typo.model.start()
     await right.model.start()
-    try #require(screen(typo.model) == "setup" && screen(right.model) == "setup")
+    try #require(screen(typo.model) == "setup")
+    try #require(screen(right.model) == "setup")
     _ = try await launched()
 
     await typo.model.beginSetup(password: "typo")

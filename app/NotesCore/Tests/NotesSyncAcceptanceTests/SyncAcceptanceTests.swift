@@ -4,6 +4,7 @@ import NotesAPI
 import NotesCrypto
 import NotesSync
 import NotesSyncTestSupport
+import Synchronization
 import Testing
 
 @Test(.temporaryFolder) func offlineEditsQueueAndUploadInOneSync() async throws {
@@ -1203,27 +1204,26 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
 }
 
 /// A server that answers every upload's first tries with a conflict naming no row: each answer leaves the note dirty.
-private final class ConflictsFirst: NotesAPI, @unchecked Sendable {
+private final class ConflictsFirst: NotesAPI {
   private let inner: FakeNotesAPI
   private let conflicts: Int
-  private let lock = NSLock()
-  private var puts = 0
+  private let puts = Mutex(0)
 
   init(_ inner: FakeNotesAPI, conflicts: Int) {
     self.inner = inner
     self.conflicts = conflicts
   }
 
-  func putCount() -> Int { lock.withLock { puts } }
+  func putCount() -> Int { puts.withLock { $0 } }
 
   func changes(since: Int) async throws -> ChangesResponse {
     try await inner.changes(since: since)
   }
 
   func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
-    let number = lock.withLock {
-      puts += 1
-      return puts
+    let number = puts.withLock {
+      $0 += 1
+      return $0
     }
     if number <= conflicts { return .conflict(current: nil) }
     return try await inner.putNote(id: id, baseVersion: baseVersion, content: content)
