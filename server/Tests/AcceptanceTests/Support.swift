@@ -115,7 +115,8 @@ final class Stamps: Sendable {
   }
 }
 
-/// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens.
+/// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens. Where it throws, the
+/// store is closed.
 func serve(
   store: Store, databasePath: String,
   now: @escaping @Sendable () -> Int64 = wallClock,
@@ -127,25 +128,38 @@ func serve(
   var hummingbirdLogger = Logger(label: "hummingbird", factory: { _ in KeptLog(lines) })
   hummingbirdLogger.logLevel = .warning
   let port = Mutex<Int?>(nil)
-  let listening = try await listen(
-    Server(store: store, now: now, log: logger), host: "127.0.0.1", port: 0,
-    // The server's lines are kept from info up; Hummingbird's, kept through the same lines, from warnings up
-    logger: hummingbirdLogger, signals: signals
-  ) { bound in
-    port.withLock { $0 = bound }
+  let listening: Listening
+  do {
+    listening = try await listen(
+      Server(store: store, now: now, log: logger), host: "127.0.0.1", port: 0,
+      // The server's lines are kept from info up; Hummingbird's, kept through the same lines, from warnings up
+      logger: hummingbirdLogger, signals: signals
+    ) { bound in
+      port.withLock { $0 = bound }
+    }
+  } catch {
+    await store.close()
+    throw error
   }
   let running = Task { try await listening.run() }
-  for _ in 0..<5_000 {
-    if let bound = port.withLock({ $0 }) {
-      let base = try #require(URL(string: "http://127.0.0.1:\(bound)"))
-      return Served(
-        client: Client(baseURL: base), databasePath: databasePath, lines: lines,
-        listening: listening, running: running)
+  do {
+    try Task.checkCancellation()
+    for _ in 0..<5_000 {
+      if let bound = port.withLock({ $0 }) {
+        let base = try #require(URL(string: "http://127.0.0.1:\(bound)"))
+        return Served(
+          client: Client(baseURL: base), databasePath: databasePath, lines: lines,
+          listening: listening, running: running)
+      }
+      try await Task.sleep(for: .milliseconds(1))
     }
-    try await Task.sleep(for: .milliseconds(1))
+    throw DidNot("the server did not listen in 5 s")
+  } catch {
+    // Cancelled, not stopped: `stop` does not return where `run` has not begun. `run` closes the store as it ends.
+    running.cancel()
+    _ = try? await running.value
+    throw error
   }
-  await listening.stop()
-  throw DidNot("the server did not listen in 5 s")
 }
 
 /// Runs `test` over a server on a new database. Once `test` returns or throws, the server is stopped and the database
@@ -329,27 +343,22 @@ func refuseCommitsOfRevisions(_ served: Served) async throws {
     ])
 }
 
-/// Another connection holding the served database's writer: a write the server makes meanwhile waits for it.
-/// The hold lasts its `seconds`; `end` waits them out and closes the connection.
-final class WriterHold: Sendable {
-  private let holder: SQLiteDatabase
-  private let held: Task<Void, any Error>
-
-  init(of served: Served, for seconds: Double) async throws {
-    let holder = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
-    self.holder = holder
-    held = Task { try await holder.write { _ in Thread.sleep(forTimeInterval: seconds) } }
+/// Runs `test` while another connection holds the served database's writer, for `seconds`: a write the server makes
+/// meanwhile waits for it. Returns once the hold ended, its connection closed.
+func withTheWriterHeld(
+  of served: Served, for seconds: Double = 1, _ test: () async throws -> Void
+) async throws {
+  let holder = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
+  let held = Task { try await holder.write { _ in Thread.sleep(forTimeInterval: seconds) } }
+  do {
     try await Task.sleep(for: .milliseconds(50))
-  }
-
-  func end() async {
-    _ = try? await held.value
+    try await test()
+    try await held.value
+  } catch {
     await holder.close()
+    throw error
   }
-}
-
-func holdTheWriter(of served: Served, for seconds: Double = 1) async throws -> WriterHold {
-  try await WriterHold(of: served, for: seconds)
+  await holder.close()
 }
 
 /// A PUT's body with its fields as the app sends them.

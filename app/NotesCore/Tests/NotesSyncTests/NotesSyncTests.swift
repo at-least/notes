@@ -1923,8 +1923,30 @@ private let preLockingNotes = """
   let refusal = try await #require(throws: LocalStoreError.self) {
     _ = try await openStore(at: url)
   }
+  // First: a database nobody closed closes itself some milliseconds after its last reference goes
+  #expect(
+    !FileManager.default.fileExists(atPath: url.path + "-wal"), "the refused file was left open")
   #expect("\(refusal)".contains("version 2 is newer"), "the open threw \(refusal)")
   #expect(try await fileUserVersion(url) == 2)
+}
+
+@Test func whatATestOpenedIsClosedBeforeItsFolderIsRemoved() async throws {
+  let wasThereAtTheClose = Mutex<Bool?>(nil)
+  let folder = Mutex<URL?>(nil)
+  let trait: TemporaryFolderTrait = .temporaryFolder
+  try await trait.provideScope(
+    for: try #require(Test.current), testCase: nil
+  ) {
+    let given = try TemporaryFolder.ofThisTest()
+    folder.withLock { $0 = given.url }
+    given.atTheTestsEnd {
+      let isThere = FileManager.default.fileExists(atPath: given.url.path)
+      wasThereAtTheClose.withLock { $0 = isThere }
+    }
+  }
+  #expect(wasThereAtTheClose.withLock { $0 } == true, "nil: the close never ran")
+  let url = try #require(folder.withLock { $0 })
+  #expect(!FileManager.default.fileExists(atPath: url.path))
 }
 
 @Test func theAppsOwnSessionGivesUpAfterTwentyIdleSeconds() {

@@ -32,9 +32,10 @@ rule_checks() {
     fi
 
     # Each test's files are in the one folder that goes when the test ends, its stores closed first. The folders no test
-    # removed had come to 151,082 on the gate's simulator (2026-12-15). UITests makes and removes its own.
-    if grep -rnE --include='*.swift' --exclude-dir=.build --exclude=TemporaryFolder.swift 'emporaryDirectory|itemReplacementDirectory|mkdtemp|mkstemp|LocalStore\.open\(' app/NotesTests app/NotesCore/Tests; then
-        echo "a test makes a temporary file or opens a store that nothing removes or closes: write @Test(.temporaryFolder), then tempStoreURL(_:) and openStore(at:) (NotesSyncTestSupport/TemporaryFolder.swift)" >&2
+    # removed had come to 151,082 on the gate's simulator (2026-12-15). UITests makes and removes its own. An `.open(`
+    # after an M is AES.GCM's.
+    if grep -rnE --include='*.swift' --exclude-dir=.build --exclude=TemporaryFolder.swift 'emporaryDirectory|itemReplacementDirectory|mkdtemp|mkstemp|(^|[^M])\.open\((path:|$)' app/NotesTests app/NotesCore/Tests; then
+        echo "a test makes a temporary file or opens a store that nothing removes or closes: write @Test(.temporaryFolder), then tempStoreURL(_:) and openStore(at:), in an exit test openStoreInExitTest(at:) (NotesSyncTestSupport/TemporaryFolder.swift)" >&2
         return 1
     fi
 

@@ -47,18 +47,18 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 @Test func aWriteIsNotCancelledByItsRequest() async throws {
   try await withServer { s in
     // Another connection holds the writer, so the request's write waits for it.
-    let hold = try await holdTheWriter(of: s)
-    let port = try #require(s.client.baseURL.port)
-    // The whole request goes out on a connection of the test's own, which is then closed at once: the client is
-    // gone before the server can answer. (URLSession, cancelled on a clock, was sometimes gone before it had
-    // sent anything, under the gate's load.)
-    let connection = try RawConnection(host: "127.0.0.1", port: port)
-    let body = try noteBody(base: 0, deleted: false, blob: blobOf("x"))
-    let head =
-      "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
-    try connection.send(Data(head.utf8) + body)
-    connection.end()
-    await hold.end()
+    try await withTheWriterHeld(of: s) {
+      let port = try #require(s.client.baseURL.port)
+      // The whole request goes out on a connection of the test's own, which is then closed at once: the client is
+      // gone before the server can answer. (URLSession, cancelled on a clock, was sometimes gone before it had
+      // sent anything, under the gate's load.)
+      let connection = try RawConnection(host: "127.0.0.1", port: port)
+      let body = try noteBody(base: 0, deleted: false, blob: blobOf("x"))
+      let head =
+        "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+      try connection.send(Data(head.utf8) + body)
+      connection.end()
+    }
     for _ in 0..<200 {
       let changes = try await s.client.changes(since: 0)
       if try changePage(changes).notes.map(\.id) == [noteA] { return }
@@ -276,6 +276,22 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       #expect(
         !FileManager.default.fileExists(atPath: path + "-wal"),
         "run ended and left the database open")
+    }
+  }
+}
+
+/// Of this suite's own harness: a test cancelled while its server starts leaves no server over the folder it removes.
+@Test func aServerWhoseStartIsCancelledIsStoppedAndItsStoreClosed() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withStore(at: path) { store in
+      let start = Task {
+        while !Task.isCancelled { await Task.yield() }
+        _ = try await serve(store: store, databasePath: path)
+      }
+      start.cancel()
+      await #expect(throws: CancellationError.self) { try await start.value }
+      #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "the store was left open")
     }
   }
 }

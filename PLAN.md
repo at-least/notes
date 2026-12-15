@@ -84,7 +84,8 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Tests/NotesStoreTests/
                         the store's unit tests
   Tests/ServerTestSupport/
-                        the temporary folder a test is given, removed once the test ends
+                        the temporary folder a test is given, removed once the test ends, and the store it is given,
+                        closed then
 scripts/gate.sh         the gate: the server's then the app's, once; --checks for a builder, passed for the record
 scripts/gate-lib.sh     the steps a gate is made of and the pass record; gate-lib-test.sh holds them
 scripts/server-gate.sh  8 s once built; alone on lab too

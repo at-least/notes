@@ -1,4 +1,5 @@
 public import Foundation
+public import NotesStore
 import Testing
 
 /// Runs `test` with a folder of its own, removed once `test` returns or throws. What `test` opened in the folder is
@@ -15,4 +16,16 @@ public func withTemporaryFolder(_ test: (URL) async throws -> Void) async throws
     }
   }
   try await test(folder)
+}
+
+/// Runs `test` over a store on the database at `path`, closed once `test` returns or throws.
+public func withStore(at path: String, _ test: (Store) async throws -> Void) async throws {
+  let store = try await Store(path: path)
+  do {
+    try await test(store)
+  } catch {
+    await store.close()
+    throw error
+  }
+  await store.close()
 }

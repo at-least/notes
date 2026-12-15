@@ -84,6 +84,15 @@ public final class Store: Sendable {
   /// Opens the database at `path`, making it and its tables when they are not there.
   public init(path: String) async throws {
     database = try SQLiteDatabase(path: path, file: .madeIfMissing)
+    do {
+      try await Store.makeTables(in: database)
+    } catch {
+      await database.close()
+      throw error
+    }
+  }
+
+  private static func makeTables(in database: SQLiteDatabase) async throws {
     try await database.write { tx in
       try tx.execute(
         """

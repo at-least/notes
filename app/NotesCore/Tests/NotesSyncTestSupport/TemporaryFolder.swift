@@ -11,7 +11,7 @@ public final class TemporaryFolder: Sendable {
   @TaskLocal fileprivate static var current: TemporaryFolder?
 
   public let url: URL
-  private let openedStores = Mutex<[LocalStore]>([])
+  private let closes = Mutex<[@Sendable () async -> Void]>([])
 
   fileprivate init() throws {
     url = FileManager.default.temporaryDirectory
@@ -24,13 +24,14 @@ public final class TemporaryFolder: Sendable {
     return current
   }
 
-  fileprivate func closeAtTheTestsEnd(_ store: LocalStore) {
-    openedStores.withLock { $0.append(store) }
+  /// Has `close` run once the test ends, before the folder is removed: for whatever else could write a file into it.
+  public func atTheTestsEnd(_ close: @escaping @Sendable () async -> Void) {
+    closes.withLock { $0.append(close) }
   }
 
-  /// The stores are closed first: one still open could write a file into the folder while it is being removed.
-  fileprivate func closeStoresAndRemove() async {
-    for store in openedStores.withLock({ $0 }) { await store.close() }
+  /// What the test opened is closed first: a file written while the folder is being removed could stay behind.
+  fileprivate func closeAllAndRemove() async {
+    for close in closes.withLock({ $0 }) { await close() }
     do {
       try FileManager.default.removeItem(at: url)
     } catch {
@@ -54,10 +55,10 @@ public struct TemporaryFolderTrait: TestTrait, SuiteTrait, TestScoping {
     do {
       try await TemporaryFolder.$current.withValue(folder) { try await function() }
     } catch {
-      await folder.closeStoresAndRemove()
+      await folder.closeAllAndRemove()
       throw error
     }
-    await folder.closeStoresAndRemove()
+    await folder.closeAllAndRemove()
   }
 }
 
@@ -76,6 +77,16 @@ public func tempStoreURL(_ name: String) throws -> URL {
 public func openStore(at path: URL) async throws -> LocalStore {
   let folder = try TemporaryFolder.ofThisTest()
   let store = try await LocalStore.open(path: path)
-  folder.closeAtTheTestsEnd(store)
+  folder.atTheTestsEnd { await store.close() }
   return store
+}
+
+/// Opens the store at `path` in the child process of an exit test, where no trait runs: the test makes the path with
+/// `tempStoreURL` outside the exit test's body and captures it.
+public func openStoreInExitTest(at path: URL) async throws -> LocalStore {
+  precondition(
+    TemporaryFolder.current == nil,
+    "openStoreInExitTest(at:) was called outside an exit test: write openStore(at:), which closes the store"
+  )
+  return try await LocalStore.open(path: path)
 }
