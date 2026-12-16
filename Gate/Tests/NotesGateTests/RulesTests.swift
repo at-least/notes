@@ -36,6 +36,12 @@ private let everyCallNamed =
       Plant(rule: "server-test-files-are-removed", path: serverUnit, line: $0),
     ]
   }
+  + [
+    "XCTAssertTrue(row.waitForExistence(timeout: 30))", "row.waitForNonExistence(timeout: 30)",
+    "let gone = expectation(for: absent, evaluatedWith: row)",
+    "let gone = XCTNSPredicateExpectation(", "app.wait(for: .runningForeground, timeout: 10)",
+    "XCTWaiter.wait(for: [gone], timeout: 30)",
+  ].map { Plant(rule: "look-before-waiting", path: "app/UITests/Plant.swift", line: $0) }
 
 private let onePlantEach = [
   Plant(
