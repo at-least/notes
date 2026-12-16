@@ -1,8 +1,9 @@
-# The whole gate, gate test --all, on GitHub's machines (AGENTS.md, Gates). On a schedule and not at each push, as a
-# private repository pays for its minutes: a look that finds main's tip passed or failed already costs one. 20:07 UTC is 04:07 in Taipei.
+# The whole gate, gate test --all, on GitHub's machines at each push to main (AGENTS.md, Gates). Never on a pull request:
+# its code is a stranger's, and this job's token writes.
 name: gate
 on:
-  schedule: [{cron: "7 20 * * *"}]
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
