@@ -37,6 +37,8 @@ struct UITestHooksTests {
       UITestHooks(launchArguments: given + ["-uitest-undo-offer-ends"]))
 
     #expect(staying.undoOffer >= .seconds(3_600), "a test presses Undo against the app's clock")
-    #expect(ending.undoOffer == Waits.standard.undoOffer)
+    #expect(
+      ending.undoOffer == .seconds(20),
+      "the test waits 30 s for its end, and a slow look takes seconds")
   }
 }

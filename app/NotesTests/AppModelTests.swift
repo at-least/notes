@@ -96,7 +96,15 @@ struct AppModelTests {
   private static let shortWaits = Waits(
     launchFloor: .zero, syncDelay: .seconds(1), undoOffer: .seconds(1), recheck: .milliseconds(100))
 
-  private func launched(password: String = "pw", waits: Waits = .standard) async throws -> AppModel
+  /// The person's, but an Undo offer outlasts the test: one that presses Undo five seconds late is no fault of the app.
+  private static let unhurriedWaits = {
+    var waits = Waits.standard
+    waits.undoOffer = .seconds(3_600)
+    return waits
+  }()
+
+  private func launched(password: String = "pw", waits: Waits = unhurriedWaits) async throws
+    -> AppModel
   {
     let model = try await openModel(keychain: keychain, waits: waits)
     await model.start()
@@ -123,7 +131,7 @@ struct AppModelTests {
 
   private func openModel(
     keychain: MasterKeychain, idiom: Idiom = .phone, in folder: String? = nil,
-    waits: Waits = .standard
+    waits: Waits = unhurriedWaits
   ) async throws -> AppModel {
     let storeFolder = folder.map { directory.appendingPathComponent($0) } ?? directory
     try FileManager.default.createDirectory(at: storeFolder, withIntermediateDirectories: true)
@@ -202,14 +210,17 @@ struct AppModelTests {
     try await storedRows().first { $0.id == id }
   }
 
+  /// Ends with the event; the bound only says when an event that never comes is given up, so it is wide.
   private func waitUntil(_ what: String, _ condition: @MainActor () async throws -> Bool)
     async throws
   {
-    for _ in 0..<1_000 {
+    let bound = Duration.seconds(60)
+    let began = ContinuousClock.now
+    while ContinuousClock.now - began < bound {
       if try await condition() { return }
       try await Task.sleep(for: .milliseconds(10))
     }
-    throw DidNot("timed out waiting for \(what)")
+    throw DidNot("waited \(bound) for \(what), which did not come")
   }
 
   private func refuseWrites() async throws {
@@ -748,7 +759,10 @@ struct AppModelTests {
   @Test
   func aSettleWriteTheStoreRefusesLeavesTheNoteAsItIsNamesItAndTheChangeFinishes() async throws {
     defer { keychain.delete() }
-    let model = try await launched()
+    // The edits' own sync meets the refusing trigger too, and its sentence would stand before the one looked for.
+    var waits = Self.unhurriedWaits
+    waits.syncDelay = .seconds(3_600)
+    let model = try await launched(waits: waits)
     let arriving = try await noted(model, "arrives sealed")
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
@@ -786,15 +800,16 @@ struct AppModelTests {
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
     let left = try #require(try await stored(stubborn))
-    await line.beforeNextKeyringPut { try await Task.sleep(for: .milliseconds(1_500)) }
+    await line.holdNextKeyringPut()
 
     model.openChangeForm()
     let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
-    try await Task.sleep(for: .milliseconds(600))
+    try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
     #expect((model.changeForm?.isWorking == true), "the change ended before its PUT")
     model.closeChangeForm()
     #expect((model.changeForm?.isWorking == true), "the form's closing ended the change")
 
+    await line.releaseHeldPut()
     await attempt.value
     #expect(
       model.changeForm?.failure == nil, "a finished change left a sentence for a form that is gone")
@@ -1722,11 +1737,13 @@ struct AppModelTests {
     defer { keychain.delete() }
     let model = try await launched()
     await line.set(.keyringPutNeverArrives)
-    await line.beforeNextKeyringPut { try await Task.sleep(for: .seconds(1)) }
+    let (formOpen, formClosed) = AsyncStream.makeStream(of: Void.self)
+    await line.beforeNextKeyringPut { for await _ in formOpen {} }
     model.openChangeForm()
     let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
-    try await waitUntil("the change at its PUT") { (model.changeForm?.isWorking == true) }
+    try await waitUntil("the change's start") { (model.changeForm?.isWorking == true) }
     model.closeChangeForm()
+    formClosed.finish()
     await attempt.value
     #expect(model.changeForm?.failure == nil, "a failure landed for a form that was gone")
 
@@ -2791,13 +2808,12 @@ struct AppModelTests {
     defer { keychain.delete() }
     let model = try await launched(waits: Self.shortWaits)
     _ = try await noted(model, "one")
+    let deleted = ContinuousClock.now
     await model.delete(try #require(model.selectedNote))
-    let offered = ContinuousClock.now
-    try #require(model.undoOffer != nil)
 
     try await waitUntil("the offer's end") { model.undoOffer == nil }
-    let stood = ContinuousClock.now - offered
-    #expect(stood >= Self.shortWaits.undoOffer * 0.9, "the offer stood \(stood)")
+    let stood = ContinuousClock.now - deleted
+    #expect(stood >= Self.shortWaits.undoOffer, "the offer stood \(stood), or none was made")
   }
 
   @Test
@@ -3340,10 +3356,12 @@ struct AppModelTests {
   func anEditIsPushedWithNoFurtherKeystroke() async throws {
     defer { keychain.delete() }
     let model = try await launched(waits: Self.shortWaits)
+    let typed = ContinuousClock.now
     let id = try await noted(model, "typed")
-    #expect(await api.row(id) == nil, "the keystroke was pushed at once")
 
     try await waitUntil("the edit's push") { await api.row(id) != nil }
+    let waited = ContinuousClock.now - typed
+    #expect(waited >= Self.shortWaits.syncDelay, "the keystroke was pushed after \(waited)")
   }
 
   @Test
@@ -3527,32 +3545,35 @@ struct AppModelTests {
     let model = try await launched(waits: Self.shortWaits)
     _ = try await noted(model, "one")
     await model.delete(try #require(model.selectedNote))
-    let first = ContinuousClock.now
-    try await Task.sleep(for: .milliseconds(500))
-    let two = try await noted(model, "two")
+    try await Task.sleep(for: Self.shortWaits.undoOffer * 0.5)
+    _ = try await noted(model, "two")
+    let deleted = ContinuousClock.now
     await model.delete(try #require(model.selectedNote))
-    try #require(model.undoOffer?.note.id == two, "the second delete offered no undo")
-    try await Task.sleep(until: first + Self.shortWaits.undoOffer * 1.25, clock: .continuous)
 
-    #expect(model.undoOffer?.note.id == two, "the first delete's timer ended the second offer")
+    try await waitUntil("the second offer's end") { model.undoOffer == nil }
+    let stood = ContinuousClock.now - deleted
+    #expect(
+      stood >= Self.shortWaits.undoOffer,
+      "the second offer stood \(stood): the first delete's timer ended it, or none was made")
   }
 
   @Test
   func anEndedSessionsUndoTimerEndsNoOfferOfTheNextOne() async throws {
     defer { keychain.delete() }
-    let model = try await launched()
+    let model = try await launched(waits: .standard)
     _ = try await noted(model, "one")
     await model.delete(try #require(model.selectedNote))
-    let deleted = ContinuousClock.now
     try await endSession(of: model, unlockedBy: "another password 12")
-    // The ended session's offer would end five seconds after its delete, with the next one a second old.
-    try await Task.sleep(for: .seconds(2))
-    let two = try await noted(model, "two")
+    _ = try await noted(model, "two")
+    let deleted = ContinuousClock.now
     await model.delete(try #require(model.selectedNote))
-    try #require(model.undoOffer?.note.id == two, "the second delete offered no undo")
-    try await Task.sleep(until: deleted + .milliseconds(5_700), clock: .continuous)
 
-    #expect(model.undoOffer != nil, "the ended session's timer ended the new session's offer")
+    try await waitUntil("the new session's offer's end") { model.undoOffer == nil }
+    let stood = ContinuousClock.now - deleted
+    #expect(
+      stood >= Waits.standard.undoOffer,
+      "the new session's offer stood \(stood): the ended session's timer ended it, or none was made"
+    )
   }
 
   @Test
