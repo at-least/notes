@@ -34,6 +34,7 @@ These are settled; do not reopen them in code or in questions.
 | notes is not installed on lab: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled | told 2026-12-14 |
 | A hung connection holds the editor and the forms for at most 20 s (the app's own `URLSession`, idle between packets) | guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
+| Opening the lock sheet, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 
 ## Architecture
 
@@ -682,6 +683,8 @@ What is kept, and the query that reads it:
 - The iOS test runs' output, the last run's alone: `~/Library/Logs/notes/<checkout folder>-ios-unit.log` and
   `…-ios-ui.log` on the mini. Of a run on GitHub's Mac they are kept for 14 days when it failed, as the run's artifact
   `logs-macOS` (`gh run download <run>`); of one that passed the run's log has the count and the slowest UI tests.
+  Each time XCTest says under a test that the app's main thread did not come to rest for a minute, the step takes the
+  app's stacks (`sample`) into `…-stuck-<n>.log` beside it, kept the same way, and names the file in what it prints.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed. A line before 2026-12-16
