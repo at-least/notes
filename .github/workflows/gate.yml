@@ -15,4 +15,6 @@ jobs:
       brew: xcodegen
       # what xcodebuild prints of the iOS tests; Linux has none of it, and says so
       logs: ~/Library/Logs/notes/*.log
-      minutes: 90
+      # the Mac's run took 51 minutes on one of GitHub's machines and 73 on another, and the iOS UI tests may meet a dozen
+      # one-minute waits on UIKit's keyboard animation
+      minutes: 120
