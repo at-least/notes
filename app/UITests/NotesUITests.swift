@@ -146,8 +146,12 @@ final class NotesUITests: XCTestCase {
     return (app, setupScreenShown)
   }
 
+  /// Waits until the element can be pressed, as a press on one that still slides in is lost. One out of the screen never
+  /// comes to it: the press then goes on, and XCTest scrolls there.
+  ///
   /// macOS clicks: press(forDuration:) has a stricter foreground gate.
   private func click(_ element: XCUIElement) {
+    _ = comesTrue(within: 5) { element.exists && element.isHittable }
     #if os(macOS)
       element.click()
     #else
@@ -191,9 +195,9 @@ final class NotesUITests: XCTestCase {
         list.exists && !back.exists && !app.textViews.firstMatch.exists
           && !app.secureTextFields.firstMatch.exists
       }
-      _ = comesTrue(within: 30) { back.exists || onlyTheListShows() }
+      _ = comesTrue(within: 30) { (back.exists && !list.exists) || onlyTheListShows() }
       if back.exists {
-        back.tap()
+        click(back)
       }
       return comesTrue(within: 30) { onlyTheListShows() }
     #else
@@ -352,7 +356,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       changePasswordButton.appears(within: 30),
       "Change Password did not appear in the list's toolbar\n\(app.debugDescription)")
-    changePasswordButton.tap()
+    click(changePasswordButton)
     let currentField = app.secureTextFields["Current password"]
     XCTAssertTrue(
       currentField.appears(within: 30),
@@ -415,7 +419,7 @@ final class NotesUITests: XCTestCase {
     let swipeDelete = app.buttons["Delete"]
     let shown = swipeDelete.appears(within: 30)
     if shown {
-      swipeDelete.tap()
+      click(swipeDelete)
     }
     return shown
   }
@@ -438,7 +442,7 @@ final class NotesUITests: XCTestCase {
     let row = app.staticTexts[title]
     let rowShown = row.appears(within: 30)
     if rowShown {
-      row.tap()
+      click(row)
       let editor = app.textViews.firstMatch
       _ = editor.appears(within: 30)
       click(editor)
@@ -558,7 +562,7 @@ final class NotesUITests: XCTestCase {
       XCTAssertGreaterThanOrEqual(
         undo.frame.width, 44, "Undo is too narrow a target to press in five seconds")
     #endif
-    undo.tap()
+    click(undo)
     XCTAssertTrue(
       app.staticTexts["Undone"].appears(within: 30),
       "the deleted note did not come back after Undo\n\(app.debugDescription)"
@@ -624,7 +628,7 @@ final class NotesUITests: XCTestCase {
       XCTAssertTrue(
         row.appears(within: 30),
         "the emptied note's row never arrived\(app.debugDescription)")
-      row.tap()
+      click(row)
       XCTAssertTrue(waitForEditor(app).exists, "the emptied note opened no editor")
       XCTAssertFalse(
         app.keyboards.firstMatch.appears(within: 2),
@@ -783,7 +787,7 @@ final class NotesUITests: XCTestCase {
       XCTAssertTrue(
         row.appears(within: 30),
         "the note is not in the list\n\(relaunched.debugDescription)")
-      row.tap()
+      click(row)
       XCTAssertTrue(
         waitForEditor(relaunched).exists,
         "the note did not open\n\(relaunched.debugDescription)")
@@ -829,7 +833,7 @@ final class NotesUITests: XCTestCase {
       undo.appears(within: 30), "no Undo offer beside the standing sync message")
     XCTAssertTrue(attention.exists, "the delete's offer replaced the sync's message")
     XCTAssertTrue(row.leaves(within: 30), "the deleted note stayed in the list")
-    undo.tap()
+    click(undo)
     XCTAssertTrue(
       row.appears(within: 30),
       "the Undo beside the sync message did not bring the note back\n\(relaunched.debugDescription)"
@@ -909,7 +913,7 @@ final class NotesUITests: XCTestCase {
     let previewButton = app.buttons["Preview"]
     XCTAssertTrue(
       previewButton.appears(within: 30), "Preview did not appear in the toolbar")
-    previewButton.tap()
+    click(previewButton)
     let rendered = app.staticTexts.containing(
       NSPredicate(format: "label CONTAINS 'bold move'")
     ).firstMatch
@@ -918,7 +922,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertFalse(value.contains("**"), "bold markers leaked into the preview: \(value)")
     XCTAssertFalse(value.contains("#"), "heading markers leaked into the preview: \(value)")
 
-    app.buttons["Edit"].tap()
+    click(app.buttons["Edit"])
     let editor = app.textViews.firstMatch
     XCTAssertTrue(editor.appears(within: 30), "editor did not come back")
     XCTAssertEqual(
@@ -927,12 +931,12 @@ final class NotesUITests: XCTestCase {
       "the editor does not show the note's markdown after leaving the preview")
 
     createNote(app, text: "# Second note\n\nplain second body")
-    previewButton.tap()
+    click(previewButton)
     XCTAssertTrue(showList(app), "list did not reappear")
     let secondRow = app.staticTexts["Second note"]
     XCTAssertTrue(
       secondRow.appears(within: 30), "second row did not appear\n\(app.debugDescription)")
-    secondRow.tap()
+    click(secondRow)
     let editorAgain = app.textViews.firstMatch
     XCTAssertTrue(
       editorAgain.appears(within: 30), "a note chosen from the list opened in the preview"
@@ -946,7 +950,7 @@ final class NotesUITests: XCTestCase {
     // The open note is empty, so the press makes no note and no selection change resets the preview for it.
     XCTAssertTrue(
       previewButton.appears(within: 30), "Preview did not appear over the empty note")
-    previewButton.tap()
+    click(previewButton)
     XCTAssertTrue(
       app.textViews.firstMatch.leaves(within: 30), "the preview did not take the editor's place")
     XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
@@ -989,7 +993,7 @@ final class NotesUITests: XCTestCase {
         bold.appears(within: 30),
         "markdown toolbar did not appear above the keyboard\n\(app.debugDescription)")
 
-      bold.tap()
+      click(bold)
       XCTAssertEqual(
         settledEditorText(editor, expected: "****"),
         "****",
@@ -1004,7 +1008,7 @@ final class NotesUITests: XCTestCase {
         settledEditorText(editor, expected: "**hi\n**"),
         "**hi\n**",
         "the editor does not show the expected text")
-      app.buttons["Markdown Italic"].tap()
+      click(app.buttons["Markdown Italic"])
       XCTAssertEqual(
         settledEditorText(editor, expected: "**hi\n****"),
         "**hi\n****",
@@ -1014,22 +1018,22 @@ final class NotesUITests: XCTestCase {
         settledEditorText(editor, expected: "**hi\n*yo***"),
         "**hi\n*yo***",
         "the editor does not show the expected text")
-      app.buttons["Markdown Heading"].tap()
+      click(app.buttons["Markdown Heading"])
       XCTAssertEqual(
         settledEditorText(editor, expected: "**hi\n### *yo***"),
         "**hi\n### *yo***",
         "the editor does not show the expected text")
-      app.buttons["Markdown Heading"].tap()
+      click(app.buttons["Markdown Heading"])
       XCTAssertEqual(
         settledEditorText(editor, expected: "**hi\n*yo***"),
         "**hi\n*yo***",
         "the editor does not show the expected text")
-      app.buttons["Markdown Heading"].tap()
+      click(app.buttons["Markdown Heading"])
       XCTAssertEqual(
         settledEditorText(editor, expected: "**hi\n### *yo***"),
         "**hi\n### *yo***",
         "the editor does not show the expected text")
-      app.buttons["Markdown Link"].tap()
+      click(app.buttons["Markdown Link"])
       XCTAssertEqual(
         settledEditorText(editor, expected: "**hi\n### *yo[text](url)***"),
         "**hi\n### *yo[text](url)***",
@@ -1039,12 +1043,12 @@ final class NotesUITests: XCTestCase {
         settledEditorText(editor, expected: "**hi\n### *yo[example.com](url)***"),
         "**hi\n### *yo[example.com](url)***",
         "the editor does not show the expected text")
-      app.buttons["Markdown List"].tap()
+      click(app.buttons["Markdown List"])
       XCTAssertEqual(
         settledEditorText(editor, expected: "**hi\n- ### *yo[example.com](url)***"),
         "**hi\n- ### *yo[example.com](url)***",
         "the editor does not show the expected text")
-      app.buttons["Markdown Code"].tap()
+      click(app.buttons["Markdown Code"])
       XCTAssertEqual(
         settledEditorText(editor, expected: "**hi\n- ### *yo[example.com``](url)***"),
         "**hi\n- ### *yo[example.com``](url)***",
@@ -1078,7 +1082,7 @@ final class NotesUITests: XCTestCase {
     let lockToolbarButton = app.buttons["LockToolbar"]
     let lockToolbarShown = lockToolbarButton.appears(within: 30)
     if lockToolbarShown {
-      lockToolbarButton.tap()
+      click(lockToolbarButton)
     }
     let sheetPassword = app.secureTextFields["Password"]
     let lockSheetShown = sheetPassword.appears(within: 30)
@@ -1138,7 +1142,7 @@ final class NotesUITests: XCTestCase {
       "the locked note's delete posted no undo offer\n\(relaunched.debugDescription)")
     let undo = relaunched.buttons["Undo"]
     XCTAssertTrue(undo.appears(within: 30), "delete offered no Undo")
-    undo.tap()
+    click(undo)
     XCTAssertTrue(
       row.appears(within: 30),
       "the deleted locked note did not come back after Undo\n\(relaunched.debugDescription)")
@@ -1170,7 +1174,7 @@ final class NotesUITests: XCTestCase {
       row.appears(within: 30),
       "the locked note did not survive the relaunch\n\(relaunched.debugDescription)"
     )
-    row.tap()
+    click(row)
     let (editor, detailShown) = unlockThroughDetail(relaunched)
     XCTAssertTrue(detailShown, "locked detail did not appear\n\(relaunched.debugDescription)")
     XCTAssertTrue(editor.exists, "editor did not open after unlock")
@@ -1183,7 +1187,7 @@ final class NotesUITests: XCTestCase {
     )
     let undo = relaunched.buttons["Undo"]
     XCTAssertTrue(undo.appears(within: 30), "delete did not offer Undo")
-    undo.tap()
+    click(undo)
     XCTAssertTrue(
       row.appears(within: 30),
       "the deleted locked note did not come back after Undo\n\(relaunched.debugDescription)")
@@ -1283,7 +1287,7 @@ final class NotesUITests: XCTestCase {
       row.appears(within: 30),
       "the locked note did not survive the relaunch\n\(relaunched.debugDescription)"
     )
-    row.tap()
+    click(row)
     let (editor, detailShown) = unlockThroughDetail(relaunched)
     XCTAssertTrue(detailShown, "locked detail did not appear\n\(relaunched.debugDescription)")
     XCTAssertTrue(editor.exists, "editor did not open after unlock")
@@ -1301,7 +1305,7 @@ final class NotesUITests: XCTestCase {
       reopenedRow.appears(within: 30),
       "the locked note did not survive the relaunch\n\(second.debugDescription)"
     )
-    reopenedRow.tap()
+    click(reopenedRow)
     let (reopened, reopenedDetailShown) = unlockThroughDetail(second)
     XCTAssertTrue(reopenedDetailShown, "locked detail did not appear\n\(second.debugDescription)")
     XCTAssertTrue(reopened.exists, "editor did not open after unlock")
@@ -1333,7 +1337,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(lockSheetButtonShown, "Lock sheet button did not appear")
     XCTAssertTrue(lockedRow.exists, "row did not show the locked state\n\(fresh.debugDescription)")
 
-    lockedRow.tap()
+    click(lockedRow)
     click(fresh.buttons["Unlock"])
     let editor = waitForEditor(fresh)
     XCTAssertTrue(editor.exists, "editor did not appear")
@@ -1351,7 +1355,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       inkDiffers(plainGlyph, lockToolbarButton.screenshot()),
       "the open locked note's Lock shows the plain note's closed lock, not an open one")
-    lockToolbarButton.tap()
+    click(lockToolbarButton)
     // A sheet asking for the password would keep the button.
     XCTAssertTrue(
       lockToolbarButton.leaves(within: 30),
@@ -1369,7 +1373,7 @@ final class NotesUITests: XCTestCase {
       row.appears(within: 30),
       "the locked note did not survive the relaunch\n\(relaunched.debugDescription)"
     )
-    row.tap()
+    click(row)
     let wrongAttempt = relaunched.secureTextFields["Password"]
     XCTAssertTrue(
       wrongAttempt.appears(within: 30),
@@ -1722,7 +1726,7 @@ final class NotesUITests: XCTestCase {
       lockToolbar.appears(within: 30),
       "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)"
     )
-    lockToolbar.tap()
+    click(lockToolbar)
     let sheetPassword = fresh.secureTextFields["Password"]
     XCTAssertTrue(
       sheetPassword.appears(within: 30),
@@ -1767,7 +1771,7 @@ final class NotesUITests: XCTestCase {
       secondToolbar.appears(within: 30),
       "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)"
     )
-    secondToolbar.tap()
+    click(secondToolbar)
     // The button leaves when the seal ends; a sheet asking again would keep it.
     _ = secondToolbar.leaves(within: 60)
     XCTAssertFalse(
@@ -1794,7 +1798,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       lock.appears(within: 30),
       "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
-    lock.tap()
+    click(lock)
     let sheetPassword = fresh.secureTextFields["Password"]
     XCTAssertTrue(
       sheetPassword.appears(within: 30),
@@ -1838,7 +1842,7 @@ final class NotesUITests: XCTestCase {
       XCTAssertTrue(
         lock.appears(within: 30),
         "Lock did not appear in the detail toolbar\(fresh.debugDescription)")
-      lock.tap()
+      click(lock)
       let sheetPassword = fresh.secureTextFields["Password"]
       XCTAssertTrue(
         sheetPassword.appears(within: 30),
@@ -1893,7 +1897,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       changePasswordButton.appears(within: 30),
       "Change Password did not appear in the list's toolbar\n\(changed.debugDescription)")
-    changePasswordButton.tap()
+    click(changePasswordButton)
     let currentField = changed.secureTextFields["Current password"]
     XCTAssertTrue(
       currentField.appears(within: 30),
@@ -1916,7 +1920,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       lockedRow.appears(within: 30),
       "row lost the locked state\n\(changed.debugDescription)")
-    lockedRow.tap()
+    click(lockedRow)
     click(changed.buttons["Unlock"])
     let editor = waitForEditor(changed)
     XCTAssertTrue(
@@ -1932,7 +1936,7 @@ final class NotesUITests: XCTestCase {
       row.appears(within: 30),
       "the locked note did not survive the relaunch\n\(second.debugDescription)"
     )
-    row.tap()
+    click(row)
     let prompt = second.secureTextFields["Password"]
     XCTAssertTrue(
       prompt.appears(within: 30),
@@ -1952,7 +1956,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       lock.appears(within: 30),
       "Lock did not appear in the detail toolbar\n\(second.debugDescription)")
-    lock.tap()
+    click(lock)
     let sheetPassword = second.secureTextFields["Password"]
     XCTAssertTrue(
       sheetPassword.appears(within: 30),
@@ -2112,7 +2116,7 @@ final class NotesUITests: XCTestCase {
       )
 
       // The arriving note is the newer row; the change kept the stash's edit date.
-      lockedRows(changed).element(boundBy: 0).tap()
+      click(lockedRows(changed).element(boundBy: 0))
       let prompt = changed.secureTextFields["Password"]
       XCTAssertTrue(
         prompt.appears(within: 30),
@@ -2209,7 +2213,7 @@ final class NotesUITests: XCTestCase {
         leftRow.appears(within: 30),
         "the note locked under the old password never reached the second device\n\(second.debugDescription)"
       )
-      leftRow.tap()
+      click(leftRow)
       let asked = second.staticTexts[
         "This note wasn't locked with your current password. Enter the password it was locked with."
       ]
@@ -2236,7 +2240,7 @@ final class NotesUITests: XCTestCase {
       createNote(second, text: "Late stash")
       let lock = second.buttons["LockToolbar"]
       XCTAssertTrue(lock.appears(within: 30), "Lock did not appear over the new note")
-      lock.tap()
+      click(lock)
       XCTAssertTrue(
         lock.leaves(within: 30),
         "the press did not seal the note with the session's password\n\(second.debugDescription)")
@@ -2269,14 +2273,14 @@ final class NotesUITests: XCTestCase {
     createNote(fresh, text: "Second stash")
     let lock = fresh.buttons["LockToolbar"]
     XCTAssertTrue(lock.appears(within: 30), "Lock did not appear for the second note")
-    lock.tap()
+    click(lock)
 
     // exists is read too: the button leaves when the seal ends, and gone reads like disabled.
     XCTAssertTrue(
       comesTrue(within: 30) { lock.exists && !lock.isEnabled },
       "the Lock button stayed enabled while the press ran\n\(fresh.debugDescription)")
     if lock.isHittable {
-      lock.tap()
+      click(lock)
     }
     try release(.read)
     XCTAssertTrue(
@@ -2314,7 +2318,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       lock.appears(within: 30),
       "Lock did not appear for the note\(fresh.debugDescription)")
-    lock.tap()
+    click(lock)
     XCTAssertTrue(
       comesTrue(within: 30) { lock.exists && !lock.isEnabled },
       "the Lock button stayed enabled while the press ran\(fresh.debugDescription)")
@@ -2366,7 +2370,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       lock.appears(within: 30),
       "Lock did not appear in the detail toolbar\(app.debugDescription)")
-    lock.tap()
+    click(lock)
 
     let sheetPassword = app.secureTextFields["Password"]
     XCTAssertTrue(
@@ -2408,7 +2412,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(changed.exists, "spawned app did not appear")
     let row = changed.staticTexts["Locked Note"]
     XCTAssertTrue(row.appears(within: 30), "the locked row did not survive the relaunch")
-    row.tap()
+    click(row)
     XCTAssertTrue(
       changed.secureTextFields["Password"].appears(within: 30),
       "the sealed note's detail did not prompt\n\(changed.debugDescription)")
@@ -2418,7 +2422,7 @@ final class NotesUITests: XCTestCase {
       changed.buttons["ChangePasswordSubmit"].leaves(within: 60),
       "the form stayed up over the change\n\(changed.debugDescription)")
 
-    row.tap()
+    click(row)
     let editor = changed.textViews.firstMatch
     XCTAssertTrue(
       editor.appears(within: 30),
@@ -2474,7 +2478,7 @@ final class NotesUITests: XCTestCase {
       var damaged = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
       damaged["keyringBlob"] = ServerKeyring.unreadable
       try writeServerState(damaged)
-      lockedRows(fresh).element(boundBy: 1).tap()
+      click(lockedRows(fresh).element(boundBy: 1))
       let asked = fresh.staticTexts[
         "This note wasn't locked with your current password. Enter the password it was locked with."
       ]
@@ -2516,7 +2520,7 @@ final class NotesUITests: XCTestCase {
       XCTAssertTrue(
         row.appears(within: 30),
         "the note of another format never reached this device\(app.debugDescription)")
-      row.tap()
+      click(row)
       let sentence = app.staticTexts[
         "This note was locked by a newer version of Notes. Update Notes on this device to open it."
       ]
@@ -2556,7 +2560,7 @@ final class NotesUITests: XCTestCase {
       XCTAssertTrue(
         row.appears(within: 30),
         "the note locked under another password never arrived\(first.debugDescription)")
-      row.tap()
+      click(row)
       let prompt = first.secureTextFields["Password"]
       XCTAssertTrue(prompt.appears(within: 30), "the locked note asked for no password")
 
@@ -2583,7 +2587,7 @@ final class NotesUITests: XCTestCase {
       try writeServerState(state)
 
       XCTAssertTrue(showList(first), "list did not reappear")
-      row.tap()
+      click(row)
       XCTAssertTrue(prompt.appears(within: 30), "the locked note asked for no password")
       click(prompt)
       prompt.typeText(Self.arrivingLockedNotePassword)
@@ -2595,7 +2599,7 @@ final class NotesUITests: XCTestCase {
       createNote(first, text: "Plain")
       let lock = first.buttons["LockToolbar"]
       XCTAssertTrue(lock.appears(within: 30), "Lock did not appear over the plain note")
-      lock.tap()
+      click(lock)
       let sheetPassword = first.secureTextFields["Password"]
       XCTAssertTrue(
         sheetPassword.appears(within: 30),
@@ -2614,7 +2618,7 @@ final class NotesUITests: XCTestCase {
       let secondRow = second.staticTexts["Locked Note"]
       XCTAssertTrue(
         secondRow.appears(within: 30), "the locked note did not survive the relaunch")
-      secondRow.tap()
+      click(secondRow)
       let secondPrompt = second.secureTextFields["Password"]
       XCTAssertTrue(
         secondPrompt.appears(within: 30), "the locked note asked for no password")
@@ -2639,7 +2643,7 @@ final class NotesUITests: XCTestCase {
       let thirdRow = third.staticTexts["Locked Note"]
       XCTAssertTrue(
         thirdRow.appears(within: 30), "the locked note did not survive the relaunch")
-      thirdRow.tap()
+      click(thirdRow)
       let thirdPrompt = third.secureTextFields["Password"]
       XCTAssertTrue(
         thirdPrompt.appears(within: 30), "the locked note asked for no password")
