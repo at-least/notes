@@ -913,6 +913,58 @@ struct AppModelTests {
   }
 
   @Test
+  func aPasswordSetUpForAUITestIsFoundAsARelaunchFindsIt() async throws {
+    let suffix = ".tests." + UUID().uuidString
+    // two, as two launches have: each keeps in its own memory a key the Keychain refused
+    let earlier = MasterKeychain(tempStoreSuffix: suffix)
+    let later = MasterKeychain(tempStoreSuffix: suffix)
+    defer { later.delete() }
+    try await UITestPasswordSetUp.run(
+      password: "pw", storePath: storePath, keychain: earlier, api: line,
+      waits: Self.unhurriedWaits)
+
+    let model = try await openModel(keychain: later)
+    await model.start()
+    try #require(screen(model) == "ready")
+    let id = try await noted(model, "secret")
+    model.pressLock()
+    #expect(model.lockSheet == LockSheet(noteID: id), "the session holds the password set up")
+    await model.submitLockSheet(noteID: id, password: "pw")
+    #expect(model.selectedNote?.isLocked == true, "the password set up does not lock a note")
+  }
+
+  @Test
+  func aPasswordIsNotSetUpForAUITestOverOneThatIsThere() async throws {
+    defer { keychain.delete() }
+    _ = try await launched()
+    let keyring = try await api.keyring()
+
+    let failed = await #expect(throws: UITestPasswordSetUp.Failed.self) {
+      try await UITestPasswordSetUp.run(
+        password: "another", storePath: storePath, keychain: keychain, api: line,
+        waits: Self.unhurriedWaits)
+    }
+    #expect(
+      failed?.description.contains("came to the notes") == true, "\(String(describing: failed))")
+    #expect(try await api.keyring() == keyring, "the setup replaced the password that was there")
+  }
+
+  @Test
+  func aPasswordSetUpForAUITestThatFailsSaysWhy() async throws {
+    defer { keychain.delete() }
+    await line.set(.keyringPutNeverArrives)
+
+    let failed = await #expect(throws: UITestPasswordSetUp.Failed.self) {
+      try await UITestPasswordSetUp.run(
+        password: "pw", storePath: storePath, keychain: keychain, api: line,
+        waits: Self.unhurriedWaits)
+    }
+    let said = failed?.description ?? ""
+    #expect(said.contains("the setup ended on the setup screen"), "\(said)")
+    #expect(!said.contains("gives no reason"), "\(said)")
+  }
+
+  @Test
   func newNoteOnTheSetupAndUnlockScreensWritesNothingAndTheMacStartsOnAListedNote() async throws {
     defer { keychain.delete() }
     let setup = try await openModel(keychain: keychain, idiom: .mac)

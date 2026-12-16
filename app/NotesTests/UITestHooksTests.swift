@@ -41,4 +41,15 @@ struct UITestHooksTests {
       ending.undoOffer == .seconds(20),
       "the test waits 30 s for its end, and a slow look takes seconds")
   }
+
+  @Test
+  func aPasswordIsSetUpBeforeTheLaunchOnlyWhenATestGivesOne() throws {
+    let first = plainLaunch + ["-uitest-temp-store", "/tmp/notes-ui-test"]
+    let given = first + ["-uitest-password-set-up", "bridge lantern cactus"]
+
+    #expect(try #require(UITestHooks(launchArguments: first)).passwordToSetUp == nil)
+    #expect(
+      try #require(UITestHooks(launchArguments: given)).passwordToSetUp
+        == "bridge lantern cactus")
+  }
 }

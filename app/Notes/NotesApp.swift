@@ -65,6 +65,10 @@ struct NotesApp: App {
   }
 
   @State private var opening = Opening.untried
+  #if DEBUG
+    /// A second opening in this process sets no password up again: it would find the first one's.
+    @State private var isUITestPasswordSetUp = false
+  #endif
   @Environment(\.scenePhase) private var scenePhase
 
   /// Opens the store and makes the model, unless a model is made, an opening is under way or the app hosts the
@@ -95,7 +99,28 @@ struct NotesApp: App {
     #endif
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let store = try await LocalStore.open(path: directory.appendingPathComponent("notes.sqlite"))
+      let storePath = directory.appendingPathComponent("notes.sqlite")
+      #if DEBUG
+        // parts of its own, as another launch has
+        if case .uiTest(let hooks) = Self.launch, let password = hooks.passwordToSetUp,
+          !isUITestPasswordSetUp, let own = Self.parts(for: Self.launch)
+        {
+          do {
+            try await UITestPasswordSetUp.run(
+              password: password, storePath: storePath, keychain: own.keychain, api: own.api,
+              waits: own.waits)
+          } catch let failed as UITestPasswordSetUp.Failed {
+            Logger(subsystem: "com.newlix.notesapp", category: "session")
+              .error("\(failed.description, privacy: .public)")
+            try Data(failed.description.utf8).write(
+              to: directory.appendingPathComponent(UITestPasswordSetUp.failureFileName))
+            opening = .refused
+            return
+          }
+          isUITestPasswordSetUp = true
+        }
+      #endif
+      let store = try await LocalStore.open(path: storePath)
       model = AppModel(api: api, store: store, keychain: keychain, waits: waits)
     } catch is CancellationError {
       // The view went away mid-opening (a closed window): the next appearance opens again.

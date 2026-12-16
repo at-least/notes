@@ -4,7 +4,7 @@ import OneGate
 private let project = ["xcodebuild", "-project", "app/Notes.xcodeproj"]
 private let uiTests = "NotesUITests_iOS"
 
-/// What both iOS test steps build the app from.
+/// What the steps that build the app read of it.
 private let appSources = [
   "app/project.yml", "app/Notes", "app/NotesCore/Package.swift", "app/NotesCore/Package.resolved",
   "app/NotesCore/Sources",
@@ -15,6 +15,16 @@ private let appSources = [
 private let appTests = [
   TestStep(name: "core", reads: ["app/NotesCore"]) { steps in
     try packageTests(of: "app/NotesCore", steps)
+  },
+  // both apps, as each target of app/project.yml names DEBUG by itself
+  TestStep(name: "release-builds", reads: appSources) { steps in
+    for (scheme, destination) in [
+      ("Notes-macOS", "platform=macOS"), ("Notes-iOS", "generic/platform=iOS Simulator"),
+    ] {
+      try refuseUITestCodeInARelease(
+        of: scheme, destination: destination, project: project, build: xcodebuild)
+      steps.say("\(scheme): its Release build holds nothing that is for UI tests alone")
+    }
   },
   TestStep(
     name: "ios-unit",
