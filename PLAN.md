@@ -331,7 +331,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ## Client store and sync (NotesSync: LocalStore, Sync)
 
-SQLite through [OneDB](https://github.com/newlix/OneDB), the release `Package.swift` names; it carries its own
+SQLite through [OneDB](https://github.com/at-least/OneDB), the release `Package.swift` names; it carries its own
 SQLite, so no target imports the system's (`SQLite3`). One file in the app container: a writer and four readers, each
 on a thread of its own, WAL, foreign keys enforced, every commit synced. Every store call is awaited and runs off the
 main actor; a write is one transaction, and the seal of a lock runs inside it, so no other write lands between the
