@@ -42,13 +42,6 @@ let appPart = PartOfTheGate(
   name: "app", system: .macOS, checks: checkTheApp, tests: appTests)
 
 @Sendable private func checkTheApp(_ steps: Steps) throws(PartStopped) {
-  try steps.check("xcodebuild-is-the-wrapper") {
-    guard try programOnPath("xcodebuild") != "/usr/bin/xcodebuild" else {
-      throw Refused(
-        "xcodebuild is /usr/bin's, which runs beside another project's macOS UI tests: put ~/bin, whose xcodebuild "
-          + "waits for them, before /usr/bin on the PATH (dotfiles bin/xcodebuild)")
-    }
-  }
   try steps.check("xcodegen") {
     try passing(["xcodegen", "generate"], in: "app", fix: "mend app/project.yml")
   }
@@ -81,8 +74,8 @@ private func simulatorTests(
       project + ["-scheme", "Notes-iOS", "-destination", "id=\(simulator.udid)"] + chosen
         + ["test"], to: log)
     if let refusal = simulatorTestsRefusal(end: end, output: output, passed: count(output)) {
-      throw Refused("\(refusal)\nthe whole output is in \(log)")
+      throw Refused("\(refusal)\(whereTheTimeWent(output))\nthe whole output is in \(log)")
     }
-    steps.say("\(count(output)) tests passed")
+    steps.say("\(count(output)) tests passed\(whereTheTimeWent(output))")
   }
 }

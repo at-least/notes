@@ -31,3 +31,19 @@ private let restarted = "Restarting after unexpected exit"
 func uiTestsPassed(_ output: String) -> Int {
   output.split(separator: "\n").count { $0.hasPrefix("Test Case '") && $0.contains("' passed (") }
 }
+
+/// The slowest XCTest tests of a run's output, and how often XCTest gave up its wait, of a minute, for an app that went
+/// on animating: 12 of them, in testPreviewRendersMarkdown, made one UI run 12 minutes longer (2026-12-16). Empty for a
+/// run without XCTest tests.
+func whereTheTimeWent(_ output: String) -> String {
+  let timed = output.matches(
+    of: /(?m)^Test Case '-\[\S+ (\w+)\]' (?:passed|failed) \(([0-9.]+) seconds\)/
+  ).compactMap { found in Double(found.2).map { (name: found.1, seconds: $0) } }
+  guard !timed.isEmpty else { return "" }
+  let slowest = timed.sorted { $0.seconds > $1.seconds }.prefix(5)
+    .map { "\($0.name) \(Int($0.seconds.rounded()))s" }.joined(separator: ", ")
+  let givenUp = output.split(separator: "\n").count {
+    $0.contains("App animations complete notification not received")
+  }
+  return "; the slowest: \(slowest); waits of a minute for an animation given up: \(givenUp)"
+}
