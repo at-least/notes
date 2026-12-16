@@ -70,9 +70,15 @@ private func simulatorTests(
   let log = "\(NSHomeDirectory())/Library/Logs/notes/\(checkout)-\(log).log"
   try withSimulator("iPhone 17 Pro", iOS: .newest) { simulator in
     steps.say("what xcodebuild prints is in \(log), this run's alone")
+    var stacks = try StuckAppStacks(log: log) { file in
+      try sampleApp("Notes_iOS", on: simulator.udid, to: file)
+    }
     let (end, output) = try logged(
       project + ["-scheme", "Notes-iOS", "-destination", "id=\(simulator.udid)"] + chosen
-        + ["test"], to: log)
+        + ["test"], to: log
+    ) { printed in
+      for stuck in try stacks.takeStacks(forNewLinesIn: printed) { steps.say(stuck) }
+    }
     if let refusal = simulatorTestsRefusal(end: end, output: output, passed: count(output)) {
       throw Refused("\(refusal)\(whereTheTimeWent(output))\nthe whole output is in \(log)")
     }

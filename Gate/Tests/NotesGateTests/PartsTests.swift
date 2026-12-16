@@ -75,6 +75,94 @@ import Testing
     #expect(outputs == ["first\nfirst\n", "second\nsecond\n"])
   }
 
+  private static let stuck =
+    "    t =   117.55s         App event loop idle notification not received, will attempt to continue.\n"
+
+  @Test func anAppThatStandsStillHasItsStacksTakenOnceForEachLineThatTellsIt() throws {
+    var files: [String] = []
+    var stacks = try StuckAppStacks(log: "/no-such-folder/notes-ios-ui.log") { files.append($0) }
+    #expect(try stacks.takeStacks(forNewLinesIn: passed).isEmpty)
+    let said = try stacks.takeStacks(forNewLinesIn: Self.stuck)
+    #expect(said.count == 1)
+    #expect(said.first?.contains("/no-such-folder/notes-ios-ui-stuck-1.log") == true)
+    #expect(try stacks.takeStacks(forNewLinesIn: Self.stuck + passed).isEmpty)
+    #expect(
+      try stacks.takeStacks(forNewLinesIn: Self.stuck + passed + "\n" + Self.stuck).count == 1)
+    #expect(files.map { $0.suffix(11) } == ["stuck-1.log", "stuck-2.log"])
+  }
+
+  @Test func anAppThatIsNotStuckOrHasEndedGetsNoStacksTaken() throws {
+    let others = """
+          t =    74.18s App animations complete notification not received, will attempt to continue.
+      NotesUITests.swift:9: error: testA : Unable to perform work on main run loop, process main thread busy for 30.0s
+      """
+    var stacks = try StuckAppStacks(log: "/no-such-folder/run.log") { _ in }
+    #expect(try stacks.takeStacks(forNewLinesIn: others).isEmpty)
+  }
+
+  @Test func stacksThatCannotBeTakenAreSaidAndTheRunGoesOn() throws {
+    var stacks = try StuckAppStacks(log: "/no-such-folder/run.log") { _ in
+      throw Refused("the planted refusal")
+    }
+    let said = try stacks.takeStacks(forNewLinesIn: Self.stuck)
+    #expect(said.count == 1)
+    #expect(said.first?.contains("the planted refusal") == true)
+  }
+
+  @Test func theStacksOfTheRunBeforeAreRemoved() throws {
+    let left = try inFolder { folder in
+      for name in ["a-ios-ui.log", "a-ios-ui-stuck-1.log", "b-ios-ui-stuck-1.log"] {
+        try Data().write(to: URL(filePath: "\(folder)/\(name)"))
+      }
+      _ = try StuckAppStacks(log: "\(folder)/a-ios-ui.log") { _ in }
+      return try FileManager.default.contentsOfDirectory(atPath: folder).sorted()
+    }
+    #expect(left == ["a-ios-ui.log", "b-ios-ui-stuck-1.log"])
+  }
+
+  @Test func theAppsProcessIsTheOneOfItsOwnSimulator() throws {
+    try inFolder { folder in
+      let app = "\(folder)/ONE/data/Containers/Bundle/Application/1-2/Notes_iOS.app"
+      try FileManager.default.createDirectory(atPath: app, withIntermediateDirectories: true)
+      try Data("echo up; sleep 60\n".utf8).write(to: URL(filePath: "\(app)/Notes_iOS"))
+      // given up after a second, with the process looked for while it ran
+      _ = try logged(
+        ["sh", "\(app)/Notes_iOS"], to: "\(folder)/run.log", stoppingAfter: 1, pause: 0.1
+      ) { output in
+        guard output.contains("up") else { return }
+        let own = try process(ofApp: "Notes_iOS", on: "ONE")
+        #expect(Int(own) != nil)
+        let refusal = #expect(throws: Refused.self) {
+          try process(ofApp: "Notes_iOS", on: "ANOTHER")
+        }
+        #expect(refusal?.description.contains("no program runs there") == true)
+      }
+    }
+  }
+
+  @Test func aProgramPastItsBoundIsGivenUp() throws {
+    let end = try inFolder { folder in
+      try logged(["sleep", "60"], to: "\(folder)/run.log", stoppingAfter: 1, pause: 0.1).end
+    }
+    #expect(end == .stopped(after: 1))
+  }
+
+  @Test func aRunsLogIsReadWhileTheProgramStillRuns() throws {
+    let seen = try inFolder { folder in
+      // the program ends only once its first line was read: nothing read meanwhile, it ends with 1 after 30 s
+      let wait = "for i in $(seq 300); do [ -f read ] && exit 0; sleep 0.1; done; exit 1"
+      return try logged(
+        ["sh", "-c", "cd '\(folder)' && echo first && \(wait)"], to: "\(folder)/run.log", pause: 0.1
+      ) { output in
+        if output.contains("first") {
+          _ = FileManager.default.createFile(atPath: "\(folder)/read", contents: nil)
+        }
+      }
+    }
+    #expect(seen.end == .exited(0))
+    #expect(seen.output == "first\n")
+  }
+
   @Test func aRunOfNoTestIsRefused() {
     #expect(
       simulatorTestsRefusal(end: .exited(0), output: "", passed: 0)?.contains("no test") == true)
