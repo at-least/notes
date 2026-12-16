@@ -8,7 +8,7 @@ import Testing
   @Test func theGateHoldsEveryTestStep() {
     let held = parts.map { part in "\(part.name): \(part.tests.map(\.name).joined(separator: " "))"
     }
-    #expect(held == ["rules: ", "server: tests", "app: core ios-unit ios-ui"])
+    #expect(held == ["rules: ", "server: tests", "app: core release-builds ios-unit ios-ui"])
   }
 
   @Test func aPartRunsItsChecksAndEachOfItsTestSteps() {
@@ -30,7 +30,51 @@ import Testing
 
   @Test func aStepReadsTheFileThatWritesIt() {
     let files = parts.flatMap { $0.tests }.map { URL(filePath: $0.file).lastPathComponent }
-    #expect(files == ["Parts.swift", "AppPart.swift", "AppPart.swift", "AppPart.swift"])
+    #expect(files == ["Parts.swift"] + Array(repeating: "AppPart.swift", count: 4))
+  }
+}
+
+@Suite struct ReleaseBuildTests {
+  private static let program = "Contents/MacOS/Notes"
+  private let uiTestTexts = [
+    "-uitest-temp-store", "no password was set up for the UI test", "fake-server-changes-served",
+  ]
+
+  /// An app's folder whose `file` holds `texts` between bytes that are no text.
+  private func app(in folder: String, holding texts: [String], in file: String = program) throws {
+    let path = URL(filePath: "\(folder)/\(file)")
+    try FileManager.default.createDirectory(
+      at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data([0xff, 0xfe] + Array(texts.joined(separator: "\0").utf8) + [0]).write(to: path)
+  }
+
+  @Test func aReleaseBuildWithAnyTextOfAUITestIsRefused() throws {
+    for text in uiTestTexts {
+      try inFolder { folder in
+        try app(in: folder, holding: ["Notes", text])
+        let refusal = #expect(throws: Refused.self) { try refuseUITestCode(inReleaseApp: folder) }
+        #expect(refusal?.description.contains(Self.program) == true, "\(text)")
+      }
+    }
+    try inFolder { folder in
+      try app(in: folder, holding: ["Notes"])
+      try refuseUITestCode(inReleaseApp: folder)
+    }
+  }
+
+  @Test func aDebugBuildThatLacksATextOfAUITestIsRefused() throws {
+    for text in uiTestTexts {
+      try inFolder { folder in
+        try app(in: folder, holding: uiTestTexts.filter { $0 != text })
+        // a build for testing has the tests' bundle in the app, and they name the flags
+        try app(in: folder, holding: uiTestTexts, in: "PlugIns/NotesTests_iOS.xctest/NotesTests")
+        #expect(throws: Refused.self, "\(text)") { try refuseABlindLook(atDebugApp: folder) }
+      }
+    }
+    try inFolder { folder in
+      try app(in: folder, holding: uiTestTexts)
+      try refuseABlindLook(atDebugApp: folder)
+    }
   }
 }
 

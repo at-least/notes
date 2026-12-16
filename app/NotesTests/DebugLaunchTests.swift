@@ -35,7 +35,9 @@ struct DebugLaunchTests {
     #expect(parts.waits.undoOffer == hooks.undoOffer)
   }
 
-  @Test(arguments: [["-uitest-temp-store"], ["-uitest-undo-offer-ends"]]) @MainActor
+  @Test(arguments: [
+    ["-uitest-temp-store"], ["-uitest-undo-offer-ends"], ["-uitest-password-set-up", "pw"],
+  ]) @MainActor
   func aUITestsFlagWithoutItsStoreAsksNoServer(flags: [String]) {
     let launch = DebugLaunch(launchArguments: ["Notes"] + flags)
 

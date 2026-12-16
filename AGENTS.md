@@ -24,7 +24,7 @@ session and cannot read out of the code.
 - A check that fails ends the gate at once; a failing test step is named and the other test steps run.
 - A rule of this repository's own is in `Gate/Sources/NotesGate/Rules.swift`, with a fault planted for it in
   `Gate/Tests/NotesGateTests/RulesTests.swift`.
-- The iOS UI tests take about 35 minutes on the mini; run nothing heavy beside them, as a UI test fails under load. The gate
+- The iOS UI tests take about 15 minutes on the mini; run nothing heavy beside them, as a UI test fails under load. The gate
   outlives a 10-minute background shell: `nohup gate test > gate.log 2>&1 &`, then wait for that process to end
   and read the log's last lines: a pass says so, and a failed run's last line names the check it stopped at or the
   steps that failed. What the iOS tests print is in a file the log names, which GitHub keeps for 14 days from a run
@@ -45,6 +45,9 @@ session and cannot read out of the code.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never `notes.example.com` or the user's master key.
+    `-uitest-password-set-up <password>` beside it has the app set that password up before it opens, by its own code
+    (`app/Notes/UITestPasswordSetUp.swift`). A test begins so, with `launchWithPasswordSetUp()`, unless it is about the
+    setup or its session must hold the password from its start, as after a relaunch none does.
 - Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on lab over ssh (the rehearsal);
   the macOS UI tests (the reason is in `Gate/Sources/NotesGate/AppPart.swift`), run by hand on the mini:
   `xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS test`. `command -v xcodebuild`

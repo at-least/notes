@@ -10,9 +10,10 @@ final class NotesUITests: XCTestCase {
   /// machine would press too late. Set before the test's first launch.
   private var undoOfferEnds = false
 
-  private func launchArguments(storeDirectory: URL) -> [String] {
+  private func launchArguments(storeDirectory: URL, passwordSetUp: Bool) -> [String] {
     ["-uitest-temp-store", storeDirectory.path]
       + (undoOfferEnds ? ["-uitest-undo-offer-ends"] : [])
+      + (passwordSetUp ? ["-uitest-password-set-up", Self.password] : [])
   }
 
   // The asynchronous setUp and tearDown are this class's own to isolate on the main actor, as its tests are.
@@ -66,14 +67,16 @@ final class NotesUITests: XCTestCase {
     try launchApp(storeDirectory: XCTUnwrap(tempDirectory, "the test has no temp directory"))
   }
 
-  private func launchApp(storeDirectory: URL, contentSize: String? = nil) throws -> XCUIApplication
-  {
+  private func launchApp(
+    storeDirectory: URL, contentSize: String? = nil, passwordSetUp: Bool = false
+  ) throws -> XCUIApplication {
     #if os(macOS)
-      try spawnProcess(storeDirectory: storeDirectory)
+      try spawnProcess(storeDirectory: storeDirectory, passwordSetUp: passwordSetUp)
       let app = XCUIApplication(bundleIdentifier: Self.bundleID)
       // activate() starts an app that has died, which without the flag opens the person's store; and by the bundle id
       // it may be an installed Release build, which reads no flag, so a dead one is refused below
-      app.launchArguments = launchArguments(storeDirectory: storeDirectory)
+      app.launchArguments = launchArguments(
+        storeDirectory: storeDirectory, passwordSetUp: passwordSetUp)
       guard app.appears(within: 30) else { return app }
       guard app.state != .notRunning else {
         throw NSError(
@@ -90,7 +93,8 @@ final class NotesUITests: XCTestCase {
       return app
     #else
       let app = XCUIApplication()
-      app.launchArguments = launchArguments(storeDirectory: storeDirectory)
+      app.launchArguments = launchArguments(
+        storeDirectory: storeDirectory, passwordSetUp: passwordSetUp)
       if let contentSize {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
       }
@@ -102,7 +106,7 @@ final class NotesUITests: XCTestCase {
   #if os(macOS)
     /// The binary is exec'd: the XCUITest launch never attaches a window scene on this machine, and NSWorkspace
     /// openApplication drops configuration.arguments (measured 2026-11-25).
-    private func spawnProcess(storeDirectory: URL) throws {
+    private func spawnProcess(storeDirectory: URL, passwordSetUp: Bool) throws {
       terminateRunningApp()
       XCTAssertTrue(
         comesTrue(within: 5) {
@@ -121,7 +125,8 @@ final class NotesUITests: XCTestCase {
         .appendingPathComponent("Contents/MacOS/Notes")
       let appProcess = Process()
       appProcess.executableURL = binary
-      appProcess.arguments = launchArguments(storeDirectory: storeDirectory)
+      appProcess.arguments = launchArguments(
+        storeDirectory: storeDirectory, passwordSetUp: passwordSetUp)
       do {
         try appProcess.run()
       } catch {
@@ -132,6 +137,24 @@ final class NotesUITests: XCTestCase {
       }
     }
   #endif
+
+  /// The launch after the one that set the password up, which the app goes through by itself
+  /// (app/Notes/UITestPasswordSetUp.swift): the session holds no password, so the first Lock asks for one. Not for a
+  /// test about the setup screen, what a setup leaves, or a key the device forgets or keeps, nor for one whose session
+  /// must hold the password from its start: those begin with setUpThroughSetupFlow().
+  private func launchWithPasswordSetUp() throws -> XCUIApplication {
+    let directory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
+    let app = try launchApp(storeDirectory: directory, passwordSetUp: true)
+    let isShown = isListShown(app, timeout: 30)
+    // written by the app's openModel(), which has no other way to tell a test
+    let why = try? String(
+      contentsOf: directory.appendingPathComponent("password-set-up-failed.txt"), encoding: .utf8)
+    XCTAssertTrue(
+      isShown,
+      "the list did not appear over a password set up: \(why ?? "the app gave no reason")\n\(app.debugDescription)"
+    )
+    return app
+  }
 
   private func setUpThroughSetupFlow() throws -> (app: XCUIApplication, setupScreenShown: Bool) {
     let app = try launchApp()
@@ -452,21 +475,24 @@ final class NotesUITests: XCTestCase {
   }
 
   func testNewNoteFocusesTheEditor() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    XCTAssertTrue(
-      app.keyboards.firstMatch.leaves(within: 30), "a keyboard from before New Note stays up")
+    let app = try launchWithPasswordSetUp()
     XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
     XCTAssertTrue(
       app.keyboards.firstMatch.appears(within: 30),
       "the keyboard did not appear after New Note\n\(app.debugDescription)")
   }
 
+  /// The one test that goes from the setup screens on into ordinary use in one session, so it is not for
+  /// launchWithPasswordSetUp().
   func testCreateEditDeleteNote() throws {
     let (app, setupScreenShown) = try setUpThroughSetupFlow()
     XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
     XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    #if os(iOS)
+      XCTAssertTrue(
+        app.keyboards.firstMatch.leaves(within: 30),
+        "the setup's keyboard stayed over the list\n\(app.debugDescription)")
+    #endif
 
     createNote(app, text: "Bananas")
     XCTAssertTrue(showList(app), "list did not reappear")
@@ -497,9 +523,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testAnEditIsPushedAboutTwoSecondsAfterTheLastKeystroke() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
     let editor = waitForEditor(app)
     XCTAssertTrue(editor.exists, "editor did not appear")
@@ -520,9 +544,7 @@ final class NotesUITests: XCTestCase {
 
   func testAnUndoOfferNobodyPressesExpires() throws {
     undoOfferEnds = true
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     createNote(app, text: "Ephemeral")
     XCTAssertTrue(showList(app), "list did not reappear")
     let pushedNotes = try XCTUnwrap(
@@ -539,9 +561,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testUndoRestoresTheDeletedNote() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     createNote(app, text: "Undone")
     XCTAssertTrue(showList(app), "list did not reappear")
     let pushedNotes = try XCTUnwrap(
@@ -570,9 +590,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testAnAbandonedNewNoteLeavesNoRow() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
     XCTAssertTrue(waitForEditor(app).exists, "editor did not appear")
     #if os(iOS)
@@ -590,9 +608,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testANewNotePressAfterAnAbandonedOneFocusesTheEditor() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
     XCTAssertTrue(waitForEditor(app).exists, "editor did not appear")
     XCTAssertTrue(showList(app), "list did not reappear")
@@ -611,9 +627,7 @@ final class NotesUITests: XCTestCase {
   #if os(iOS)
     /// A note another device emptied opens with no focus: it is no new note of this one.
     func testNewNoteOverTheEmptyOpenNoteFocusesItsEditor() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+      let app = try launchWithPasswordSetUp()
       createNote(app, text: "Emptied elsewhere")
       XCTAssertTrue(showList(app), "list did not reappear")
       let pushedNotes = try XCTUnwrap(
@@ -642,9 +656,7 @@ final class NotesUITests: XCTestCase {
   #endif
 
   func testSearchFiltersNotes() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     createNote(app, text: "apple pie recipe")
     XCTAssertTrue(showList(app), "list did not reappear")
     createNote(app, text: "banana bread recipe")
@@ -665,9 +677,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testAFailedSyncShowsTheAttentionLineInRed() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     createNote(app, text: "Plain note")
     XCTAssertTrue(showList(app), "list did not reappear")
     let pushedNotes = try XCTUnwrap(
@@ -771,9 +781,7 @@ final class NotesUITests: XCTestCase {
 
   #if os(iOS)
     func testAStandingSyncLineShowsUnderTheOpenNoteOnACompactWidth() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+      let app = try launchWithPasswordSetUp()
       createNote(app, text: "Plain note")
       XCTAssertTrue(showList(app), "list did not reappear")
       let pushedNotes = try XCTUnwrap(
@@ -810,9 +818,7 @@ final class NotesUITests: XCTestCase {
   #endif
 
   func testAStandingSyncMessageKeepsTheUndoOffer() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     createNote(app, text: "Plain note")
     XCTAssertTrue(showList(app), "list did not reappear")
     let pushedNotes = try XCTUnwrap(
@@ -861,9 +867,7 @@ final class NotesUITests: XCTestCase {
 
   /// The relaunch is the only window: a user action would rebuild the list itself.
   func testPulledNoteAppearsInTheList() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     createNote(app, text: "Resurrected")
     XCTAssertTrue(showList(app), "list did not reappear")
     let pushedNotes = try XCTUnwrap(
@@ -905,9 +909,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testPreviewRendersMarkdown() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     createNote(app, text: "# Heading one\n\n**bold** move")
 
     let previewButton = app.buttons["Preview"]
@@ -981,9 +983,7 @@ final class NotesUITests: XCTestCase {
 
   #if os(iOS)
     func testMarkdownToolbar() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+      let app = try launchWithPasswordSetUp()
       XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")
       let editor = waitForEditor(app)
       XCTAssertTrue(editor.exists, "editor did not appear")
@@ -1107,12 +1107,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testASealedLockedNoteDeletesBySwipeAsksForNoPasswordAndUndoBringsItsLockBack() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
       createAndLockNote(fresh, text: "Secret stash")
     XCTAssertTrue(
@@ -1153,12 +1148,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testAnOpenedLockedNoteDeletesBySwipeAndUndoBringsItBack() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
       createAndLockNote(fresh, text: "Secret stash")
     XCTAssertTrue(
@@ -1198,12 +1188,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testEachRowLeadsItsSecondLineWithItsDateAndALockedRowsLockStandsBeforeIt() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     createNote(fresh, text: "Groceries\nmilk and eggs")
     XCTAssertTrue(showList(fresh), "list did not reappear")
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
@@ -1267,12 +1252,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testRelaunchKeepsAnUnlockedNoteEdit() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
       createAndLockNote(fresh, text: "Secret stash")
     XCTAssertTrue(
@@ -1317,12 +1297,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testLockAndUnlockNote() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     createNote(fresh, text: "Plain")
     let plainLock = fresh.buttons["LockToolbar"]
     XCTAssertTrue(
@@ -1451,9 +1426,7 @@ final class NotesUITests: XCTestCase {
       buttonTop: CGFloat
     )
   {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+    let app = try launchWithPasswordSetUp()
     app.terminate()
 
     var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
@@ -1588,9 +1561,7 @@ final class NotesUITests: XCTestCase {
 
   #if os(iOS)
     func testBecomingActiveSyncs() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+      let app = try launchWithPasswordSetUp()
       createNote(app, text: "Deleted elsewhere")
       XCTAssertTrue(showList(app), "list did not reappear")
       let pushedNotes = try XCTUnwrap(
@@ -1625,9 +1596,7 @@ final class NotesUITests: XCTestCase {
 
   #if os(iOS)
     func testAPulledEditReplacesTheOpenEditorsText() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+      let app = try launchWithPasswordSetUp()
       createNote(app, text: "Typed here")
       let editor = app.textViews.firstMatch
       XCTAssertEqual(
@@ -1659,9 +1628,7 @@ final class NotesUITests: XCTestCase {
 
   #if os(iOS)
     func testAPulledDeleteClosesTheOpenNote() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+      let app = try launchWithPasswordSetUp()
       createNote(app, text: "Gone elsewhere")
       let pushedNotes = try XCTUnwrap(
         waitForServerPush(), "the pushed note never reached the fake server")
@@ -1714,12 +1681,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testLockWithATypoSealsNothing() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     createNote(fresh, text: "Precious")
     let lockToolbar = fresh.buttons["LockToolbar"]
     XCTAssertTrue(
@@ -1751,12 +1713,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testSecondLockUsesTheSessionPassword() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
       createAndLockNote(fresh, text: "First stash")
     XCTAssertTrue(
@@ -1786,12 +1743,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testTheLockSheetsCancelIsDisabledWhileTheSealRuns() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "the app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     try hold(.read)
     createNote(fresh, text: "Slow seal")
     let lock = fresh.buttons["LockToolbar"]
@@ -1830,12 +1782,7 @@ final class NotesUITests: XCTestCase {
 
   #if os(iOS)
     func testTheLockSheetsSwipeDownIsDisabledWhileTheSealRuns() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-      app.terminate()
-      let fresh = try launchApp()
-      XCTAssertTrue(fresh.exists, "the app did not appear")
+      let fresh = try launchWithPasswordSetUp()
       try hold(.read)
       createNote(fresh, text: "Slow seal")
       let lock = fresh.buttons["LockToolbar"]
@@ -1879,12 +1826,7 @@ final class NotesUITests: XCTestCase {
   #endif
 
   func testChangePasswordRewrapsLockedNotesAndRetiresTheOldPassword() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let changed = try launchApp()
-    XCTAssertTrue(changed.exists, "spawned app did not appear")
+    let changed = try launchWithPasswordSetUp()
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
       createAndLockNote(changed, text: "Secret stash")
     XCTAssertTrue(
@@ -2017,12 +1959,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testAChangePasswordAnotherDeviceBeatSaysSo() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
       createAndLockNote(fresh, text: "Secret stash")
     XCTAssertTrue(
@@ -2060,12 +1997,7 @@ final class NotesUITests: XCTestCase {
 
   #if os(iOS)
     func testALockedNoteArrivingDuringAChangeIsLeftAndNamed() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-      app.terminate()
-      let fresh = try launchApp()
-      XCTAssertTrue(fresh.exists, "spawned app did not appear")
+      let fresh = try launchWithPasswordSetUp()
       let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
         createAndLockNote(fresh, text: "Secret stash")
       XCTAssertTrue(
@@ -2143,13 +2075,7 @@ final class NotesUITests: XCTestCase {
 
   #if os(iOS)
     func testALeftLockedNoteAsksForThePasswordItWasLockedWithAndTheSessionKeepsItsOwn() throws {
-      let (first, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(first.debugDescription)")
-      XCTAssertTrue(isListShown(first, timeout: 30), "note list did not appear after setup")
-      first.terminate()
-
-      let locker = try launchApp()
-      XCTAssertTrue(locker.exists, "spawned app did not appear")
+      let locker = try launchWithPasswordSetUp()
       let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
         createAndLockNote(locker, text: "Secret stash")
       XCTAssertTrue(
@@ -2253,12 +2179,7 @@ final class NotesUITests: XCTestCase {
   #endif
 
   func testASecondLockPressDuringTheFirstIsIgnored() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
       createAndLockNote(fresh, text: "First stash")
     XCTAssertTrue(
@@ -2296,12 +2217,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testASealInFlightHoldsTheEditorOfANoteOpenedDuringIt() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "the app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     // The typed password of one seal is the session's: a press on a later note then runs with no sheet.
     let (_, lockToolbarShown, lockSheetShown, lockSheetButtonShown) = createAndLockNote(
       fresh, text: "First stash")
@@ -2393,12 +2309,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testAChangeFromThePromptOpensTheSealedNoteAfterwards() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-    let fresh = try launchApp()
-    XCTAssertTrue(fresh.exists, "spawned app did not appear")
+    let fresh = try launchWithPasswordSetUp()
     let (lockedRow, lockToolbarShown, lockSheetShown, lockSheetButtonShown) =
       createAndLockNote(fresh, text: "Secret stash")
     XCTAssertTrue(
@@ -2442,12 +2353,7 @@ final class NotesUITests: XCTestCase {
     func testALockedNoteTheSessionsPasswordCannotOpenAsksForItsPasswordAtOnceWithTheKeyringDamaged()
       throws
     {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-      app.terminate()
-      let fresh = try launchApp()
-      XCTAssertTrue(fresh.exists, "spawned app did not appear")
+      let fresh = try launchWithPasswordSetUp()
       let (_, lockToolbarShown, lockSheetShown, lockSheetButtonShown) = createAndLockNote(
         fresh, text: "Secret stash")
       XCTAssertTrue(
@@ -2506,10 +2412,11 @@ final class NotesUITests: XCTestCase {
   #endif
 
   #if os(iOS)
-    /// One byte with the locked format's version: a blob shorter than its header is another format's.
+    /// One byte with the locked format's version: a blob shorter than its header is another format's. The session holds
+    /// the setup's password: one without it asks for a password before it looks at the note.
     func testANoteLockedInAnotherFormatSaysSoAndOffersItsRetry() throws {
       let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
+      XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
       XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
       try addServerRow(
         id: Self.arrivingLockedNoteID, blob: Data([2]).base64EncodedString(),
@@ -2545,9 +2452,7 @@ final class NotesUITests: XCTestCase {
     /// The session holds no password after a relaunch: what a typed one does to it shows at the next Lock press,
     /// which seals with the session's password or opens the sheet without one.
     func testATypedPasswordIsAdoptedOnlyOnceTheKeyringTakesIt() throws {
-      let (app, setupScreenShown) = try setUpThroughSetupFlow()
-      XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
-      XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+      let app = try launchWithPasswordSetUp()
       app.terminate()
       try addServerRow(
         id: Self.arrivingLockedNoteID, blob: Self.arrivingLockedNoteBlob,

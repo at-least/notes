@@ -98,7 +98,8 @@ app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
   Notes/                SwiftUI sources; FakeServerAPI (the server contract in process) and UITestHooks
-                        exist for the UI tests, DebugLaunch tells a test's launch from a person's
+                        exist for the UI tests, UITestPasswordSetUp sets a password up for
+                        those not about the setup, DebugLaunch tells a test's launch from a person's
   NotesTests/           unit tests of the app's decisions and of the model over a store of its own
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
@@ -657,7 +658,9 @@ on that record.
    store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's app part (`Gate/Sources/NotesGate/AppPart.swift`), on macOS, builds the app for both platforms and its
-   iOS tests, then runs NotesCore's tests, the iOS unit tests and the iOS UI tests, each a step of its own. A run that
+   iOS tests, then runs NotesCore's tests, a build of both apps in the Release configuration, which is refused when it
+   holds what only a UI test is to reach (its flags, the fake server, the password set up for it), the iOS unit tests
+   and the iOS UI tests, each a step of its own. A run that
    xcodebuild started again after a crash fails its step. macOS UI tests stay out (macOS 27.2 beta XCUITest
    infrastructure is unreliable: the reason is in that file).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
