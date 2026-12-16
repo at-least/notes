@@ -1,0 +1,41 @@
+https://github.com/at-least/notes/actions/runs/49694262145
+-- Linux
+Linux, Swift 6.4.3: rules server app; left to macOS: app
+it passed
+-- macOS
+ testAPulledEditReplacesTheOpenEditorsText]' passed (24.489 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testARefusedLockPressOpensTheSheetAndSaysThePasswordChangedOnAnotherDevice]' passed (22.909 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testASealedLockedNoteDeletesBySwipeAsksForNoPasswordAndUndoBringsItsLockBack]' passed (49.965 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testASealInFlightHoldsTheEditorOfANoteOpenedDuringIt]' passed (50.883 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testASecondDeviceUnlocksWithTheFirstOnesPasswordAndKeepsTheKey]' passed (41.947 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testASecondLockPressDuringTheFirstIsIgnored]' passed (48.812 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testAStandingSyncLineShowsUnderTheOpenNoteOnACompactWidth]' passed (34.241 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testAStandingSyncMessageKeepsTheUndoOffer]' passed (34.915 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testAStoreThatWillNotOpenSaysSo]' passed (8.505 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testATypedPasswordIsAdoptedOnlyOnceTheKeyringTakesIt]' passed (67.322 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testBecomingActiveSyncs]' passed (23.574 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testChangePasswordRewrapsLockedNotesAndRetiresTheOldPassword]' passed (80.085 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testCreateEditDeleteNote]' passed (31.434 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testEachRowLeadsItsSecondLineWithItsDateAndALockedRowsLockStandsBeforeIt]' passed (48.493 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testLockAndUnlockNote]' passed (67.625 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testLockWithATypoSealsNothing]' passed (34.234 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testMarkdownToolbar]' passed (40.740 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testNewNoteFocusesTheEditor]' passed (13.816 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testNewNoteOverTheEmptyOpenNoteFocusesItsEditor]' passed (28.264 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testPreviewRendersMarkdown]' passed (46.411 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testPulledNoteAppearsInTheList]' passed (30.334 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testRelaunchKeepsAnUnlockedNoteEdit]' passed (58.358 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testRelaunchKeepsNotes]' passed (24.434 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testSearchFiltersNotes]' passed (29.361 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testSecondLockUsesTheSessionPassword]' passed (42.745 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testStaleKeyDeletesTheKeychainItem]' passed (25.848 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testTheLockSheetsCancelIsDisabledWhileTheSealRuns]' passed (34.962 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testTheLockSheetsSwipeDownIsDisabledWhileTheSealRuns]' passed (38.936 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testUndoOfferExpiresAfterFiveSeconds]' passed (26.592 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testUndoRestoresTheDeletedNote]' passed (25.934 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testUnlockScreenRefusesAWrongPassword]' passed (19.967 seconds).
+Test Case '-[NotesUITests_iOS.NotesUITests testWipedServerKeyringReturnsToSetup]' passed (18.731 seconds).
+app: 46 tests passed; the slowest: testChangePasswordRewrapsLockedNotesAndRetiresTheOldPassword 80s, testALeftLockedNoteAsksForThePasswordItWasLockedWithAndTheSessionKeepsItsOwn 76s, testALockedNoteArrivingDuringAChangeIsLeftAndNamed 68s, testLockAndUnlockNote 68s, testATypedPasswordIsAdoptedOnlyOnceTheKeyringTakesIt 67s; waits of a minute for an animation given up: 0
+simulator: deleted onegate-notes-notes-0BCA5D02
+app: ios-ui passed (2555s)
+gate: failed at app/ios-unit
