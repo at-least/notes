@@ -15,10 +15,9 @@ session and cannot read out of the code.
 - `gate test`, OneGate's command, runs the gate, the package `Gate/`: on the mini the rules, the server's part and
   the app's; on lab the rules and the server's part, as the app builds on macOS alone. It runs every check, and the
   test steps that have not passed for the files they read: before each stage's commit. `gate test --all`, the whole
-  suite, runs on GitHub's machines, Linux and macOS (`.github/workflows/gate.yml`): once a day, at 04:07 in Taipei, on
-  main's tip when it has neither a pass nor a failure noted, and by `gh workflow run gate`, which a tip that failed
-  needs. On lab or the mini it runs once, before an app release, and no agent runs it there otherwise. The minutes are
-  paid for, the Mac's ten times Linux's, so look for a fault here first.
+  suite, runs on GitHub's machines, Linux and macOS (`.github/workflows/gate.yml`): at each push to
+  main, and by `gh workflow run gate` for a tip that failed for no fault of its own. On lab or the mini it runs once,
+  before an app release, and no agent runs it there otherwise.
 - `gate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
   a commit that has both is not gated again, and an app release asks it first. A run that failed leaves a note on its
   commit in `refs/notes/gate-failed`.
@@ -31,6 +30,8 @@ session and cannot read out of the code.
   steps that failed. What the iOS tests print is in a file the log names, which GitHub keeps for 14 days from a run
   that failed: `gh run download <run>`.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one.
+- The repository is public, and so are its runs' logs, its notes and its commit messages: no address of a machine, mail
+  address, key or person's data goes into any of them.
 
 ## Where a new test goes
 
