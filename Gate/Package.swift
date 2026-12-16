@@ -14,7 +14,7 @@ let package = Package(
   name: "notes-gate",
   platforms: [.macOS(.v26)],
   dependencies: [
-    .package(url: "https://github.com/at-least/OneGate.git", exact: "0.27.1")
+    .package(url: "https://github.com/at-least/OneGate.git", exact: "0.28.0")
   ],
   targets: [
     .target(name: "NotesGate", dependencies: ["OneGate"], swiftSettings: strict),

@@ -14,17 +14,22 @@ session and cannot read out of the code.
 
 - `gate test`, OneGate's command, runs the gate, the package `Gate/`: on the mini the rules, the server's part and
   the app's; on lab the rules and the server's part, as the app builds on macOS alone. It runs every check, and the
-  test steps that have not passed for the files they read: before each stage's commit. `gate test --all` is the
-  whole suite, once, for every change ready: on each machine a timer runs it on main (OneGate's `onegate-background`) and
-  no agent does. `gate passed [<commit>]`, on either machine, says whether the commit has a full pass on both, and what is
-  missing when it has not: a commit that has both is not gated again, and an app release asks it first.
+  test steps that have not passed for the files they read: before each stage's commit. `gate test --all`, the whole
+  suite, runs on GitHub's machines, Linux and macOS (`.github/workflows/gate.yml`): once a day, at 04:07 in Taipei, on
+  main's tip when it has neither a pass nor a failure noted, and by `gh workflow run gate`, which a tip that failed
+  needs. On lab or the mini it runs once, before an app release, and no agent runs it there otherwise. The minutes are
+  paid for, the Mac's ten times Linux's, so look for a fault here first.
+- `gate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
+  a commit that has both is not gated again, and an app release asks it first. A run that failed leaves a note on its
+  commit in `refs/notes/gate-failed`.
 - A check that fails ends the gate at once; a failing test step is named and the other test steps run.
 - A rule of this repository's own is in `Gate/Sources/NotesGate/Rules.swift`, with a fault planted for it in
   `Gate/Tests/NotesGateTests/RulesTests.swift`.
-- The iOS UI tests take about 35 minutes; run nothing heavy beside them, as a UI test fails under load. The gate
+- The iOS UI tests take about 35 minutes on the mini; run nothing heavy beside them, as a UI test fails under load. The gate
   outlives a 10-minute background shell: `nohup gate test > gate.log 2>&1 &`, then wait for that process to end
   and read the log's last lines: a pass says so, and a failed run's last line names the check it stopped at or the
-  steps that failed. What the iOS tests print is in a file the log names.
+  steps that failed. What the iOS tests print is in a file the log names, which GitHub keeps for 14 days from a run
+  that failed: `gh run download <run>`.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one.
 
 ## Where a new test goes
