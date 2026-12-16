@@ -17,6 +17,7 @@ public struct Rule: Sendable {
 private let appTestSupport = "app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"
 private let serverTestSupport = "server/Tests/ServerTestSupport/TemporaryFolder.swift"
 private let serverHarness = "server/Tests/AcceptanceTests/Support.swift"
+private let uiTestWaits = "app/UITests/Waits.swift"
 private let temporaryFile = "emporaryDirectory|itemReplacementDirectory|mkdtemp|mkstemp"
 
 public let rules = [
@@ -88,6 +89,15 @@ public let rules = [
       "the real server is named in app/Notes/NotesApp.swift alone, and no test asks it: use a stub, FakeServerAPI or "
       + "an address of notes.invalid"
   ),
+  // XCTest's waits take their first look 1.02 to 1.10 s after they are called, where a look costs 0.013 s: 470 s of the
+  // UI tests' 1,421 went so, for what was there already (the mini, 2026-12-16)
+  Rule(
+    name: "look-before-waiting",
+    folders: ["app/UITests"], exceptions: [],
+    pattern: #"waitFor(Non)?Existence|XCTWaiter|[Ee]xpectation\(|\bwait\(for:"#,
+    fix:
+      "the wait sleeps a second before its first look: write element.appears(within: 30), element.leaves(within: 30) "
+      + "or, for anything else, comesTrue(within: 30) { … } (\(uiTestWaits))"),
   Rule(
     name: "one-kdf-work-factor",
     folders: ["app/Notes", "app/NotesCore/Sources"], exceptions: [],

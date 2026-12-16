@@ -10,8 +10,8 @@ private let appSources = [
   "app/NotesCore/Sources",
 ]
 
-/// The scheme's tests are split in two steps, so a change of the unit tests alone does not run the UI tests' half
-/// hour. The unit step runs what is not the UI tests', so a test target added to the scheme runs in it.
+/// The scheme's tests are split in two steps, so a change of the unit tests alone does not run the UI tests, which take
+/// many times as long. The unit step runs what is not the UI tests', so a test target added to the scheme runs in it.
 private let appTests = [
   TestStep(name: "core", reads: ["app/NotesCore"]) { steps in
     try packageTests(of: "app/NotesCore", steps)
