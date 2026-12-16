@@ -9,7 +9,7 @@ permissions:
   contents: write
 jobs:
   gate:
-    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@v0.28.0
+    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@v0.29.0
     with:
       systems: '["Linux", "macOS"]'
       brew: xcodegen
