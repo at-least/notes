@@ -1,0 +1,61 @@
+https://github.com/at-least/notes/actions/runs/49794804254
+-- Linux
+Linux, Swift 6.4.3: rules server app; left to macOS: app
+it passed
+-- macOS
+app: ios-ui failed after 3988s: (6236 of the 6248 lines printed are left out, 0 of them marked as a failure's)
+-- its last lines
+Fetching https://github.com/at-least/OneGate.git
+Fetching https://github.com/swiftlang/swift-syntax.git
+[1/1249] Fetching onegate
+[1250/84088] Fetching onegate, swift-syntax
+Fetched https://github.com/at-least/OneGate.git (5.15s)
+Fetched https://github.com/swiftlang/swift-syntax.git (5.15s)
+Creating working copy for https://github.com/at-least/OneGate.git
+Creating working copy for https://github.com/swiftlang/swift-syntax.git
+Working copy of https://github.com/at-least/OneGate.git resolved at 0.28.0
+Working copy of https://github.com/swiftlang/swift-syntax.git resolved at 604.0.0
+Downloading package prebuilt https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip
+Downloaded https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip (0.11s)
+gate: the files meet the standard (47s)
+gate: its own tests passed (40s)
+rules: own-rules passed (0s)
+rules: passed own-rules
+server: build passed (194s)
+server: 59 tests ran, as swift test list lists them
+server: tests passed (14s)
+server: passed build tests
+app: xcodegen passed (0s)
+app: core-build passed (68s)
+app: macos-build passed (63s)
+app: ios-build passed (138s)
+app: 304 tests ran, as swift test list lists them
+app: core passed (13s)
+simulator: a new one is made, as this machine of GitHub's keeps none: its first minutes are slow, the tests' touches with them
+simulator: xcrun simctl bootstatus 29EF124B-15B3-4F0E-8930-5FD46AA7F15B -b has run for 30s and is waited for, at most 600s
+simulator: made onegate-notes-notes-2A66EAF6, iPhone 17 Pro on iOS 27.2 (29EF124B-15B3-4F0E-8930-5FD46AA7F15B), on after 93s
+app: what xcodebuild prints is in /Users/runner/Library/Logs/notes/notes-ios-unit.log, this run's alone
+app: 247 tests passed
+simulator: deleted onegate-notes-notes-2A66EAF6
+app: ios-unit passed (689s)
+simulator: a new one is made, as this machine of GitHub's keeps none: its first minutes are slow, the tests' touches with them
+simulator: xcrun simctl bootstatus 71A7195A-9E8D-415C-A323-53058F6E8E9A -b has run for 30s and is waited for, at most 600s
+simulator: made onegate-notes-notes-49E3B0B8, iPhone 17 Pro on iOS 27.2 (71A7195A-9E8D-415C-A323-53058F6E8E9A), on after 97s
+app: what xcodebuild prints is in /Users/runner/Library/Logs/notes/notes-ios-ui.log, this run's alone
+simulator: deleted onegate-notes-notes-49E3B0B8
+app: ios-ui failed after 3988s: (6236 of the 6248 lines printed are left out, 0 of them marked as a failure's)
+/Users/runner/work/notes/notes/app/UITests/NotesUITests.swift:1030: error: -[NotesUITests_iOS.NotesUITests testLockAndUnlockNote] : Failed to get matching snapshots: Unable to perform work on main run loop, process main thread busy for 30.0s
+Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
+Test session results, code coverage, and logs:
+	/Users/runner/Library/Developer/Xcode/DerivedData/Notes-asibsdwsqkfxaldmrzpdbeshmsqo/Logs/Test/Test-Notes-iOS-2026.12.16_12-50-15-+0000.xcresult
+
+Failing tests:
+	NotesUITests.testLockAndUnlockNote()
+
+** TEST FAILED **
+
+Testing started
+
+xcodebuild test ended with exit status 65; the slowest: testLockAndUnlockNote 325s, testAChangePasswordAnotherDeviceBeatSaysSo 157s, testChangePasswordRewrapsLockedNotesAndRetiresTheOldPassword 139s, testATypedPasswordIsAdoptedOnlyOnceTheKeyringTakesIt 127s, testALeftLockedNoteAsksForThePasswordItWasLockedWithAndTheSessionKeepsItsOwn 124s; waits of a minute for an animation given up: 0
+the whole output is in /Users/runner/Library/Logs/notes/notes-ios-ui.log
+gate: failed at app/ios-ui
