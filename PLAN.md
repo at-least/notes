@@ -26,7 +26,7 @@ These are settled; do not reopen them in code or in questions.
 |---|---|
 | Total notes fit on every device (thousands, text only) | guessed |
 | No images or attachments in v1 | guessed |
-| Every client is on the user's tailnet when it syncs | stated by user (Tailscale-only access), measured: `lab.example.net` and `iphone.example.net` are on it |
+| Every client is on the user's tailnet when it syncs | stated by user (Tailscale-only access), measured: the server and the iPhone are on it |
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |

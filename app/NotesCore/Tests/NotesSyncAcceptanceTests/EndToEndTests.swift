@@ -64,7 +64,11 @@ func twoDevicesSyncThroughLabServer() async throws {
     try await Task.sleep(nanoseconds: 1_000_000_000)
   }
   let servedPort = try #require(port, "the server logged no port")
-  let baseURL = try #require(URL(string: "http://192.0.2.1:\(servedPort)"))
+  let address = try runCommand(
+    "/usr/bin/ssh", arguments: ["lab", "tailscale ip -4"], label: "ask the server's address"
+  ).trimmingCharacters(in: .whitespacesAndNewlines)
+  let baseURL = try #require(
+    URL(string: "http://\(address):\(servedPort)"), "tailscale ip -4 on lab said '\(address)'")
   try runCommand(
     "/usr/bin/curl",
     arguments: ["-fsS", "-m", "5", baseURL.appendingPathComponent("healthz").absoluteString],
