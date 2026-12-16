@@ -32,6 +32,16 @@ struct DebugLaunchTests {
 
     #expect(parts.api is FakeServerAPI)
     #expect(parts.directory == hooks.tempStoreDirectory)
+    #expect(parts.waits.undoOffer == hooks.undoOffer)
+  }
+
+  @Test(arguments: [["-uitest-temp-store"], ["-uitest-undo-offer-ends"]]) @MainActor
+  func aUITestsFlagWithoutItsStoreAsksNoServer(flags: [String]) {
+    let launch = DebugLaunch(launchArguments: ["Notes"] + flags)
+
+    #expect(launch == .uiTestWithoutStore)
+    #expect(
+      NotesApp.parts(for: launch) == nil, "it opens the person's store and asks the real server")
   }
 
   @Test

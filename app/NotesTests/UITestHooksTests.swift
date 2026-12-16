@@ -28,4 +28,15 @@ struct UITestHooksTests {
   func theFlagWithNoPathNamesNoStore() {
     #expect(UITestHooks(launchArguments: plainLaunch + ["-uitest-temp-store"]) == nil)
   }
+
+  @Test
+  func theUndoOfferStaysUnlessATestAsksForItsEnd() throws {
+    let given = plainLaunch + ["-uitest-temp-store", "/tmp/notes-ui-test"]
+    let staying = try #require(UITestHooks(launchArguments: given))
+    let ending = try #require(
+      UITestHooks(launchArguments: given + ["-uitest-undo-offer-ends"]))
+
+    #expect(staying.undoOffer >= .seconds(3_600), "a test presses Undo against the app's clock")
+    #expect(ending.undoOffer == Waits.standard.undoOffer)
+  }
 }

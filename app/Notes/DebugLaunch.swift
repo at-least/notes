@@ -7,6 +7,9 @@
     case uiTest(UITestHooks)
     /// The process the unit tests are loaded into, which opens no store and asks no server.
     case unitTestHost
+    /// A UI test's flag without the store it is to use: opened as a person's, it would ask the real server, so it opens
+    /// no store and asks no server, and its test fails for want of a screen.
+    case uiTestWithoutStore
 
     /// Given by the test action of the scheme Notes-iOS (app/project.yml).
     private static let unitTestHostFlag = "-unit-test-host"
@@ -17,6 +20,8 @@
         self = .unitTestHost
       } else if let hooks = UITestHooks(launchArguments: arguments) {
         self = .uiTest(hooks)
+      } else if arguments.contains(where: { $0.hasPrefix("-uitest-") }) {
+        self = .uiTestWithoutStore
       } else {
         self = .person
       }

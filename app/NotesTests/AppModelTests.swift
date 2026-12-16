@@ -3506,10 +3506,10 @@ struct AppModelTests {
   @Test
   func anUndoIsPushedWithoutAFurtherKeystroke() async throws {
     defer { keychain.delete() }
-    // The undo comes after the delete's push, so the offer outlasts the sync wait and the push it starts.
+    // The undo comes after the delete's push, however long that takes: the offer outlasts waitUntil.
     let model = try await launched(
       waits: Waits(
-        launchFloor: .zero, syncDelay: .milliseconds(200), undoOffer: .seconds(2),
+        launchFloor: .zero, syncDelay: .milliseconds(200), undoOffer: .seconds(3_600),
         recheck: .seconds(5)))
     let id = UUID().uuidString.lowercased()
     try await otherStore().createNote(id: id, text: "secret", now: 1)
