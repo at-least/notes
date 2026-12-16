@@ -1,0 +1,17 @@
+# The whole gate, gate test --all, on GitHub's machines (AGENTS.md, Gates). On a schedule and not at each push, as a
+# private repository pays for its minutes: a look that finds main's tip passed or failed already costs one. 20:07 UTC is 04:07 in Taipei.
+name: gate
+on:
+  schedule: [{cron: "7 20 * * *"}]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  gate:
+    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@v0.28.0
+    with:
+      systems: '["Linux", "macOS"]'
+      brew: xcodegen
+      # what xcodebuild prints of the iOS tests; Linux has none of it, and says so
+      logs: ~/Library/Logs/notes/*.log
+      minutes: 90

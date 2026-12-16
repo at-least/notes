@@ -64,8 +64,8 @@ the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 
 ## Repository layout
 
-One repo, cloned on the mini and on lab. The whole gate runs on the mini (the app builds and tests there alone); on lab
-it runs the rules and the server's part, as a builder's check (global CLAUDE.md, "Machines").
+One repo, cloned on the mini and on lab. The whole gate runs on GitHub's machines; on the mini `gate test` runs every
+part (the app builds and tests on macOS alone), on lab the rules and the server's part.
 
 ```
 README.md               the one file for people; opens by saying agents write the project
@@ -89,6 +89,8 @@ server/                 Swift package `notes-server`, built and tested on the mi
 Gate/                   Swift package on OneGate: what `gate test` runs on the mini and on lab
   Sources/NotesGate/    the parts (Parts.swift, AppPart.swift) and the rules of this repository's own (Rules.swift)
   Tests/NotesGateTests/ each rule's planted faults, and the steps the gate must hold
+.github/workflows/gate.yml
+                        when GitHub's machines run the whole gate, by OneGate's workflow
 scripts/deploy.sh       run on lab: build the release binary, install ~/.local/bin/notes, restart notes.service
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
@@ -615,11 +617,12 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 
 Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6 on the mini.
 
-The gate is `gate test --all`, the whole suite once for every change ready, and nobody else runs the whole suite (on
-lab a timer runs it, not an agent): a builder runs `gate test`, every check and the test steps whose files changed. A
-format, build or rule check that fails ends the gate at once. A test step that fails is named and the other test steps
-run, so one run shows every failure; the last line names them all and no pass of the tree is recorded. A pass records
-the working copy's tree, and a change whose tree is recorded is merged on that record.
+The gate is `gate test --all`, the whole suite once for every change ready, on GitHub's machines
+(`.github/workflows/gate.yml`), and nobody else runs the whole suite: a builder runs `gate test`, every check and
+the test steps whose files changed. A format, build or rule check that fails ends the gate at once. A test step that
+fails is named and the other test steps run, so one run shows every failure; the last line names them all and no
+pass of the tree is recorded. A pass records the working copy's tree, and a change whose tree is recorded is merged
+on that record.
 
 1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneDB), `NotesHTTP` (the
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
@@ -651,7 +654,7 @@ the working copy's tree, and a change whose tree is recorded is merged on that r
    (`app/Notes/DebugLaunch.swift`). A test that reaches the store's file from outside the
    store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
-   The gate's app part (`Gate/Sources/NotesGate/AppPart.swift`), on the mini, builds the app for both platforms and its
+   The gate's app part (`Gate/Sources/NotesGate/AppPart.swift`), on macOS, builds the app for both platforms and its
    iOS tests, then runs NotesCore's tests, the iOS unit tests and the iOS UI tests, each a step of its own. A run that
    xcodebuild started again after a crash fails its step. macOS UI tests stay out (macOS 27.2 beta XCUITest
    infrastructure is unreliable: the reason is in that file).
@@ -672,11 +675,13 @@ What is kept, and the query that reads it:
   `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh lab journalctl -u notes -g listening`).
-- Gate passes: the timer's full run on each machine writes a git note of its pass on the commit and pushes it
-  (`refs/notes/gate/linux` and `refs/notes/gate/macos`); a failing run writes none. `gate passed [<commit>]` refuses
-  until both are there.
+- Gate passes: the full run on each of GitHub's machines (`.github/workflows/gate.yml`) writes a git note of its pass on
+  the commit and pushes it (`refs/notes/gate/linux` and `refs/notes/gate/macos`). `gate passed [<commit>]` refuses until
+  both are there. A run that failed writes `refs/notes/gate-failed` instead, with the run's address and the end of what it
+  printed. The runs: `gh run list --workflow gate`.
 - The iOS test runs' output, the last run's alone: `~/Library/Logs/notes/<checkout folder>-ios-unit.log` and
-  `…-ios-ui.log` on the mini.
+  `…-ios-ui.log` on the mini. Of a run on GitHub's Mac they are kept for 14 days when it failed, as the run's artifact
+  `logs-macOS` (`gh run download <run>`); of one that passed the run's log has the count and the slowest UI tests.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed. A line before 2026-12-16
