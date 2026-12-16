@@ -1,0 +1,42 @@
+https://github.com/at-least/notes/actions/runs/49691092363
+-- Linux
+Linux, Swift 6.4.3: rules server app; left to macOS: app
+it passed
+-- macOS
+Fetching https://github.com/swiftlang/swift-syntax.git
+Fetching https://github.com/at-least/OneGate.git
+[1/1161] Fetching onegate
+[1162/83979] Fetching onegate, swift-syntax
+Fetched https://github.com/at-least/OneGate.git (4.50s)
+Fetched https://github.com/swiftlang/swift-syntax.git (4.50s)
+Creating working copy for https://github.com/at-least/OneGate.git
+Creating working copy for https://github.com/swiftlang/swift-syntax.git
+Working copy of https://github.com/at-least/OneGate.git resolved at 0.27.1
+Working copy of https://github.com/swiftlang/swift-syntax.git resolved at 604.0.0
+Downloading package prebuilt https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip
+Downloaded https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip (0.62s)
+gate: the files meet the standard (17s)
+gate: its own tests passed (13s)
+rules: own-rules passed (0s)
+rules: passed own-rules
+server: build passed (60s)
+server: 59 tests ran, as swift test list lists them
+server: tests passed (4s)
+server: passed build tests
+app: xcodegen passed (0s)
+app: core-build passed (26s)
+app: macos-build passed (22s)
+app: ios-build passed (38s)
+app: 304 tests ran, as swift test list lists them
+app: core passed (6s)
+simulator: makes onegate-settled-iPhone 17 Pro 27.2, which this Mac keeps and each run copies: once, for some minutes
+simulator: made onegate-settled-iPhone 17 Pro 27.2 (A06E19B7-812C-4FDB-A14A-E53FAC56E9EC) in 803s, still at work when no longer waited for
+simulator: made onegate-notes-notes-CF041993, iPhone 17 Pro on iOS 27.2 (23537665-487D-4891-B40B-DA0AFD3B4A26), on after 834s
+app: what xcodebuild prints is in /Users/runner/Library/Logs/notes/notes-ios-unit.log, this run's alone
+simulator: deleted onegate-notes-notes-CF041993
+app: ios-unit failed after 851s: cannot start sudo -n tcpdump -i any -n -l port 53 or open /Users/runner/Library/Logs/notes/notes-ios-unit.log.lookups: No such file or directory
+simulator: made onegate-notes-notes-692D4093, iPhone 17 Pro on iOS 27.2 (1420F1E2-F372-40A5-AE4F-91079A2B50FA), on after 27s
+app: what xcodebuild prints is in /Users/runner/Library/Logs/notes/notes-ios-ui.log, this run's alone
+simulator: deleted onegate-notes-notes-692D4093
+app: ios-ui failed after 44s: cannot start sudo -n tcpdump -i any -n -l port 53 or open /Users/runner/Library/Logs/notes/notes-ios-ui.log.lookups: No such file or directory
+gate: failed at app/ios-unit app/ios-ui
