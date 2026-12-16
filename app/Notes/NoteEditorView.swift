@@ -7,7 +7,9 @@ struct NoteEditorView: View {
   /// The number of the last New Note press that asked this note's editor for the focus.
   let focusRequest: UInt?
   let text: Binding<String>
-  @FocusState private var isTextFocused: Bool
+  #if os(macOS)
+    @FocusState private var isTextFocused: Bool
+  #endif
 
   /// A clean empty note came from another device and takes no focus.
   private var isBrandNew: Bool {
@@ -28,7 +30,7 @@ struct NoteEditorView: View {
   private var editor: some View {
     #if os(iOS)
       MarkdownEditor(
-        text: text, isFocused: $isTextFocused, focusesOnAppear: isBrandNew,
+        text: text, focusesOnAppear: isBrandNew,
         focusRequest: focusRequest
       )
       .padding(16)
@@ -95,7 +97,6 @@ private struct MarkdownPreview: View {
   /// accessibility tree reported "Invalid frame dimension" (eight UI-test runs).
   private struct MarkdownEditor: UIViewRepresentable {
     @Binding var text: String
-    var isFocused: FocusState<Bool>.Binding
     /// Waits for the window: becomeFirstResponder on a view outside a window fails silently (iPhone SE: the
     /// keyboard never came up after New Note), and a FocusState write from onAppear races the window join.
     var focusesOnAppear: Bool
@@ -125,11 +126,6 @@ private struct MarkdownPreview: View {
       if textView.text != text {
         textView.text = text
         textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
-      }
-      // Never resigns here: a resign raced the FocusState write-back and dismissed the keyboard mid-edit
-      // (measured 2026-11-25).
-      if isFocused.wrappedValue, !textView.isFirstResponder {
-        textView.becomeFirstResponder()
       }
       if focusRequest != context.coordinator.answeredRequest {
         context.coordinator.answeredRequest = focusRequest
@@ -165,14 +161,6 @@ private struct MarkdownPreview: View {
 
       func textViewDidChange(_ textView: UITextView) {
         parent.text = textView.text
-      }
-
-      func textViewDidBeginEditing(_ textView: UITextView) {
-        parent.isFocused.wrappedValue = true
-      }
-
-      func textViewDidEndEditing(_ textView: UITextView) {
-        parent.isFocused.wrappedValue = false
       }
 
       func makeToolbar() -> UIView {
