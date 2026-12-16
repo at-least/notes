@@ -40,7 +40,11 @@ session and cannot read out of the code.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never `notes.example.com` or the user's master key.
 - Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on lab over ssh (the rehearsal);
-  the macOS UI tests (the reason is in `Gate/Sources/NotesGate/AppPart.swift`).
+  the macOS UI tests (the reason is in `Gate/Sources/NotesGate/AppPart.swift`), run by hand on the mini:
+  `xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS test`. `command -v xcodebuild`
+  is to say `~/bin/xcodebuild`, which comes before `/usr/bin` on the PATH: for a test on `platform=macOS` it waits until
+  another project's macOS UI tests end, as two runs at once take each other's clicks on the one screen.
+  `/usr/bin/xcodebuild` does not wait.
 
 ## Conventions
 

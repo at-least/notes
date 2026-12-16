@@ -45,6 +45,20 @@ import Testing
     #expect(simulatorTestsRefusal(end: .exited(0), output: passed, passed: 2) == nil)
   }
 
+  @Test func aRunSaysItsSlowestTestsAndTheWaitsForAnAnimationItGaveUp() {
+    let output =
+      (1...6).map {
+        "Test Case '-[UI.UITests test\($0)]' \($0 == 6 ? "failed" : "passed") (\($0).2 seconds).\n"
+      }
+      .joined()
+      + "    t =    74.18s App animations complete notification not received, will attempt to continue.\n"
+    #expect(
+      whereTheTimeWent(output)
+        == "; the slowest: test6 6s, test5 5s, test4 4s, test3 3s, test2 2s; waits of a minute for an animation given up: 1"
+    )
+    #expect(whereTheTimeWent("\u{2714} Test run with 245 tests in 6 suites passed") == "")
+  }
+
   @Test func aRunStartedAgainAfterACrashIsRefused() {
     let output = passed + "\nRestarting after unexpected exit, crash, or test timeout\n"
     let refusal = simulatorTestsRefusal(end: .exited(0), output: output, passed: 2)
