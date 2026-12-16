@@ -33,15 +33,15 @@ struct NotesApp: App {
       if case .uiTest = launch { true } else { false }
     }
 
-    /// What a launch opens the app on; nil for the unit tests' host, which opens no store and asks no server.
+    /// What a launch opens the app on; nil for one that opens no store and asks no server.
     static func parts(for launch: DebugLaunch)
-      -> (directory: URL, keychain: MasterKeychain, api: any NotesAPI)?
+      -> (directory: URL, keychain: MasterKeychain, api: any NotesAPI, waits: Waits)?
     {
       switch launch {
       case .person:
         return (
           storeDirectory, MasterKeychain(tempStoreSuffix: nil),
-          URLSessionNotesAPI(baseURL: serverURL)
+          URLSessionNotesAPI(baseURL: serverURL), .standard
         )
       case .uiTest(let hooks):
         let keychain = MasterKeychain(tempStoreSuffix: hooks.keychainServiceSuffix)
@@ -49,8 +49,10 @@ struct NotesApp: App {
           directory: hooks.tempStoreDirectory,
           masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() }
         )
-        return (hooks.tempStoreDirectory, keychain, api)
-      case .unitTestHost:
+        var waits = Waits.standard
+        waits.undoOffer = hooks.undoOffer
+        return (hooks.tempStoreDirectory, keychain, api, waits)
+      case .unitTestHost, .uiTestWithoutStore:
         return nil
       }
     }
@@ -74,23 +76,27 @@ struct NotesApp: App {
     let directory: URL
     let keychain: MasterKeychain
     let api: any NotesAPI
+    let waits: Waits
     #if DEBUG
       guard let parts = Self.parts(for: Self.launch) else {
         // `opening` stays under way: the window keeps its progress indicator, and no later appearance opens
         Logger(subsystem: "com.newlix.notesapp", category: "store")
-          .notice("launched with -unit-test-host: no store is opened and no server is asked")
+          .notice(
+            "launched as \(String(describing: Self.launch), privacy: .public): no store is opened and no server is asked"
+          )
         return
       }
-      (directory, keychain, api) = parts
+      (directory, keychain, api, waits) = parts
     #else
       directory = storeDirectory
       keychain = MasterKeychain(tempStoreSuffix: nil)
       api = URLSessionNotesAPI(baseURL: serverURL)
+      waits = .standard
     #endif
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let store = try await LocalStore.open(path: directory.appendingPathComponent("notes.sqlite"))
-      model = AppModel(api: api, store: store, keychain: keychain)
+      model = AppModel(api: api, store: store, keychain: keychain, waits: waits)
     } catch is CancellationError {
       // The view went away mid-opening (a closed window): the next appearance opens again.
       opening = .untried

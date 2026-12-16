@@ -6,6 +6,14 @@ final class NotesUITests: XCTestCase {
   private static let bundleID = "com.newlix.notesapp"
 
   private var tempDirectory: URL?
+  /// Whether a delete's Undo ends after the person's five seconds. Else it stays, as each look at the screen takes a
+  /// second and more, and a slow machine would press too late. Set before the test's first launch.
+  private var undoOfferEnds = false
+
+  private func launchArguments(storeDirectory: URL) -> [String] {
+    ["-uitest-temp-store", storeDirectory.path]
+      + (undoOfferEnds ? ["-uitest-undo-offer-ends"] : [])
+  }
 
   // The asynchronous setUp and tearDown are this class's own to isolate on the main actor, as its tests are.
   override func setUp() async throws {
@@ -65,7 +73,7 @@ final class NotesUITests: XCTestCase {
       let app = XCUIApplication(bundleIdentifier: Self.bundleID)
       // activate() starts an app that has died, which without the flag opens the person's store; and by the bundle id
       // it may be an installed Release build, which reads no flag, so a dead one is refused below
-      app.launchArguments = ["-uitest-temp-store", storeDirectory.path]
+      app.launchArguments = launchArguments(storeDirectory: storeDirectory)
       guard app.waitForExistence(timeout: 30) else { return app }
       guard app.state != .notRunning else {
         throw NSError(
@@ -82,7 +90,7 @@ final class NotesUITests: XCTestCase {
       return app
     #else
       let app = XCUIApplication()
-      app.launchArguments = ["-uitest-temp-store", storeDirectory.path]
+      app.launchArguments = launchArguments(storeDirectory: storeDirectory)
       if let contentSize {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
       }
@@ -115,7 +123,7 @@ final class NotesUITests: XCTestCase {
         .appendingPathComponent("Contents/MacOS/Notes")
       let appProcess = Process()
       appProcess.executableURL = binary
-      appProcess.arguments = ["-uitest-temp-store", storeDirectory.path]
+      appProcess.arguments = launchArguments(storeDirectory: storeDirectory)
       do {
         try appProcess.run()
       } catch {
@@ -461,6 +469,7 @@ final class NotesUITests: XCTestCase {
   }
 
   func testUndoOfferExpiresAfterFiveSeconds() throws {
+    undoOfferEnds = true
     let (app, setupScreenShown) = try setUpThroughSetupFlow()
     XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
     XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
