@@ -34,7 +34,7 @@ These are settled; do not reopen them in code or in questions.
 | notes is not installed on lab: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled | told 2026-12-14 |
 | A hung connection holds the editor and the forms for at most 20 s (the app's own `URLSession`, idle between packets) | guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
-| Opening the lock sheet, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
+| Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 
 ## Architecture
@@ -609,6 +609,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   the button and moves nothing above it: not the prompt, the field the typing goes back to or the button. On iPhone
   the form scrolls: taller than the room over the keyboard at an accessibility size, it keeps its lines and scrolls to
   the field instead of squeezing the sentences into fewer lines.
+  A form's first field takes the keyboard by itself once its screen or sheet has finished coming in, at once when
+  nothing slides in: a field focused while its sheet slides in can leave the app standing still (`takesFirstFocus` in
+  `app/Notes/FirstFocus.swift` says how).
 - On iPhone every password form's submit is the prominent button (setup's "Create Password", unlock, the lock sheet, the
   locked note's prompt, Change Password); macOS keeps the plain buttons. A running submit shows its spinner inside the
   button in place of its label, and the form's red sentence stands under the button, so neither moves the button. The
