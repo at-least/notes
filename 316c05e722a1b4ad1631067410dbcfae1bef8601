@@ -1,0 +1,64 @@
+https://github.com/at-least/notes/actions/runs/50269151152
+-- Linux
+Linux, Swift 6.4.3: rules server app; left to macOS: app
+it passed
+-- macOS
+app: ios-ui failed after 2526s: (5658 of the 5670 lines printed are left out, 0 of them marked as a failure's)
+-- its last lines
+onegate
+[2547/85405] Fetching onegate, swift-syntax
+Fetched https://github.com/swiftlang/swift-syntax.git (5.75s)
+Fetched https://github.com/at-least/OneGate.git (5.75s)
+Creating working copy for https://github.com/at-least/OneGate.git
+Creating working copy for https://github.com/swiftlang/swift-syntax.git
+Working copy of https://github.com/at-least/OneGate.git resolved at 0.29.0
+Working copy of https://github.com/swiftlang/swift-syntax.git resolved at 604.0.0
+Downloading package prebuilt https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip
+Downloaded https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip (0.90s)
+gate: the files meet the standard (40s)
+gate: its own tests passed (27s)
+rules: own-rules passed (0s)
+rules: passed own-rules
+server: build passed (161s)
+server: 59 tests ran, as swift test list lists them
+server: tests passed (14s)
+server: passed build tests
+app: xcodegen passed (0s)
+app: core-build passed (62s)
+app: macos-build passed (52s)
+app: ios-build passed (86s)
+app: 304 tests ran, as swift test list lists them
+app: core passed (13s)
+app: Notes-macOS: its Release build holds nothing that is for UI tests alone
+app: Notes-iOS: its Release build holds nothing that is for UI tests alone
+app: release-builds passed (83s)
+simulator: a new one is made, as this machine of GitHub's keeps none: its first minutes are slow, the tests' touches with them
+simulator: xcrun simctl bootstatus 381756B4-9D9C-4895-9B3A-3AB5E1E43770 -b has run for 30s and is waited for, at most 600s
+simulator: made onegate-notes-notes-97B1F43E, iPhone 17 Pro on iOS 27.2 (381756B4-9D9C-4895-9B3A-3AB5E1E43770), on after 62s
+app: what xcodebuild prints is in /Users/runner/Library/Logs/notes/notes-ios-unit.log, this run's alone
+app: 251 tests passed
+simulator: deleted onegate-notes-notes-97B1F43E
+app: ios-unit passed (547s)
+simulator: a new one is made, as this machine of GitHub's keeps none: its first minutes are slow, the tests' touches with them
+simulator: xcrun simctl bootstatus 60E57137-2F6B-437C-B994-70DEA07E1C67 -b has run for 30s and is waited for, at most 600s
+simulator: made onegate-notes-notes-F247EE83, iPhone 17 Pro on iOS 27.2 (60E57137-2F6B-437C-B994-70DEA07E1C67), on after 75s
+app: what xcodebuild prints is in /Users/runner/Library/Logs/notes/notes-ios-ui.log, this run's alone
+app: the app's main thread stands still, its stacks are in /Users/runner/Library/Logs/notes/notes-ios-ui-stuck-1.log:     t =    73.57s         App event loop idle notification not received, will attempt to continue.
+simulator: deleted onegate-notes-notes-F247EE83
+app: ios-ui failed after 2526s: (5658 of the 5670 lines printed are left out, 0 of them marked as a failure's)
+/Users/runner/work/notes/notes/app/UITests/Waits.swift:23: error: -[NotesUITests_iOS.NotesUITests testRelaunchKeepsAnUnlockedNoteEdit] : Failed to get matching snapshots: Timed out while evaluating UI query.
+Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
+Test session results, code coverage, and logs:
+	/Users/runner/Library/Developer/Xcode/DerivedData/Notes-asibsdwsqkfxaldmrzpdbeshmsqo/Logs/Test/Test-Notes-iOS-2026.12.18_10-37-51-+0000.xcresult
+
+Failing tests:
+	NotesUITests.testRelaunchKeepsAnUnlockedNoteEdit()
+
+** TEST FAILED **
+
+Testing started
+
+xcodebuild test ended with exit status 65; the slowest: testRelaunchKeepsAnUnlockedNoteEdit 252s, testALeftLockedNoteAsksForThePasswordItWasLockedWithAndTheSessionKeepsItsOwn 146s, testATypedPasswordIsAdoptedOnlyOnceTheKeyringTakesIt 85s, testALockedNoteArrivingDuringAChangeIsLeftAndNamed 72s, testChangePasswordRewrapsLockedNotesAndRetiresTheOldPassword 71s; waits of a minute for an animation give
+the whole output is in /Users/runner/Library/Logs/notes/notes-ios-ui.log
+gate: failed at app/ios-ui
+gate: its times are noted on 316c05e722a1, refs/notes/gate-times/macos: gate times compares them
