@@ -1,0 +1,12 @@
+# notes's Homebrew formulae: those its macOS gate needs beyond Xcode and what macOS carries. Every word not
+# after a # is a formula. Sections are headed by a line that is only `# build` or `# run`:
+#   build   what `gate test` runs on macOS; the Mac that runs the macOS gate installs them
+#   run     what a release loads or reads at run time
+
+# build
+# xcodegen: the app part's check xcodegen (Gate/Sources/NotesGate/AppPart.swift) generates app/Notes.xcodeproj from
+# app/project.yml
+xcodegen
+
+# run
+# none: the app is one bundle
