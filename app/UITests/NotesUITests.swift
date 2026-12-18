@@ -1742,6 +1742,84 @@ final class NotesUITests: XCTestCase {
     )
   }
 
+  #if os(iOS)
+    /// Every password form's first field takes the keyboard by itself, typed into with no tap: the lock sheet's and
+    /// Change Password's once their sheet is up, a locked note's once its detail is in, the unlock screen's.
+    func testAPasswordFormsFirstFieldTakesTheKeyboardByItself() throws {
+      let fresh = try launchWithPasswordSetUp()
+      createNote(fresh, text: "Focus by itself")
+      let lock = fresh.buttons["LockToolbar"]
+      XCTAssertTrue(
+        lock.appears(within: 30),
+        "Lock did not appear in the detail toolbar\n\(fresh.debugDescription)")
+      click(lock)
+      let sheetPassword = fresh.secureTextFields["Password"]
+      XCTAssertTrue(
+        sheetPassword.appears(within: 30), "lock sheet did not appear\n\(fresh.debugDescription)")
+      XCTAssertTrue(
+        comesTrue(within: 30) { hasKeyboardFocus(sheetPassword) },
+        "the lock sheet's field never took the keyboard\n\(fresh.debugDescription)")
+      sheetPassword.typeText(Self.password)
+      let sheetLockButton = lockSheetButton(fresh)
+      click(sheetLockButton)
+      XCTAssertTrue(
+        sheetLockButton.leaves(within: 30),
+        "the lock sheet did not leave\n\(fresh.debugDescription)")
+
+      XCTAssertTrue(showList(fresh), "list did not reappear")
+      let changePassword = fresh.buttons["Change Password"]
+      XCTAssertTrue(
+        changePassword.appears(within: 30),
+        "Change Password did not appear in the list's toolbar\n\(fresh.debugDescription)")
+      click(changePassword)
+      let currentField = fresh.secureTextFields["Current password"]
+      XCTAssertTrue(
+        currentField.appears(within: 30),
+        "the change form did not appear\n\(fresh.debugDescription)")
+      XCTAssertTrue(
+        comesTrue(within: 30) { hasKeyboardFocus(currentField) },
+        "the change form's current-password field never took the keyboard\n\(fresh.debugDescription)"
+      )
+
+      let relaunched = try launchApp()
+      let row = relaunched.staticTexts["Locked Note"]
+      XCTAssertTrue(
+        row.appears(within: 30),
+        "the locked note did not survive the relaunch\n\(relaunched.debugDescription)")
+      click(row)
+      let detailPassword = relaunched.secureTextFields["Password"]
+      XCTAssertTrue(
+        detailPassword.appears(within: 30),
+        "the locked note asked for no password\n\(relaunched.debugDescription)")
+      XCTAssertTrue(
+        comesTrue(within: 30) { hasKeyboardFocus(detailPassword) },
+        "the locked note's field never took the keyboard\n\(relaunched.debugDescription)")
+      relaunched.terminate()
+
+      // The UUID in the directory's name keeps the second device's Keychain item this test's alone.
+      let secondDirectory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
+        .appendingPathComponent("second-\(UUID().uuidString)", isDirectory: true)
+      try FileManager.default.createDirectory(
+        at: secondDirectory, withIntermediateDirectories: true)
+      try FileManager.default.copyItem(
+        at: try serverStateFileURL, to: secondDirectory.appendingPathComponent("fake-server.json"))
+      let second = try launchApp(storeDirectory: secondDirectory)
+      let unlockField = second.secureTextFields["Password"]
+      XCTAssertTrue(
+        unlockField.appears(within: 30),
+        "the second device did not reach the unlock screen\n\(second.debugDescription)")
+      XCTAssertTrue(
+        comesTrue(within: 30) { hasKeyboardFocus(unlockField) },
+        "the unlock screen's field never took the keyboard\n\(second.debugDescription)")
+    }
+
+    /// XCTest's own key, as the editor's keyboard is up already when a sheet opens over it: `app.keyboards` cannot tell
+    /// which field has it.
+    private func hasKeyboardFocus(_ element: XCUIElement) -> Bool {
+      (element.value(forKey: "hasKeyboardFocus") as? Bool) == true
+    }
+  #endif
+
   func testTheLockSheetsCancelIsDisabledWhileTheSealRuns() throws {
     let fresh = try launchWithPasswordSetUp()
     try hold(.read)

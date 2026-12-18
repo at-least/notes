@@ -131,6 +131,11 @@ struct NewPasswordFields: View {
       }
       Text("If you forget this password, your notes can't be recovered.")
         .foregroundStyle(.secondary)
+        // on the one view a reveal toggle never swaps, as a swapped field would come in again and take the focus back
+        // to the first field; on this Group each child would carry a probe of its own
+        .takesFirstFocus {
+          focusedField = currentPassword == nil ? .password : .currentPassword
+        }
     }
     #if os(iOS)
       // Plain-VStack fields render borderless on iOS; the rounded
@@ -141,9 +146,6 @@ struct NewPasswordFields: View {
       guard error?.clearsTypedPassword == true, let currentPassword else { return }
       currentPassword.wrappedValue = ""
       focusedField = .currentPassword
-    }
-    .onAppear {
-      focusedField = currentPassword == nil ? .password : .currentPassword
     }
   }
 }

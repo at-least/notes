@@ -39,7 +39,7 @@ struct PasswordPrompt: View {
       password = ""
       isFieldFocused = true
     }
-    .onAppear {
+    .takesFirstFocus {
       isFieldFocused = true
     }
   }
