@@ -1,0 +1,274 @@
+{
+  "systems": ["linux", "macOS"],
+  "lock": "notes",
+  "parts": [
+    {
+      "part": "rules",
+      "checks": [
+        {
+          "check": "sync-acceptance-through-the-entry-points",
+          "refuse-lines": { "pattern": "@testable", "among": ["app/NotesCore/Tests/NotesSyncAcceptanceTests"] },
+          "fix": "a test of NotesSyncAcceptanceTests goes in and reads back through NotesSync's public names: import the module plainly, or move a test of an internal name to app/NotesCore/Tests/NotesSyncTests"
+        },
+        {
+          "check": "server-acceptance-over-http",
+          "why": "Support.swift, the harness, makes the store the server serves",
+          "refuse-lines": {
+            "pattern": "@testable|Store\\(path:|store\\.(putNote|deleteNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneDB",
+            "among": ["server/Tests/AcceptanceTests"],
+            "except": ["server/Tests/AcceptanceTests/Support.swift"]
+          },
+          "fix": "a test of AcceptanceTests reaches the server over HTTP alone: send the request through the Client withServer gives, or move a test of the store to server/Tests/NotesStoreTests"
+        },
+        {
+          "check": "one-sqlite",
+          "refuse-lines": { "pattern": "import SQLite3", "among": ["app"] },
+          "fix": "the store's file is reached through OneDB alone, not the system's SQLite: import OneDB"
+        },
+        {
+          "check": "app-test-files-are-removed",
+          "why": "folders that no test removes pile up on the Mac by the hundred thousand; TemporaryFolder.swift makes and removes them, app/UITests, which is not read here, removes its own, and an .open( after an M is AES.GCM's",
+          "refuse-lines": {
+            "pattern": "emporaryDirectory|itemReplacementDirectory|mkdtemp|mkstemp|(^|[^M])\\.open\\((path:|$)",
+            "among": ["app/NotesTests", "app/NotesCore/Tests"],
+            "except": ["app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"]
+          },
+          "fix": "the test makes a temporary file or opens a store that nothing removes or closes: write @Test(.temporaryFolder), then tempStoreURL(_:) and openStore(at:), in an exit test openStoreInExitTest(at:) (app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift)"
+        },
+        {
+          "check": "server-test-files-are-removed",
+          "why": "TemporaryFolder.swift makes the folder and removes it",
+          "refuse-lines": {
+            "pattern": "emporaryDirectory|itemReplacementDirectory|mkdtemp|mkstemp",
+            "among": ["server/Tests"],
+            "except": ["server/Tests/ServerTestSupport/TemporaryFolder.swift"]
+          },
+          "fix": "the test makes a temporary file that nothing removes: use withTemporaryFolder (server/Tests/ServerTestSupport/TemporaryFolder.swift)"
+        },
+        {
+          "check": "server-test-stores-are-closed",
+          "why": "TemporaryFolder.swift closes the store it opens, and the server that Support.swift gives its store to closes that one",
+          "refuse-lines": {
+            "pattern": "(^|[^A-Za-z])Store(\\.init)?\\((path:|$)|\\.init\\(path:",
+            "among": ["server/Tests"],
+            "except": [
+              "server/Tests/ServerTestSupport/TemporaryFolder.swift",
+              "server/Tests/AcceptanceTests/Support.swift"
+            ]
+          },
+          "fix": "the test opens a store that nothing closes: use withStore(at:) (server/Tests/ServerTestSupport/TemporaryFolder.swift)"
+        },
+        {
+          "check": "acts-in-order",
+          "why": "a Task of a view's own reaches the store in no set order (PLAN.md, Order)",
+          "refuse-lines": {
+            "pattern": "Task \\{ await model\\.(select|delete|openNewNote|undoDelete|saveEdit)\\(",
+            "among": ["app/Notes"]
+          },
+          "fix": "a view starts a Task for an act: write model.act { await model.… }, or model.editTyped for an edit"
+        },
+        {
+          "check": "launch-arguments-at-entry",
+          "why": "NotesApp.swift is the app's entry",
+          "refuse-lines": { "pattern": "ProcessInfo", "among": ["app/Notes"], "except": ["app/Notes/NotesApp.swift"] },
+          "fix": "the launch arguments are read in app/Notes/NotesApp.swift alone: take the value as a parameter from there"
+        },
+        {
+          "check": "real-server-at-entry",
+          "why": "a test could ask the real server through any other mention; that the app a test runs in does not is held by DebugLaunchTests",
+          "refuse-lines": { "pattern": "notes\\.least\\.at", "among": ["app"], "except": ["app/Notes/NotesApp.swift"] },
+          "fix": "the real server is named in app/Notes/NotesApp.swift alone, and no test asks it: use a stub, FakeServerAPI or an address of notes.invalid"
+        },
+        {
+          "check": "look-before-waiting",
+          "why": "XCTest's waits take their first look a second after they are called, where a look costs a hundredth of one: a third of the UI tests' time went so, for what was there already",
+          "refuse-lines": {
+            "pattern": "waitFor(Non)?Existence|XCTWaiter|[Ee]xpectation\\(|(^|\\W)wait\\(for:",
+            "among": ["app/UITests"]
+          },
+          "fix": "the wait sleeps a second before its first look: write element.appears(within: 30), element.leaves(within: 30) or, for anything else, comesTrue(within: 30) { … } (app/UITests/Waits.swift)"
+        },
+        {
+          "check": "one-kdf-work-factor",
+          "refuse-lines": { "pattern": "iterations: [0-9]", "among": ["app/Notes", "app/NotesCore/Sources"] },
+          "fix": "a caller of the app pins a KDF work factor: leave the argument out, so NotesCrypto's own holds"
+        },
+        {
+          "check": "one-product-a-build",
+          "why": "swift build takes one --product, and says nothing of the one it leaves out",
+          "refuse-lines": {
+            "pattern": "swift build[^|;&]*--product[^|;&]*--product",
+            "among": ["scripts", "server/Tests", "app/NotesCore/Tests"]
+          },
+          "fix": "a swift build names two products and builds the last alone: write one swift build for each product"
+        }
+      ]
+    },
+    {
+      "part": "server",
+      "checks": [
+        {
+          "check": "build",
+          "run": ["swift", "build", "--build-tests"],
+          "in": "server",
+          "fix": "server does not build: mend each error above"
+        }
+      ],
+      "steps": [
+        {
+          "step": "tests",
+          "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests"] },
+          "reads": ["server"]
+        }
+      ]
+    },
+    {
+      "part": "app",
+      "only-on": "macOS",
+      "checks": [
+        {
+          "check": "checks-build",
+          "run": ["swift", "build", "--build-tests"],
+          "in": "checks",
+          "fix": "checks does not build: mend each error above"
+        },
+        {
+          "check": "checks-test",
+          "swift-test": { "package": "checks", "targets": ["ReleaseBuildsTests"] }
+        },
+        {
+          "check": "project",
+          "run": ["xcodegen", "generate"],
+          "in": "app",
+          "fix": "mend app/project.yml"
+        },
+        {
+          "check": "core-build",
+          "run": ["swift", "build", "--build-tests"],
+          "in": "app/NotesCore",
+          "fix": "app/NotesCore does not build: mend each error above"
+        },
+        {
+          "check": "macos-build",
+          "run": [
+            "xcodebuild",
+            "-project",
+            "app/Notes.xcodeproj",
+            "-scheme",
+            "Notes-macOS",
+            "-destination",
+            "platform=macOS",
+            "-derivedDataPath",
+            "app/.build/xcode",
+            "build"
+          ],
+          "fix": "the app does not build: mend each error above"
+        },
+        {
+          "check": "ios-build",
+          "why": "it builds the tests too, so one that does not compile ends the gate here, before a simulator is made",
+          "run": [
+            "xcodebuild",
+            "-project",
+            "app/Notes.xcodeproj",
+            "-scheme",
+            "Notes-iOS",
+            "-destination",
+            "generic/platform=iOS Simulator",
+            "-derivedDataPath",
+            "app/.build/xcode",
+            "build-for-testing"
+          ],
+          "fix": "the app does not build: mend each error above"
+        },
+        {
+          "check": "software-keyboard",
+          "why": "a connected hardware keyboard hides the software keyboard, and the markdown toolbar that the UI tests tap sits on it",
+          "run": ["defaults", "write", "com.apple.iphonesimulator", "ConnectHardwareKeyboard", "-bool", "false"],
+          "fix": "mend what defaults says above: the setting is the Simulator's, of the user who runs the gate"
+        }
+      ],
+      "steps": [
+        {
+          "step": "core",
+          "swift-test": {
+            "package": "app/NotesCore",
+            "targets": ["NotesCryptoTests", "NotesSyncAcceptanceTests", "NotesSyncTests"]
+          },
+          "reads": ["app/NotesCore"]
+        },
+        {
+          "step": "release-builds",
+          "why": "each target of app/project.yml names DEBUG by itself, so the Release builds of both apps are looked at",
+          "run": [
+            "swift",
+            "run",
+            "--skip-build",
+            "--package-path",
+            "checks",
+            "release-builds",
+            "app/Notes.xcodeproj",
+            "app/.build/xcode"
+          ],
+          "tested-by": ["checks-test"],
+          "says": "Notes-",
+          "reads": [
+            "app/project.yml",
+            "app/Notes",
+            "app/NotesCore/Package.swift",
+            "app/NotesCore/Package.resolved",
+            "app/NotesCore/Sources",
+            "checks/Package.swift",
+            "checks/Package.resolved",
+            "checks/Sources"
+          ],
+          "fix": "mend what the last line above names"
+        },
+        {
+          "step": "ios-unit",
+          "why": "it runs what is not the UI tests', so a change of the unit tests alone does not run those, which take many times as long, and a test target added to the scheme runs here",
+          "xcodebuild-test": {
+            "project": "app/Notes.xcodeproj",
+            "scheme": "Notes-iOS",
+            "destination": "id={udid}",
+            "derived-data": "app/.build/xcode",
+            "skip-testing": ["NotesUITests_iOS"]
+          },
+          "simulator": "iPhone 17 Pro",
+          "stops-after": 7200,
+          "stops-when-silent": 600,
+          "reads": [
+            "app/project.yml",
+            "app/Notes",
+            "app/NotesCore/Package.swift",
+            "app/NotesCore/Package.resolved",
+            "app/NotesCore/Sources",
+            "app/NotesTests",
+            "app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"
+          ]
+        },
+        {
+          "step": "ios-ui",
+          "xcodebuild-test": {
+            "project": "app/Notes.xcodeproj",
+            "scheme": "Notes-iOS",
+            "destination": "id={udid}",
+            "derived-data": "app/.build/xcode",
+            "only-testing": ["NotesUITests_iOS"]
+          },
+          "simulator": "iPhone 17 Pro",
+          "stops-after": 7200,
+          "stops-when-silent": 600,
+          "reads": [
+            "app/project.yml",
+            "app/Notes",
+            "app/NotesCore/Package.swift",
+            "app/NotesCore/Package.resolved",
+            "app/NotesCore/Sources",
+            "app/UITests"
+          ]
+        }
+      ]
+    }
+  ]
+}

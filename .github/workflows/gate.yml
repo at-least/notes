@@ -1,5 +1,5 @@
-# The whole gate, gate test --all, on GitHub's machines at each push to main (AGENTS.md, Gates). Never on a pull request:
-# its code is a stranger's, and this job's token writes.
+# Linux's whole gate, onegate test --all, on GitHub's machine at each push to main (AGENTS.md, Gates). Never on a pull
+# request: its code is a stranger's, and this job's token writes.
 name: gate
 on:
   push:
@@ -9,12 +9,6 @@ permissions:
   contents: write
 jobs:
   gate:
-    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@v0.29.0
+    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@released
     with:
-      systems: '["Linux", "macOS"]'
-      brew: xcodegen
-      # what xcodebuild prints of the iOS tests; Linux has none of it, and says so
-      logs: ~/Library/Logs/notes/*.log
-      # the Mac's run took 51 minutes on one of GitHub's machines and 73 on another, and the iOS UI tests may meet a dozen
-      # one-minute waits on UIKit's keyboard animation
-      minutes: 120
+      systems: '["Linux"]'

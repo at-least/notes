@@ -66,8 +66,8 @@ the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 
 ## Repository layout
 
-One repo, cloned on the mini and on lab. The whole gate runs on GitHub's machines; on the mini `gate test` runs every
-part (the app builds and tests on macOS alone), on lab the rules and the server's part.
+One repo, cloned on the mini and on lab. On the mini the gate runs every part (the app builds and tests on macOS alone),
+on lab and on GitHub's machine the rules and the server's part.
 
 ```
 README.md               the one file for people; opens by saying agents write the project
@@ -88,11 +88,13 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Tests/ServerTestSupport/
                         the temporary folder a test is given, removed once the test ends, and the store it is given,
                         closed then
-Gate/                   Swift package on OneGate: what `gate test` runs on the mini and on lab
-  Sources/NotesGate/    the parts (Parts.swift, AppPart.swift) and the rules of this repository's own (Rules.swift)
-  Tests/NotesGateTests/ each rule's planted faults, and the steps the gate must hold
+onegate.json            the gate, which `onegate test` runs: its parts, and the rules of this repository's own
+onegate.Dockerfile      the system and the packages Linux's whole gate runs on
+checks/                 Swift package of what the gate runs that onegate.json cannot say
+  Sources/release-builds/
+                        refuses a Release build of the app that holds what only a UI test is to reach
 .github/workflows/gate.yml
-                        when GitHub's machines run the whole gate, by OneGate's workflow
+                        when GitHub's machine runs Linux's whole gate, by OneGate's workflow
 scripts/deploy.sh       run on lab: build the release binary, install ~/.local/bin/notes, restart notes.service
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
@@ -623,18 +625,18 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 
 Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6 on the mini.
 
-The gate is `gate test --all`, the whole suite once for every change ready, on GitHub's machines
-(`.github/workflows/gate.yml`), and nobody else runs the whole suite: a builder runs `gate test`, every check and
-the test steps whose files changed. A format, build or rule check that fails ends the gate at once. A test step that
-fails is named and the other test steps run, so one run shows every failure; the last line names them all and no
-pass of the tree is recorded. A pass records the working copy's tree, and a change whose tree is recorded is merged
-on that record.
+The gate is `onegate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
+(`.github/workflows/gate.yml`), macOS's on the mini, by its `onegate test-main`. Nobody else runs the whole suite: a
+builder runs `onegate test`, every check and the test steps whose files changed. A format, build or rule check that
+fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows every
+failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree, and
+a change whose tree is recorded is merged on that record.
 
 1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneDB), `NotesHTTP` (the
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
-   `gate test` on lab.
+   `onegate test` on lab.
 2. **Deploy**. The apps are installed on every device before the server is deployed: a build from before a change
    to an answer's shape still decodes the old one (one from before the keyring PUT's answers became `{}` looks for
    their `version` and takes a setup that landed for a failed one). Then `scripts/deploy.sh` on lab builds
@@ -660,12 +662,11 @@ on that record.
    (`app/Notes/DebugLaunch.swift`). A test that reaches the store's file from outside the
    store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
-   The gate's app part (`Gate/Sources/NotesGate/AppPart.swift`), on macOS, builds the app for both platforms and its
+   The gate's part `app` (`onegate.json`), on macOS, builds the app for both platforms and its
    iOS tests, then runs NotesCore's tests, a build of both apps in the Release configuration, which is refused when it
    holds what only a UI test is to reach (its flags, the fake server, the password set up for it), the iOS unit tests
-   and the iOS UI tests, each a step of its own. A run that
-   xcodebuild started again after a crash fails its step. macOS UI tests stay out (macOS 27.2 beta XCUITest
-   infrastructure is unreliable: the reason is in that file).
+   and the iOS UI tests, each a step of its own. macOS UI
+   tests stay out (macOS 27.2 beta XCUITest infrastructure is unreliable: the reason is in AGENTS.md).
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.
@@ -683,15 +684,16 @@ What is kept, and the query that reads it:
   `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh lab journalctl -u notes -g listening`).
-- Gate passes: the full run on each of GitHub's machines (`.github/workflows/gate.yml`) writes a git note of its pass on
-  the commit and pushes it (`refs/notes/gate/linux` and `refs/notes/gate/macos`). `gate passed [<commit>]` refuses until
-  both are there. A run that failed writes `refs/notes/gate-failed` instead, with the run's address and the end of what it
-  printed. The runs: `gh run list --workflow gate`.
-- The iOS test runs' output, the last run's alone: `~/Library/Logs/notes/<checkout folder>-ios-unit.log` and
-  `…-ios-ui.log` on the mini. Of a run on GitHub's Mac they are kept for 14 days when it failed, as the run's artifact
-  `logs-macOS` (`gh run download <run>`); of one that passed the run's log has the count and the slowest UI tests.
-  Each time XCTest says under a test that the app's main thread did not come to rest for a minute, the step takes the
-  app's stacks (`sample`) into `…-stuck-<n>.log` beside it, kept the same way, and names the file in what it prints.
+- Gate passes: the full run on each system (Linux's on GitHub's machine, by `.github/workflows/gate.yml`; macOS's on the
+  mini, by its `onegate test-main`) writes a git note of its pass on the commit and pushes it (`refs/notes/gate/linux`
+  and `refs/notes/gate/macos`). `onegate passed [<commit>]` refuses until both are there. A run that failed on GitHub
+  writes `refs/notes/gate-failed` instead, with the run's address and the end of what it printed: `gh run list --workflow
+  gate`.
+- The iOS test runs' output: of a run that failed, what xcodebuild printed and the run's `.xcresult`, its screenshots
+  with it, in `~/.cache/onegate/failures` on the mini, for some days. The tests that took longest in the newest whole run:
+  `onegate times`. The gate takes the app's stacks (`sample`) when it ends a run that printed nothing for ten minutes or
+  came to the step's bound; when a test goes on after XCTest said that the app's main thread did not come to rest,
+  nothing takes them.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed. A line before 2026-12-16

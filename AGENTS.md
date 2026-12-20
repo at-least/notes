@@ -12,23 +12,24 @@ session and cannot read out of the code.
 
 ## Gates
 
-- `gate test`, OneGate's command, runs the gate, the package `Gate/`: on the mini the rules, the server's part and
-  the app's; on lab the rules and the server's part, as the app builds on macOS alone. It runs every check, and the
-  test steps that have not passed for the files they read: before each stage's commit. `gate test --all`, the whole
-  suite, runs on GitHub's machines, Linux and macOS (`.github/workflows/gate.yml`): at each push to
-  main, and by `gh workflow run gate` for a tip that failed for no fault of its own. On lab or the mini it runs once,
-  before an app release, and no agent runs it there otherwise.
-- `gate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
-  a commit that has both is not gated again, and an app release asks it first. A run that failed leaves a note on its
-  commit in `refs/notes/gate-failed`.
+- `onegate test` runs the gate that `onegate.json` describes, before each stage's commit: OneGate's standard, every
+  check, and the test steps whose `reads` hold a change. The app builds on macOS alone, so a change to it is gated on the
+  mini, any other on lab. `onegate test --all`, every step of the system it runs on, runs at a push to main: Linux's on
+  GitHub's machine (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a tip that failed for no fault
+  of its own), macOS's on the mini, by its `onegate test-main`; by hand it runs once, before an app release.
+- `onegate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
+  a commit that has both is not gated again, and an app release asks it first. A run that failed on GitHub leaves a note
+  on its commit in `refs/notes/gate-failed`.
 - A check that fails ends the gate at once; a failing test step is named and the other test steps run.
-- A rule of this repository's own is in `Gate/Sources/NotesGate/Rules.swift`, with a fault planted for it in
-  `Gate/Tests/NotesGateTests/RulesTests.swift`.
+- A rule of this repository's own is a `refuse-lines` check of the part `rules` in `onegate.json`. A new or changed one is
+  tried before its commit: a line for each thing its pattern names is written into a file it reads, and
+  `onegate test rules` is to name every one. What the gate checks that no pattern says is a program in `checks/`, with
+  its tests.
 - The iOS UI tests take about 15 minutes on the mini; run nothing heavy beside them, as a UI test fails under load. The gate
-  outlives a 10-minute background shell: `nohup gate test > gate.log 2>&1 &`, then wait for that process to end
+  outlives a 10-minute background shell: `nohup onegate test > gate.log 2>&1 &`, then wait for that process to end
   and read the log's last lines: a pass says so, and a failed run's last line names the check it stopped at or the
-  steps that failed. What the iOS tests print is in a file the log names, which GitHub keeps for 14 days from a run
-  that failed: `gh run download <run>`.
+  steps that failed. What a failed program printed is in the file the log names, kept for some days with the run's
+  `.xcresult`; a failed run on GitHub keeps it as an artifact: `gh run download <run>`.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one.
 - The repository is public, and so are its runs' logs, its notes and its commit messages: no address of a machine, mail
   address, key or person's data goes into any of them.
@@ -49,7 +50,8 @@ session and cannot read out of the code.
     (`app/Notes/UITestPasswordSetUp.swift`). A test begins so, with `launchWithPasswordSetUp()`, unless it is about the
     setup or its session must hold the password from its start, as after a relaunch none does.
 - Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on lab over ssh (the rehearsal);
-  the macOS UI tests (the reason is in `Gate/Sources/NotesGate/AppPart.swift`), run by hand on the mini:
+  the macOS UI tests, as on macOS 27.2 beta the launch attaches no window scene and the runner crashes
+  (`Runner._applyScopingTraits`), run by hand on the mini:
   `xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS test`. `command -v xcodebuild`
   is to say `~/bin/xcodebuild`, which comes before `/usr/bin` on the PATH: for a test on `platform=macOS` it waits until
   another project's macOS UI tests end, as two runs at once take each other's clicks on the one screen.
