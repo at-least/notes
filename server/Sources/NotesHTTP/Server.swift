@@ -56,7 +56,7 @@ private struct Reply {
     encoder.outputFormatting = .withoutEscapingSlashes
     // Every answer is a struct of Data, strings and numbers, which JSON holds
     guard let data = try? encoder.encode(value) else {
-      preconditionFailure("an answer of \(type(of: value)) did not encode as JSON")
+      fatalError("an answer of \(type(of: value)) did not encode as JSON")
     }
     return data
   }

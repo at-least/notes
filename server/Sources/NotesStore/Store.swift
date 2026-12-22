@@ -163,7 +163,7 @@ public final class Store: Sendable {
       let version = base + 1
       // COALESCE answers a row for an empty table too
       guard let seq: Int64 = try tx.value("SELECT COALESCE(MAX(seq), 0) + 1 FROM notes") else {
-        preconditionFailure("the next seq was read from no row")
+        fatalError("the next seq was read from no row")
       }
       try tx.execute(
         """
