@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs on lab: builds the server's release binary from this checkout, installs it and restarts the unit.
+# Runs on boss: builds the server's release binary from this checkout, installs it and restarts the unit.
 set -eu
 cd "$(dirname "$0")/../server"
 revision=$(git rev-parse HEAD)
@@ -18,7 +18,7 @@ bin="$(swift build -c release --product notes --static-swift-stdlib --show-bin-p
 libraries=$(ldd "$bin/notes" || true)
 missing=$(echo "$libraries" | grep "not found" || true)
 [ -z "$missing" ] || {
-  echo "the binary needs libraries lab lacks:" >&2
+  echo "the binary needs libraries boss lacks:" >&2
   echo "$missing" >&2
   exit 1
 }

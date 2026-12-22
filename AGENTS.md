@@ -14,7 +14,7 @@ session and cannot read out of the code.
 
 - `onegate test` runs the gate that `onegate.json` describes, before each stage's commit: OneGate's standard, every
   check, and the test steps whose `reads` hold a change. The app builds on macOS alone, so a change to it is gated on the
-  mini, any other on lab. `onegate test --all`, every step of the system it runs on, runs at a push to main: Linux's on
+  mini, any other on boss. `onegate test --all`, every step of the system it runs on, runs at a push to main: Linux's on
   GitHub's machine (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a tip that failed for no fault
   of its own), macOS's on the mini, by its `onegate test-main`; by hand it runs once, before an app release.
 - `onegate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
@@ -50,7 +50,7 @@ session and cannot read out of the code.
     `-uitest-password-set-up <password>` beside it has the app set that password up before it opens, by its own code
     (`app/Notes/UITestPasswordSetUp.swift`). A test begins so, with `launchWithPasswordSetUp()`, unless it is about the
     setup or its session must hold the password from its start, as after a relaunch none does.
-- Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on lab over ssh (the rehearsal);
+- Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on boss over ssh (the rehearsal);
   the macOS UI tests, as a run takes the mini's one screen for about ten minutes and, at a test that fails over products
   on the external volume, where the gate builds, stands still at a question (below), run by hand on the mini:
   `xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS -derivedDataPath /private/tmp/notes-macos-ui-<run> test`,

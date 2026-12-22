@@ -1,8 +1,8 @@
 # Notes: architecture and implementation plan
 
 A Markdown note app for one person (the user), native on macOS and iOS, readable and writable offline, end-to-end
-encrypted, synced through a small Swift server on lab. This file is the implementer's brief: build it stage by stage, in
-order, and commit at the end of each stage with its gate in the `Gate:` trailer (global CLAUDE.md, "Commits and
+encrypted, synced through a small Swift server on boss. This file is the implementer's brief: build it stage by stage,
+in order, and commit at the end of each stage with its gate in the `Gate:` trailer (global CLAUDE.md, "Commits and
 pushes").
 
 ## User decisions
@@ -13,7 +13,7 @@ These are settled; do not reopen them in code or in questions.
 - Native SwiftUI apps for macOS and iOS. No web client, no Android.
 - No iCloud of any kind (iCloud Drive, CloudKit, iCloud Keychain).
 - Offline reading and offline writing on every device.
-- End-to-end encryption: lab, the NAS and offsite backups hold only ciphertext.
+- End-to-end encryption: boss, the NAS and offsite backups hold only ciphertext.
 - The password can be changed.
 - A single note can be locked with the account password; see Crypto, Locked note blob.
 - Locking a note requires the tailnet: the password is verified against the server's keyring before
@@ -30,8 +30,8 @@ These are settled; do not reopen them in code or in questions.
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
-| lab has Swift 6.4.3, installed by swiftly | measured 2026-12-13 |
-| notes is not installed on lab: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled | told 2026-12-14 |
+| boss has Swift 6.4.3, installed by swiftly | measured 2026-12-22 |
+| notes is not installed on boss: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled | told 2026-12-14 |
 | A hung connection holds the editor and the forms for at most 20 s (the app's own `URLSession`, idle between packets) | guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
@@ -42,7 +42,7 @@ These are settled; do not reopen them in code or in questions.
 ## Architecture
 
 ```
- iPhone app ─┐  local SQLite: plaintext, Data Protection       lab
+ iPhone app ─┐  local SQLite: plaintext, Data Protection       boss
              │                                    ┌──────────────────────────────────────────┐
              ├── HTTPS, tailnet only ────────────>│ caddy (native) notes.example.com         │
  Mac app ────┘  NotesCore: crypto, store, sync    │   └─> 127.0.0.1:8790 notes.service       │
@@ -50,10 +50,10 @@ These are settled; do not reopen them in code or in questions.
                                                   └──────────────────────────────────────────┘
                                                         │ hourly: zrepl snapshot, NAS pull
                                                         ▼
-                                                  NAS vault/lab/rpool/db (snapshots)
+                                                  NAS (snapshots)
 
 Not installed (since 2026-12-14, on the owner's word): the unit, the binary, the Caddy site and the dataset are gone
-from lab, and the NAS no longer pulls the database. The last copy of the database is on the NAS,
+from boss, and the NAS no longer pulls the database. The last copy of the database is on the NAS,
 `/vault/db/notes/notes.db`. The design above is what an install builds again: a dataset or folder for the database,
 the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 ```
@@ -68,13 +68,13 @@ the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 
 ## Repository layout
 
-One repo, cloned on the mini and on lab. On the mini the gate runs every part (the app builds and tests on macOS alone),
-on lab and on GitHub's machine the rules and the server's part.
+One repo, cloned on the mini and on boss. On the mini the gate runs every part (the app builds and tests on macOS
+alone), on boss and on GitHub's machine the rules and the server's part.
 
 ```
 README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
-server/                 Swift package `notes-server`, built and tested on the mini and on lab
+server/                 Swift package `notes-server`, built and tested on the mini and on boss
   Package.swift         OneSQLite, Hummingbird 2 (HTTP), swift-log; every dependency at an exact version
   Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
@@ -97,7 +97,7 @@ checks/                 Swift package of what the gate runs that onegate.json ca
                         refuses a Release build of the app that holds what only a UI test is to reach
 .github/workflows/gate.yml
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
-scripts/deploy.sh       run on lab: build the release binary, install ~/.local/bin/notes, restart notes.service
+scripts/deploy.sh       run on boss: build the release binary, install ~/.local/bin/notes, restart notes.service
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -126,7 +126,7 @@ No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and 
 deployment's values as constants.
 At each start under its unit the journal also holds one line from the Swift runtime, `Failed to set thread priority for
 worker thread`: its cooperative thread pool may not raise a thread's priority in a service without `CAP_SYS_NICE`.
-Nothing to act on (measured 2026-12-13 on lab: a program that only awaits prints it too, under a system unit and a
+Nothing to act on (measured 2026-12-13 on boss: a program that only awaits prints it too, under a system unit and a
 user one, and not from a shell; `LimitNICE`, `Nice` and `CPUWeight` change nothing, `AmbientCapabilities=CAP_SYS_NICE`
 alone removes it, a capability the service has no other use for).
 At process start the server makes `epoch`, 16 random bytes as hex. A database restored from the NAS is only served
@@ -648,7 +648,7 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 
 ## Stages
 
-Each stage ends with its gate passing, then a commit. Stage 2 runs on lab, 3–6 on the mini.
+Each stage ends with its gate passing, then a commit. Stage 2 runs on boss, 3–6 on the mini.
 
 The gate is `onegate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
 (`.github/workflows/gate.yml`), macOS's on the mini, by its `onegate test-main`. Nobody else runs the whole suite: a
@@ -661,24 +661,24 @@ a change whose tree is recorded is merged on that record.
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
-   `onegate test` on lab.
+   `onegate test` on boss.
 2. **Deploy**. The apps are installed on every device before the server is deployed: a build from before a change
    to an answer's shape still decodes the old one (one from before the keyring PUT's answers became `{}` looks for
-   their `version` and takes a setup that landed for a failed one). Then `scripts/deploy.sh` on lab builds
+   their `version` and takes a setup that landed for a failed one). Then `scripts/deploy.sh` on boss builds
    the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
-   `notes.service`, a unit in dotfiles `debian/lab/services/system/` (`User = newlix`); a `notes.example.com` block in
-   dotfiles `debian/lab/Caddyfile`. The database's backups are the NAS's hourly zrepl pull of lab's
-   `rpool/db` (dotfiles `debian/nas/services/system/`, its pull units), the dataset `/srv/db` sits on — there is no `notes`
-   entry among them (the dataset's ZFS snapshots are its backup).
+   `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`); a `notes.example.com` block in
+   dotfiles `debian/boss/Caddyfile`. The database's backup was the NAS's hourly zrepl pull of
+   the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any more (seen 2026-12-22): an install makes a
+   dataset at `/srv/db` and its pull (dotfiles `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`).
    Gate: from the mini, `curl -fsS https://notes.example.com/healthz` prints `ok`, and `systemctl is-active notes` on
-   lab prints `active`. Since 2026-12-14 nothing is installed (the owner had it removed), so this gate applies when
+   boss prints `active`. Since 2026-12-14 nothing is installed (the owner had it removed), so this gate applies when
    notes is installed again.
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
 4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. The fake `NotesAPI` that applies the
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
    `NotesCore/Tests/NotesSyncAcceptanceTests`, unit tests in `NotesCore/Tests/NotesSyncTests`. End-to-end test
    (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
-   `notes-rehearsal` on lab over ssh, starts it (a port the system picks, a database in its own directory) and runs
+   `notes-rehearsal` on boss over ssh, starts it (a port the system picks, a database in its own directory) and runs
    two `Sync` instances with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
@@ -704,11 +704,11 @@ What is kept, and the query that reads it:
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
   409, the `base_version` sent and the stored version; a 404 or 405 the routes answer has none). A store
   failure's cause is its own line before it, in the same journal. No body, blob or key.
-  `ssh lab journalctl -u notes --since -7d`
+  `ssh boss journalctl -u notes --since -7d`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
-  `ssh lab 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
+  `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
-  (`ssh lab journalctl -u notes -g listening`).
+  (`ssh boss journalctl -u notes -g listening`).
 - Gate passes: the full run on each system (Linux's on GitHub's machine, by `.github/workflows/gate.yml`; macOS's on the
   mini, by its `onegate test-main`) writes a git note of its pass on the commit and pushes it (`refs/notes/gate/linux`
   and `refs/notes/gate/macos`). `onegate passed [<commit>]` refuses until both are there. A run that failed on GitHub
@@ -719,11 +719,11 @@ What is kept, and the query that reads it:
   `onegate times`. The gate takes the app's stacks (`sample`) when it ends a run that printed nothing for ten minutes or
   came to the step's bound; when a test goes on after XCTest said that the app's main thread did not come to rest,
   nothing takes them.
-- Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on lab after its health check: UTC
+- Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on boss after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed. A line before 2026-12-16
   says `clean` whatever the files were.
-  `ssh lab cat .local/state/notes/deploys.tsv`
+  `ssh boss cat .local/state/notes/deploys.tsv`
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
   run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id
   and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy written.

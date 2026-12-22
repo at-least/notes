@@ -10,7 +10,7 @@ import Testing
   .temporaryFolder,
   .enabled(
     if: ProcessInfo.processInfo.environment["NOTES_E2E"] == "1", "rehearsal: run with NOTES_E2E=1"))
-func twoDevicesSyncThroughLabServer() async throws {
+func twoDevicesSyncThroughBossServer() async throws {
   let runID = UUID().uuidString.prefix(8)
   let remote = "/tmp/notes-e2e-\(runID)"
   let log = "/tmp/notes-e2e-\(runID).log"
@@ -19,24 +19,24 @@ func twoDevicesSyncThroughLabServer() async throws {
   defer {
     let kill = serverPID.map { "kill \($0) 2>/dev/null;" } ?? ""
     _ = try? runCommand(
-      "/usr/bin/ssh", arguments: ["lab", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
+      "/usr/bin/ssh", arguments: ["boss", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
   }
 
   try runCommand(
     "/usr/bin/rsync",
     arguments: [
-      "-a", "--delete", "--exclude", ".build", "/Volumes/projects/notes/server/", "lab:\(remote)/",
+      "-a", "--delete", "--exclude", ".build", "/Volumes/projects/notes/server/", "boss:\(remote)/",
     ],
     label: "rsync"
   )
   // The folder SwiftPM builds into differs by toolchain, so the build is asked where it put the binary.
   try runCommand(
-    "/usr/bin/ssh", arguments: ["lab", "cd \(remote) && swift build --product notes-rehearsal"],
+    "/usr/bin/ssh", arguments: ["boss", "cd \(remote) && swift build --product notes-rehearsal"],
     label: "swift build"
   )
   let built = try runCommand(
     "/usr/bin/ssh",
-    arguments: ["lab", "cd \(remote) && swift build --product notes-rehearsal --show-bin-path"],
+    arguments: ["boss", "cd \(remote) && swift build --product notes-rehearsal --show-bin-path"],
     label: "find the binary")
   let binary = built.trimmingCharacters(in: .whitespacesAndNewlines) + "/notes-rehearsal"
   // A subshell that execs, not `cd … && nohup … &`: that backgrounds the whole list, and a bash subshell holds the
@@ -44,7 +44,7 @@ func twoDevicesSyncThroughLabServer() async throws {
   let started = try runCommand(
     "/usr/bin/ssh",
     arguments: [
-      "lab",
+      "boss",
       "( cd \(remote) && exec \(binary) rehearsal.db"
         + " >\(log) 2>&1 </dev/null ) & echo $!",
     ],
@@ -55,7 +55,8 @@ func twoDevicesSyncThroughLabServer() async throws {
   var port: Int?
   for _ in 0..<30 {
     let listening = try? runCommand(
-      "/usr/bin/ssh", arguments: ["lab", "grep -o 'listening on .*' \(log)"], label: "read the port"
+      "/usr/bin/ssh", arguments: ["boss", "grep -o 'listening on .*' \(log)"],
+      label: "read the port"
     )
     port = listening.flatMap {
       Int($0.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":").last ?? "")
@@ -65,10 +66,10 @@ func twoDevicesSyncThroughLabServer() async throws {
   }
   let servedPort = try #require(port, "the server logged no port")
   let address = try runCommand(
-    "/usr/bin/ssh", arguments: ["lab", "tailscale ip -4"], label: "ask the server's address"
+    "/usr/bin/ssh", arguments: ["boss", "tailscale ip -4"], label: "ask the server's address"
   ).trimmingCharacters(in: .whitespacesAndNewlines)
   let baseURL = try #require(
-    URL(string: "http://\(address):\(servedPort)"), "tailscale ip -4 on lab said '\(address)'")
+    URL(string: "http://\(address):\(servedPort)"), "tailscale ip -4 on boss said '\(address)'")
   try runCommand(
     "/usr/bin/curl",
     arguments: ["-fsS", "-m", "5", baseURL.appendingPathComponent("healthz").absoluteString],
