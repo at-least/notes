@@ -48,7 +48,8 @@ let package = Package(
     .testTarget(
       name: "NotesSyncTests",
       dependencies: [
-        "NotesSync", "NotesSyncTestSupport", .product(name: "OneDB", package: "OneDB"),
+        "NotesCrypto", "NotesAPI", "NotesSync", "NotesSyncTestSupport",
+        .product(name: "OneDB", package: "OneDB"),
       ],
       swiftSettings: strict
     ),

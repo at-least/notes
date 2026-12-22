@@ -42,7 +42,11 @@ let package = Package(
       ],
       swiftSettings: strict),
     .executableTarget(
-      name: "notes", dependencies: ["CBuild", "NotesHTTP", "NotesStore"], swiftSettings: strict),
+      name: "notes",
+      dependencies: [
+        "CBuild", "NotesHTTP", "NotesStore", .product(name: "Logging", package: "swift-log"),
+      ],
+      swiftSettings: strict),
     // What the binary says it was built from: a C macro carries a string from the build's environment, which no
     // Swift setting does, so a release is stamped without a tracked file edited
     .target(
@@ -52,7 +56,8 @@ let package = Package(
       ]),
     // The app's rehearsal's server (NotesCore's EndToEndTests): a port the system picks, the database it is given
     .executableTarget(
-      name: "RehearsalServer", dependencies: ["NotesHTTP", "NotesStore"],
+      name: "RehearsalServer",
+      dependencies: ["NotesHTTP", "NotesStore", .product(name: "Logging", package: "swift-log")],
       path: "Sources/RehearsalServer",
       swiftSettings: strict),
     .target(
