@@ -15,7 +15,7 @@ let package = Package(
   name: "notes-checks",
   platforms: [.macOS(.v26)],
   dependencies: [
-    .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.1.0")
+    .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.5.1")
   ],
   targets: [
     .executableTarget(
