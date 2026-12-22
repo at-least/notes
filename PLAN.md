@@ -36,6 +36,7 @@ These are settled; do not reopen them in code or in questions.
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
+| SwiftUI's `disabled` on a TextEditor leaves its NSTextView editable on macOS: one that has the focus, or is given it, takes keys | measured 2026-12-22 on macOS 27.2 (26B123), in an app of that one view |
 
 ## Architecture
 
@@ -522,7 +523,8 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   device. Restart the device, then try again. Notes that finished syncing are safe on the server.", with a "Try Again"
   that opens the notes afresh; no loop — a store does not heal by itself.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
-  first, ties by id, in-memory local search, New Note, swipe to delete with a five-second Undo offer — a locked note like any
+  first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the Edit menu's Delete too, with a
+  five-second Undo offer — a locked note like any
   other, whether the session holds a copy open or not (the delete closes the copy); the Undo restores the row with its
   blob, uploaded or not, and
   selects it at once when the delete had cleared the selection: a locked one shows its locked state, the prompt or the
@@ -665,8 +667,8 @@ a change whose tree is recorded is merged on that record.
    The gate's part `app` (`onegate.json`), on macOS, builds the app for both platforms and its
    iOS tests, then runs NotesCore's tests, a build of both apps in the Release configuration, which is refused when it
    holds what only a UI test is to reach (its flags, the fake server, the password set up for it), the iOS unit tests
-   and the iOS UI tests, each a step of its own. macOS UI
-   tests stay out (macOS 27.2 beta XCUITest infrastructure is unreliable: the reason is in AGENTS.md).
+   and the iOS UI tests, each a step of its own. The
+   macOS UI tests stay out, for the reason in AGENTS.md.
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.

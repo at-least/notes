@@ -50,12 +50,19 @@ session and cannot read out of the code.
     (`app/Notes/UITestPasswordSetUp.swift`). A test begins so, with `launchWithPasswordSetUp()`, unless it is about the
     setup or its session must hold the password from its start, as after a relaunch none does.
 - Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on lab over ssh (the rehearsal);
-  the macOS UI tests, as on macOS 27.2 beta the launch attaches no window scene and the runner crashes
-  (`Runner._applyScopingTraits`), run by hand on the mini:
-  `xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS test`. `command -v xcodebuild`
-  is to say `~/bin/xcodebuild`, which comes before `/usr/bin` on the PATH: for a test on `platform=macOS` it waits until
-  another project's macOS UI tests end, as two runs at once take each other's clicks on the one screen.
-  `/usr/bin/xcodebuild` does not wait.
+  the macOS UI tests, as `testASealInFlightHoldsTheEditorOfANoteOpenedDuringIt` fails on macOS (Traps, SwiftUI's
+  `disabled`), run by hand on the mini:
+  `xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS -derivedDataPath /private/tmp/notes-macos-ui-<run> test`,
+  `<run>` a name of the run's own.
+  - The derived data is on the internal disk. Xcode's own folder is on an external volume there, and at a test's first
+    failure the test runner reads the object files in it: macOS asks on the screen whether the runner may, and the run
+    stands still until the question is answered (2026-12-22). An agent does not press its buttons: it tells the user and
+    waits.
+  - The runner ends at each failed assertion and is started again, so the log's closing count is the last start's alone:
+    `xcrun xcresulttool get test-results summary --path <the run's .xcresult>` counts them all.
+  - `command -v xcodebuild` is to say `~/bin/xcodebuild`, which comes before `/usr/bin` on the PATH: for a test on
+    `platform=macOS` it waits until another project's macOS UI tests end, as two runs at once take each other's clicks on
+    the one screen. `/usr/bin/xcodebuild` does not wait.
 
 ## Conventions
 
@@ -72,5 +79,10 @@ session and cannot read out of the code.
 - Driving the macOS app by hand: `open -n <built Notes.app> --args -uitest-temp-store /tmp/<dir>` runs it against
   the fake server; the binary launched directly dies under the sandbox. A build on the DerivedData volume
   sometimes needs `codesign -f -s -` on `Notes.debug.dylib` and on the app again before it launches.
+- SwiftUI's `disabled` does not hold a TextEditor on macOS (PLAN.md, Assumptions), so on the Mac the editor takes typing
+  during a Lock press, which PLAN.md (App) rules out.
+- A macOS UI test that sets a password up leaves the item `com.newlix.notes.<its store's folder>` in the login Keychain,
+  as the test runner may not delete an item of the app's (errSecInvalidOwnerEdit).
+  `security delete-generic-password -s <the item's name>` does.
 - The mini's one screen is shared: another agent's run may hold the front. Check `frontmost` right before every
   keystroke. A `Notes` launch now and then comes up with no window (macOS 27.2 beta): relaunch.
