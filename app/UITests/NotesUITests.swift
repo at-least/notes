@@ -9,11 +9,14 @@ final class NotesUITests: XCTestCase {
   /// Whether a delete's Undo ends by itself, after 20 s and not the person's five. Else it stays, as a slow
   /// machine would press too late. Set before the test's first launch.
   private var undoOfferEnds = false
+  /// Settings of the system's for this test's launches alone, each a name and its value: the Mac's own are the person's.
+  private var systemSettings: [String: String] = [:]
 
   private func launchArguments(storeDirectory: URL, passwordSetUp: Bool) -> [String] {
     ["-uitest-temp-store", storeDirectory.path]
       + (undoOfferEnds ? ["-uitest-undo-offer-ends"] : [])
       + (passwordSetUp ? ["-uitest-password-set-up", Self.password] : [])
+      + systemSettings.flatMap { ["-\($0.key)", $0.value] }
   }
 
   // The asynchronous setUp and tearDown are this class's own to isolate on the main actor, as its tests are.
@@ -2435,6 +2438,73 @@ final class NotesUITests: XCTestCase {
       comesTrue(within: 30) { lockedRows(fresh).count == 2 },
       "the pressed note did not seal\(fresh.debugDescription)")
   }
+
+  #if os(macOS)
+    func testQuotesAndDashesStayAsTheyWereTyped() throws {
+      systemSettings = [
+        "NSAutomaticQuoteSubstitutionEnabled": "YES", "NSAutomaticDashSubstitutionEnabled": "YES",
+      ]
+      let app = try launchWithPasswordSetUp()
+      let typed = "\"quoted\" -- dashed "
+      createNote(app, text: typed)
+      let editor = app.textViews.firstMatch
+      XCTAssertEqual(
+        settledEditorText(editor, expected: typed), typed,
+        "the editor does not hold what was typed\n\(app.debugDescription)")
+      // macOS puts its own in their place a moment after they are typed.
+      XCTAssertFalse(
+        comesTrue(within: 2) { text(of: editor) != typed },
+        "the editor put other characters in place of those typed\n\(app.debugDescription)")
+    }
+
+    func testALockPressThatFailsGivesTheEditorBackAsItStood() throws {
+      let app = try launchWithPasswordSetUp()
+      // The typed password of one seal is the session's: a press on a later note then runs with no sheet.
+      _ = createAndLockNote(app, text: "First stash")
+      XCTAssertNotNil(waitForTheLocksPush(), "the locked note never reached the fake server")
+      try hold(.read)
+      createNote(app, text: "Pressed now")
+      for _ in "now" { app.typeKey(.leftArrow, modifierFlags: .shift) }
+      let lock = app.buttons["LockToolbar"]
+      click(lock)
+      XCTAssertTrue(waitUntilHeld(.read, timeout: 30), "the seal's keyring read was never held")
+
+      let editor = app.textViews.firstMatch
+      app.typeText("typed during the seal")
+      XCTAssertFalse(
+        comesTrue(within: 2) { text(of: editor) != "Pressed now" },
+        "the pressed note takes keystrokes during its seal\n\(app.debugDescription)")
+      app.typeKey("z", modifierFlags: .command)
+      XCTAssertFalse(
+        comesTrue(within: 2) { text(of: editor) != "Pressed now" },
+        "the pressed note takes an undo during its seal\n\(app.debugDescription)")
+
+      try release(.read) { $0["keyringBlob"] = ServerKeyring.unreadable }
+      XCTAssertTrue(
+        comesTrue(within: 60) { lock.exists && lock.isEnabled },
+        "the press did not end over the editor\n\(app.debugDescription)")
+      app.typeText("later")
+      XCTAssertEqual(
+        settledEditorText(editor, expected: "Pressed later"), "Pressed later",
+        "the editor lost its focus or its selection to the press\n\(app.debugDescription)")
+      app.typeKey("z", modifierFlags: .command)
+      app.typeKey("z", modifierFlags: .command)
+      XCTAssertTrue(
+        comesTrue(within: 5) { isEmptyEditor(editor) },
+        "what was typed before the press can no longer be undone\n\(app.debugDescription)")
+
+      app.typeKey("z", modifierFlags: [.command, .shift])
+      app.typeKey("z", modifierFlags: [.command, .shift])
+      XCTAssertEqual(
+        settledEditorText(editor, expected: "Pressed later"), "Pressed later",
+        "Redo did not bring the text back\n\(app.debugDescription)")
+      click(app.searchFields.firstMatch)
+      app.typeKey("z", modifierFlags: .command)
+      XCTAssertFalse(
+        comesTrue(within: 2) { text(of: editor) != "Pressed later" },
+        "an undo in the search field undid the note's text\n\(app.debugDescription)")
+    }
+  #endif
 
   /// The session keeps its setup password here: a press with it is what the swap refuses, and a sync would take the
   /// screen to unlock before the press (a note not yet edited schedules none).

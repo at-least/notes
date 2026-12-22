@@ -36,7 +36,6 @@ These are settled; do not reopen them in code or in questions.
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
-| SwiftUI's `disabled` on a TextEditor leaves its NSTextView editable on macOS: one that has the focus, or is given it, takes keys | measured 2026-12-22 on macOS 27.2 (26B123), in an app of that one view |
 
 ## Architecture
 

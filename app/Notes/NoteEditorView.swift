@@ -7,9 +7,6 @@ struct NoteEditorView: View {
   /// The number of the last New Note press that asked this note's editor for the focus.
   let focusRequest: UInt?
   let text: Binding<String>
-  #if os(macOS)
-    @FocusState private var isTextFocused: Bool
-  #endif
 
   /// A clean empty note came from another device and takes no focus.
   private var isBrandNew: Bool {
@@ -26,37 +23,19 @@ struct NoteEditorView: View {
     }
   }
 
-  @ViewBuilder
   private var editor: some View {
-    #if os(iOS)
-      MarkdownEditor(
-        text: text, focusesOnAppear: isBrandNew,
-        focusRequest: focusRequest
-      )
-      .padding(16)
-    #else
-      // Left to itself on this macOS (measured 2026-12-06), a TextEditor shows Helvetica 12 and starts its first
-      // line 5 pt in and 1 pt up.
-      TextEditor(text: text)
-        .font(.body)
-        .focused($isTextFocused)
-        .padding(.leading, -5)
-        .padding(.top, 1)
-        .frame(maxWidth: 640)
-        .frame(maxWidth: .infinity)
-        .padding(16)
-        .onAppear {
-          if focusRequest != nil || isBrandNew {
-            isTextFocused = true
-          }
-        }
-        // A press over the note already shown makes no new editor, so onAppear does not hear it.
-        .onChange(of: focusRequest) {
-          if focusRequest != nil {
-            isTextFocused = true
-          }
-        }
+    MarkdownEditor(
+      text: text, focusesOnAppear: isBrandNew,
+      focusRequest: focusRequest
+    )
+    #if os(macOS)
+      // An NSTextView starts its first line 5 pt in and 1 pt up (measured 2026-12-22).
+      .padding(.leading, -5)
+      .padding(.top, 1)
+      .frame(maxWidth: 640)
+      .frame(maxWidth: .infinity)
     #endif
+    .padding(16)
   }
 }
 
@@ -240,6 +219,131 @@ private struct MarkdownPreview: View {
       super.didMoveToWindow()
       if window != nil {
         onWindowArrival?()
+      }
+    }
+  }
+#endif
+
+#if os(macOS)
+  /// NSTextView, not TextEditor: SwiftUI's `disabled` leaves TextEditor's text view taking keys, and a TextEditor offers
+  /// no other way to hold it (macOS 27.2, measured 2026-12-22).
+  private struct MarkdownEditor: NSViewRepresentable {
+    @Binding var text: String
+    var focusesOnAppear: Bool
+    /// Read in updateNSView: a press over the note already shown makes no new view.
+    var focusRequest: UInt?
+
+    func makeNSView(context: Context) -> NSScrollView {
+      let scrollView = FocusTextView.scrollableTextView()
+      let textView = Self.textView(of: scrollView)
+      textView.delegate = context.coordinator
+      textView.font = .preferredFont(forTextStyle: .body)
+      textView.allowsUndo = true
+      // Markdown's quotes and dashes are kept as they were typed: a curly quote or a long dash is another character.
+      textView.isAutomaticQuoteSubstitutionEnabled = false
+      textView.isAutomaticDashSubstitutionEnabled = false
+      if focusesOnAppear {
+        textView.takeFocus()
+      }
+      return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+      let textView = Self.textView(of: scrollView)
+      context.coordinator.parent = self
+      if text != context.coordinator.exchangedText {
+        context.coordinator.exchangedText = text
+        textView.string = text
+        textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        // Its undos are of edits of the text replaced: one lands at a wrong place, or past the end.
+        textView.history.removeAllActions()
+      }
+      if focusRequest != context.coordinator.answeredRequest {
+        context.coordinator.answeredRequest = focusRequest
+        if focusRequest != nil {
+          textView.takeFocus()
+        }
+      }
+      // After the text: a hold ends an input method's composing, whose characters then come through textDidChange.
+      textView.isEditable = context.environment.isEnabled
+    }
+
+    func makeCoordinator() -> Coordinator {
+      Coordinator(self)
+    }
+
+    private static func textView(of scrollView: NSScrollView) -> FocusTextView {
+      guard let textView = scrollView.documentView as? FocusTextView else {
+        preconditionFailure(
+          "FocusTextView.scrollableTextView() made a \(String(describing: scrollView.documentView)), not a FocusTextView"
+        )
+      }
+      return textView
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+      var parent: MarkdownEditor
+      /// The text the view was last given, or gave. The view's own string is another while an input method composes, as
+      /// textDidChange is called for the finished characters alone: compared with it, each update would end the
+      /// composing.
+      var exchangedText: String?
+      var answeredRequest: UInt?
+
+      init(_ parent: MarkdownEditor) {
+        self.parent = parent
+      }
+
+      func textDidChange(_ notification: Notification) {
+        guard let textView = notification.object as? NSTextView else { return }
+        exchangedText = textView.string
+        parent.text = textView.string
+      }
+    }
+  }
+
+  private final class FocusTextView: NSTextView {
+    private var isFocusAsked = false
+
+    /// A view outside a window cannot have the focus: it is taken once the view is in one.
+    func takeFocus() {
+      isFocusAsked = true
+      takeAskedFocus()
+    }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      takeAskedFocus()
+    }
+
+    private func takeAskedFocus() {
+      // AppKit clears it as the view leaves its window, so it is never one that is gone.
+      guard isFocusAsked, let window = unsafe window else { return }
+      isFocusAsked = false
+      window.makeFirstResponder(self)
+    }
+
+    /// Its own, and undone here alone. The window's is undone wherever the focus is: of a text view that is held, that
+    /// takes the edit off the history and leaves the text.
+    let history = UndoManager()
+
+    override var undoManager: UndoManager? { history }
+
+    @objc func undo(_ sender: Any?) {
+      history.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+      history.redo()
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+      switch item.action {
+      case #selector(undo(_:)):
+        isEditable && history.canUndo
+      case #selector(redo(_:)):
+        isEditable && history.canRedo
+      default:
+        super.validateUserInterfaceItem(item)
       }
     }
   }
