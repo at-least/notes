@@ -1393,6 +1393,9 @@ final class AppModel {
       await landSeal(
         sealed ? .sealed : .gone, made: sealed ? made.withLock { $0 } : nil, of: id, with: password,
         generation)
+      // Once the lock has landed, as this can wait for a read: until `sealedHere` holds the note, a read of the list
+      // that finds it locked opens it again
+      if sealed { await store.clearRemovedTexts() }
     } catch {
       logFailure(error)
       await landSeal(.failed, made: nil, of: id, with: password, generation)

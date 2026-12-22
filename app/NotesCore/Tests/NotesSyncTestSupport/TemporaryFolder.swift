@@ -86,6 +86,16 @@ public func openStore(at path: URL) async throws -> LocalStore {
   return store
 }
 
+/// The files of the store at `path` that hold `text` ("" is the store's own, "-wal" its log), read as they stand: a
+/// store still open has not emptied its log.
+public func storeFiles(at path: URL, holding text: String) throws -> [String] {
+  try ["", "-wal", "-shm"].filter { suffix in
+    let file = URL(fileURLWithPath: path.path + suffix)
+    guard FileManager.default.fileExists(atPath: file.path) else { return false }
+    return try Data(contentsOf: file).range(of: Data(text.utf8)) != nil
+  }
+}
+
 /// Opens the store at `path` in the child process of an exit test, where no trait runs: the test makes the path with
 /// `tempStoreURL` outside the exit test's body and captures it.
 public func openStoreInExitTest(at path: URL) async throws -> LocalStore {

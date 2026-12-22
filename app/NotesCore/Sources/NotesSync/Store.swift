@@ -1,6 +1,9 @@
 public import Foundation
 import NotesCrypto
 import OneSQLite
+import os
+
+private let storeLog = Logger(subsystem: "com.newlix.notesapp", category: "store")
 
 /// A note id with a capital: the server takes lowercase ids alone, and the id in a blob's authenticated data must be
 /// the one on the wire.
@@ -34,6 +37,8 @@ private let epochKey = "epoch"
 private let resyncKey = "resync"
 /// The last revision an app write took: kept apart from the rows, so a removed row's revision is never taken again.
 private let revisionKey = "revision"
+/// Set once the file was vacuumed.
+private let vacuumedKey = "vacuumed"
 
 private let notesOpening: SQL = "CREATE TABLE notes"
 private let noteColumnsDDL: SQL = """
@@ -97,7 +102,8 @@ public final class LocalStore: Sendable {
   }
 
   /// Opens the store file at `path`, creating it when missing; a file with notes and no version stamp is rebuilt into
-  /// this build's table, its notes kept.
+  /// this build's table, its notes kept. What a program that ended too soon left in the files is cleared
+  /// (`clearRemovedTexts`).
   public static func open(path: URL) async throws -> LocalStore {
     let database = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
     do {
@@ -107,7 +113,9 @@ public final class LocalStore: Sendable {
       await database.close()
       throw error
     }
-    return LocalStore(database: database)
+    let store = LocalStore(database: database)
+    await store.clearRemovedTexts()
+    return store
   }
 
   /// Makes the schema in a new file and rebuilds an older one's table; a later build's file is refused.
@@ -131,6 +139,28 @@ public final class LocalStore: Sendable {
       }
     case let newer:
       throw LocalStoreError.newerFile(version: newer)
+    }
+  }
+
+  /// Takes every text that a write awaited before this call replaced or removed out of the store's files; writes wait
+  /// meanwhile. A failure is logged and not thrown: those writes stand, and the next call takes out what this one left.
+  public func clearRemovedTexts() async {
+    do {
+      let isVacuumed =
+        try await database.read { tx in
+          try tx.value("SELECT EXISTS (SELECT 1 FROM sync_state WHERE key = \(vacuumedKey))")
+        } ?? false
+      if !isVacuumed {
+        // The system's SQLite wrote the stores of the builds before 2026-12-13, and leaves a long text it removed in
+        // the file's free pages. Which SQLite wrote a file, the file does not say.
+        try await database.vacuum()
+        try await database.write { tx in try setSyncValue(vacuumedKey, to: "1", in: tx) }
+      }
+      try await database.emptyWriteAheadLog()
+    } catch {
+      storeLog.error(
+        "the text of a note locked or deleted may still be read in the store's files, until the next lock, sync or launch clears them: \(String(describing: error), privacy: .public)"
+      )
     }
   }
 
@@ -173,7 +203,8 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// Seals a live plain note's text into a locked blob; false when no live plain note has that id.
+  /// Seals a live plain note's text into a locked blob; false when no live plain note has that id. The text can be read
+  /// in the store's files until `clearRemovedTexts`.
   ///
   /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store.
   public func sealPlainNote(id: String, now: Int, seal: @Sendable (String) throws -> Data)

@@ -1740,7 +1740,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
 
 /// The store's file through a connection of its own, closed once `work` returns or throws.
 @discardableResult
-private func withFile<T>(_ url: URL, file: SQLiteFile, _ work: (SQLiteDatabase) async throws -> T)
+func withFile<T>(_ url: URL, file: SQLiteFile, _ work: (SQLiteDatabase) async throws -> T)
   async throws -> T
 {
   let db = try SQLiteDatabase(path: url.path, file: file)

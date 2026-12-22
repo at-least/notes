@@ -2116,6 +2116,43 @@ struct AppModelTests {
       model.detail == .lockedLook(LockedLine()), "the restored row's locked state does not stand")
   }
 
+  /// What takes the text out of the files waits for a read under way, and the note is shown locked before that.
+  @Test
+  func aLockIsShownWhileAReadHoldsTheStoresLogAndThenTheNotesTextLeavesItsFiles() async throws {
+    defer { keychain.delete() }
+    var waits = Self.unhurriedWaits
+    // No sync follows the lock, as one takes the text out too
+    waits.syncDelay = .seconds(3_600)
+    let model = try await launched(waits: waits)
+    let words = "words nobody is to read"
+    let id = try await noted(model, words)
+    await model.syncNow()
+    let reader = try SQLiteDatabase(path: storePath.path, file: .mustExist)
+    try TemporaryFolder.ofThisTest().atTheTestsEnd { await reader.close() }
+    let (reading, isReading) = AsyncStream<Void>.makeStream()
+    let mayEnd = DispatchSemaphore(value: 0)
+    defer { mayEnd.signal() }
+    let read = Task {
+      defer { isReading.finish() }
+      try await reader.read { tx in
+        let _: Int? = try tx.value("SELECT count(*) FROM notes")
+        isReading.finish()
+        mayEnd.wait()
+      }
+    }
+    for await _ in reading {}
+
+    try await locked(model, id: id)
+    #expect(model.detail == .lockedLook(LockedLine()))
+    try #require(try storeFiles(at: storePath, holding: words) != [], "the read held nothing")
+
+    mayEnd.signal()
+    try await read.value
+    try await waitUntil("the text to leave the store's files") {
+      try storeFiles(at: storePath, holding: words) == []
+    }
+  }
+
   @Test
   func aJustSealedNoteLeftAndSelectedAgainStaysOnTheJustSealedLook() async throws {
     defer { keychain.delete() }

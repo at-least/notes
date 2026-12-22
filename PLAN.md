@@ -36,6 +36,8 @@ These are settled; do not reopen them in code or in questions.
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
+| The system's SQLite (3.54.0, `secure_delete` 2) leaves a removed text of 18 KB in the file's free pages, one of 26 bytes not | measured 2026-12-22 on the mini, macOS 27.3.1 |
+| Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 
 ## Architecture
 
@@ -352,6 +354,27 @@ made or rebuilt. A file with no stamp gets the schema when it is new and is rebu
 table. The app never closes its store; `close()` returns once the file is closed and its `-wal` gone, for a caller
 that reads the file afterwards.
 
+**Removed texts**: SQLite writes zeros over a text that a write replaces or removes, but it writes them into its log:
+the `-wal` file keeps the pages as they were, and the file the text itself, until the log is copied into the file and
+emptied. `clearRemovedTexts` does that, by OneSQLite's `emptyWriteAheadLog()`:
+- after a lock, once the note is shown locked;
+- at the end of every sync run, however it ended: a pulled lock may have replaced a text here, and a deleted note's
+  text goes with it;
+- at every open, for a program that ended between a write and the call after it.
+
+The first call on a file vacuums it before, and marks that in `sync_state`: the builds before 2026-12-13 wrote the
+store by the system's SQLite, which leaves a long removed text in the file's free pages (Assumptions).
+
+The call waits for a read under way, for ten seconds at most, and the store's writes wait behind it; so do the end of a
+sync and the opening of the store. The app keeps no read open, so only another program that reads the file makes it wait
+long. A call that fails (such a read, a full disk) undoes no write: the note stays locked and is shown so. The
+failure is one line in the log (Records, `store`), and the screen says nothing. Nothing is tried again for it alone:
+each call takes out all that is left, and the sync that follows a lock by 2 s makes the next one.
+
+What it cannot reach: a copy of the files made before (a backup, a snapshot of the file system), and the disk's old
+blocks. A file system and an SSD do not overwrite the blocks they are given back: those of the emptied log, of a file a
+vacuum made shorter, and of the temporary file a vacuum writes.
+
 **Order**: a view starts no task of its own. An act the user asks for (a delete, a new note, an undo, an edit) goes
 to the model's one chain, `act`, and begins once the acts before it ended, so the store hears them as they were made:
 a Task started for each was seen reaching it in the other order. A selection lands the moment it is made; the note it
@@ -378,7 +401,8 @@ CREATE TABLE notes (
   )
 );
 CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "resume" = pull point, "epoch", "resync" flag,
-                                                                      -- "revision" = the last revision an editor write took
+                                                                      -- "revision" = the last revision an editor write took,
+                                                                      -- "vacuumed" flag (Removed texts)
 CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the current resync walk has returned
 ```
 
@@ -705,8 +729,8 @@ What is kept, and the query that reads it:
   and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy written.
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
   did not open, a lost session. `store`: each store refusal with the store's error (a value a row holds is left
-  out). `keychain`: a failed read or add
-  with its OSStatus. No password, key, note text, title or blob.
+  out), and each call that did not take the removed texts out of the store's files, with what held them.
+  `keychain`: a failed read or add with its OSStatus. No password, key, note text, title or blob.
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
   device connected).
 

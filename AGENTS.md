@@ -42,7 +42,8 @@ session and cannot read out of the code.
     NotesSyncAcceptanceTests`.
   - The server: `server/Tests/AcceptanceTests/`. Alone: `cd server && swift test --filter AcceptanceTests`.
   - The store's file from outside the store (an earlier build's file, a refused write): through OneSQLite, as the store
-    does; no target imports the system's `SQLite3`.
+    does; no target imports the system's `SQLite3`. A file with a removed text in its free pages, which OneSQLite never
+    leaves, is written by the program `/usr/bin/sqlite3`.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never `notes.example.com` or the user's master key.

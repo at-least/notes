@@ -91,6 +91,9 @@ public actor Sync {
     for line in record.lines {
       logger.log("\(line, privacy: .public)")
     }
+    // Whatever ended the run: a page it wrote before may have put a lock over a text, and the call after a lock may
+    // have failed
+    await store.clearRemovedTexts()
     return record
   }
 
