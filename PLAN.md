@@ -76,7 +76,8 @@ and the server's part.
 README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
 server/                 Swift package `notes-server`, built and tested on the mini and on boss
-  Package.swift         OneSQLite, Hummingbird 2 (HTTP), swift-log; every dependency at an exact version
+  Package.swift         OneSQLite, Hummingbird 2 (HTTP) and what NotesHTTP takes of its base (swift-nio,
+                        swift-http-types), swift-log, swift-service-lifecycle; every dependency at an exact version
   Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
                         serves until stopped

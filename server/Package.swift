@@ -20,6 +20,9 @@ let package = Package(
     .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.16.0"),
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, and only NotesHTTP imports it
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
+    // Hummingbird's base, named for what the HTTP target takes of it: the event loops the server runs on (NIOPosix) and
+    // the buffers a body is read into and written from (NIOCore)
+    .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
     // Hummingbird's base, named for the HTTP field types the HTTP target reads (a header by its name)
     .package(url: "https://github.com/apple/swift-http-types.git", exact: "1.8.0"),
     // the logging API Hummingbird logs through, and the server's own lines
@@ -35,8 +38,11 @@ let package = Package(
       name: "NotesHTTP",
       dependencies: [
         "NotesStore", .product(name: "Hummingbird", package: "hummingbird"),
+        .product(name: "HummingbirdCore", package: "hummingbird"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "Logging", package: "swift-log"),
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
       ],
