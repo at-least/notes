@@ -68,8 +68,9 @@ the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 
 ## Repository layout
 
-One repo, cloned on the mini and on boss. On the mini the gate runs every part (the app builds and tests on macOS
-alone), on boss and on GitHub's machine the rules and the server's part.
+One repo, kept on boss; the mini runs macOS's half of the gate on what boss's checkout holds (AGENTS.md, "On macOS"). On
+the mini the gate runs every part (the app builds and tests on macOS alone), on boss and on GitHub's machine the rules
+and the server's part.
 
 ```
 README.md               the one file for people; opens by saying agents write the project
@@ -638,7 +639,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   the field instead of squeezing the sentences into fewer lines.
   A form's first field takes the keyboard by itself once its screen or sheet has finished coming in, at once when
   nothing slides in: a field focused while its sheet slides in can leave the app standing still (`takesFirstFocus` in
-  `app/Notes/FirstFocus.swift` says how).
+  `app/Notes/FirstFocus.swift` says how). That order does not end the stall: on 2026-12-22 the app stood so on a simulator
+  of the mini after a locked note was opened, the keyboard's `pushAutocorrections` and SwiftUI's AsyncRenderer each
+  waiting for the other's lock (`testALeftLockedNoteAsksForThePasswordItWasLockedWithAndTheSessionKeepsItsOwn`).
 - On iPhone every password form's submit is the prominent button (setup's "Create Password", unlock, the lock sheet, the
   locked note's prompt, Change Password); macOS keeps the plain buttons. A running submit shows its spinner inside the
   button in place of its label, and the form's red sentence stands under the button, so neither moves the button. The
@@ -678,8 +681,8 @@ a change whose tree is recorded is merged on that record.
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
    `NotesCore/Tests/NotesSyncAcceptanceTests`, unit tests in `NotesCore/Tests/NotesSyncTests`. End-to-end test
    (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
-   `notes-rehearsal` on boss over ssh, starts it (a port the system picks, a database in its own directory) and runs
-   two `Sync` instances with separate stores against it.
+   `notes-rehearsal` of its own checkout on boss over ssh, starts it (a port the system picks, a database in its own
+   directory) and runs two `Sync` instances with separate stores against it.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. No test asks the real server: a UI test starts the app
@@ -717,8 +720,9 @@ What is kept, and the query that reads it:
 - The iOS test runs' output: of a run that failed, what xcodebuild printed and the run's `.xcresult`, its screenshots
   with it, in `~/.cache/onegate/failures` on the mini, for some days. The tests that took longest in the newest whole run:
   `onegate times`. The gate takes the app's stacks (`sample`) when it ends a run that printed nothing for ten minutes or
-  came to the step's bound; when a test goes on after XCTest said that the app's main thread did not come to rest,
-  nothing takes them.
+  came to the step's bound. Of a test that failed as the app's main thread was busy, XCTest itself puts a spindump, every
+  thread's stacks, among the test's attachments in the `.xcresult`: `xcrun xcresulttool export attachments --path <the
+  .xcresult> --output-path <folder>`.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on boss after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed. A line before 2026-12-16

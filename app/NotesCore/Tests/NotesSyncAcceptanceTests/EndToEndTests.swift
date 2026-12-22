@@ -22,11 +22,14 @@ func twoDevicesSyncThroughBossServer() async throws {
       "/usr/bin/ssh", arguments: ["boss", "\(kill) rm -rf \(remote) \(log)"], label: "cleanup")
   }
 
+  // The server of the checkout this file was compiled in, which lies in app/NotesCore/Tests/NotesSyncAcceptanceTests
+  let checkout = (0..<5).reduce(URL(filePath: #filePath)) { place, _ in
+    place.deletingLastPathComponent()
+  }
+  let server = checkout.appending(path: "server/").path(percentEncoded: false)
   try runCommand(
     "/usr/bin/rsync",
-    arguments: [
-      "-a", "--delete", "--exclude", ".build", "/Volumes/projects/notes/server/", "boss:\(remote)/",
-    ],
+    arguments: ["-a", "--delete", "--exclude", ".build", server, "boss:\(remote)/"],
     label: "rsync"
   )
   // The folder SwiftPM builds into differs by toolchain, so the build is asked where it put the binary.

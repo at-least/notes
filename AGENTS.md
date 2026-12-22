@@ -13,10 +13,11 @@ session and cannot read out of the code.
 ## Gates
 
 - `onegate test` runs the gate that `onegate.json` describes, before each stage's commit: OneGate's standard, every
-  check, and the test steps whose `reads` hold a change. The app builds on macOS alone, so a change to it is gated on the
-  mini, any other on boss. `onegate test --all`, every step of the system it runs on, runs at a push to main: Linux's on
-  GitHub's machine (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a tip that failed for no fault
-  of its own), macOS's on the mini, by its `onegate test-main`; by hand it runs once, before an app release.
+  check, and the test steps whose `reads` hold a change. The app builds on macOS alone, so a change to it is gated there
+  too ("On macOS", below), any other on boss alone. `onegate test --all`, every step of the system it runs on, runs at a
+  push to main: Linux's on GitHub's machine (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a tip
+  that failed for no fault of its own), macOS's on the mini, by its `onegate test-main`; by hand it runs once, before an
+  app release.
 - `onegate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
   a commit that has both is not gated again, and an app release asks it first. A run that failed on GitHub leaves a note
   on its commit in `refs/notes/gate-failed`.
@@ -25,14 +26,37 @@ session and cannot read out of the code.
   tried before its commit: a line for each thing its pattern names is written into a file it reads, and
   `onegate test rules` is to name every one. What the gate checks that no pattern says is a program in `checks/`, with
   its tests.
-- The iOS UI tests take about 15 minutes on the mini; run nothing heavy beside them, as a UI test fails under load. The gate
-  outlives a 10-minute background shell: `nohup onegate test > gate.log 2>&1 &`, then wait for that process to end
-  and read the log's last lines: a pass says so, and a failed run's last line names the check it stopped at or the
-  steps that failed. What a failed program printed is in the file the log names, kept for some days with the run's
-  `.xcresult`; a failed run on GitHub keeps it as an artifact: `gh run download <run>`.
+- A pass says so in the gate's last line, and a failed run's last line names the check it stopped at or the steps that
+  failed. What a failed program printed is in the file the log names, on the machine that ran it, kept for some days
+  with the run's `.xcresult`; a failed run on GitHub keeps it as an artifact: `gh run download <run>`.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one.
 - The repository is public, and so are its runs' logs, its notes and its commit messages: no address of a machine, mail
   address, key or person's data goes into any of them.
+
+## On macOS
+
+What the mini alone can do. Each command is run in the checkout on boss, in the folder named, and `on-mini` (dotfiles
+`bin/on-mini`) runs it on the mini on what the checkout holds, committed or not.
+
+- The app's half of the gate: `on-mini onegate test`. The iOS UI tests in it take about 15 minutes; run nothing heavy on
+  the mini beside them, as a UI test fails under load. The gate outlives a 10-minute background shell:
+  `nohup on-mini onegate test > gate.log 2>&1 &`, then wait for that process to end and read the log's last lines.
+- The rehearsal, `EndToEndTests`: two devices against the checkout's server, which the test builds and starts on boss
+  over ssh. No gate runs it. In `app/NotesCore`:
+  `on-mini env NOTES_E2E=1 swift test --filter twoDevicesSyncThroughBossServer`.
+- The macOS UI tests, which no gate runs either: a run takes the mini's one screen for about ten minutes and, at a test
+  that fails over products on the external volume, where the gate builds, stands still at a question (below).
+  `on-mini xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS -derivedDataPath /private/tmp/notes-macos-ui-<run> test`,
+  `<run>` a name of the run's own. The gate's check `project` makes `app/Notes.xcodeproj`, so a gate there comes first.
+  - The derived data is on the internal disk. Xcode's own folder is on an external volume there, and at a test's first
+    failure the test runner reads the object files in it: macOS asks on the screen whether the runner may, and the run
+    stands still until the question is answered (2026-12-22). An agent does not press its buttons: it tells the user and
+    waits.
+  - The runner ends at each failed assertion and is started again, so the log's closing count is the last start's alone:
+    `xcrun xcresulttool get test-results summary --path <the run's .xcresult>` on the mini counts them all.
+  - `on-mini bash -c 'command -v xcodebuild'` is to say `~/bin/xcodebuild`: for a test on `platform=macOS` it waits until
+    another project's macOS UI tests end, as two runs at once take each other's clicks on the one screen.
+    `/usr/bin/xcodebuild` does not wait.
 
 ## Where a new test goes
 
@@ -50,20 +74,6 @@ session and cannot read out of the code.
     `-uitest-password-set-up <password>` beside it has the app set that password up before it opens, by its own code
     (`app/Notes/UITestPasswordSetUp.swift`). A test begins so, with `launchWithPasswordSetUp()`, unless it is about the
     setup or its session must hold the password from its start, as after a relaunch none does.
-- Out of the gate: `NOTES_E2E=1` runs `EndToEndTests` against a server built on boss over ssh (the rehearsal);
-  the macOS UI tests, as a run takes the mini's one screen for about ten minutes and, at a test that fails over products
-  on the external volume, where the gate builds, stands still at a question (below), run by hand on the mini:
-  `xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS -derivedDataPath /private/tmp/notes-macos-ui-<run> test`,
-  `<run>` a name of the run's own.
-  - The derived data is on the internal disk. Xcode's own folder is on an external volume there, and at a test's first
-    failure the test runner reads the object files in it: macOS asks on the screen whether the runner may, and the run
-    stands still until the question is answered (2026-12-22). An agent does not press its buttons: it tells the user and
-    waits.
-  - The runner ends at each failed assertion and is started again, so the log's closing count is the last start's alone:
-    `xcrun xcresulttool get test-results summary --path <the run's .xcresult>` counts them all.
-  - `command -v xcodebuild` is to say `~/bin/xcodebuild`, which comes before `/usr/bin` on the PATH: for a test on
-    `platform=macOS` it waits until another project's macOS UI tests end, as two runs at once take each other's clicks on
-    the one screen. `/usr/bin/xcodebuild` does not wait.
 
 ## Conventions
 
