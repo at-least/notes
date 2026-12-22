@@ -1022,7 +1022,7 @@ final class AppModel {
     return try await withThrowingTaskGroup(of: RewrappedNote?.self) { group in
       for row in locked {
         guard let oldBlob = row.blob else {
-          preconditionFailure(
+          fatalError(
             "a living locked row holds its blob (the store's CHECK); \(row.id) has none")
         }
         // Only a copy current with the row: one a pull moved under (or an edit moved on) would seal its text over
@@ -1117,7 +1117,7 @@ final class AppModel {
     var left: [LeftNote] = []
     for row in rows where !written.contains(row.id) {
       guard let blob = row.blob else {
-        preconditionFailure(
+        fatalError(
           "a living locked row holds its blob (the store's CHECK); \(row.id) has none")
       }
       do {

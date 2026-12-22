@@ -543,9 +543,9 @@ private func setSyncValue(_ key: String, to value: String, in tx: SQLiteWriteTx)
 
 /// A blob that is not a locked note's would be stored as one and sent as one: the process stops first.
 private func requireLocked(_ blob: Data, id: String) {
-  precondition(
-    NotesCrypto.isLockedNote(blob),
-    "a locked-blob write on \(id) with a blob without the 0x02 format byte")
+  guard NotesCrypto.isLockedNote(blob) else {
+    fatalError("a locked-blob write on \(id) with a blob without the 0x02 format byte")
+  }
 }
 
 public struct BlobChange: Equatable, Sendable {

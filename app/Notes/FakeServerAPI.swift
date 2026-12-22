@@ -67,7 +67,7 @@ import NotesSync
       do {
         return try Data(contentsOf: fileURL)
       } catch {
-        preconditionFailure("the fake server's state file \(fileURL.path) cannot be read: \(error)")
+        fatalError("the fake server's state file \(fileURL.path) cannot be read: \(error)")
       }
     }
 
@@ -75,7 +75,7 @@ import NotesSync
       do {
         return try JSONDecoder().decode(State.self, from: data)
       } catch {
-        preconditionFailure(
+        fatalError(
           "the fake server's state file \(fileURL.path) does not decode: \(error)")
       }
     }
@@ -119,7 +119,7 @@ import NotesSync
       guard let key = try masterKey() else { throw NotesAPIError.badResponse }
       for (id, text) in state.edits.sorted(by: { $0.key < $1.key }) {
         guard var row = state.notes[id] else {
-          preconditionFailure("the edit scripted for \(id) names no row the server holds")
+          fatalError("the edit scripted for \(id) names no row the server holds")
         }
         row.blob = try NotesCrypto.encryptNote(text, id: id, key: key)
         row.version += 1
@@ -222,7 +222,7 @@ import NotesSync
 
     func replaceRow(_ id: String, with blob: Data, updatedAt: Int) throws {
       guard var row = state.notes[id] else {
-        preconditionFailure("no row \(id) stands on the server to replace")
+        fatalError("no row \(id) stands on the server to replace")
       }
       row.blob = blob
       row.version += 1

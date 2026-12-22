@@ -274,7 +274,7 @@ private struct MarkdownPreview: View {
 
     private static func textView(of scrollView: NSScrollView) -> FocusTextView {
       guard let textView = scrollView.documentView as? FocusTextView else {
-        preconditionFailure(
+        fatalError(
           "FocusTextView.scrollableTextView() made a \(String(describing: scrollView.documentView)), not a FocusTextView"
         )
       }

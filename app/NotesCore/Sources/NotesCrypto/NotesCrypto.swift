@@ -77,7 +77,7 @@ public enum NotesCrypto: Sendable {
   static func seal(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
     let sealed = try AES.GCM.seal(plain, using: key, authenticating: aad)
     guard let combined = sealed.combined else {
-      preconditionFailure("AES.GCM.seal's default 12-byte nonce always has a combined form")
+      fatalError("AES.GCM.seal with its default nonce gave a box with no combined form")
     }
     return combined
   }

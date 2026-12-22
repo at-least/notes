@@ -43,7 +43,7 @@ extension View {
 
       @available(*, unavailable)
       required init?(coder: NSCoder) {
-        preconditionFailure("Probe is made in code alone")
+        fatalError("init(coder:) was called on ArrivalProbe.Probe, which is made in code alone")
       }
 
       override func loadView() {

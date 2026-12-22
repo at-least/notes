@@ -10,7 +10,7 @@ import os
 
 private let serverURL: URL = {
   guard let url = URL(string: "https://notes.example.com") else {
-    preconditionFailure("the server URL literal is a valid URL")
+    fatalError("the server's address written in NotesApp.swift is no valid URL")
   }
   return url
 }()
@@ -20,7 +20,7 @@ private let storeDirectory: URL = {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
       .first
   else {
-    preconditionFailure("the user domain always has an Application Support folder")
+    fatalError("the system names no Application Support folder to keep the notes in")
   }
   return support.appendingPathComponent("Notes", isDirectory: true)
 }()
