@@ -17,7 +17,7 @@ let package = Package(
     .executable(name: "notes-rehearsal", targets: ["RehearsalServer"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/at-least/OneDB.git", exact: "0.14.0"),
+    .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.16.0"),
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, and only NotesHTTP imports it
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
     // Hummingbird's base, named for the HTTP field types the HTTP target reads (a header by its name)
@@ -29,7 +29,7 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "NotesStore", dependencies: [.product(name: "OneDB", package: "OneDB")],
+      name: "NotesStore", dependencies: [.product(name: "OneSQLite", package: "OneSQLite")],
       swiftSettings: strict),
     .target(
       name: "NotesHTTP",
@@ -65,12 +65,15 @@ let package = Package(
       swiftSettings: strict),
     .testTarget(
       name: "NotesStoreTests",
-      dependencies: ["NotesStore", "ServerTestSupport", .product(name: "OneDB", package: "OneDB")],
+      dependencies: [
+        "NotesStore", "ServerTestSupport", .product(name: "OneSQLite", package: "OneSQLite"),
+      ],
       swiftSettings: strict),
     .testTarget(
       name: "AcceptanceTests",
       dependencies: [
-        "NotesHTTP", "NotesStore", "ServerTestSupport", .product(name: "OneDB", package: "OneDB"),
+        "NotesHTTP", "NotesStore", "ServerTestSupport",
+        .product(name: "OneSQLite", package: "OneSQLite"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
       ],

@@ -1,5 +1,5 @@
 public import Foundation
-import OneDB
+import OneSQLite
 
 /// A note as the server keeps it. On the wire it is `id`, `version`, `deleted`, `blob` and `updated_at`; `seq` is the
 /// server's own and stays here.

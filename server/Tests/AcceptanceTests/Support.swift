@@ -3,7 +3,7 @@ import Logging
 import NIOCore
 import NotesHTTP
 import NotesStore
-import OneDB
+import OneSQLite
 import ServerTestSupport
 import Synchronization
 import Testing

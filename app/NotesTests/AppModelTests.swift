@@ -3,7 +3,7 @@ import Foundation
 import NotesAPI
 import NotesCrypto
 import NotesSync
-import OneDB
+import OneSQLite
 import Security
 import Testing
 import os

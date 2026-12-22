@@ -14,7 +14,7 @@
           "check": "server-acceptance-over-http",
           "why": "Support.swift, the harness, makes the store the server serves",
           "refuse-lines": {
-            "pattern": "@testable|Store\\(path:|store\\.(putNote|deleteNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneDB",
+            "pattern": "@testable|Store\\(path:|store\\.(putNote|deleteNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneSQLite",
             "among": ["server/Tests/AcceptanceTests"],
             "except": ["server/Tests/AcceptanceTests/Support.swift"]
           },
@@ -23,7 +23,7 @@
         {
           "check": "one-sqlite",
           "refuse-lines": { "pattern": "import SQLite3", "among": ["app"] },
-          "fix": "the store's file is reached through OneDB alone, not the system's SQLite: import OneDB"
+          "fix": "the store's file is reached through OneSQLite alone, not the system's SQLite: import OneSQLite"
         },
         {
           "check": "app-test-files-are-removed",

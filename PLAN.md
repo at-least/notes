@@ -73,8 +73,8 @@ on lab and on GitHub's machine the rules and the server's part.
 README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
 server/                 Swift package `notes-server`, built and tested on the mini and on lab
-  Package.swift         OneDB, Hummingbird 2 (HTTP), swift-log; every dependency at an exact version
-  Sources/NotesStore/   Store.swift: the schema and the queries, over OneDB
+  Package.swift         OneSQLite, Hummingbird 2 (HTTP), swift-log; every dependency at an exact version
+  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
                         serves until stopped
   Sources/notes/        the deployed executable: no flags; constants for the listen address and database path
@@ -105,7 +105,7 @@ app/
   NotesTests/           unit tests of the app's decisions and of the model over a store of its own
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
-                        target); no UI, and one dependency, OneDB. Test targets: NotesSyncAcceptanceTests
+                        target); no UI, and one dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests
                         (entry points only), NotesSyncTests, NotesCryptoTests, and NotesSyncTestSupport,
                         which holds the fake server (FakeNotesAPI)
 ```
@@ -157,7 +157,7 @@ CREATE TABLE keyring (
 );
 ```
 
-Through OneDB, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign keys
+Through OneSQLite, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign keys
 enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
 `max(seq)+1` cannot race. Each write is one `BEGIN IMMEDIATE` transaction that is never cancelled by its client leaving (Hummingbird cancels no
 request whose client went away, and a test holds it): it is committed or rolled back whole. A commit SQLite refuses answers 500 and is
@@ -338,7 +338,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ## Client store and sync (NotesSync: LocalStore, Sync)
 
-SQLite through [OneDB](https://github.com/at-least/OneDB), the release `Package.swift` names; it carries its own
+SQLite through [OneSQLite](https://github.com/at-least/OneSQLite), the release `Package.swift` names; it carries its own
 SQLite, so no target imports the system's (`SQLite3`). One file in the app container: a writer and four readers, each
 on a thread of its own, WAL, foreign keys enforced, every commit synced. Every store call is awaited and runs off the
 main actor; a write is one transaction, and the seal of a lock runs inside it, so no other write lands between the
@@ -633,7 +633,7 @@ fails ends the gate at once. A test step that fails is named and the other test 
 failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree, and
 a change whose tree is recorded is merged on that record.
 
-1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneDB), `NotesHTTP` (the
+1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneSQLite), `NotesHTTP` (the
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
@@ -661,7 +661,7 @@ a change whose tree is recorded is merged on that record.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. No test asks the real server: a UI test starts the app
    with the fake one, and the app the unit tests are loaded into opens no store and makes no API client
    (`app/Notes/DebugLaunch.swift`). A test that reaches the store's file from outside the
-   store does so through OneDB too (a file an earlier build left, a trigger that refuses a write): the unit-test
+   store does so through OneSQLite too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's part `app` (`onegate.json`), on macOS, builds the app for both platforms and its
    iOS tests, then runs NotesCore's tests, a build of both apps in the Release configuration, which is refused when it

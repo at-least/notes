@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import NotesSyncTestSupport
-import OneDB
+import OneSQLite
 import Synchronization
 import Testing
 

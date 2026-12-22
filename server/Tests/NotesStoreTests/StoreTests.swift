@@ -1,6 +1,6 @@
 import Foundation
 import NotesStore
-import OneDB
+import OneSQLite
 import ServerTestSupport
 import Testing
 
@@ -127,7 +127,7 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
 
 @Test func aStoreKeepsAWal() async throws {
   try await withStore { _, path in
-    // OneDB answers the journal mode of a write alone: a read's connection is set to read only
+    // OneSQLite answers the journal mode of a write alone: a read's connection is set to read only
     let mode: String = try await readInAWrite(path) { tx in
       let value: String = try tx.value("PRAGMA journal_mode") ?? ""
       return value

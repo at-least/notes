@@ -1,6 +1,6 @@
 public import Foundation
 import NotesCrypto
-import OneDB
+import OneSQLite
 
 /// A note id with a capital: the server takes lowercase ids alone, and the id in a blob's authenticated data must be
 /// the one on the wire.
