@@ -202,6 +202,31 @@ struct DecisionsTests {
     }
   }
 
+  @Test
+  func aPressOverAnotherDevicesLockTellsOfAPlainCopyWhereOneCanStandAndNoOtherTryIsLeft() {
+    typealias Row = (found: SealEnd, isTypedInto: Bool, mayHaveAPushsCopy: Bool, end: SealEnd)
+    func end(_ row: Row, _ password: KeyPassword) -> SealEnd {
+      Decisions.sealEndOverAnotherDevicesLock(
+        row.found, password: password, isTypedInto: row.isTypedInto,
+        mayHaveAPushsCopy: row.mayHaveAPushsCopy)
+    }
+    let ofBoth: [Row] = [
+      (.sealed, true, false, .sealed), (.sealed, true, true, .copySealed),
+      (.gone, false, false, .gone), (.gone, true, false, .lockedElsewhere),
+      (.gone, false, true, .lockedElsewhere), (.refused, true, true, .refused),
+      (.noRecord, true, true, .noRecord), (.failed, false, false, .failed),
+    ]
+    for row in ofBoth {
+      #expect(end(row, .session("pw")) == row.end)
+      #expect(end(row, .typed("pw")) == row.end)
+    }
+    for failure: SealEnd in [.failed, .unreachable, .damaged] {
+      let row: Row = (failure, true, false, .lockedElsewhere)
+      #expect(end(row, .session("pw")) == .lockedElsewhere)
+      #expect(end(row, .typed("pw")) == failure, "the sheet is there to try again")
+    }
+  }
+
   @Test func aSealIsWrittenOnlyUnderAPasswordTheSessionStillHoldsOrATypedOneWhereItHoldsNone() {
     for password: KeyPassword in [.typed("pw"), .session("pw")] {
       #expect(Decisions.sealsUnder(password, held: "pw"))

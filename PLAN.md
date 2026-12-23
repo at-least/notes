@@ -544,12 +544,12 @@ turn a sync may have locked the note and the session's password opened it. One t
 the open copy's blob alone, and is dropped where the row holds another blob than the copy was opened from. So does what
 is typed on over a refused edit of a plain note that this session locked and opened since (`Session.standingRun`). Four
 orders are not held to this yet. A text typed into a plain note and meant to be locked stands in a plain copy, which
-goes up, where a push that sends it meets another device's lock before the seal is written; the press says so. A refused
-edit of a plain note which another device then locked is still shown over that lock once it opens by itself, and what is
-typed on goes into a plain copy, as the open copy's blob would take the other device's text away. An edit of an open
-locked note that waits while a sync closes the copy and the note opens again by itself is written into the new copy's
-blob, over the other device's text. One that waits while the note comes back plain finds a plain row and is written into
-it.
+goes up, where a push that sends it meets another device's lock before the seal is written. The press says so as it
+ends; a lock sheet that is cancelled does not, nor a press whose note another device deleted by then. A refused edit of
+a plain note which another device then locked is still shown over that lock once it opens by itself, and what is typed
+on goes into a plain copy, as the open copy's blob would take the other device's text away. An edit of an open locked
+note that waits while a sync closes the copy and the note opens again by itself is written into the new copy's blob,
+over the other device's text. One that waits while the note comes back plain finds a plain row and is written into it.
 
 The editor shows the store's text once the list is read after the last edit (Order, above): a sync that replaces a clean
 open note's text (another device's edit) is followed by the editor, which shows the new text with the caret at its end;
@@ -753,8 +753,10 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   finds its note locked by another device closes its sheet; where something was typed into the note here that is not
   known to be locked, it says "Another device locked this note first. What you typed here may be in a conflicted copy
   that isn't locked." That is any text the server had not taken as the press began or that the note's row took after,
-  and any edit whose copy the press did not lock. A failed press's sentence stands under its note until the selection
-  leaves the note or the session ends; a later Lock press tries again.
+  and any edit whose copy the press did not lock. A press with the session's password says it in the place of any
+  failure it met, as a locked note takes no other press; the sheet says its failure and can be tried again. A failed
+  press's sentence stands under its note until the selection leaves the note, the session ends or Lock is pressed again,
+  on this note or another.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
   incorrect. Try again." and clear the field; a blob in a format this reader does not know says "This note was locked by
   a newer version of Notes. Update Notes on this device to open it." and keeps the typing. Opening is local crypto: no

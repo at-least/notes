@@ -499,7 +499,7 @@ enum SealEnd: Equatable {
   case copySealed
   /// Another device had locked the note, and nothing was locked of what was typed into it.
   case lockedElsewhere
-  /// Nothing is left to lock, and nothing typed here is outside a lock.
+  /// Nothing is left to lock: the note is gone, or another device locked it and nothing was typed into it here.
   case gone
   case noRecord
   case refused
@@ -608,16 +608,19 @@ struct Session {
   }
 
   /// Begins a Lock press on the note of `press`, or its sheet.
+  @MainActor
   mutating func press(_ press: Seal) {
     seal = press
     pressedRun = typing[press.noteID]?.run
-    pressedUnsent = notes.contains { $0.id == press.noteID && $0.isDirty }
+    // An edit just stored is in the list only once it is read again
+    pressedNoteMayHaveAPushsCopy =
+      pressedRun?.isStored == true
+      || notes.contains { $0.id == press.noteID && $0.isDirty }
   }
 
-  /// Whether a push can have put what was typed into the pressed note into a plain copy, as it found the note locked by
-  /// another device: only of a text the note's row took and the server had not.
-  @MainActor var pressedNoteMayHaveAPushsCopy: Bool {
-    pressedUnsent || pressedRun?.isStored == true
+  /// An edit of `id` is in its row: a push can send it before the Lock press on the note ends.
+  mutating func noteStoredEdit(of id: String) {
+    if seal?.noteID == id { pressedNoteMayHaveAPushsCopy = true }
   }
 
   /// The store refused the edit that left `text`: the last text typed stands, this one or a later one's.
@@ -693,8 +696,9 @@ struct Session {
   /// The edits last typed into the note of the last Lock press, up to the press or before it held the editor. Kept here
   /// as their typing ends with a read of the list, which can land before the seal's turn.
   private(set) var pressedRun: EditRun?
-  /// Whether the server lacked the text of that note as the press began.
-  private(set) var pressedUnsent = false
+  /// Whether a push can have put what was typed into that note into a plain copy, as it found the note locked by another
+  /// device: only of a text the note's row holds and the server had not taken as the press began.
+  private(set) var pressedNoteMayHaveAPushsCopy = false
   var change = ChangeForm()
   var keptCommit: KeptCommit?
   /// A kept commit's write and settle while they run: a change pressed meanwhile waits for them.
@@ -1607,7 +1611,10 @@ final class AppModel {
     switch end {
     case .stored:
       run.end(storing: text)
-      land(generation) { $0.takeEdit(of: id, in: run) }
+      land(generation) { session in
+        session.takeEdit(of: id, in: run)
+        session.noteStoredEdit(of: id)
+      }
     case .kept(let copy):
       run.end(keptIn: copy)
       land(generation) { $0.takeEdit(of: id, in: run) }
@@ -1891,24 +1898,16 @@ final class AppModel {
       defer { sealWrite = nil }
       switch try await write.value {
       case .sealed(let row):
-        let end: SealEnd =
-          id != pressed && self.session?.pressedNoteMayHaveAPushsCopy == true
-          ? .copySealed : .sealed
         await landSeal(
-          end, sealed: row, foundLocked: [lockedElsewhere], of: pressed, with: password,
+          .sealed, sealed: row, foundLocked: [lockedElsewhere], of: pressed, with: password,
           generation)
         return .sealed
       case .notPlain(let locked):
         if id == pressed, let copy = self.session?.pressedRun?.copy {
           return .typedInto(copy, beside: locked)
         }
-        // A push's copy is known to no note but by its title, so it is told of and not locked
-        let isTypedInto =
-          self.session?.pressedRun != nil || self.session?.pressedNoteMayHaveAPushsCopy == true
-        let end: SealEnd =
-          (locked ?? lockedElsewhere) != nil && isTypedInto ? .lockedElsewhere : .gone
         await landSeal(
-          end, foundLocked: [lockedElsewhere, locked], of: pressed, with: password, generation)
+          .gone, foundLocked: [lockedElsewhere, locked], of: pressed, with: password, generation)
         return .ended
       }
     } catch {
@@ -1925,9 +1924,18 @@ final class AppModel {
   /// The press ends in the landing that shows its note locked, by this device or another: an editor given back over the
   /// note's plain text takes keys, and a read of the list after the seal can be refused or superseded.
   private func landSeal(
-    _ end: SealEnd, sealed: Note? = nil, foundLocked: [Note?] = [], of id: String,
+    _ found: SealEnd, sealed: Note? = nil, foundLocked: [Note?] = [], of id: String,
     with password: KeyPassword, _ generation: UInt
   ) async {
+    guard generation == routeGeneration, let pressed = session else { return }
+    let isLockedElsewhere =
+      foundLocked.contains { $0 != nil } || pressed.notes.contains { $0.id == id && $0.isLocked }
+    let end =
+      isLockedElsewhere
+      ? Decisions.sealEndOverAnotherDevicesLock(
+        found, password: password, isTypedInto: pressed.pressedRun != nil,
+        mayHaveAPushsCopy: pressed.pressedNoteMayHaveAPushsCopy)
+      : found
     let outcome = Decisions.sealOutcome(
       end, of: id, password: password, selectedID: selectedNoteID)
     if end == .copySealed || end == .lockedElsewhere {

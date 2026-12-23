@@ -3041,7 +3041,7 @@ struct AppModelTests {
     _ push: PushOfTypedText
   ) async throws {
     defer { keychain.delete() }
-    var model = try await launched()
+    var model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let id = try await noted(model, "A")
     await model.syncNow()
     if push == .answeredWhileTheSheetIsUp {
@@ -3080,17 +3080,36 @@ struct AppModelTests {
     #expect(!log.contains { $0.contains("private") }, "the log holds what was typed")
   }
 
-  @Test
-  func aLockPressThatLocksTheCopyOfTheLastEditSaysThatAPushMayHaveMadeAnother() async throws {
+  enum StoreOfTheFirstEdit: CaseIterable {
+    case beforeThePress
+    case beforeThePressAndNotListed
+    case afterThePress
+  }
+
+  /// The first edit's push makes a copy and the last edit one of its own, which the press locks.
+  @Test(arguments: StoreOfTheFirstEdit.allCases)
+  func aLockPressThatLocksTheCopyOfTheLastEditSaysThatAPushMayHaveMadeAnother(
+    _ stored: StoreOfTheFirstEdit
+  ) async throws {
     defer { keychain.delete() }
-    let model = try await launched()
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let other = try await noted(model, "other")
     let id = try await noted(model, "A")
     await model.syncNow()
     _ = try await lockElsewhere(id, "from elsewhere")
-    try await edit("Ax", into: id, of: model)
+    if stored == .beforeThePressAndNotListed {
+      try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
+    }
+    if stored != .afterThePress { try await edit("Ax", into: id, of: model) }
+    try #require(model.selectedNote?.isDirty == (stored == .beforeThePress))
+    await line.holdNextKeyringRead()
+    model.pressLock()
+    try await waitUntil("the press at its read of the record") { await line.heldReadCount == 1 }
+    if stored == .beforeThePressAndNotListed { try await readTheListAgain(spoiled: other) }
+    if stored == .afterThePress { try await edit("Ax", into: id, of: model) }
     let release = holdTheActs(of: model)
     try type("Axy", into: id, of: model)
-    model.pressLock()
+    await line.releaseHeldRead()
     try await waitUntil("the seal's turn asked for") { model.actsLeft == 3 }
     await model.syncNow()
     try #require(model.selectedNote?.isLocked == true, "the sync did not bring the lock")
@@ -3111,7 +3130,7 @@ struct AppModelTests {
     sessionHoldsPassword: Bool
   ) async throws {
     defer { keychain.delete() }
-    var model = try await launched()
+    var model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let id = try await noted(model, "A")
     await model.syncNow()
     if !sessionHoldsPassword {
@@ -3141,18 +3160,43 @@ struct AppModelTests {
   }
 
   @Test
-  func aLockPressThatCannotLockTheCopyItsNotesTypingWentIntoSaysSoAndTheCopyStays() async throws {
+  func aLockPressThatCannotLockTheCopyItsNotesTypingWentIntoSaysThatItStaysPlain() async throws {
     defer { keychain.delete() }
     let (model, id, blob, release) = try await pressLockAsAnotherDevicesLockArrives()
-    try await exec(
-      "CREATE TRIGGER refuse_seal BEFORE UPDATE ON notes WHEN NEW.blob IS NOT NULL "
-        + "BEGIN SELECT RAISE(ABORT, 'refused'); END")
+    try await refuseSeals()
 
     release()
     try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
-    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    #expect(
+      model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst),
+      "the press asks to be tried again on a note that is locked already")
     #expect(try await stored(id)?.blob == blob)
     #expect(copiedTexts(model) == ["Ax"])
+  }
+
+  @Test
+  func aLockSheetThatCannotLockTheCopyItsNotesTypingWentIntoLocksItAtTheNextTry() async throws {
+    defer { keychain.delete() }
+    let (model, id, _, release) = try await pressLockAsAnotherDevicesLockArrives(
+      .pressedAfterTheKeyWithThePasswordAskedFor)
+    try await refuseSeals()
+    release()
+    try await waitUntil("the sheet's sentence") {
+      model.lockSheet == LockSheet(noteID: id, failure: .couldNotLock)
+    }
+    try #require(copiedTexts(model) == ["Ax"])
+
+    try await exec("DROP TRIGGER refuse_seal")
+    await model.submitLockSheet(noteID: id, password: "pw")
+    #expect(model.lockSheet == nil)
+    #expect(model.lockPress == nil)
+    #expect(copiedTexts(model) == [], "the copy stays plain")
+  }
+
+  private func refuseSeals() async throws {
+    try await exec(
+      "CREATE TRIGGER refuse_seal BEFORE UPDATE ON notes WHEN NEW.blob IS NOT NULL "
+        + "BEGIN SELECT RAISE(ABORT, 'refused'); END")
   }
 
   @Test
