@@ -198,7 +198,8 @@ journal says how it is moved away, with its `-wal`; one with another stamp is of
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
 `versions` as `base`, `{}` where the note has no row, and `same_as_base` false, which makes it a new version. A blob
 written under the versions that stand there would be a second text of one name, and the devices that hold the first would
-see nothing new and write over it.
+see nothing new and write over it. The put replaces the text that stands, whichever is newer: which text of a database
+that was replaced is to come back is said in Deploy, "A database that goes back".
 
 Through OneSQLite, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign keys
 enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
@@ -771,9 +772,58 @@ a change whose tree is recorded is merged on that record.
       seconds are for the ten the store waits for a lock another process holds. Where none of the lines is there, the
       start ended in words none of them has, as a `Fatal error:` does, or has not come so far yet: all of this start's lines
       are read, `journalctl -u notes --since "$now"`.
-   5. The folder of step 1 stays until every device has synced. A save that is in it alone is in `revisions` of its
-      `notes.db`, with a `created_at` later than any the copy came with, and comes back as a revision is put back, by a
-      PUT (Schema). Then the folder may go.
+   5. The folder of step 1 stays until every device has synced, as the devices bring most of the later saves back
+      themselves, and may have typed on from them. What is in the folder alone then comes back by hand, on boss:
+      - First the folder's keyring is held against the server's, with this command on the `notes.db` of each:
+        `sqlite3 -readonly <notes.db> "select json_extract(cast(blob as text), '\$.keyID') from keyring"`. Unless both
+        print the same `keyID`, nothing is put from the folder: a blob sealed under another master key ends each device's
+        sync.
+      - Which notes have something to bring back is read from the two `notes` tables. `revisions` does not tell, as it has
+        no `versions` and a text is sealed anew at each push: a save that a device brought back, and typed on from, stands
+        there like one that is lost, and put back it would replace the newer text. The query below is saved in a file,
+        `<folder>` in it replaced by the folder's path, and run with
+        `sqlite3 -readonly /srv/db/notes/notes.db < <that file>`. It leaves out each note where the server's `versions`
+        cover the folder row's. For each other it prints the id and what is so of it, and writes the put's body into
+        `<folder>/<id>.json`: the folder row's blob, or `deleted` true and a null blob, with both rows' `versions` as
+        `base`, so that the note is not listed again once it is put.
+
+        ```sql
+        attach 'file:<folder>/notes.db?mode=ro' as folder;
+        select f.id,
+          case
+            when s.id is null then 'the server has no such note'
+            when exists (
+              select 1 from json_each(s.versions) e
+              where e.value > coalesce((select value from json_each(f.versions) where key = e.key), 0)
+            ) then 'made apart: read the text that stands first'
+            else 'the folder has the newer one'
+          end,
+          iif(f.deleted, 'deleted', 'a text'),
+          writefile('<folder>/' || f.id || '.json', json_object(
+            'base', (
+              select json_group_object(key, value) from (
+                select key, max(value) as value from (
+                  select key, value from json_each(f.versions)
+                  union all select key, value from json_each(coalesce(s.versions, '{}'))
+                ) group by key
+              )
+            ),
+            'same_as_base', json('false'),
+            'deleted', json(iif(f.deleted, 'true', 'false')),
+            'blob', iif(f.deleted, null, replace(base64(f.blob), char(10), ''))
+          )) || ' bytes'
+        from folder.notes f left join main.notes s on s.id = f.id
+        where exists (
+          select 1 from json_each(f.versions) e
+          where e.value > coalesce((select value from json_each(s.versions) where key = e.key), 0)
+        );
+        ```
+      - Each is put with
+        `curl -sS -X PUT --data-binary @<folder>/<id>.json http://127.0.0.1:8790/v1/notes/<id>`. Where the two were made
+        apart, the put replaces the text that stands, on every device: that one is read in the app first, and copied into
+        a note of its own where it is to stay. A `{"current": …}` in the answer says that a device saved the note since
+        the query: nothing was put, and the query is run again.
+      - Once the query prints nothing more that is to come back, the folder may go.
 
    What the devices then find is said in the Server contract, "What a restore takes back".
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
