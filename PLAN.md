@@ -435,8 +435,10 @@ an edit does that meets another device's at a push (Push, the table):
   new note (new id, base 0, the row's `edited_at`) holds the row's text under the same `Conflicted copy of` line, dated
   by that time; both are dirty.
 - The row is locked ("edited (plain) / locked"): it stays as it is, and a new note, made and dated the same way, holds
-  the typed text. What is typed on goes into that one note (`EditRun.copy`). A Lock press of this device's never meets
-  it: the press ends in the landing that shows its note locked in the list (`Session.showWritten`), whatever becomes of
+  the typed text. What is typed on goes into that one note (`EditRun.copy`). Typed before a Lock press of
+  this device, it was meant to be locked: the press goes on with that note and seals it under a key of its own
+  (`Session.pressedRun`), and the note the other device locked stays as it is. This device's own lock is never met this
+  way: the press ends in the landing that shows its note locked in the list (`Session.showWritten`), whatever becomes of
   the read of the list after it.
 - The row is gone, which another device's delete leaves ("edited / deleted"): it is made again with the typed text, on
   base 0 and dirty, and its push meets the deleted row and brings the note back.

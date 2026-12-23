@@ -2642,6 +2642,81 @@ struct AppModelTests {
       try await sealedText(id) == "secret, typed on", "the seal dropped what was typed before it")
   }
 
+  enum LockOfTypedText: CaseIterable {
+    case pressedAfterTheKey
+    case pressedBeforeTheKeyThatStillReachedTheEditor
+    case pressedAfterTheKeyWithThePasswordAskedFor
+  }
+
+  /// A Lock press on a note into which "Ax" is typed, and another device's lock of it pulled before the edit's turn: the
+  /// answered act lets the edit and the press go on.
+  private func pressLockAsAnotherDevicesLockArrives(
+    _ press: LockOfTypedText = .pressedAfterTheKey
+  ) async throws -> (model: AppModel, id: String, lockedElsewhere: Data, release: () -> Void) {
+    var model = try await launched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    if press == .pressedAfterTheKeyWithThePasswordAskedFor {
+      model = try await relaunched()
+      model.select(id)
+      await model.settled()
+    }
+    let blob = try await lockElsewhere(id, "from elsewhere")
+    let release = holdTheActs(of: model)
+    switch press {
+    case .pressedAfterTheKey:
+      try type("Ax", into: id, of: model)
+      model.pressLock()
+    case .pressedBeforeTheKeyThatStillReachedTheEditor:
+      model.pressLock()
+      try type("Ax", into: id, of: model)
+    case .pressedAfterTheKeyWithThePasswordAskedFor:
+      try type("Ax", into: id, of: model)
+      model.pressLock()
+      let asked = model
+      Task { await asked.submitLockSheet(noteID: id, password: "pw") }
+    }
+    try await waitUntil("the seal's turn asked for") { model.actsLeft == 3 }
+    await model.syncNow()
+    try #require(model.selectedNote?.isLocked == true, "the sync did not bring the lock")
+    return (model, id, blob, release)
+  }
+
+  @Test(arguments: LockOfTypedText.allCases)
+  func aLockPressLocksTheCopyItsNotesTypingWentIntoAsAnotherDeviceHadLockedTheNote(
+    _ press: LockOfTypedText
+  ) async throws {
+    defer { keychain.delete() }
+    let (model, id, blob, release) = try await pressLockAsAnotherDevicesLockArrives(press)
+
+    release()
+    try await waitUntil("the press's end") { model.lockPress == nil && model.lockSheet == nil }
+    await model.settled()
+    #expect(try await stored(id)?.blob == blob, "the press replaced the other device's lock")
+    let copy = try #require(try await storedRows().first { $0.id != id }, "nothing holds the text")
+    #expect(copy.text == nil, "the text a lock was asked for stands in a plain note")
+    #expect(try await sealedText(copy.id).hasSuffix("\n\nAx"))
+    #expect(try await storedRows().count == 2)
+    model.select(copy.id)
+    await model.settled()
+    #expect(model.detail == .lockedLook(LockedLine()))
+  }
+
+  @Test
+  func aLockPressThatCannotLockTheCopyItsNotesTypingWentIntoSaysSoAndTheCopyStays() async throws {
+    defer { keychain.delete() }
+    let (model, id, blob, release) = try await pressLockAsAnotherDevicesLockArrives()
+    try await exec(
+      "CREATE TRIGGER refuse_seal BEFORE UPDATE ON notes WHEN NEW.blob IS NOT NULL "
+        + "BEGIN SELECT RAISE(ABORT, 'refused'); END")
+
+    release()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    #expect(try await stored(id)?.blob == blob)
+    #expect(copiedTexts(model) == ["Ax"])
+  }
+
   @Test
   func aLockPressAfterAnEditTheStoreRefusedClosesTheNoteAndTheSentenceStands() async throws {
     defer { keychain.delete() }
