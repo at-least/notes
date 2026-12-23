@@ -213,8 +213,9 @@ rolled back, so the next write succeeds.
 
 The paths begin with `/v1`, which names the form of the wire. A later change of that form gets paths of its own, `/v2/…`,
 and those before it go: an app of the other form then reads a 404, which no path of its own form answers, and says that
-the versions differ. That is why a keyring not set up is no 404 (below). It holds for the forms after this one alone: the
-app from before this server asks under `/v1` too, and what keeps it away is Deploy's first step.
+the versions differ. That is why a keyring not set up is no 404 (below). The 404 tells apart this form and those after it
+alone: the app from before this server asks under `/v1` too, and is kept away by this, that every device has the new app
+before the server is deployed (Deploy).
 
 A note row in responses is `{"id","versions","deleted","blob","updated_at"}`; a deleted one has `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
@@ -260,7 +261,8 @@ own 400 on a path that takes one, with its message and its log line.
 
 Any other path is a 404, and any other method on one of the paths a 405. Their message says what was asked for, and a
 405's the methods the path takes, which `Allow` names too. A long path and a long `since` are named in an answer and in
-the log by their start and their length. A `HEAD` is answered as the `GET` of its path, without the body.
+the log by their start and their length. A `HEAD` is answered as the `GET` of its path, without the body: it is
+taken wherever GET is, and neither the message nor `Allow` names it.
 
 ### What a restore takes back
 
@@ -773,7 +775,8 @@ a change whose tree is recorded is merged on that record.
       not at the server's path: it is begun again at step 1. A line `serve:` says why the server did not start. The 15
       seconds are for the ten the store waits for a lock another process holds. Where none of the lines is there, the
       start ended in words none of them has, as a `Fatal error:` does, or has not come so far yet: all of this start's lines
-      are read, `journalctl -u notes --since "$now"`.
+      are read, `journalctl -u notes --since "$now"`, and again until one of the three is there or the line that the
+      service's process has exited.
    5. The folder of step 1 stays until every device has synced, as the devices bring the later saves back themselves,
       and may have typed on from them. What is left is a save of a device that is gone, and once that is back too, the
       folder may go:
