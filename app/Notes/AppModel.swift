@@ -283,6 +283,14 @@ struct Typing {
   var isRefused = false
 }
 
+/// The editor on the screen, as a Lock press asks for it.
+@MainActor
+protocol ComposingEditor: AnyObject {
+  /// Ends an input method's composing: the words it holds so far are the editor's text, and an edit was made of them
+  /// (`editTyped`) by the time this returns.
+  func finishComposing()
+}
+
 /// Leaving a note drops all of it.
 struct Selected {
   let id: String
@@ -563,6 +571,8 @@ final class AppModel {
   private var lastListRead: UInt = 0
   /// The last act asked for, each begun once the one before it ended.
   private var lastAct: Task<Void, Never>?
+  /// The open note's editor, which gives itself as it is made: no view reads it.
+  @ObservationIgnored weak var editor: (any ComposingEditor)?
   /// The notes whose open copy has a write of its own in flight.
   private var copyWrites: Set<String> = []
 
@@ -1290,15 +1300,19 @@ final class AppModel {
 
   /// Runs an act once the acts asked for before it ended, so the store hears them in the order made: a Task started
   /// for each reaches it in no set order (two started one after the other were seen reversed). An act asked for in
-  /// a session that ended before its turn is not run: it would land in the next one.
-  func act(_ act: @escaping @MainActor () async -> Void) {
+  /// a session that ended before its turn is not run: it would land in the next one. Its answer is nil then.
+  @discardableResult
+  func act<Answer: Sendable>(_ act: @escaping @MainActor () async -> Answer) -> Task<Answer?, Never>
+  {
     let generation = routeGeneration
     let before = lastAct
-    lastAct = Task {
+    let asked = Task { () -> Answer? in
       await before?.value
-      guard generation == routeGeneration else { return }
-      await act()
+      guard generation == routeGeneration else { return nil }
+      return await act()
     }
+    lastAct = Task { _ = await asked.value }
+    return asked
   }
 
   /// Returns once every act asked for so far ended.
@@ -1364,7 +1378,8 @@ final class AppModel {
         if try await store.replaceLockedBlobs(
           [BlobChange(id: id, expected: copy.blob, blob: blob)], now: now()
         ) == [id] {
-          // The copy was closed or given another blob meanwhile (a relock): the row keeps what was written.
+          // The copy was closed or given another blob meanwhile (a sync's end, a change's commit): the row keeps what
+          // was written.
           land(generation) { session in
             guard session.openCopies[id]?.blob == copy.blob else { return }
             session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
@@ -1392,21 +1407,38 @@ final class AppModel {
 
   // MARK: Lock
 
+  /// What was typed before the press is in the note once it is locked: the words an input method still composes are
+  /// asked for first, and the close of an open note, as the write of a seal, is an act, after the edits before it.
   func pressLock() {
-    guard let note = selectedNote, isLockNoteEnabled, let session else { return }
+    guard let note = selectedNote, isLockNoteEnabled else { return }
+    editor?.finishComposing()
     let generation = routeGeneration
-    switch Decisions.lockRoute(noteIsOpen: isOpen(note.id), verifiedPassword: session.password) {
+    switch Decisions.lockRoute(noteIsOpen: isOpen(note.id), verifiedPassword: session?.password) {
     case .relock:
-      land(generation) { session in
-        session.closeCopy(note.id)
-        session.selected?.locked = LockedState(isRelocked: true)
-      }
+      land(generation) { $0.seal = .pressing(noteID: note.id) }
+      act { self.closeOpenNote(note.id, generation) }
     case .sheet:
       land(generation) { $0.seal = .sheet(LockSheet(noteID: note.id)) }
     case .sealWithVerified(let password):
       land(generation) { $0.seal = .pressing(noteID: note.id) }
       Task {
         await runSeal(of: note.id, with: .session(password), generation)
+      }
+    }
+  }
+
+  /// An edit that waits as the close's turn comes was typed after the press, before the editor was held: the close goes
+  /// behind it. The editor is held by its next update, so this ends.
+  private func closeOpenNote(_ id: String, _ generation: UInt) {
+    if let run = session?.typing[id]?.run, run.waiting > 0 {
+      act { self.closeOpenNote(id, generation) }
+      return
+    }
+    land(generation) { session in
+      session.seal = nil
+      session.closeCopy(id)
+      if session.selected?.id == id {
+        session.selected?.locked = LockedState(isRelocked: true)
       }
     }
   }
@@ -1446,11 +1478,31 @@ final class AppModel {
       return await landSeal(
         Decisions.sealEnd(verificationFailed: error), made: nil, of: id, with: password, generation)
     }
+    let key: LockedNoteKey
     do {
-      let key = try await runCrypto {
+      key = try await runCrypto {
         try NotesCrypto.makeLockedNoteKey(id: id, password: password.text)
       }
-      guard generation == routeGeneration else { return }
+    } catch {
+      logFailure(error)
+      return await landSeal(.failed, made: nil, of: id, with: password, generation)
+    }
+    guard generation == routeGeneration else { return }
+    // An act of its own, asked for only now: the acts after the press do not wait for the server and the derivations
+    let isSealed = await act {
+      await self.writeSeal(of: id, under: key, with: password, generation)
+    }
+    .value
+    // Once the lock has landed, as this can wait for a read: until `sealedHere` holds the note, a read of the list
+    // that finds it locked opens it again
+    if isSealed == true { await store.clearRemovedTexts() }
+  }
+
+  /// True when the note was sealed.
+  private func writeSeal(
+    of id: String, under key: LockedNoteKey, with password: KeyPassword, _ generation: UInt
+  ) async -> Bool {
+    do {
       let made = Mutex<Data?>(nil)
       let sealed = try await store.sealPlainNote(id: id, now: now()) { text in
         let blob = try NotesCrypto.sealLockedNote(text, key: key)
@@ -1460,12 +1512,11 @@ final class AppModel {
       await landSeal(
         sealed ? .sealed : .gone, made: sealed ? made.withLock { $0 } : nil, of: id, with: password,
         generation)
-      // Once the lock has landed, as this can wait for a read: until `sealedHere` holds the note, a read of the list
-      // that finds it locked opens it again
-      if sealed { await store.clearRemovedTexts() }
+      return sealed
     } catch {
       logFailure(error)
       await landSeal(.failed, made: nil, of: id, with: password, generation)
+      return false
     }
   }
 
@@ -1497,7 +1548,9 @@ final class AppModel {
       isSealedHere: isSealedHere(note.id), hasPassword: session.password != nil,
       isOpening: session.opening.contains(note.id))
     land(generation) { $0.selected?.locked = setup.state }
-    guard setup.startsOpen, let password = session.password,
+    // A note whose Lock press waits for its turn is not opened under it: an edit before it can find the row moved
+    guard setup.startsOpen, session.seal != .pressing(noteID: note.id),
+      let password = session.password,
       let blob = await beginOpen(note.id, generation)
     else { return }
     Task {

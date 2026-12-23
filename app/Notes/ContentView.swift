@@ -55,7 +55,8 @@ struct ContentView: View {
               showsPreview: model.showsPreview,
               focusRequest: model.focusRequest,
               text: text,
-              onEdit: { shown, text in model.editTyped(id: note.id, from: shown, to: text) }
+              onEdit: { shown, text in model.editTyped(id: note.id, from: shown, to: text) },
+              onMake: { model.editor = $0 }
             )
             .disabled(model.lockPress?.isWorking == true)
           case .lockedLook(let line):

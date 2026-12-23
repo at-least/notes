@@ -11,6 +11,8 @@ struct NoteEditorView: View {
   let focusRequest: UInt?
   let text: String
   let onEdit: EditHandler
+  /// Called with each editor made.
+  let onMake: (any ComposingEditor) -> Void
 
   /// A clean empty note came from another device and takes no focus.
   private var isBrandNew: Bool {
@@ -29,7 +31,7 @@ struct NoteEditorView: View {
 
   private var editor: some View {
     MarkdownEditor(
-      text: text, onEdit: onEdit, focusesOnAppear: isBrandNew,
+      text: text, onEdit: onEdit, onMake: onMake, focusesOnAppear: isBrandNew,
       focusRequest: focusRequest
     )
     #if os(macOS)
@@ -81,6 +83,7 @@ private struct MarkdownPreview: View {
   private struct MarkdownEditor: UIViewRepresentable {
     var text: String
     var onEdit: EditHandler
+    var onMake: (any ComposingEditor) -> Void
     /// Waits for the window: becomeFirstResponder on a view outside a window fails silently (iPhone SE: the
     /// keyboard never came up after New Note), and a FocusState write from onAppear races the window join.
     var focusesOnAppear: Bool
@@ -96,6 +99,7 @@ private struct MarkdownPreview: View {
       textView.textContainer.lineFragmentPadding = 0
       textView.inputAccessoryView = context.coordinator.makeToolbar()
       context.coordinator.textView = textView
+      onMake(context.coordinator)
       if focusesOnAppear {
         context.coordinator.isAutofocusPending = true
       }
@@ -119,13 +123,15 @@ private struct MarkdownPreview: View {
           context.coordinator.requestAutofocus()
         }
       }
+      // SwiftUI's disabled takes the keyboard away and leaves the view editable (iOS 27.2 simulator, 2026-12-23).
+      textView.isEditable = context.environment.isEnabled
     }
 
     func makeCoordinator() -> Coordinator {
       Coordinator(self)
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, ComposingEditor {
       var parent: MarkdownEditor
       weak var textView: UITextView?
       /// The text the view was last given, or gave: none while it is new.
@@ -154,6 +160,11 @@ private struct MarkdownPreview: View {
         let shown = exchangedText
         exchangedText = text
         parent.onEdit(shown, text)
+      }
+
+      /// A UITextView hands the words over as they are composed: this leaves none to change after it.
+      func finishComposing() {
+        textView?.unmarkText()
       }
 
       func makeToolbar() -> UIView {
@@ -244,6 +255,7 @@ private struct MarkdownPreview: View {
   private struct MarkdownEditor: NSViewRepresentable {
     var text: String
     var onEdit: EditHandler
+    var onMake: (any ComposingEditor) -> Void
     var focusesOnAppear: Bool
     /// Read in updateNSView: a press over the note already shown makes no new view.
     var focusRequest: UInt?
@@ -252,6 +264,8 @@ private struct MarkdownPreview: View {
       let scrollView = FocusTextView.scrollableTextView()
       let textView = Self.textView(of: scrollView)
       textView.delegate = context.coordinator
+      context.coordinator.textView = textView
+      onMake(context.coordinator)
       textView.font = .preferredFont(forTextStyle: .body)
       textView.allowsUndo = true
       // Markdown's quotes and dashes are kept as they were typed: a curly quote or a long dash is another character.
@@ -296,8 +310,9 @@ private struct MarkdownPreview: View {
       return textView
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, ComposingEditor {
       var parent: MarkdownEditor
+      weak var textView: NSTextView?
       /// The text the view was last given, or gave: none while it is new. The view's own string is another while an
       /// input method composes, as textDidChange is called for the finished characters alone: compared with it, each
       /// update would end the composing.
@@ -313,6 +328,14 @@ private struct MarkdownPreview: View {
         let shown = exchangedText
         exchangedText = textView.string
         parent.onEdit(shown, textView.string)
+      }
+
+      /// The view is asked itself: one that gives up the focus keeps its text marked, and textDidChange is not called
+      /// for it (macOS 27.3, 2026-12-23). The input method is then told that nothing is left to finish.
+      func finishComposing() {
+        guard let textView, textView.hasMarkedText() else { return }
+        textView.unmarkText()
+        textView.inputContext?.discardMarkedText()
       }
     }
   }

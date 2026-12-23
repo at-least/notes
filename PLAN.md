@@ -378,15 +378,20 @@ What it cannot reach: a copy of the files made before (a backup, a snapshot of t
 blocks. A file system and an SSD do not overwrite the blocks they are given back: those of the emptied log, of a file a
 vacuum made shorter, and of the temporary file a vacuum writes.
 
-**Order**: a view starts no task of its own. An act the user asks for (a delete, a new note, an undo, an edit) goes
-to the model's one chain, `act`, and begins once the acts before it ended, so the store hears them as they were made:
-a Task started for each was seen reaching it in the other order. A selection lands the moment it is made; the note it
-leaves is discarded and the detail read as an act. An edit's text is shown the moment it is typed (`editTyped`), on
-an open copy as on a plain note and over a refused edit's text: the detail shows it until the store is read holding
-it with no edit left waiting, since a read that began before the edit's write may land the text before it. A read of the list lands only when
-no later one was issued in the session, the store's reads running side by side. The notes screen is entered only
-once its list is read and its empty notes discarded, so no frame shows it empty or without a selection. After a sync
-a copy is closed only against a read of its own row made after the sync's read of the list.
+**Order**: a view starts no task of its own. An act the user asks for (a delete, a new note, an undo, an edit, what a
+Lock press does to its note) goes to the model's one chain, `act`, and begins once the acts before it ended, so the
+store hears them as they were made: a Task started for each was seen reaching it in the other order. A Lock press shows
+itself at once, and its close of an open note is an act, as is the write of its seal, asked for once the keyring is read
+and the key is derived, which hold no other act up. So what was typed before the press is in the note once it is locked.
+Words an input method still composes were typed before it too: the press first has the editor finish them
+(`ComposingEditor`), as the Mac's editor hands over finished words alone. A key that reaches the editor of an open note
+between the press and the update that holds the editor goes before the close as well. A selection lands the moment it is
+made; the note it leaves is discarded and the detail read as an act. An edit's text is shown the moment it is typed
+(`editTyped`), on an open copy as on a plain note and over a refused edit's text: the detail shows it until the store is
+read holding it with no edit left waiting, since a read that began before the edit's write may land the text before it.
+A read of the list lands only when no later one was issued in the session, the store's reads running side by side. The
+notes screen is entered only once its list is read and its empty notes discarded, so no frame shows it empty or without
+a selection. After a sync a copy is closed only against a read of its own row made after the sync's read of the list.
 
 ```sql
 CREATE TABLE notes (
@@ -605,9 +610,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 - A lock's keyring read that fails for transport says "Notes can't reach the server to lock this note. Connect to
   your tailnet and try again."; any other answer says "Notes couldn't lock the note. Try again." A keyring that does not
   parse says the keyring sentence (Flows, Stale key). No keyring on the server ends the press and starts a sync
-  at once, which routes to setup (Stale key), as a Change Password does. Locking an open copy again writes nothing: the
-  store already holds its latest blob, so the row keeps its last edit's date, and the detail keeps the just-sealed look
-  until the note is left; left and selected again, a note this session did not seal opens by itself. A failed press's
+  at once, which routes to setup (Stale key), as a Change Password does. Locking an open copy again writes nothing of its
+  own: once the edits before it ended (Order) the store holds its latest blob, so the row keeps its last edit's date,
+  and the detail keeps the just-sealed look until the note is left; left and selected again, a note this session did not seal opens by itself. A failed press's
   sentence stands under its note until the selection leaves the note or the session ends; a later Lock press tries
   again.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
@@ -657,7 +662,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   button in place of its label, and the form's red sentence stands under the button, so neither moves the button. The
   lock sheet's Cancel is disabled while the seal runs: the sheet closes by itself when the seal ends.
 - A Lock press on a note this session has open that is no longer open by the time the press runs says nothing:
-  the detail already shows the locked state.
+  the detail already shows the locked state, and an edit before it that found the row moved opens nothing under it.
+  An edit before the press that the store refused does not keep the note open: its sentence stands under the locked
+  note.
 
 ## Stages
 

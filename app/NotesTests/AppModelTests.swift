@@ -466,6 +466,7 @@ struct AppModelTests {
     let edited = try #require(try await stored(id))
 
     model.pressLock()
+    await model.settled()
     #expect(!model.isOpen(id))
     #expect(model.detail == .lockedLook(LockedLine()))
     let after = try #require(try await stored(id))
@@ -2172,6 +2173,184 @@ struct AppModelTests {
     #expect(copiedTexts(model) == ["A, phone"])
   }
 
+  /// The text sealed in the row of `id`.
+  private func sealedText(_ id: String) async throws -> String {
+    guard let blob = try await stored(id)?.blob else {
+      throw DidNot("the row of \(id) is not locked")
+    }
+    return try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw").text
+  }
+
+  private func openLocked(_ model: AppModel, _ text: String) async throws -> String {
+    let id = try await noted(model, text)
+    try await locked(model, id: id)
+    await model.openLockedNote(id: id)
+    guard model.isOpen(id) else { throw DidNot("the locked note did not open") }
+    return id
+  }
+
+  @Test
+  func whatWasTypedIntoAnOpenLockedNoteBeforeLockWasPressedIsInItOnceItIsClosed() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    let release = holdTheActs(of: model)
+
+    try type("secret, typed on", into: id, of: model)
+    model.pressLock()
+    #expect(
+      model.lockPress == LockPress(noteID: id, isWorking: true),
+      "the editor takes typing while the press waits")
+    model.pressLock()
+    release()
+    await model.settled()
+    #expect(!model.isOpen(id), "the press left the note open")
+    #expect(model.lockPress == nil)
+    #expect(model.detail == .lockedLook(LockedLine()))
+    #expect(
+      try await sealedText(id) == "secret, typed on", "the press dropped what was typed before it")
+    await model.openLockedNote(id: id, password: "pw")
+    #expect(model.detail?.text == "secret, typed on")
+  }
+
+  /// The editor is held by its first update after the press.
+  @Test(arguments: [false, true])
+  func aKeyThatReachesAnOpenLockedNoteBeforeThePressHoldsItsEditorIsInItOnceItIsClosed(
+    noteIsLeft: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await openLocked(model, "secret")
+
+    model.pressLock()
+    try type("secret!", into: id, of: model)
+    if noteIsLeft { model.select(other) }
+    try await waitUntil("the press's end") { model.lockPress == nil }
+    #expect(!model.isOpen(id))
+    #expect(try await sealedText(id) == "secret!", "the close went before a key already typed")
+  }
+
+  @Test(arguments: [true, false])
+  func whatWasTypedBeforeLockWasPressedIsSealedThoughItsWriteWaits(sessionHoldsPassword: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    var model = try await launched()
+    let id = try await noted(model, "secret")
+    if !sessionHoldsPassword {
+      model = try await relaunched()
+      model.select(id)
+      await model.settled()
+    }
+    let release = holdTheActs(of: model)
+
+    try type("secret, typed on", into: id, of: model)
+    model.pressLock()
+    let sheet =
+      sessionHoldsPassword ? nil : Task { await model.submitLockSheet(noteID: id, password: "pw") }
+    // The derivations take a fifth of a second: a seal that does not wait for the acts is written within these two.
+    let began = ContinuousClock.now
+    while ContinuousClock.now - began < .seconds(2), try await stored(id)?.isLocked == false {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    release()
+    await sheet?.value
+    try await waitUntil("the seal") { try await stored(id)?.isLocked == true }
+    await model.settled()
+    #expect(
+      try await sealedText(id) == "secret, typed on", "the seal dropped what was typed before it")
+  }
+
+  @Test
+  func aLockPressAfterAnEditTheStoreRefusedClosesTheNoteAndTheSentenceStands() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    try await refuseWrites()
+    try type("secret, refused", into: id, of: model)
+
+    model.pressLock()
+    await model.settled()
+    #expect(!model.isOpen(id), "an edit the store refused kept the note open")
+    #expect(model.detail == .lockedLook(LockedLine()))
+    #expect(model.noteStoreFailure == .couldNotEdit, "nothing says that the change was not saved")
+    #expect(try await sealedText(id) == "secret")
+  }
+
+  @Test
+  func aLockPressBehindAnEditThatFindsTheRowMovedLeavesTheNoteLocked() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    let sealed = try #require(try await stored(id)?.blob)
+    let elsewhere = try NotesCrypto.sealLockedNote(
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+    try #require(
+      try await otherStore().replaceLockedBlobs(
+        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1) == [id])
+
+    try type("secret, typed on", into: id, of: model)
+    model.pressLock()
+    await model.settled()
+    #expect(
+      model.detail == .lockedLook(LockedLine()), "the note opens by itself under its Lock press")
+    #expect(try await sealedText(id) == "from elsewhere")
+  }
+
+  /// An editor whose input method still composes, as the Mac's: it hands the words over only when it is asked.
+  private final class Composing: ComposingEditor {
+    private let finish: () -> Void
+
+    init(finish: @escaping () -> Void) {
+      self.finish = finish
+    }
+
+    func finishComposing() {
+      finish()
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func aLockPressAsksForTheWordsStillBeingComposed(isOpenLockedNote: Bool) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id =
+      isOpenLockedNote
+      ? try await openLocked(model, "secret") : try await noted(model, "secret")
+    let editor = Composing { model.editTyped(id: id, from: "secret", to: "secret 注音") }
+    model.editor = editor
+
+    model.pressLock()
+    try await waitUntil("the press's end") {
+      model.lockPress == nil && model.selectedNote?.isLocked == true && !model.isOpen(id)
+    }
+    #expect(try await sealedText(id) == "secret 注音")
+    withExtendedLifetime(editor) {}
+  }
+
+  @Test
+  func wordsBeingComposedInTheEditorAsLockIsPressedAreInTheNoteAndThePressHoldsTheEditor()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    let editor = try await editorOnScreen(of: model)
+    try #require(editor.becomeFirstResponder())
+    let release = holdTheActs(of: model)
+    editor.setMarkedText("ㄓㄨ", selectedRange: NSRange(location: 2, length: 0))
+    try #require(editor.markedTextRange != nil, "the simulator's editor composes nothing")
+
+    model.pressLock()
+    #expect(editor.markedTextRange == nil, "the press left the words being composed")
+    try await waitUntil("the hold") { !editor.isEditable }
+    release()
+    await model.settled()
+    #expect(!model.isOpen(id))
+    #expect(try await sealedText(id) == "secretㄓㄨ")
+  }
+
   @Test
   func aSelectionMadeWhileADeleteWritesStands() async throws {
     defer { keychain.delete() }
@@ -2455,6 +2634,7 @@ struct AppModelTests {
     #expect(model.isOpen(id))
     try await edit("edited", into: id, of: model)
     model.pressLock()
+    await model.settled()
     #expect(model.detail == .lockedLook(LockedLine()))
 
     model.select(nil)
@@ -2482,6 +2662,7 @@ struct AppModelTests {
     try await waitUntil("the open") { model.isOpen(id) }
 
     model.pressLock()
+    await model.settled()
     #expect(!model.isOpen(id))
     #expect(model.detail == .lockedLook(LockedLine()), "the relock left the note on another look")
     await model.syncNow()
@@ -2495,6 +2676,7 @@ struct AppModelTests {
     #expect(model.detail?.text == "sealed elsewhere")
 
     model.pressLock()
+    await model.settled()
     #expect(
       model.detail == .lockedLook(LockedLine()), "the second relock left the note on another look")
     model.select(nil)
