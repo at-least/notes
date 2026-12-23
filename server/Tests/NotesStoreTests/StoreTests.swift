@@ -11,6 +11,24 @@ private func blobOf(_ text: String) -> Data {
   Data(text.utf8)
 }
 
+private let epoch = "e"
+
+/// Puts a note into `store` made from `base`, and returns the versions it was saved as.
+private func save(
+  _ store: Store, _ id: String, from base: SavedVersions, _ content: NoteContent, now: Int64 = 0
+) async throws -> SavedVersions {
+  let result = try await store.putNote(
+    id: id, base: base, sameAsBase: false, content: content, epoch: epoch, now: now)
+  guard case .written(let versions) = result else {
+    throw NotWritten(description: "\(id) from \(base.json): \(result)")
+  }
+  return versions
+}
+
+private struct NotWritten: Error, CustomStringConvertible {
+  var description: String
+}
+
 /// Runs `test` over a store on a new database, closed once `test` returns or throws, before its folder is removed.
 private func withStore(_ test: (_ store: Store, _ path: String) async throws -> Void) async throws {
   try await withTemporaryFolder { folder in
@@ -69,9 +87,9 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
 
 @Test func eachWriteStoresItsRevision() async throws {
   try await withStore { store, path in
-    _ = try await store.putNote(id: noteA, base: 0, content: .living(blobOf("v1")), now: 1000)
-    _ = try await store.putNote(id: noteA, base: 1, content: .living(blobOf("v2")), now: 2000)
-    _ = try await store.putNote(id: noteA, base: 2, content: .deleted, now: 3000)
+    let v1 = try await save(store, noteA, from: .none, .living(blobOf("v1")), now: 1000)
+    let v2 = try await save(store, noteA, from: v1, .living(blobOf("v2")), now: 2000)
+    _ = try await save(store, noteA, from: v2, .deleted, now: 3000)
     #expect(
       try await revisions(of: noteA, in: path) == [
         Revision(version: 1, deleted: false, blob: blobOf("v1"), createdAt: 1000),
@@ -84,7 +102,7 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
 @Test func putNoteRefusesAnEmptyBlob() async throws {
   try await withStore { store, _ async throws in
     await #expect(throws: StoreError.emptyBlob) {
-      try await store.putNote(id: noteA, base: 0, content: .living(Data()), now: 0)
+      try await save(store, noteA, from: .none, .living(Data()))
     }
     #expect(try await store.changes(since: 0).notes.isEmpty, "a refused put left a note")
   }
@@ -103,27 +121,44 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
   try await withStore { store, _ in
     var last: Int64 = 0
     let x = NoteContent.living(blobOf("x"))
-    for write in [
-      (id: noteA, base: Int64(0), content: x), (id: noteB, base: Int64(0), content: x),
-      (id: noteA, base: Int64(1), content: x), (id: noteA, base: Int64(2), content: x),
-      (id: noteB, base: Int64(1), content: .deleted), (id: noteB, base: Int64(2), content: x),
+    var saved = [noteA: SavedVersions.none, noteB: SavedVersions.none]
+    for (id, content) in [
+      (noteA, x), (noteB, x), (noteA, x), (noteA, x), (noteB, .deleted), (noteB, x),
     ] {
-      let result = try await store.putNote(
-        id: write.id, base: write.base, content: write.content, now: 0)
-      guard case .written(write.base + 1) = result else {
-        Issue.record("\(write.id) base \(write.base): \(result), want version \(write.base + 1)")
-        return
-      }
+      let versions = try await save(store, id, from: try #require(saved[id]), content)
+      saved[id] = versions
       let after = try await store.changes(since: last)
       try #require(
-        after.notes.count == 1,
-        "changes(\(last)) after \(write.id) base \(write.base): \(after.notes.count) rows"
-      )
-      #expect(after.notes[0].id == write.id)
-      #expect(after.notes[0].version == write.base + 1)
+        after.notes.count == 1, "changes(\(last)) after \(id): \(after.notes.count) rows")
+      #expect(after.notes[0].id == id)
+      #expect(after.notes[0].versions == versions)
       #expect(after.next > last)
       last = after.next
     }
+  }
+}
+
+/// A put back moves the note's own count, the key of its revisions, and not its versions.
+@Test func aPutBackStoresItsRevisionAndTheSaveAfterItAnother() async throws {
+  try await withStore { store, path in
+    let base = try JSONDecoder().decode(SavedVersions.self, from: Data(#"{"lost":4}"#.utf8))
+    for now in [Int64(1000), 2000] {
+      let back = try await store.putNote(
+        id: noteA, base: base, sameAsBase: true, content: .living(blobOf("v4")), epoch: epoch,
+        now: now)
+      guard case .written(base) = back else {
+        Issue.record("the put back at \(now): \(back)")
+        return
+      }
+    }
+    let next = try await save(store, noteA, from: base, .living(blobOf("v5")), now: 3000)
+    #expect(next.json == #"{"e":3,"lost":4}"#)
+    #expect(
+      try await revisions(of: noteA, in: path) == [
+        Revision(version: 1, deleted: false, blob: blobOf("v4"), createdAt: 1000),
+        Revision(version: 2, deleted: false, blob: blobOf("v4"), createdAt: 2000),
+        Revision(version: 3, deleted: false, blob: blobOf("v5"), createdAt: 3000),
+      ])
   }
 }
 

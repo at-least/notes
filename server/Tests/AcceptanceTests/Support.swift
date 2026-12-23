@@ -20,49 +20,6 @@ struct DidNot: Error, CustomStringConvertible {
   }
 }
 
-/// The server's log lines, kept for the test that reads them.
-final class KeptLines: Sendable {
-  private let lines = Mutex<[String]>([])
-
-  /// The lines logged since this was last asked.
-  func take() -> [String] {
-    lines.withLock { lines in
-      let taken = lines
-      lines = []
-      return taken
-    }
-  }
-
-  func keep(_ line: String) {
-    lines.withLock { $0.append(line) }
-  }
-}
-
-/// A log handler keeping every line it is given in a `KeptLines`. A value, as swift-log asks of a handler: a logger's
-/// level is its own handler's.
-struct KeptLog: LogHandler {
-  private let lines: KeptLines
-  var logLevel: Logger.Level = .trace
-
-  init(_ lines: KeptLines) {
-    self.lines = lines
-  }
-
-  func log(event: LogEvent) {
-    lines.keep("\(event.message)")
-  }
-
-  subscript(metadataKey key: String) -> Logger.Metadata.Value? {
-    get { nil }
-    set {}
-  }
-
-  var metadata: Logger.Metadata {
-    get { [:] }
-    set {}
-  }
-}
-
 /// A server over one database, on a port the system picked, until `stop`.
 struct Served: Sendable {
   let client: Client
@@ -110,25 +67,27 @@ final class Stamps: Sendable {
   }
 }
 
-/// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens. Where it throws, the
-/// store is closed.
+/// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens. `epoch` is the server's
+/// own where none is given. Where it throws, the store is closed.
 func serve(
-  store: Store, databasePath: String,
+  store: Store, databasePath: String, lines: KeptLines, epoch: String? = nil,
   now: @escaping @Sendable () -> Int64 = wallClock,
   signals: [UnixSignal] = []
 ) async throws -> Served {
-  let lines = KeptLines()
-  var logger = Logger(label: "notes", factory: { _ in KeptLog(lines) })
-  logger.logLevel = .info
-  var hummingbirdLogger = Logger(label: "hummingbird", factory: { _ in KeptLog(lines) })
-  hummingbirdLogger.logLevel = .warning
+  let log = lines.logger(from: .info)
+  let server =
+    if let epoch {
+      Server(store: store, epoch: epoch, now: now, log: log)
+    } else {
+      Server(store: store, now: now, log: log)
+    }
   let port = Mutex<Int?>(nil)
   let listening: Listening
   do {
     listening = try await listen(
-      Server(store: store, now: now, log: logger), host: "127.0.0.1", port: 0,
+      server, host: "127.0.0.1", port: 0,
       // The server's lines are kept from info up; Hummingbird's, kept through the same lines, from warnings up
-      logger: hummingbirdLogger, signals: signals
+      logger: lines.logger(from: .warning), signals: signals
     ) { bound in
       port.withLock { $0 = bound }
     }
@@ -168,13 +127,16 @@ func withServer(
   }
 }
 
-/// Runs `test` over a server on the database at `path`, stopped once `test` returns or throws.
+/// Runs `test` over a server on the database at `path`, started for it under `epoch` (one of the server's own where
+/// none is given) and stopped once `test` returns or throws.
 func withServer<T>(
-  database path: String, now: @escaping @Sendable () -> Int64 = wallClock,
+  database path: String, epoch: String? = nil, now: @escaping @Sendable () -> Int64 = wallClock,
   signals: [UnixSignal] = [], _ test: (Served) async throws -> T
 ) async throws -> T {
+  let lines = KeptLines()
   let served = try await serve(
-    store: try await Store(path: path), databasePath: path, now: now, signals: signals)
+    store: try await Store(path: path, log: lines.logger(from: .info)), databasePath: path,
+    lines: lines, epoch: epoch, now: now, signals: signals)
   do {
     let value = try await test(served)
     await served.stop()
@@ -204,6 +166,20 @@ struct Answer: Sendable {
     decoded(Refusal.self)?.error
   }
 
+  /// The versions a put that landed answered with.
+  func versions() throws -> Versions {
+    try #require(
+      status == 200 ? decoded(VersionsAnswer.self)?.versions : nil,
+      "a put that is to land: \(status) \(text)")
+  }
+
+  /// The keyring a GET of it answered with, nil before the first setup.
+  func keyring() throws -> KeyringRow? {
+    try #require(
+      status == 200 ? decoded(KeyringAnswer.self) : nil, "the keyring: \(status) \(text)"
+    ).keyring
+  }
+
   /// Whether `key` is in the body's object, whatever its value.
   func holds(key: String) -> Bool {
     (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?.keys.contains(key) ?? false
@@ -214,12 +190,29 @@ private struct Refusal: Decodable {
   var error: String
 }
 
-struct VersionAnswer: Decodable, Equatable {
-  var version: Int64
+/// A version as the wire has it: numbers by epoch.
+typealias Versions = [String: Int64]
+
+private struct VersionsAnswer: Decodable {
+  var versions: Versions
 }
 
 struct ConflictAnswer: Decodable {
-  var current: WireNote?
+  var current: WireNote
+}
+
+/// The keyring's answer: `keyring` must be there, null or not.
+private struct KeyringAnswer: Decodable {
+  var keyring: KeyringRow?
+
+  private enum CodingKeys: String, CodingKey {
+    case keyring
+  }
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    keyring = try container.decode(KeyringRow?.self, forKey: .keyring)
+  }
 }
 
 struct ChangesAnswer: Decodable {
@@ -233,20 +226,20 @@ struct ChangesAnswer: Decodable {
 /// insists (NotesAPI's `NoteRow` throws on a row without the key).
 struct WireNote: Decodable, Equatable {
   var id: String
-  var version: Int64
+  var versions: Versions
   var deleted: Bool
   var blob: Data?
   var updatedAt: Int64
 
   private enum CodingKeys: String, CodingKey {
-    case id, version, deleted, blob
+    case id, versions, deleted, blob
     case updatedAt = "updated_at"
   }
 
   init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decode(String.self, forKey: .id)
-    version = try container.decode(Int64.self, forKey: .version)
+    versions = try container.decode(Versions.self, forKey: .versions)
     deleted = try container.decode(Bool.self, forKey: .deleted)
     guard container.contains(.blob) else {
       throw DecodingError.keyNotFound(
@@ -283,26 +276,28 @@ struct Client: Sendable {
     return Answer(status: http.statusCode, headers: headers, body: data)
   }
 
-  func putNote(id: String, base: Int64, blob: Data) async throws -> Answer {
-    let body: Data = try JSONSerialization.data(withJSONObject: [
-      "base_version": base, "deleted": false, "blob": blob.base64EncodedString(),
-    ])
-    return try await send("PUT", "/v1/notes/\(id)", body: body)
+  func putNote(id: String, base: Versions, sameAsBase: Bool = false, blob: Data) async throws
+    -> Answer
+  {
+    try await send(
+      "PUT", "/v2/notes/\(id)",
+      body: noteBody(base: base, sameAsBase: sameAsBase, deleted: false, blob: blob))
   }
 
-  func deleteNote(id: String, base: Int64) async throws -> Answer {
-    let body: Data = try JSONSerialization.data(withJSONObject: [
-      "base_version": base, "deleted": true, "blob": NSNull(),
-    ])
-    return try await send("PUT", "/v1/notes/\(id)", body: body)
+  func deleteNote(id: String, base: Versions) async throws -> Answer {
+    try await send("PUT", "/v2/notes/\(id)", body: noteBody(base: base, deleted: true, blob: nil))
+  }
+
+  func keyring() async throws -> Answer {
+    try await send("GET", "/v2/keyring")
   }
 
   func putKeyring(base: Int64, blob: Data) async throws -> Answer {
-    try await send("PUT", "/v1/keyring", body: try keyringBody(base: base, blob: blob))
+    try await send("PUT", "/v2/keyring", body: try keyringBody(base: base, blob: blob))
   }
 
   func changes(since: Int64) async throws -> Answer {
-    try await send("GET", "/v1/changes?since=\(since)")
+    try await send("GET", "/v2/changes?since=\(since)")
   }
 }
 
@@ -316,6 +311,52 @@ func statements(_ served: Served, _ sql: [String]) async throws {
       }
     }
     await db.close()
+  } catch {
+    await db.close()
+    throw error
+  }
+}
+
+/// Puts a note's row into the served database as it could stand there: `version` is its own count.
+func placeNote(
+  _ served: Served, id: String, version: Int64, versions: Versions, deleted: Bool, blob: Data?
+) async throws {
+  let json = String(
+    decoding: try JSONSerialization.data(withJSONObject: versions, options: .sortedKeys),
+    as: UTF8.self)
+  let db = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
+  do {
+    try await db.write { tx in
+      try tx.execute(
+        """
+        INSERT INTO notes (id, version, versions, seq, deleted, blob, updated_at)
+          VALUES (\(id), \(version), \(json), 1, \(deleted), \(blob), 1)
+        """)
+    }
+    await db.close()
+  } catch {
+    await db.close()
+    throw error
+  }
+}
+
+/// Every value of every row of the served database, table by table: what a request that writes nothing leaves as it was.
+func everyRow(of served: Served) async throws -> [String] {
+  let db = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
+  do {
+    let rows: [String] = try await db.read { tx in
+      try tx.values(
+        """
+        SELECT 'note ' || quote(id) || quote(version) || quote(versions) || quote(seq) || quote(deleted)
+            || quote(blob) || quote(updated_at) FROM notes
+          UNION ALL SELECT 'revision ' || quote(note_id) || quote(version) || quote(deleted) || quote(blob)
+            || quote(created_at) FROM revisions
+          UNION ALL SELECT 'keyring ' || quote(version) || quote(blob) FROM keyring
+          ORDER BY 1
+        """)
+    }
+    await db.close()
+    return rows
   } catch {
     await db.close()
     throw error
@@ -356,11 +397,11 @@ func withTheWriterHeld(
   await holder.close()
 }
 
-/// A PUT's body with its fields as the app sends them.
-func noteBody(base: Int64, deleted: Bool, blob: Data?) throws -> Data {
+/// A note's PUT's body with every field of it.
+func noteBody(base: Versions, sameAsBase: Bool = false, deleted: Bool, blob: Data?) throws -> Data {
   let blobJSON: Any = blob.map { $0.base64EncodedString() } ?? NSNull()
   return try JSONSerialization.data(withJSONObject: [
-    "base_version": base, "deleted": deleted, "blob": blobJSON,
+    "base": base, "same_as_base": sameAsBase, "deleted": deleted, "blob": blobJSON,
   ])
 }
 

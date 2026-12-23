@@ -18,7 +18,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   (0..<puts).map { i in
     let id = noteID(i)
-    return (id, Data(#"{"base_version":0,"deleted":false,"blob":"eA=="}"#.utf8))
+    return (id, Data(#"{"base":{},"same_as_base":false,"deleted":false,"blob":"eA=="}"#.utf8))
   }
 }
 
@@ -29,9 +29,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     try await withThrowingTaskGroup(of: Void.self) { group in
       for put in bodies {
         group.addTask {
-          let answer = try await s.client.send("PUT", "/v1/notes/\(put.id)", body: put.body)
-          #expect(answer.status == 200, "\(put.id): \(answer.status)")
-          #expect(answer.decoded(VersionAnswer.self)?.version == 1, "\(put.id): \(answer.status)")
+          let answer = try await s.client.send("PUT", "/v2/notes/\(put.id)", body: put.body)
+          #expect(try Array(answer.versions().values) == [1], "\(put.id): \(answer.text)")
         }
       }
       try await group.waitForAll()
@@ -51,9 +50,9 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       // gone before the server can answer. (URLSession, cancelled on a clock, was sometimes gone before it had
       // sent anything, under the gate's load.)
       let connection = try RawConnection(host: "127.0.0.1", port: port)
-      let body = try noteBody(base: 0, deleted: false, blob: blobOf("x"))
+      let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
       let head =
-        "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+        "PUT /v2/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
       try connection.send(Data(head.utf8) + body)
       connection.end()
     }
@@ -70,10 +69,10 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   try await withServer { s in
     // The trigger breaks a deferred foreign key at the commit, so the commit is refused and the write rolled back.
     try await refuseCommitsOfRevisions(s)
-    let refused = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x"))
+    let refused = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     #expect(refused.status == 500, "\(refused.status) \(refused.text)")
     #expect(refused.refusal == "write note", "\(refused.status) \(refused.text)")
-    #expect(!refused.holds(key: "version"), "\(refused.status) \(refused.text)")
+    #expect(!refused.holds(key: "versions"), "\(refused.status) \(refused.text)")
     let keyring = try await s.client.putKeyring(base: 0, blob: blobOf("k"))
     #expect(keyring.status == 200, "the keyring's put right after: \(keyring.status)")
     #expect(keyring.text == "{}\n", "the keyring's put right after: \(keyring.status)")
@@ -87,14 +86,14 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   try await withServer { s in
     try await breakTheStore(s)
     for (operation, method, path, body, message) in [
-      ("changes", "GET", "/v1/changes?since=0", nil, "read changes"),
+      ("changes", "GET", "/v2/changes?since=0", nil, "read changes"),
       (
-        "put note", "PUT", "/v1/notes/\(noteA)",
-        try noteBody(base: 0, deleted: false, blob: blobOf("x")), "write note"
+        "put note", "PUT", "/v2/notes/\(noteA)",
+        try noteBody(base: [:], deleted: false, blob: blobOf("x")), "write note"
       ),
-      ("get keyring", "GET", "/v1/keyring", nil, "read keyring"),
+      ("get keyring", "GET", "/v2/keyring", nil, "read keyring"),
       (
-        "put keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x")),
+        "put keyring", "PUT", "/v2/keyring", try keyringBody(base: 0, blob: blobOf("x")),
         "write keyring"
       ),
     ] {
@@ -105,7 +104,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
         answer.refusal == message, "\(operation) on a failed store: \(answer.status) \(answer.text)"
       )
       #expect(
-        !answer.holds(key: "version"),
+        !answer.holds(key: "versions"),
         "\(operation) on a failed store: \(answer.status) \(answer.text)")
     }
   }
@@ -115,14 +114,16 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   try await withServer { s in
     try await breakTheStore(s)
     for (operation, method, path, body) in [
-      ("read changes", "GET", "/v1/changes?since=0", nil),
+      ("read changes", "GET", "/v2/changes?since=0", nil),
       (
-        "write note", "PUT", "/v1/notes/\(noteA)",
-        try noteBody(base: 0, deleted: false, blob: blobOf("x"))
+        "write note", "PUT", "/v2/notes/\(noteA)",
+        try noteBody(base: [:], deleted: false, blob: blobOf("x"))
       ),
-      ("write note", "PUT", "/v1/notes/\(noteA)", try noteBody(base: 0, deleted: true, blob: nil)),
-      ("read keyring", "GET", "/v1/keyring", nil),
-      ("write keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x"))),
+      (
+        "write note", "PUT", "/v2/notes/\(noteA)", try noteBody(base: [:], deleted: true, blob: nil)
+      ),
+      ("read keyring", "GET", "/v2/keyring", nil),
+      ("write keyring", "PUT", "/v2/keyring", try keyringBody(base: 0, blob: blobOf("x"))),
     ] {
       _ = s.loggedLines()
       _ = try await s.client.send(method, path, body: body)
@@ -144,30 +145,30 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     let caddy = "203.0.113.7"
     for (forwardedFor, method, path, body, want) in [
       (
-        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
-        #"{"base_version":0,"deleted":false,"blob":"\#(blob)"}"#,
-        #"^PUT /v1/notes/\#(noteA) 200 \d+ms from 203\.0\.113\.7$"#
+        "\(caddy)", "PUT", "/v2/notes/\(noteA)",
+        #"{"base":{},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
+        #"^PUT /v2/notes/\#(noteA) 200 \d+ms from 203\.0\.113\.7$"#
       ),
       (
-        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
-        #"{"base_version":5,"deleted":false,"blob":"\#(blob)"}"#,
-        #"^PUT /v1/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base_version 5, stored 1$"#
+        "\(caddy)", "PUT", "/v2/notes/\(noteA)",
+        #"{"base":{"e/2":5,"e1":7},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
+        #"^PUT /v2/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base \{"e/2":5,"e1":7\}, stored \{"[0-9a-f]{32}":1\}$"#
       ),
       (
-        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
-        #"{"base_version":-1,"deleted":false,"blob":"\#(blob)"}"#,
-        #"^PUT /v1/notes/\#(noteA) 400 \d+ms from 203\.0\.113\.7: base_version must be >= 0$"#
+        "\(caddy)", "PUT", "/v2/notes/\(noteA)",
+        #"{"base":{},"same_as_base":true,"deleted":false,"blob":"\#(blob)"}"#,
+        #"^PUT /v2/notes/\#(noteA) 400 \d+ms from 203\.0\.113\.7: same_as_base must be false when base is \{\} or deleted is true$"#
       ),
       (
-        "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":0,"blob":"\#(blob)"}"#,
-        #"^PUT /v1/keyring 200 \d+ms from 203\.0\.113\.7$"#
+        "\(caddy)", "PUT", "/v2/keyring", #"{"base_version":0,"blob":"\#(blob)"}"#,
+        #"^PUT /v2/keyring 200 \d+ms from 203\.0\.113\.7$"#
       ),
       (
-        "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":3,"blob":"\#(blob)"}"#,
-        #"^PUT /v1/keyring 409 \d+ms from 203\.0\.113\.7: base_version 3, stored 1$"#
+        "\(caddy)", "PUT", "/v2/keyring", #"{"base_version":3,"blob":"\#(blob)"}"#,
+        #"^PUT /v2/keyring 409 \d+ms from 203\.0\.113\.7: base_version 3, stored 1$"#
       ),
-      ("\(caddy)", "GET", "/v1/nothing", "", #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7$"#),
-      ("\(caddy)", "POST", "/v1/keyring", "", #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7$"#),
+      ("\(caddy)", "GET", "/v2/nothing", "", #"^GET /v2/nothing 404 \d+ms from 203\.0\.113\.7$"#),
+      ("\(caddy)", "POST", "/v2/keyring", "", #"^POST /v2/keyring 405 \d+ms from 203\.0\.113\.7$"#),
       ("", "GET", "/healthz", "", #"^GET /healthz 200 \d+ms from 127\.0\.0\.1:\d+$"#),
     ] {
       let answer = try await s.client.send(
@@ -187,7 +188,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 @Test func refusalsAreNotHTMLEscaped() async throws {
   try await withServer { s in
     let answer = try await s.client.send(
-      "PUT", "/v1/keyring", body: Data(#"{"base_version":-1,"blob":"eA=="}"#.utf8))
+      "PUT", "/v2/keyring", body: Data(#"{"base_version":-1,"blob":"eA=="}"#.utf8))
     #expect(answer.text == #"{"error":"base_version must be >= 0"}"# + "\n")
   }
 }
@@ -197,7 +198,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     let path = folder.appendingPathComponent("notes.db").path
     let epoch1 = try await withServer(database: path) { s in
       #expect(
-        try await s.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200, "create")
+        try await s.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200, "create"
+      )
       let stamped = try await updatedAt(s.client)
       let now = wallClock()
       #expect((now - 30_000...now + 30_000).contains(stamped), "\(stamped) against now \(now)")
@@ -223,11 +225,10 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
           for (i, put) in bodies.enumerated() {
             group.addTask {
               let answer = try await servers[i % 2].client.send(
-                "PUT", "/v1/notes/\(put.id)", body: put.body)
-              #expect(answer.status == 200, "create \(put.id) on server \(i % 2): \(answer.status)")
+                "PUT", "/v2/notes/\(put.id)", body: put.body)
               #expect(
-                answer.decoded(VersionAnswer.self)?.version == 1,
-                "create \(put.id) on server \(i % 2): \(answer.status)")
+                try Array(answer.versions().values) == [1],
+                "create \(put.id) on server \(i % 2): \(answer.text)")
             }
           }
           try await group.waitForAll()
@@ -244,7 +245,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     let path = folder.appendingPathComponent("notes.db").path
     try await withServer(database: path) { served async throws in
       #expect(
-        try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200,
+        try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200,
         "create")
       #expect(
         FileManager.default.fileExists(atPath: path + "-wal"),
@@ -263,7 +264,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     let path = folder.appendingPathComponent("notes.db").path
     try await withServer(database: path, signals: [.sigusr1]) { served async throws in
       #expect(
-        try await served.client.putNote(id: noteA, base: 0, blob: blobOf("v1")).status == 200,
+        try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200,
         "create")
       #expect(
         FileManager.default.fileExists(atPath: path + "-wal"),
@@ -290,7 +291,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     try await withStore(at: path) { store in
       let start = Task {
         while !Task.isCancelled { await Task.yield() }
-        _ = try await serve(store: store, databasePath: path)
+        _ = try await serve(store: store, databasePath: path, lines: KeptLines())
       }
       start.cancel()
       await #expect(throws: CancellationError.self) { try await start.value }

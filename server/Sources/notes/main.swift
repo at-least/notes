@@ -14,7 +14,7 @@ struct Notes {
   static func main() async {
     let log = Logger(label: "notes")
     do {
-      let store = try await Store(path: databasePath)
+      let store = try await Store(path: databasePath, log: log)
       let server = Server(store: store, now: wallClock, log: log)
       // notes_revision answers a pointer to a string constant of the binary, which outlives every read of it
       let revision = unsafe String(cString: notes_revision())

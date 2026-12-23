@@ -12,11 +12,12 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     changePage(try await c.changes(since: 0)).notes.first?.updatedAt, "no row in changes")
 }
 
-@Test func keyringMissingIs404() async throws {
+/// Never a 404, which is then only a server that does not know the path.
+@Test func keyringMissingIsNull() async throws {
   try await withServer { s in
-    let answer = try await s.client.send("GET", "/v1/keyring")
-    #expect(answer.status == 404, "\(answer.status) \(answer.text)")
-    #expect(answer.refusal == "keyring not set up", "\(answer.status) \(answer.text)")
+    let answer = try await s.client.keyring()
+    #expect(answer.status == 200, "\(answer.status) \(answer.text)")
+    #expect(answer.text == #"{"keyring":null}"# + "\n")
   }
 }
 
@@ -35,7 +36,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     let created = try await s.client.putKeyring(base: 0, blob: blobOf("wrapped"))
     #expect(created.status == 200, "\(created.status) \(created.text)")
     #expect(created.text == "{}\n", "\(created.status) \(created.text)")
-    #expect(try await s.client.send("GET", "/v1/keyring").decoded(KeyringRow.self)?.version == 1)
+    #expect(try await s.client.keyring().keyring()?.version == 1)
   }
 }
 
@@ -54,7 +55,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     let stale = try await s.client.putKeyring(base: 5, blob: blobOf("x"))
     #expect(stale.status == 409, "\(stale.status) \(stale.text)")
     #expect(stale.text == "{}\n", "\(stale.status) \(stale.text)")
-    #expect(try await s.client.send("GET", "/v1/keyring").decoded(KeyringRow.self)?.version == 1)
+    #expect(try await s.client.keyring().keyring()?.version == 1)
   }
 }
 
@@ -63,7 +64,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     _ = try await s.client.putKeyring(base: 0, blob: blobOf("wrapped"))
     _ = try await s.client.putKeyring(base: 1, blob: blobOf("rotated"))
     #expect(
-      try await s.client.send("GET", "/v1/keyring").decoded(KeyringRow.self)
+      try await s.client.keyring().keyring()
         == KeyringRow(version: 2, blob: blobOf("rotated")))
   }
 }
@@ -74,24 +75,28 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
       ("no blob", try keyringBody(base: 0, blob: nil)),
       ("an empty blob", try keyringBody(base: 0, blob: Data())),
     ] {
-      let answer = try await s.client.send("PUT", "/v1/keyring", body: body)
+      let answer = try await s.client.send("PUT", "/v2/keyring", body: body)
       #expect(answer.status == 400, "\(name): \(answer.status) \(answer.text)")
       #expect(answer.refusal == "blob is required", "\(name): \(answer.status) \(answer.text)")
     }
   }
 }
 
-@Test func negativeBaseVersionIs400() async throws {
+@Test func keyringNegativeBaseVersionIs400() async throws {
   try await withServer { s in
-    let note = try await s.client.send(
-      "PUT", "/v1/notes/\(noteA)", body: noteBody(base: -1, deleted: false, blob: blobOf("x")))
-    #expect(note.status == 400, "note: \(note.status) \(note.text)")
-    #expect(note.refusal == "base_version must be >= 0", "note: \(note.status) \(note.text)")
-    let keyring = try await s.client.send(
-      "PUT", "/v1/keyring", body: keyringBody(base: -1, blob: blobOf("x")))
-    #expect(keyring.status == 400, "keyring: \(keyring.status) \(keyring.text)")
-    #expect(
-      keyring.refusal == "base_version must be >= 0", "keyring: \(keyring.status) \(keyring.text)")
+    let answer = try await s.client.putKeyring(base: -1, blob: blobOf("x"))
+    #expect(answer.status == 400, "\(answer.status) \(answer.text)")
+    #expect(answer.refusal == "base_version must be >= 0", "\(answer.status) \(answer.text)")
+  }
+}
+
+@Test func keyringPutWithoutItsBaseVersionIsNoSetup() async throws {
+  try await withServer { s in
+    let answer = try await s.client.send(
+      "PUT", "/v2/keyring", body: Data(#"{"blob":"eA=="}"#.utf8))
+    #expect(answer.status == 400, "\(answer.status) \(answer.text)")
+    #expect(answer.refusal == "base_version is required", "\(answer.status) \(answer.text)")
+    #expect(try await s.client.keyring().keyring() == nil)
   }
 }
 
@@ -100,16 +105,16 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   let now: @Sendable () -> Int64 = { stamps.stamp() }
   try await withServer(now: now) { s in
     let c = s.client
-    _ = try await c.putNote(id: noteA, base: 0, blob: blobOf("v1"))
+    let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
     #expect(try await updatedAt(c) == 1_700_000_000_001, "the first write")
-    _ = try await c.putNote(id: noteA, base: 1, blob: blobOf("v2"))
+    _ = try await c.putNote(id: noteA, base: v1, blob: blobOf("v2"))
     #expect(try await updatedAt(c) == 1_700_000_000_002, "the second write")
   }
 }
 
 @Test func updatedAtIsTheWallClock() async throws {
   try await withServer { s in
-    _ = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("v1"))
+    _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("v1"))
     let stamped = try await updatedAt(s.client)
     let now = wallClock()
     #expect((now - 30_000...now + 30_000).contains(stamped), "\(stamped) against now \(now)")
@@ -119,10 +124,10 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 @Test func changesOrderedBySeq() async throws {
   try await withServer { s in
     let c = s.client
-    _ = try await c.putNote(id: noteA, base: 0, blob: blobOf("v1"))
-    _ = try await c.putNote(id: noteB, base: 0, blob: blobOf("v1"))
+    let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
+    _ = try await c.putNote(id: noteB, base: [:], blob: blobOf("v1"))
     // The update moves noteA past noteB: seq order and insert order differ.
-    #expect(try await c.putNote(id: noteA, base: 1, blob: blobOf("v2")).status == 200, "update")
+    #expect(try await c.putNote(id: noteA, base: v1, blob: blobOf("v2")).status == 200, "update")
     let page = try changePage(try await c.changes(since: 0))
     #expect(page.notes.map(\.id) == [noteB, noteA])
     #expect(page.next == 3)
@@ -131,7 +136,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 
 @Test func badJSONIs400() async throws {
   try await withServer { s in
-    for path in ["/v1/notes/\(noteA)", "/v1/keyring"] {
+    for path in ["/v2/notes/\(noteA)", "/v2/keyring"] {
       let answer = try await s.client.send("PUT", path, body: Data("{oops".utf8))
       #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
       #expect(answer.refusal == "bad JSON body", "\(path): \(answer.status) \(answer.text)")
@@ -141,7 +146,9 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 
 @Test func jsonContentType() async throws {
   try await withServer { s in
-    for (path, status) in [("/v1/changes?since=0", 200), ("/v1/keyring", 404)] {
+    for (path, status) in [
+      ("/v2/changes?since=0", 200), ("/v2/keyring", 200), ("/v2/changes", 400),
+    ] {
       let answer = try await s.client.send("GET", path)
       #expect(answer.status == status, "\(path): \(answer.status)")
       #expect(answer.headers["content-type"] == "application/json", "\(path): \(answer.headers)")
@@ -151,7 +158,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 
 @Test func oneByteBlobRoundTrips() async throws {
   try await withServer { s in
-    let created = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x"))
+    let created = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     #expect(created.status == 200, "create")
     let changes = try await s.client.changes(since: 0)
     #expect(try changePage(changes).notes.first?.blob == blobOf("x"))
@@ -161,20 +168,20 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 @Test func wrongMethodAndPath() async throws {
   try await withServer { s in
     for (method, path, allow) in [
-      ("POST", "/v1/notes/\(noteA)", "PUT"), ("DELETE", "/v1/notes/\(noteA)", "PUT"),
-      ("PUT", "/v1/changes", "GET"), ("POST", "/v1/changes", "GET"),
-      ("POST", "/v1/keyring", "GET, PUT"),
+      ("POST", "/v2/notes/\(noteA)", "PUT"), ("DELETE", "/v2/notes/\(noteA)", "PUT"),
+      ("PUT", "/v2/changes", "GET"), ("POST", "/v2/changes", "GET"),
+      ("POST", "/v2/keyring", "GET, PUT"),
       ("PUT", "/healthz", "GET"),
     ] {
       let answer = try await s.client.send(
-        method, path, body: noteBody(base: 0, deleted: false, blob: blobOf("x")))
+        method, path, body: noteBody(base: [:], deleted: false, blob: blobOf("x")))
       #expect(answer.status == 405, "\(method) \(path)")
       #expect(
         answer.headers["allow"] == allow,
         "\(method) \(path): Allow \(answer.headers["allow"] ?? "none")")
       #expect(answer.text == "Method Not Allowed\n")
     }
-    for path in ["/v1/nope", "/v1/notes/", "/v1/notes/\(noteA)/more", "/v1/changes/"] {
+    for path in ["/v2/nope", "/v2/notes/", "/v2/notes/\(noteA)/more", "/v2/changes/"] {
       let answer = try await s.client.send("GET", path)
       #expect(answer.status == 404, "\(path)")
       #expect(answer.text == "404 page not found\n")
@@ -182,16 +189,72 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test func aNullBodyIsABodyWithNoField() async throws {
+@Test func aNullBodyIs400() async throws {
   try await withServer { s in
-    let note = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: Data("null".utf8))
-    #expect(note.status == 400, "a note: \(note.status) \(note.text)")
-    #expect(
-      note.refusal == "blob must be null exactly when deleted is true",
-      "a note: \(note.status) \(note.text)")
-    let keyring = try await s.client.send("PUT", "/v1/keyring", body: Data("null".utf8))
-    #expect(keyring.status == 400, "a keyring: \(keyring.text)")
-    #expect(keyring.refusal == "blob is required", "a keyring: \(keyring.text)")
+    for path in ["/v2/notes/\(noteA)", "/v2/keyring"] {
+      let answer = try await s.client.send("PUT", path, body: Data("null".utf8))
+      #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
+      #expect(answer.refusal == "bad JSON body", "\(path): \(answer.status) \(answer.text)")
+    }
+  }
+}
+
+/// A missing field is never read as its zero, which would make a create or an edit of what is neither. The refusal
+/// names the field.
+@Test func eachFieldOfANotesPutIsRequired() async throws {
+  try await withServer { s in
+    let whole: [String: Any] = [
+      "base": Versions(), "same_as_base": false, "deleted": true, "blob": NSNull(),
+    ]
+    for field in whole.keys.sorted() {
+      let body = try JSONSerialization.data(withJSONObject: whole.filter { $0.key != field })
+      let answer = try await s.client.send("PUT", "/v2/notes/\(noteA)", body: body)
+      #expect(answer.status == 400, "without \(field): \(answer.status) \(answer.text)")
+      #expect(answer.refusal == "\(field) is required", "without \(field): \(answer.text)")
+    }
+    #expect(try changePage(try await s.client.changes(since: 0)).notes.isEmpty)
+  }
+}
+
+@Test func aFieldOfAnotherTypeIsRefusedWithWhatItMustBe() async throws {
+  try await withServer { s in
+    let note = "/v2/notes/\(noteA)"
+    for (path, body, words) in [
+      (
+        note, #"{"base":{},"same_as_base":null,"deleted":true,"blob":null}"#,
+        "same_as_base must be true or false"
+      ),
+      (
+        note, #"{"base":{},"same_as_base":false,"deleted":1,"blob":null}"#,
+        "deleted must be true or false"
+      ),
+      (
+        note, #"{"base":{},"same_as_base":false,"deleted":false,"blob":"%"}"#,
+        "blob must be standard base64, or null for a deleted note"
+      ),
+      (
+        "/v2/keyring", #"{"base_version":"1","blob":"eA=="}"#,
+        "base_version must be an integer >= 0"
+      ),
+    ] {
+      let answer = try await s.client.send("PUT", path, body: Data(body.utf8))
+      #expect(answer.status == 400, "\(body): \(answer.status)")
+      #expect(answer.refusal == words, "\(body): \(answer.text)")
+    }
+  }
+}
+
+@Test func aBaseThatIsNoVersionIsRefusedInItsOwnWords() async throws {
+  try await withServer { s in
+    for base in [#"{"":1}"#, #"{"e1":0}"#, "[]", "4", "null"] {
+      let answer = try await s.client.send(
+        "PUT", "/v2/notes/\(noteA)",
+        body: Data(#"{"base":\#(base),"same_as_base":false,"deleted":true,"blob":null}"#.utf8))
+      #expect(
+        answer.refusal
+          == "base must be an object of epochs and numbers from 1, or {} for a note never uploaded",
+        "base \(base): \(answer.status) \(answer.text)")
+    }
   }
 }
 

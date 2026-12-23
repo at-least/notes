@@ -58,13 +58,16 @@ from boss, and the NAS no longer pulls the database. The last copy of the databa
 the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 ```
 
-- The server stores opaque blobs plus the metadata it serves: id, version, deleted, updated_at, and an internal
-  `seq` for ordering and paging that no response carries. It never sees a key or plaintext, so it has no auth of its
-  own: the tailnet is its boundary, the same as ferry in the Caddyfile.
+- The server stores opaque blobs plus the metadata it serves: id, versions, deleted, updated_at, and two numbers of its
+  own that no response carries: `seq`, for ordering and paging, and `version`, a note's own count, which rises at each put. It
+  never sees a key or plaintext, so it has no auth of its own: the tailnet is its boundary, the same as ferry in the
+  Caddyfile.
 - Each client keeps every note locally in plaintext, in its app container (iOS Data Protection; FileVault on the
   Mac). Search runs locally. Encryption happens at the network boundary in `NotesCore`.
-- Conflicts are detected by compare-and-set on `version` and resolved on the client by keeping both texts. Rejected:
-  CRDTs (Automerge, Yjs). One user rarely conflicts, and a CRDT ties the stored format to a library.
+- A conflict is a save whose maker had not seen what stands on the server, which the versions it was made from tell
+  (Server contract, Versions), and is resolved on the client by keeping both texts. Rejected: one number for a version,
+  as a database that went back gives the same numbers again to other texts. Rejected too: CRDTs
+  (Automerge, Yjs). One user rarely conflicts, and a CRDT ties the stored format to a library.
 
 ## Repository layout
 
@@ -79,7 +82,8 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
-  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite
+  Sources/NotesStore/   Store.swift: the schema, the conversion of the form before it and the queries, over OneSQLite;
+                        SavedVersions.swift: what a version is, and when one covers another
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
                         serves until stopped
   Sources/notes/        the deployed executable: no flags; constants for the listen address and database path
@@ -91,8 +95,9 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Tests/NotesStoreTests/
                         the store's unit tests
   Tests/ServerTestSupport/
-                        the temporary folder a test is given, removed once the test ends, and the store it is given,
-                        closed then
+                        the temporary folder a test is given, removed once the test ends, the store it is given,
+                        closed then, and the log whose lines it reads
+note-put-cases.json     what a put of a note answers, case by case (Server contract, Endpoints)
 onegate.json            the gate, which `onegate test` runs: its parts, and the rules of this repository's own
 onegate.Dockerfile      the system and the packages Linux's whole gate runs on
 checks/                 Swift package of what the gate runs that onegate.json cannot say
@@ -132,22 +137,43 @@ worker thread`: its cooperative thread pool may not raise a thread's priority in
 Nothing to act on (measured 2026-12-13 on boss: a program that only awaits prints it too, under a system unit and a
 user one, and not from a shell; `LimitNICE`, `Nice` and `CPUWeight` change nothing, `AmbientCapabilities=CAP_SYS_NICE`
 alone removes it, a capability the service has no other use for).
-At process start the server makes `epoch`, 16 random bytes as hex. A database restored from the NAS is only served
-after a restart, so a new epoch tells every client that seqs may have gone backwards.
+
+### Versions
+
+An **epoch** is one start of the server: at process start it makes `epoch`, 16 random bytes as hex. A database that went
+back in time (a restore, an empty one) is served only after a start. So what is saved from then on is saved under an epoch
+no earlier version has, and a page of changes with a new epoch tells every client that seqs may have gone backwards.
+
+A saved version's name is its epoch and its number. `versions` says what a content was made from: for each epoch the
+highest number, `{"9f…": 4, "c1…": 7}`. It is known as a version vector, its actors being the server's starts and not the
+devices.
+
+- a **covers** b when for each epoch of b, a has the same or a higher number. In one epoch a note's saves are one chain,
+  each made by a device that had seen the one before, so the highest number stands for all below it.
+- A save says what it was made from, `base`. It is accepted when there is no row or `base` covers the row's `versions`:
+  whoever made it had seen what stands there. Two versions of which neither covers the other are two texts made apart,
+  and their numbers say nothing of which is newer.
+- `versions` gains an entry at each start of the server under which the note is saved, some 40 bytes, and never loses
+  one: without an entry of the row's, a save whose maker had not seen that text would cover the row and replace it.
+- The epoch `first` stands for every start before notes had `versions` (Schema, Conversion).
 
 ### Schema
 
 ```sql
 CREATE TABLE notes (
   id         TEXT PRIMARY KEY,
-  version    INTEGER NOT NULL,          -- 1 on create, +1 on every write
+  version    INTEGER NOT NULL,          -- the note's own count: it rises at each accepted put, and is the key of
+                                        -- revisions. A put with same_as_base raises it and leaves versions as base
+  versions   TEXT NOT NULL,             -- the JSON object, its keys sorted. No default: a server of the form before
+                                        -- cannot write a note into this file
   seq        INTEGER NOT NULL UNIQUE,   -- global change counter; max(seq)+1 inside the write transaction
   deleted    INTEGER NOT NULL,          -- 0/1
   blob       BLOB,                      -- NULL exactly when deleted = 1
   updated_at INTEGER NOT NULL           -- unix ms, server clock
 );
-CREATE TABLE revisions (                -- append-only; write-only in v1, restored by hand with sqlite3. Kept
-                                        -- because hourly snapshots miss edits made within the hour.
+CREATE TABLE revisions (                -- append-only; write-only in v1, read by hand with sqlite3 (a revision is put
+                                        -- back by a PUT, below). Kept because hourly snapshots miss edits made within
+                                        -- the hour.
   note_id    TEXT NOT NULL,
   version    INTEGER NOT NULL,
   deleted    INTEGER NOT NULL,
@@ -162,6 +188,19 @@ CREATE TABLE keyring (
 );
 ```
 
+The file is stamped `PRAGMA user_version = 2`.
+
+A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
+`versions` as `base` and `same_as_base` false, which makes it a new version. A blob written under the versions that stand
+there would be a second text of one name, and the devices that hold the first would see nothing new and write over it.
+
+**Conversion**: a file of the form before, `user_version` 0 with a table `notes`, is converted as the store opens it, in
+one transaction: a new table filled from the old one (SQLite adds no NOT NULL column without a default to a table with
+rows), each row's `versions` = `{"first": <version>}`, then the stamp. One log line says how many notes it converted and
+how long it took. A failure leaves the file as it was, and the server does not start. A file with a later stamp is
+refused with words that say so, and so is any other stamp. The conversion stays in the code: each backup of the database
+from before is such a file.
+
 Through OneSQLite, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign keys
 enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
 `max(seq)+1` cannot race. Each write is one `BEGIN IMMEDIATE` transaction that is never cancelled by its client leaving (Hummingbird cancels no
@@ -172,38 +211,57 @@ rolled back, so the next write succeeds.
 
 `GET /healthz` → 200 `ok`.
 
-A note row in responses is `{"id","version","deleted","blob","updated_at"}`; deleted rows have `"blob": null`.
+Every method on a path under `/v1/` → 410 `{"error": "this app is of an earlier form than the server: install the app that
+goes with it"}`: it reads and writes nothing in the database, and has its log line like any request. An app that speaks
+`/v1` compares version numbers of this database with those of another. Not a 404: it reads one on the keyring as "no
+keyring yet", ends its session and offers to set a password up; any other status is a server's problem to it and changes
+nothing.
+
+A note row in responses is `{"id","versions","deleted","blob","updated_at"}`; a deleted one has `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
 anchor, and the client's resume point comes from `next`. The client reads every answer from the server itself: its
 session keeps no response cache, no cookies and no credentials.
 
-`GET /v1/changes?since=<seq>`: `since` is required, an integer ≥ 0, else 400. There is no `limit` parameter; every
+`GET /v2/changes?since=<seq>`: `since` is required, an integer ≥ 0, else 400. There is no `limit` parameter; every
 page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
 
-`PUT /v1/notes/{id}` body `{"base_version":<int ≥ 0>, "deleted":<bool>, "blob":<base64 or null>}`
-- `blob` is null exactly when `deleted` is true; anything else is 400, an empty
-  blob included (the SQLite driver scans an empty stored blob back as nil, so a
-  read could not tell it from NULL and would answer `"blob": null` with
-  `deleted:false`).
-- `base_version` 0 means create. Accepted when the note does not exist.
-- Otherwise accepted when `base_version` equals the stored version.
-- Accepted → write the row with `version+1` (1 on create) and a new `seq`, append a `revisions` row, all in one
-  transaction; 200 `{"version"}`.
-- Rejected → 409 `{"current": row}`, or `{"current": null}` when `base_version > 0` and the note does not exist.
+`PUT /v2/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
+- Every field is required: a missing one is 400 and never a create, and a body `null` is 400.
+- `base` is an object of epochs (not empty) and numbers from 1, `{}` for a note never uploaded; anything else is 400.
+- `same_as_base` says that the content is the very version `base` names, put back because the server lost it. With an
+  empty `base` or with `deleted` true it is 400.
+- `blob` is null exactly when `deleted` is true; anything else is 400, an empty blob included: a living note's blob is
+  never empty, so an empty one is a client's fault.
+- Accepted when there is no row, or `base` covers the row's `versions`. The number is one more than the row's `version`
+  (0 with no row) or than the number `base` has in this epoch, whichever is larger. The row's `versions` becomes `base` with this epoch
+  at that number, or `base` alone where `same_as_base` is true: a version put back keeps its name, so a device that holds
+  it, or has typed on from it, sees nothing new. The row gets a new `seq` and `revisions` a row, all in one transaction;
+  200 `{"versions": {…}}`. Where no 64-bit number is left it is 400, which only a base the server never gave can bring about.
+- Otherwise 409 `{"current": row}`: there is always a row.
 
-`GET /v1/keyring` → 200 `{"version","blob"}`, or 404 before first setup.
-`PUT /v1/keyring` body `{"base_version","blob"}` → same compare-and-set rule as notes (0 = create); 200 `{}` or 409
-`{}`: the client reads the status alone (and ignores any body, so a server that still answers `{"version"}` is read
-the same), and the next `GET` gives the version. `base_version > 0` while the keyring row is missing is 400, not
-a 409: a database restored past the keyring reaches clients as `.needsUnlock` long before a change-password can run.
+What a put answers is held case by case by `note-put-cases.json` at the repository's root, whose `about` says how a case
+reads: the server's tests run it whole, and whatever stands in for the server in a test is held to the same file.
 
-`PUT /v1/keyring` with a missing or empty `blob` is 400.
+`GET /v2/keyring` → 200 `{"keyring": {"version","blob"}}`, or 200 `{"keyring": null}` before the first setup. No 404, as a
+404 is then only a server that does not know the path.
+`PUT /v2/keyring` body `{"base_version","blob"}`, `base_version` required, a missing one 400. The keyring keeps its
+number: the put is accepted when `base_version` equals the stored version (0 = create); 200 `{}` or 409
+`{}`: the client reads the status alone, and the next `GET` gives the version. `base_version > 0` while the keyring row is
+missing is 400, not a 409: a database restored past the keyring reaches clients as `.needsUnlock` long before a
+change-password can run. A missing or empty `blob` is 400.
 
-Every error the handlers answer (400, 404 before setup, 413, 500) has the body `{"error": "<message>"}`; a 409
+Every error the handlers answer (400, 410, 413, 500) has the body `{"error": "<message>"}`; a 409
 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause
 and the step that failed go to the log.
 
 Any other path or method is 404 or 405 from the server's routes; a 405 names the methods in `Allow`.
+
+### What a restore takes back
+
+A database that went back holds what its copy held, until the devices sync:
+- a text saved since the copy comes back from a device that holds it;
+- a note deleted since the copy comes back, as no device holds what says it was deleted;
+- the account's password is the copy's, while notes locked or moved to a newer password since keep that one.
 
 ## Crypto (NotesCrypto)
 
@@ -667,10 +725,14 @@ a change whose tree is recorded is merged on that record.
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
    `onegate test` on boss.
-2. **Deploy**. The apps are installed on every device before the server is deployed: a build from before a change
-   to an answer's shape still decodes the old one (one from before the keyring PUT's answers became `{}` looks for
-   their `version` and takes a setup that landed for a failed one). Then `scripts/deploy.sh` on boss builds
-   the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
+2. **Deploy**. No server is installed until an app that speaks `/v2` is on every device: the apps up to 51e1f9c compare
+   version numbers of a database that went back with those from before, and can put an older text over a newer one with no
+   copy. The first install is itself such a case, as the devices hold more than any copy of the database does.
+   The database is the backup's copy: with the service stopped and no `notes.db`, `-wal` or `-shm` of another database in
+   `/srv/db/notes/`, copy `notes.db`, with its `-wal` and `-shm` where there are any, there; the original stays. The server
+   converts the copy at its first start and logs the count (Schema, Conversion), and `/healthz` answers `ok` after it.
+   What a copy takes back is said in the Server contract.
+   `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
    `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`); a `notes.example.com` block in
    dotfiles `debian/boss/Caddyfile`. The database's backup was the NAS's hourly zrepl pull of
    the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any more (seen 2026-12-22): an install makes a
@@ -707,8 +769,10 @@ What is kept, and the query that reads it:
 
 - Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
-  409, the `base_version` sent and the stored version; a 404 or 405 the routes answer has none). A store
-  failure's cause is its own line before it, in the same journal. No body, blob or key.
+  409, what the put was made from and what stands: a note's `base` and `versions`, the keyring's `base_version` and
+  version; a 404 or 405 the routes answer has none). A store
+  failure's cause is its own line before it, in the same journal. No body, blob or key. The conversion of a file of the
+  form before is one line, `converted`, before the `listening` one.
   `ssh boss journalctl -u notes --since -7d`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
