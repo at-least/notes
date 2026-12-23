@@ -235,8 +235,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 - **Locked-blob writes are compare-and-swap on the blob they replace**: an edit (`replaceLockedBlobs`) writes
   against the copy's blob and dates the row now; a re-wrap under another password (`rewrapLockedBlobs`: a change's
   commit against the blob it read, its settle, a left note's move) edits nothing, so the row keeps its edit date and
-  its place in the list — all in one transaction when there are several. A pull's write keeps the `revision`, so the blob is what tells a row moved;
-  a moved row is never overwritten, and the write returns the ids it took.
+  its place in the list — all in one transaction when there are several. A pull's write keeps the `revision`, so the
+  blob is what tells a row moved; a moved row is never overwritten, and the write answers the rows it took.
 - **The seal of a plain note is one transaction on the text the row holds** (`sealPlainNote`): the lock verifies the
   password against the keyring and makes the note's key first (the two KDFs, neither needing the text), then the store
   reads the row and writes its text sealed under that key. A pull or a keystroke that lands while the KDFs run is the
@@ -306,7 +306,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     with your old password. Notes will keep trying."
   - A locked row that changed or arrived while the change ran, and one that did not open under the current password
     (sealed under a third one, or in a format this build does not read), is settled after the commit: opened under the
-    current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. One that does
+    current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. Which these are,
+    the commit's own transaction answers, and it waits for the seal of a Lock press that is being written. One that does
     not open, whose row moved again under the settle, or whose write the store refuses, never fails the change: it is
     left as it is and named by one sentence for all three kinds: "Notes changed the password. One locked note still has
     the password it was locked with: the one last edited {date}. To move it to the new password, open it with that

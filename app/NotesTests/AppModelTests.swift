@@ -3747,6 +3747,33 @@ struct AppModelTests {
     #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
   }
 
+  /// The seal's write waits for the store as the record takes the new password.
+  @Test
+  func aNoteWhoseSealIsBeingWrittenAsTheRecordTakesANewPasswordIsMovedToIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "secret")
+    try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
+    let release = try await holdTheWriter()
+    model.pressLock()
+    try await waitUntil("the seal's turn") { model.actsLeft == 1 }
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+
+    await line.releaseHeldPut()
+    release()
+    #expect(await attempt.value)
+    try await readTheListAgain(spoiled: other)
+    let blob = try #require(try await stored(id)?.blob, "the press sealed nothing")
+    #expect(
+      (try? NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text) == "secret",
+      "the note stays locked under the old password")
+    #expect(model.attentionLine == nil)
+    #expect(model.lockPress == nil)
+  }
+
   @Test
   func afterAChangeALockPressSealsUnderTheNewPasswordWithNoSheet() async throws {
     defer { keychain.delete() }

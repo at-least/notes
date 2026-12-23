@@ -665,6 +665,8 @@ final class AppModel {
   @ObservationIgnored private(set) var actsLeft = 0
   /// The open note's editor, which gives itself as it is made: no view reads it.
   @ObservationIgnored weak var editor: (any ComposingEditor)?
+  /// The write of a seal, from the look at the session's password before it to its end: no view reads it.
+  @ObservationIgnored private var sealWrite: Task<Note?, any Error>?
   /// The notes whose open copy has a write of its own in flight.
   private var copyWrites: Set<String> = []
 
@@ -1236,10 +1238,14 @@ final class AppModel {
   /// False only when the session ended before the commit and its settle did. The sync follows the write and the
   /// settle each: the server holds the old blobs under a password its record no longer has.
   private func commit(_ kept: KeptCommit, _ generation: UInt) async -> Bool {
+    // A seal that passed its look at the password before the record took the new one is in the store first, so its note
+    // is among the ones below
+    _ = await sealWrite?.result
     guard generation == routeGeneration else { return false }
     let written: [Note]
+    let others: [Note]
     do {
-      written = try await store.rewrapLockedBlobs(
+      (written, others) = try await store.rewrapLockedBlobsAnsweringTheOthers(
         kept.notes.map { BlobChange(id: $0.id, expected: $0.oldBlob, blob: $0.newBlob) })
     } catch {
       storeLog.error(
@@ -1258,12 +1264,7 @@ final class AppModel {
     await readList(generation)
     await setUpDetail(generation)
     scheduleSync(generation)
-    guard
-      let left = await settle(
-        notes.filter(\.isLocked), written: Set(written.map(\.id)), kept: kept, generation)
-    else {
-      return false
-    }
+    guard let left = await settle(others, kept: kept, generation) else { return false }
     leftNotes = left
     await readList(generation)
     await setUpDetail(generation)
@@ -1271,13 +1272,13 @@ final class AppModel {
     return true
   }
 
-  private func settle(
-    _ rows: [Note], written: Set<String>, kept: KeptCommit, _ generation: UInt
-  ) async
+  /// Moves the locked notes the commit left as they were, one after another; the answered ones stay on the password they
+  /// were locked with. `rows` are the store's own: the session's list can be behind it.
+  private func settle(_ rows: [Note], kept: KeptCommit, _ generation: UInt) async
     -> [LeftNote]?
   {
     var left: [LeftNote] = []
-    for row in rows where !written.contains(row.id) {
+    for row in rows {
       guard let blob = row.blob else {
         fatalError(
           "a living locked row holds its blob (the store's CHECK); \(row.id) has none")
@@ -1663,9 +1664,14 @@ final class AppModel {
       return false
     }
     do {
-      let sealed = try await store.sealPlainNote(id: id, now: now()) { text in
-        try NotesCrypto.sealLockedNote(text, key: key)
+      let write = Task {
+        try await store.sealPlainNote(id: id, now: now()) { text in
+          try NotesCrypto.sealLockedNote(text, key: key)
+        }
       }
+      sealWrite = write
+      defer { sealWrite = nil }
+      let sealed = try await write.value
       await landSeal(
         sealed == nil ? .gone : .sealed, row: sealed, of: id, with: password, generation)
       return sealed != nil

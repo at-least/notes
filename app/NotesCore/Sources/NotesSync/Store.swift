@@ -288,26 +288,24 @@ public final class LocalStore: Sendable {
     try await writeLockedBlobs(changes, editedAt: nil)
   }
 
-  private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) async throws -> [Note] {
-    for change in changes {
-      requireLocked(change.blob, id: change.id)
-    }
+  /// The same, and answers the locked notes it left as they were too, read in the same transaction: a note is either among
+  /// the ones rewrapped, among the others, or was not locked as the write ended.
+  public func rewrapLockedBlobsAnsweringTheOthers(_ changes: [BlobChange]) async throws -> (
+    rewrapped: [Note], others: [Note]
+  ) {
+    requireLocked(changes)
     return try await database.write { tx in
-      var written: [Note] = []
-      for change in changes {
-        let revision = try nextRevision(tx)
-        let changed = try tx.execute(
-          """
-          UPDATE notes SET blob = \(change.blob), dirty = 1, revision = \(revision),
-            edited_at = COALESCE(\(editedAt), edited_at)
-            WHERE id = \(change.id) AND blob = \(change.expected)
-          """)
-        if changed == 1, let row = try readNote(change.id, in: tx) {
-          written.append(row)
-        }
-      }
-      return written
+      let rewrapped = try writeBlobs(changes, editedAt: nil, in: tx)
+      let ids = Set(rewrapped.map(\.id))
+      let locked = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE blob IS NOT NULL").map(
+        readNote)
+      return (rewrapped, locked.filter { !ids.contains($0.id) })
     }
+  }
+
+  private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) async throws -> [Note] {
+    requireLocked(changes)
+    return try await database.write { tx in try writeBlobs(changes, editedAt: editedAt, in: tx) }
   }
 
   /// Deletes a living note and returns it as it stood, which `restore` brings back; nil when no living note has
@@ -617,6 +615,32 @@ private func setSyncValue(_ key: String, to value: String, in tx: SQLiteWriteTx)
   try tx.execute(
     "INSERT INTO sync_state (key, value) VALUES (\(key), \(value)) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
   )
+}
+
+/// Writes each change whose row still holds its expected blob, and answers those rows as they are then.
+private func writeBlobs(_ changes: [BlobChange], editedAt: Int?, in tx: SQLiteWriteTx) throws
+  -> [Note]
+{
+  var written: [Note] = []
+  for change in changes {
+    let revision = try nextRevision(tx)
+    let changed = try tx.execute(
+      """
+      UPDATE notes SET blob = \(change.blob), dirty = 1, revision = \(revision),
+        edited_at = COALESCE(\(editedAt), edited_at)
+        WHERE id = \(change.id) AND blob = \(change.expected)
+      """)
+    if changed == 1, let row = try readNote(change.id, in: tx) {
+      written.append(row)
+    }
+  }
+  return written
+}
+
+private func requireLocked(_ changes: [BlobChange]) {
+  for change in changes {
+    requireLocked(change.blob, id: change.id)
+  }
 }
 
 /// A blob that is not a locked note's would be stored as one and sent as one: the process stops first.

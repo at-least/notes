@@ -1289,6 +1289,31 @@ func aLockedBlobWriteLandsOnlyAgainstTheBlobTheRowHoldsAndNamesOnlyWhatItWrote()
   #expect(note.revision > locked.revision)
 }
 
+@Test(.temporaryFolder)
+func aRewrapAnswersTheLockedNotesItLeftAsTheyWereAndNoPlainOne() async throws {
+  let store = try await openStore(at: tempStoreURL("blob-others"))
+  let (moved, kept, plain) = (testID(), testID(), testID())
+  for id in [moved, kept, plain] {
+    try await store.createNote(id: id, text: "secret", now: 1)
+  }
+  let held = try makeLockedNoteData("secret", id: moved, password: lockPassword).blob
+  try await lockNote(store, moved, blob: held, now: 2)
+  let other = try makeLockedNoteData("secret", id: kept, password: "earlier").blob
+  try await lockNote(store, kept, blob: other, now: 2)
+  let next = try makeLockedNoteData("secret", id: moved, password: "another").blob
+
+  let answer = try await store.rewrapLockedBlobsAnsweringTheOthers([
+    BlobChange(id: moved, expected: held, blob: next)
+  ])
+  #expect(answer.rewrapped.map(\.blob) == [next])
+  #expect(answer.others.map(\.blob) == [other])
+  let stale = try await store.rewrapLockedBlobsAnsweringTheOthers([
+    BlobChange(id: moved, expected: held, blob: next)
+  ])
+  #expect(stale.rewrapped == [])
+  #expect(Set(stale.others.map(\.id)) == [moved, kept])
+}
+
 @Test(.temporaryFolder) func aRewrapLandsOnlyAgainstTheBlobTheRowHoldsAndKeepsTheRowsEditDate()
   async throws
 {
