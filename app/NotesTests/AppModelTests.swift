@@ -2594,6 +2594,63 @@ struct AppModelTests {
     withExtendedLifetime(editor) {}
   }
 
+  /// The edit's write spoils another row, so the read of the list after it is refused; the row is mended before the
+  /// sync, whose pull waits until the other device's edit is on the server.
+  @Test
+  func theEditorFollowsASyncThoughTheReadOfTheListAfterTheLastEditWasRefused() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    try await exec(
+      "CREATE TRIGGER spoil AFTER UPDATE ON notes WHEN NEW.id = '\(id)' "
+        + "BEGIN UPDATE notes SET edited_at = 'no time' WHERE id = '\(other)'; END")
+    try await edit("Ab", into: id, of: model)
+    try #require(model.noteStoreFailure == .couldNotRead, "the read of the list was not refused")
+    #expect(model.detail?.text == "Ab")
+    try await exec("DROP TRIGGER spoil", "UPDATE notes SET edited_at = 1 WHERE id = '\(other)'")
+
+    await line.holdChangesRead(after: 0)
+    let sync = Task { await model.syncNow() }
+    try await waitUntil("the pull") { await line.heldChangesCount == 1 }
+    let key = try #require(try keychain.masterKey())
+    try await api.replaceRow(
+      id, with: NotesCrypto.encryptNote("Ab, phone", id: id, key: key),
+      updatedAt: millisecondsSince1970())
+    await line.releaseHeldChanges()
+    await sync.value
+    #expect(try await stored(id)?.text == "Ab, phone")
+    #expect(model.detail?.text == "Ab, phone", "the editor shows an older text than the row's")
+    try await edit("Ab, phone!", into: id, of: model)
+    #expect(copiedTexts(model) == [])
+  }
+
+  /// The note is left and opened again as the edit's write has ended and the list is not read yet.
+  @Test
+  func aNoteLeftAndOpenedAgainBeforeTheListIsReadShowsTheEditAndTypingOnMakesNoCopy() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "A")
+    let release = holdTheActs(of: model)
+    try type("Ab", into: id, of: model)
+    var shown: String?
+    afterTheNextChange(ofTheRouteOf: model) {
+      #expect(model.notes.first { $0.id == id }?.text == "A", "the list was read already")
+      model.select(other)
+      model.select(id)
+      shown = model.detail?.text
+      model.editTyped(id: id, in: .plain, from: shown ?? "", to: (shown ?? "") + "c")
+    }
+    release()
+    try await waitUntil("the return to the note") { shown != nil }
+
+    await model.settled()
+    #expect(shown == "Ab", "the editor shows the text from before the edit")
+    #expect(Set(try await storedRows().map(\.text)) == ["Abc", "other"])
+  }
+
   @Test(arguments: [true, false])
   func aLockPressAsksForTheWordsStillBeingComposed(isOpenLockedNote: Bool) async throws {
     defer { keychain.delete() }

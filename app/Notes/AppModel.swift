@@ -555,26 +555,13 @@ struct Session {
     typing[id]?.isRefused = false
   }
 
-  /// The edits of `run` are in a note of their own: the note they were typed into shows its row again, once none waits.
+  /// Leaving a note drops the typing of a refused edit, once no edit of it waits. One the store took stays until the
+  /// list is read: the row listed still holds the text from before it.
   @MainActor
-  mutating func moveTyping(of id: String, in run: EditRun) {
-    guard typing[id]?.run === run else { return }
-    typing[id]?.isRefused = false
-    if run.waiting == 0 { typing[id] = nil }
-  }
-
-  /// Leaving a note drops its typing, a refused edit's too, once no edit of it waits.
-  @MainActor
-  mutating func dropTypingIfLeft(of id: String) {
-    guard selected?.id != id, typing[id]?.run.waiting == 0 else { return }
+  mutating func dropRefusedTypingIfLeft(of id: String) {
+    guard selected?.id != id, let left = typing[id], left.isRefused, left.run.waiting == 0
+    else { return }
     typing[id] = nil
-  }
-
-  /// Ends the typing on `id` once what the store holds of it is `text`, the typing's own, and no edit waits.
-  @MainActor
-  mutating func endTyping(of id: String, heldAs text: String?) {
-    guard let typed = typing[id], typed.text == text, typed.run.waiting == 0 else { return }
-    dropTyping(of: id)
   }
 
   /// The notes deleted or discarded on this device, until one is there again: a note that is gone and is not among
@@ -585,9 +572,12 @@ struct Session {
     deletedHere.insert(id)
   }
 
-  /// Takes the list a read gave.
+  /// Takes the list a read gave. It was read after every edit the store took, so each such typing ends, whatever its
+  /// row holds: the text typed, or one a sync brought since.
+  @MainActor
   mutating func list(_ rows: [Note]) {
     notes = rows
+    typing = typing.filter { $0.value.isRefused || $0.value.run.waiting > 0 }
     deletedHere.subtract(rows.map(\.id))
   }
 
@@ -1304,7 +1294,7 @@ final class AppModel {
     let left = session.selected?.id
     land(generation) { session in
       session.selected = id.map { Selected(id: $0) }
-      if let left { session.dropTypingIfLeft(of: left) }
+      if let left { session.dropRefusedTypingIfLeft(of: left) }
       if case .refused(let refused, _) = session.seal, refused == left {
         session.seal = nil
       }
@@ -1447,26 +1437,22 @@ final class AppModel {
       run.endUnwritten()
       land(generation) { session in
         session.refuseEdit(of: id, to: text, in: run)
-        session.dropTypingIfLeft(of: id)
+        session.dropRefusedTypingIfLeft(of: id)
       }
       return
     }
     switch end {
     case .stored:
       run.end(storing: text)
-      land(generation) { session in
-        session.takeEdit(of: id, in: run)
-        session.endTyping(of: id, heldAs: session.openCopies[id]?.text)
-      }
+      land(generation) { $0.takeEdit(of: id, in: run) }
     case .kept(let copy):
       run.end(keptIn: copy)
-      land(generation) { $0.moveTyping(of: id, in: run) }
+      land(generation) { $0.takeEdit(of: id, in: run) }
     case .dropped(let why):
       logUnwrittenEdit(of: id, why)
       run.endUnwritten()
-      land(generation) { $0.endTyping(of: id, heldAs: text) }
     }
-    land(generation) { $0.dropTypingIfLeft(of: id) }
+    land(generation) { $0.dropRefusedTypingIfLeft(of: id) }
     await readList(generation)
     await setUpDetail(generation)
     if case .dropped = end { return }
@@ -2092,10 +2078,6 @@ final class AppModel {
       guard read == lastListRead else { return true }
       land(generation) { session in
         session.list(rows)
-        let selected = session.selected?.id
-        if let row = rows.first(where: { $0.id == selected }) {
-          session.endTyping(of: row.id, heldAs: row.text)
-        }
       }
     } catch {
       recordRefusal(.read, error, generation)
