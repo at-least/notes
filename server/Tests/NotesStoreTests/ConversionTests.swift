@@ -182,12 +182,17 @@ private func contents(of path: String) async throws -> [String] {
 
     let lines = KeptLines()
     try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
-    #expect(lines.take().isEmpty, "a converted file was converted again")
+    #expect(lines.take().isEmpty, "a converted file was converted again, or said to be new")
     #expect(try await contents(of: path) == converted)
 
     let new = folder.appendingPathComponent("new.db").path
     try await withStore(at: new, log: lines.logger(from: .trace)) { _ in }
-    #expect(lines.take().isEmpty, "a new file was converted")
+    let logged = lines.take()
+    #expect(logged.count == 1, "\(logged)")
+    #expect(
+      logged.first?.hasPrefix("made a new, empty database at \(new) in ") == true, "\(logged)")
+    try await withStore(at: new, log: lines.logger(from: .trace)) { _ in }
+    #expect(lines.take().isEmpty, "a file that was there already was said to be new")
     let made = try await contents(of: new)
     let isRow = { (line: String) in
       ["notes ", "revisions ", "keyring "].contains { line.hasPrefix($0) }

@@ -105,15 +105,26 @@ public final class Store: Sendable {
 
   private static let noteColumns: SQL = "id, versions, deleted, blob, updated_at"
 
+  /// What the opening of the database did to its file.
+  private enum Opening {
+    case asItStood
+    case made
+    case converted(notes: Int)
+  }
+
   /// Opens the database at `path`, making it and its tables when they are not there. A file of the form before is
-  /// converted, which one line of `log` says.
+  /// converted. One line of `log` says that it did either.
   public init(path: String, log: Logger) async throws {
     database = try SQLiteDatabase(path: path, file: .madeIfMissing)
     do {
       let started = ContinuousClock.now
-      if let converted = try await Store.bringToForm(database, path: path) {
-        let took = Int((ContinuousClock.now - started) / .milliseconds(1))
-        log.info("converted \(path) to form \(Store.form): \(converted) notes in \(took)ms")
+      let opening = try await Store.bringToForm(database, path: path)
+      let took = Int((ContinuousClock.now - started) / .milliseconds(1))
+      switch opening {
+      case .asItStood: break
+      case .made: log.info("made a new, empty database at \(path) in \(took)ms")
+      case .converted(let notes):
+        log.info("converted \(path) to form \(Store.form): \(notes) notes in \(took)ms")
       }
     } catch {
       await database.close()
@@ -121,31 +132,31 @@ public final class Store: Sendable {
     }
   }
 
-  /// Makes the tables of a new file, or converts a file of the form before, in one transaction with the stamp. Returns
-  /// how many notes it converted, nil where it converted none of that form.
-  private static func bringToForm(_ database: SQLiteDatabase, path: String) async throws -> Int? {
+  /// Makes the tables of a new file, or converts a file of the form before, in one transaction with the stamp.
+  private static func bringToForm(_ database: SQLiteDatabase, path: String) async throws -> Opening
+  {
     try await database.write { tx in
       let stamp: Int64 = try tx.value("PRAGMA user_version") ?? 0
-      guard stamp != form else { return nil }
+      guard stamp != form else { return .asItStood }
       guard stamp == 0 else { throw StoreError.formNotRead(stamp: stamp, path: path) }
       let holdsNotes =
         try tx.value(
           "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'notes')")
         ?? false
-      let converted: Int?
+      let opening: Opening
       if holdsNotes {
         do {
-          converted = try convertNotes(in: tx)
+          opening = .converted(notes: try convertNotes(in: tx))
         } catch {
           throw StoreError.notConverted(path: path, cause: String(describing: error))
         }
       } else {
         try makeNotes(in: tx)
         try makeRevisionsAndKeyring(in: tx)
-        converted = nil
+        opening = .made
       }
       try tx.execute("PRAGMA user_version = \(literal: form)")
-      return converted
+      return opening
     }
   }
 
