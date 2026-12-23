@@ -4339,6 +4339,28 @@ struct AppModelTests {
   }
 
   @Test
+  func aNoteLockedAfterARefusedCommitIsNotNamedAsLeftOnceTheCommitLands() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let sealedBefore = try await noted(model, "sealed before")
+    try await locked(model, id: sealedBefore)
+    let id = try await noted(model, "secret")
+    try await refuseWrites()
+    await change(model, current: "pw", new: "pw2")
+    try #require(model.hasPendingCommit)
+    try await allowWrites()
+    try await locked(model, id: id)
+
+    await model.syncNow()
+    try #require(!model.hasPendingCommit)
+    for note in [sealedBefore, id] {
+      let blob = try #require(try await stored(note)?.blob)
+      #expect((try? NotesCrypto.unlockLockedNote(blob, id: note, password: "pw2")) != nil)
+    }
+    #expect(model.attentionLine == nil, "a note on the new password is named as left on another")
+  }
+
+  @Test
   func aNoteSealedUnderTheOldPasswordThatArrivesDuringAChangeIsMovedToTheNewOne() async throws {
     defer { keychain.delete() }
     let model = try await launched()

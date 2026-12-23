@@ -1349,10 +1349,17 @@ final class AppModel {
           "a living locked row holds its blob (the store's CHECK); \(row.id) has none")
       }
       do {
-        let text = try await runCrypto {
-          try NotesCrypto.unlockLockedNote(blob, id: row.id, password: kept.current).text
+        let text: String? = try await runCrypto {
+          do {
+            return try NotesCrypto.unlockLockedNote(blob, id: row.id, password: kept.current).text
+          } catch NotesCrypto.Error.authenticationFailed {
+            // Nothing to move where it opens under the new one: locked since a commit the store refused, or elsewhere
+            _ = try NotesCrypto.unlockLockedNote(blob, id: row.id, password: kept.new)
+            return nil
+          }
         }
         guard generation == routeGeneration else { return nil }
+        guard let text else { continue }
         let key = try await runCrypto {
           try NotesCrypto.makeLockedNoteKey(id: row.id, password: kept.new)
         }

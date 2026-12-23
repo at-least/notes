@@ -307,8 +307,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   - A locked row that changed or arrived while the change ran, and one that did not open under the current password
     (sealed under a third one, or in a format this build does not read), is settled after the commit: opened under the
     current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. Which these are,
-    the commit's own transaction answers, and it waits for the seal of a Lock press that is being written. One that does
-    not open, whose row moved again under the settle, or whose write the store refuses, never fails the change: it is
+    the commit's own transaction answers, and it waits for the seal of a Lock press that is being written. One that
+    opens under the new password already (locked since a commit the store refused) is left alone and not named. One that
+    opens under neither, whose row moved again under the settle, or whose write the store refuses, never fails the change: it is
     left as it is and named by one sentence for all three kinds: "Notes changed the password. One locked note still has
     the password it was locked with: the one last edited {date}. To move it to the new password, open it with that
     password." (for several: "{n} locked notes still have the password they were locked with: the ones last edited
