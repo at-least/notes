@@ -225,16 +225,28 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
-/// The framework answers what its HTTP parser refuses, and the server never sees it. The log rests on that: a path and a
+/// The framework answers a head that its HTTP parser refuses, and the server never sees it. The log rests on that: a path and a
 /// `since` are written there as they were sent, and no target that is taken holds a line break or an escape.
-@Test func aRequestHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLine() async throws {
+@Test func aHeadHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLine() async throws {
   try await withServer { s in
     _ = s.loggedLines()
     let end = Data(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".utf8)
+    // What the head's target and its headers' names and values may come to together, in bytes, those of `end` included
+    let taken = 80 * 1024 - "Host".count - "localhost".count - "Connection".count - "close".count
     var requests = [
       ("no HTTP", Data("no HTTP\r\n\r\n".utf8)),
       (
-        "a target of 90,000 bytes", Data("GET /\(String(repeating: "a", count: 90_000))".utf8) + end
+        "a target one byte too long",
+        Data("GET /\(String(repeating: "a", count: taken))".utf8) + end
+      ),
+      (
+        "a header one byte too long",
+        Data("GET / HTTP/1.1\r\nX: \(String(repeating: "a", count: taken - 1))".utf8)
+          + end.dropFirst(9)
+      ),
+      (
+        "1,001 headers",
+        Data("GET / HTTP/1.1\(String(repeating: "\r\na: b", count: 999))".utf8) + end.dropFirst(9)
       ),
     ]
     for byte: UInt8 in [0x01, 0x09, 0x0A, 0x0D, 0x1B, 0x7F, 0x80, 0xC2, 0xFF] {
@@ -248,6 +260,23 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       #expect(answer.body.isEmpty, "\(what): \(answer.text)")
       #expect(s.loggedLines().isEmpty, "\(what)")
     }
+  }
+}
+
+/// The head is handed on before the body is read, so this one is the server's to answer.
+@Test func aBodyHTTPCannotParseIsRefusedByTheServerInOneLogLine() async throws {
+  try await withServer { s in
+    _ = s.loggedLines()
+    let head =
+      "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let answer = try s.client.sendRaw(Data((head + "zz\r\n").utf8))
+    #expect(answer.status == 400, "\(answer.text)")
+    #expect(answer.refusal == "the body could not be read to its end", "\(answer.text)")
+    let lines = s.loggedLines()
+    #expect(lines.count == 1, "\(lines)")
+    #expect(lines.first?.hasPrefix("PUT /v1/notes/\(noteA) 400 ") == true, "\(lines)")
+    #expect(
+      lines.first?.hasSuffix(": the body could not be read to its end") == true, "\(lines)")
   }
 }
 

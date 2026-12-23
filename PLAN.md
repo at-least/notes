@@ -253,8 +253,10 @@ change-password can run. A missing or empty `blob` is 400.
 
 Every error the server's routes and handlers answer (400, 404, 405, 413, 500) has the body `{"error": "<message>"}`; a 409
 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause
-and the step that failed go to the log. A request that HTTP cannot parse, or whose target is too long (some 80 KiB), never
-reaches them: the web framework answers it a 400 with no body, and no line is logged.
+and the step that failed go to the log. A request whose head HTTP cannot parse never reaches them, nor does one whose
+target and headers' names and values are over 80 KiB together or that has more than 1,000 headers: the web framework
+answers it a 400 with no body, and no line is logged. A body that cannot be read, as where a chunk's size is no number, is the server's
+own 400 on a path that takes one, with its message and its log line.
 
 Any other path is a 404, and any other method on one of the paths a 405. Their message says what was asked for, and a
 405's the methods the path takes, which `Allow` names too. A long path and a long `since` are named in an answer and in
