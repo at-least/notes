@@ -1217,7 +1217,9 @@ final class AppModel {
       for note in kept.notes where written.contains(note.id) {
         Self.adopt(note.newBlob, key: note.key, of: note.id, in: &session)
       }
-      session.selected?.locked = nil
+      // Ends an earlier attempt's sentence. A note that was locked again stays so: nothing opens it but its Unlock.
+      let isRelocked = session.selected?.locked?.isRelocked == true
+      session.selected?.locked = isRelocked ? LockedState(isRelocked: true) : nil
     }
     await readList(generation)
     await setUpDetail(generation)

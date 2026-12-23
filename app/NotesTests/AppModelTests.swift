@@ -3030,6 +3030,10 @@ struct AppModelTests {
     await model.syncNow()
     #expect(!model.isOpen(id), "a sync opened a note the user locked again")
     #expect(model.detail == .lockedLook(LockedLine()))
+    #expect(await change(model, current: "pw", new: "pw2"))
+    #expect(
+      model.detail == .lockedLook(LockedLine()),
+      "a finished password change opens a note the user locked again")
 
     await model.openLockedNote(id: id)
     #expect(model.isOpen(id), "the Unlock press did not open the note locked again")
