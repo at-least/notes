@@ -218,8 +218,8 @@ Responses carry no `seq`: the server keeps the global `seq` column internally as
 anchor, and the client's resume point comes from `next`. The client reads every answer from the server itself: its
 session keeps no response cache, no cookies and no credentials.
 
-`GET /v1/changes?since=<seq>`: `since` is required, from 0 to 9223372036854775807 in digits alone, with no sign, else
-400 with words that name what was sent. There is no `limit` parameter; every page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
+`GET /v1/changes?since=<seq>`: `since` is required, from 0 to 9223372036854775807 in digits alone, with no sign and none
+of them percent-encoded, else 400 with words that name what was sent, as it was sent. There is no `limit` parameter; every page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
 
 `PUT /v1/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.
@@ -253,7 +253,8 @@ carries its own body above. A store failure is 500 with the operation's name alo
 and the step that failed go to the log.
 
 Any other path is a 404, and any other method on one of the paths a 405. Their message says what was asked for, and a
-405's the methods the path takes, which `Allow` names too.
+405's the methods the path takes, which `Allow` names too. A long path and a long `since` are named in an answer and in
+the log by their start and their length.
 
 ### What a restore takes back
 
@@ -796,7 +797,8 @@ What is kept, and the query that reads it:
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
   note's 409, the epochs of the row in which `base` has a lower number or none, each with both numbers, at most four of
   them and then how many more there are, and nothing else of `base`; for the keyring's, the `base_version` sent and the
-  stored version). A store failure's cause is its own line before it, in the same journal. No body, blob or key.
+  stored version; for a 404 `no such path` and for a 405 the methods the path takes, as the line has the method and the
+  path already). A store failure's cause is its own line before it, in the same journal. No body, blob or key.
   `ssh boss journalctl -u notes --since -7d`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
   line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.

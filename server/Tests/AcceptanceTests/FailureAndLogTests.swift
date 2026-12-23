@@ -175,15 +175,15 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       ),
       (
         "\(caddy)", "GET", "/v1/nothing", "",
-        #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7: GET /v1/nothing was asked for, and this server has no such path$"#
+        #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7: no such path$"#
       ),
       (
         "\(caddy)", "POST", "/v1/keyring", "",
-        #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7: POST /v1/keyring was asked for, and this path takes GET, PUT$"#
+        #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7: takes GET, PUT$"#
       ),
       (
         "\(caddy)", "HEAD", "/v1/nothing", "",
-        #"^HEAD /v1/nothing 404 \d+ms from 203\.0\.113\.7: HEAD /v1/nothing was asked for, and this server has no such path$"#
+        #"^HEAD /v1/nothing 404 \d+ms from 203\.0\.113\.7: no such path$"#
       ),
       ("", "GET", "/healthz", "", #"^GET /healthz 200 \d+ms from 127\.0\.0\.1:\d+$"#),
     ] {
@@ -197,6 +197,52 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       #expect(
         line.range(of: want, options: .regularExpression) != nil, "logged \(line), want \(want)")
       #expect(!line.contains(blob), "logged \(line): no blob")
+    }
+  }
+}
+
+/// A path may be as long as the parser takes a target, some 80 KiB, and is written neither into the answer nor into the
+/// log at that length.
+@Test func aLongPathIsNamedByItsStartInTheAnswerAndInTheLogLine() async throws {
+  try await withServer { s in
+    let start = "/v1/" + String(repeating: "a", count: 56)
+    _ = s.loggedLines()
+    for (path, named) in [
+      (start, start), (start + "a", "\(start)… (61 characters)"),
+      (start + String(repeating: "a", count: 70_000), "\(start)… (70060 characters)"),
+    ] {
+      let answer = try s.client.sendRaw("GET", path)
+      #expect(answer.status == 404)
+      #expect(answer.refusal == "GET \(named) was asked for, and this server has no such path")
+      let lines = s.loggedLines()
+      #expect(lines.count == 1, "\(lines)")
+      #expect(lines.first?.hasPrefix("GET \(named) 404 ") == true, "\(lines)")
+    }
+  }
+}
+
+/// The framework answers what its HTTP parser refuses, and the server never sees it. The log rests on that: a path and a
+/// `since` are written there as they were sent, and no target that is taken holds a line break or an escape.
+@Test func aRequestHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLine() async throws {
+  try await withServer { s in
+    _ = s.loggedLines()
+    let end = Data(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".utf8)
+    var requests = [
+      ("no HTTP", Data("no HTTP\r\n\r\n".utf8)),
+      (
+        "a target of 90,000 bytes", Data("GET /\(String(repeating: "a", count: 90_000))".utf8) + end
+      ),
+    ]
+    for byte: UInt8 in [0x01, 0x09, 0x0A, 0x0D, 0x1B, 0x7F, 0x80, 0xC2, 0xFF] {
+      requests.append(("the byte \(byte) in a path", Data("GET /v1/a".utf8) + [byte, 0x61] + end))
+      requests.append(
+        ("the byte \(byte) in a since", Data("GET /v1/changes?since=1".utf8) + [byte, 0x61] + end))
+    }
+    for (what, request) in requests {
+      let answer = try s.client.sendRaw(request)
+      #expect(answer.status == 400, "\(what): \(answer.status) \(answer.text)")
+      #expect(answer.body.isEmpty, "\(what): \(answer.text)")
+      #expect(s.loggedLines().isEmpty, "\(what)")
     }
   }
 }

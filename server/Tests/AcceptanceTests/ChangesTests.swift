@@ -60,11 +60,10 @@ private func object(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
-private let fortyNines = String(repeating: "9", count: 40)
-private let accent = "%CC%81"
+private let sixtyNines = String(repeating: "9", count: 60)
 
-/// Each wrong `since`, and how its refusal names it: as a URL has it, and a long one by its start. `+5` and `-0` are wrong
-/// for their sign alone. The last is an e with 60 accents, which is one character to Swift.
+/// Each wrong `since`, and how its refusal names it: as it was sent, and a long one by its start. `+5` and `-0` are wrong
+/// for their sign alone, `%35` as it is no digit, though it stands for one; `%FF` and `5%` stand for no text.
 private let wrongSinces: [(since: String, named: String)] = [
   ("-1", "-1"),
   ("+5", "+5"),
@@ -75,18 +74,19 @@ private let wrongSinces: [(since: String, named: String)] = [
   ("9223372036854775808", "9223372036854775808"),
   ("1%0A2", "1%0A2"),
   ("%EF%BC%95", "%EF%BC%95"),
-  (fortyNines, fortyNines),
-  ("\(fortyNines)9", "\(fortyNines)… (41 characters)"),
-  (
-    "e\(String(repeating: accent, count: 60))",
-    "e\(String(repeating: accent, count: 39))… (61 characters)"
-  ),
+  ("%35", "%35"),
+  ("%FF", "%FF"),
+  ("5%", "5%"),
+  ("5=6", "5=6"),
+  (sixtyNines, sixtyNines),
+  ("\(sixtyNines)9", "\(sixtyNines)… (61 characters)"),
 ]
 
 @Test(arguments: wrongSinces)
 func aWrongSinceIsRefusedWithWhatItIsToBeAndWhatWasSent(since: String, named: String) async throws {
   try await withServer { s in
-    let answer = try await s.client.send("GET", "/v1/changes?since=\(since)")
+    // On a connection of the test's own: URLSession sends no `5%` as it is written
+    let answer = try s.client.sendRaw("GET", "/v1/changes?since=\(since)")
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
     #expect(
       answer.refusal

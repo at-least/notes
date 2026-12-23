@@ -276,6 +276,20 @@ struct Client: Sendable {
     return Answer(status: http.statusCode, headers: headers, body: data)
   }
 
+  /// Sends `target` byte for byte as it is given, on a connection of its own, and reads all that comes back.
+  func sendRaw(_ method: String, _ target: String) throws -> Answer {
+    try sendRaw(
+      Data("\(method) \(target) HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".utf8))
+  }
+
+  /// Sends `request`, which is to make the server close the connection, and reads all that comes back.
+  func sendRaw(_ request: Data) throws -> Answer {
+    let connection = try RawConnection(host: "127.0.0.1", port: try #require(baseURL.port))
+    defer { connection.end() }
+    try connection.send(request)
+    return try connection.readToTheClose()
+  }
+
   func putNote(id: String, base: Versions, sameAsBase: Bool = false, blob: Data) async throws
     -> Answer
   {
@@ -432,7 +446,8 @@ func blobOf(_ text: String) -> Data {
   import Glibc
 #endif
 
-/// One TCP connection of the test's own, for what URLSession keeps to itself: whether the server kept it.
+/// One TCP connection of the test's own, for what URLSession keeps to itself: whether the server
+/// kept it, a request no URL can say, and the bytes after a head.
 ///
 /// Each pointer is into an address, a socket option or a byte buffer that outlives the call it is given to, and
 /// never leaves it.
@@ -491,7 +506,29 @@ final class RawConnection {
     while received.range(of: headEnd) == nil {
       received += try readSome()
     }
-    let headEndRange = try #require(received.range(of: headEnd))
+    let answer = try Self.answer(in: received)
+    let length = Int(answer.headers["content-length"] ?? "") ?? 0
+    var body = answer.body
+    while body.count < length {
+      body += try readSome()
+    }
+    return Answer(
+      status: answer.status, headers: answer.headers, body: Data(body.prefix(length)))
+  }
+
+  /// Reads one response until the server closes the connection: the body is all that came after the head, whatever
+  /// `Content-Length` says.
+  func readToTheClose() throws -> Answer {
+    var received = Data()
+    while let some = try readSomeOrTheClose() {
+      received += some
+    }
+    return try Self.answer(in: received)
+  }
+
+  /// The response whose head `received` begins with, its body all that follows.
+  private static func answer(in received: Data) throws -> Answer {
+    let headEndRange = try #require(received.range(of: Data("\r\n\r\n".utf8)))
     var lines = String(decoding: received[..<headEndRange.lowerBound], as: UTF8.self).components(
       separatedBy: "\r\n")
     let statusLine = lines.removeFirst()
@@ -502,24 +539,25 @@ final class RawConnection {
         headers[parts[0].lowercased()] = parts[1].trimmingCharacters(in: .whitespaces)
       }
     }
-    let length = Int(headers["content-length"] ?? "") ?? 0
-    var body = received[headEndRange.upperBound...]
-    while body.count < length {
-      body += try readSome()
-    }
     let status = try #require(
       statusLine.split(separator: " ").dropFirst().first.flatMap { Int($0) })
-    return Answer(status: status, headers: headers, body: Data(body.prefix(length)))
+    return Answer(
+      status: status, headers: headers, body: Data(received[headEndRange.upperBound...]))
   }
 
   private func readSome() throws -> Data {
+    guard let some = try readSomeOrTheClose() else {
+      throw DidNot("the server closed the connection")
+    }
+    return some
+  }
+
+  /// What there is to read, or nil once the server closed the connection.
+  private func readSomeOrTheClose() throws -> Data? {
     var buffer = [UInt8](repeating: 0, count: 65_536)
     let count = buffer.withUnsafeMutableBytes { unsafe read(descriptor, $0.baseAddress, $0.count) }
-    guard count > 0 else {
-      throw DidNot(
-        count == 0 ? "the server closed the connection" : "nothing to read in 5 s: errno \(errno)")
-    }
-    return Data(buffer.prefix(count))
+    guard count >= 0 else { throw DidNot("nothing to read in 5 s: errno \(errno)") }
+    return count == 0 ? nil : Data(buffer.prefix(count))
   }
 
   func end() {

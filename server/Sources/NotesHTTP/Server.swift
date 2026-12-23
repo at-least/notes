@@ -67,8 +67,11 @@ private struct Reply {
     return reply
   }
 
-  static func refused(_ status: HTTPResponse.Status, _ message: String) -> Reply {
-    json(status, Refusal(error: message), reason: message)
+  /// `reason` is the log line's, where the line says part of `message` already.
+  static func refused(
+    _ status: HTTPResponse.Status, _ message: String, reason: String? = nil
+  ) -> Reply {
+    json(status, Refusal(error: message), reason: reason ?? message)
   }
 
   var response: Response {
@@ -229,7 +232,7 @@ public struct Server: Sendable {
     let took = Int((ContinuousClock.now - started) / .milliseconds(1))
     let reason = reply.reason.map { ": " + $0 } ?? ""
     log.info(
-      "\(request.method.rawValue) \(request.uri.path) \(reply.status.code) \(took)ms from \(from)\(reason)"
+      "\(request.method.rawValue) \(cut(request.uri.path)) \(reply.status.code) \(took)ms from \(from)\(reason)"
     )
     return reply.response
   }
@@ -273,29 +276,30 @@ public struct Server: Sendable {
     return id.isEmpty || id.contains("/") ? nil : String(id)
   }
 
-  /// The refusal of a request that no route answers, for its path or for its method there.
+  /// The refusal of a request that no route answers, for its path or for its method there. The log line has the method
+  /// and the path before the reason, so the reason does not say them again.
   private func unrouted(_ method: HTTPRequest.Method, _ path: String) -> Reply {
-    let asked = "\(method.rawValue) \(path) was asked for"
+    let asked = "\(method.rawValue) \(cut(path)) was asked for"
     guard let methods = Server.methods(of: path) else {
-      return .refused(.notFound, "\(asked), and this server has no such path")
+      return .refused(
+        .notFound, "\(asked), and this server has no such path", reason: "no such path")
     }
     let taken = methods.map(\.rawValue).joined(separator: ", ")
-    var reply = Reply.refused(.methodNotAllowed, "\(asked), and this path takes \(taken)")
+    var reply = Reply.refused(
+      .methodNotAllowed, "\(asked), and this path takes \(taken)", reason: "takes \(taken)")
     reply.allow = taken
     return reply
   }
 
   private func changes(_ request: Request) async -> Reply {
-    var raw: Substring?
-    for (key, value) in request.uri.queryParameters where key == "since" {
-      raw = value
-      break
-    }
-    guard let raw else {
+    guard let sent = sentSince(in: request.uri) else {
       return .refused(.badRequest, "since is required")
     }
-    guard let since = nonNegative(raw) else {
-      return .refused(.badRequest, sinceRefusal(raw))
+    guard let since = nonNegative(sent) else {
+      return .refused(
+        .badRequest,
+        "since must be from 0 to \(Int64.max), in the digits 0-9 alone, and "
+          + "\(sent.isEmpty ? "nothing" : cut(sent)) was sent")
     }
     let page: ChangesPage
     do {
@@ -423,19 +427,22 @@ public struct Server: Sendable {
   }
 }
 
-/// What a wrong `since` is to be and what was sent: its first 40 characters (Unicode scalars, as one of Swift's holds any
-/// number of marks), percent-encoded as in a URL, so that neither its length nor a line break in it is the log's.
-private func sinceRefusal(_ sent: Substring) -> String {
-  let length = sent.unicodeScalars.count
-  let start = String(String.UnicodeScalarView(sent.unicodeScalars.prefix(40)))
-  let shown = start.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-  let named =
-    switch length {
-    case 0: "nothing"
-    case 1...40: shown ?? "text no URL holds"
-    default: "\(shown ?? "text no URL holds")… (\(length) characters)"
-    }
-  return "since must be from 0 to \(Int64.max), in the digits 0-9 alone, and \(named) was sent"
+/// The text of the query's first `since`, as it was sent: not decoded, so that what is read and what a refusal names are
+/// one text. Nil where the query has none.
+private func sentSince(in uri: URI) -> Substring? {
+  for parameter in (uri.query ?? "").split(separator: "&") {
+    let parts = parameter.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+    if parts[0] == "since" { return parts.count == 2 ? parts[1] : "" }
+  }
+  return nil
+}
+
+/// A part of a request's target as an answer and a log line name it: whole up to 60 characters, which is more than any
+/// path of the API has, and a longer one by its first 60 and its length. No line break and no other control character is
+/// in it, as the HTTP parser takes a target of printable ASCII alone.
+private func cut(_ part: some StringProtocol) -> String {
+  let length = part.count
+  return length <= 60 ? String(part) : "\(part.prefix(60))… (\(length) characters)"
 }
 
 /// The number `text` writes in the digits 0-9 alone: nil for anything else, a sign included, which `Int64` would take.
