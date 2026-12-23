@@ -1280,6 +1280,7 @@ func aLockedBlobWriteLandsOnlyAgainstTheBlobTheRowHoldsAndNamesOnlyWhatItWrote()
   #expect(locked.blob == held)
   #expect(
     try await store.replaceLockedBlobs([BlobChange(id: id, expected: held, blob: next)], now: 3)
+      .map(\.id)
       == [id])
   let note = try #require(try await store.note(id: id))
   #expect(note.blob == next)
@@ -1299,9 +1300,9 @@ func aLockedBlobWriteLandsOnlyAgainstTheBlobTheRowHoldsAndNamesOnlyWhatItWrote()
   let next = try makeLockedNoteData("secret", id: id, password: "another").blob
 
   #expect(try await store.rewrapLockedBlobs([BlobChange(id: id, expected: next, blob: next)]) == [])
-  #expect(
-    try await store.rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: next)]) == [id])
+  let moved = try await store.rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: next)])
   let note = try #require(try await store.note(id: id))
+  #expect(moved == [note], "the rewrap answered another row than the one it left")
   #expect(note.blob == next)
   #expect(note.isDirty)
   #expect(note.updatedAt == 2)

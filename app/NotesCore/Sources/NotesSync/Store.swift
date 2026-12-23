@@ -277,22 +277,23 @@ public final class LocalStore: Sendable {
     }
   }
 
-  public func replaceLockedBlobs(_ changes: [BlobChange], now: Int) async throws -> [String] {
+  /// Writes each change whose row still holds its expected blob, and answers those rows as they are then.
+  public func replaceLockedBlobs(_ changes: [BlobChange], now: Int) async throws -> [Note] {
     try await writeLockedBlobs(changes, editedAt: now)
   }
 
-  /// Writes each change whose row still holds its expected blob and returns their ids. A re-wrap under another
-  /// password edits nothing, so each row keeps its edit date and its place in the list.
-  public func rewrapLockedBlobs(_ changes: [BlobChange]) async throws -> [String] {
+  /// The same for a re-wrap under another password, which edits nothing: each row keeps its edit date and its place in the
+  /// list.
+  public func rewrapLockedBlobs(_ changes: [BlobChange]) async throws -> [Note] {
     try await writeLockedBlobs(changes, editedAt: nil)
   }
 
-  private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) async throws -> [String] {
+  private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) async throws -> [Note] {
     for change in changes {
       requireLocked(change.blob, id: change.id)
     }
     return try await database.write { tx in
-      var written: [String] = []
+      var written: [Note] = []
       for change in changes {
         let revision = try nextRevision(tx)
         let changed = try tx.execute(
@@ -301,8 +302,8 @@ public final class LocalStore: Sendable {
             edited_at = COALESCE(\(editedAt), edited_at)
             WHERE id = \(change.id) AND blob = \(change.expected)
           """)
-        if changed == 1 {
-          written.append(change.id)
+        if changed == 1, let row = try readNote(change.id, in: tx) {
+          written.append(row)
         }
       }
       return written

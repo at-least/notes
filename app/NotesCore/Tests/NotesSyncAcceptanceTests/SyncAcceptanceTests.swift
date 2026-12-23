@@ -1424,9 +1424,10 @@ private final class ConflictsFirst: NotesAPI {
   let (rewrapped, _) = try makeLockedNoteData("older", id: older, password: "new password 12")
 
   #expect(
-    try await store.rewrapLockedBlobs([BlobChange(id: older, expected: blob, blob: rewrapped)]) == [
-      older
-    ])
+    try await store.rewrapLockedBlobs([BlobChange(id: older, expected: blob, blob: rewrapped)]).map(
+      \.id) == [
+        older
+      ])
 
   let note = try #require(try await store.note(id: older))
   #expect(note.blob == rewrapped)

@@ -598,6 +598,24 @@ struct Session {
     notes = notes.map { written[$0.id] ?? $0 }
   }
 
+  /// The blob this device wrote into each row takes over the row's place in the list, its open copy, given the copy's new
+  /// key, and its seal here.
+  mutating func adopt(_ rows: [Note], keys: [String: LockedNoteKey?] = [:]) {
+    showWritten(rows)
+    for row in rows {
+      guard let blob = row.blob else {
+        fatalError("a row this device wrote a blob into holds one; \(row.id) has none")
+      }
+      if let key = keys[row.id] ?? nil, openCopies[row.id] != nil {
+        openCopies[row.id]?.key = key
+        openCopies[row.id]?.blob = blob
+      }
+      if sealedHere[row.id] != nil {
+        sealedHere[row.id] = blob
+      }
+    }
+  }
+
   var sealedHere: [String: Data] = [:]
   var opening: Set<String> = []
   var seal: Seal?
@@ -1219,7 +1237,7 @@ final class AppModel {
   /// settle each: the server holds the old blobs under a password its record no longer has.
   private func commit(_ kept: KeptCommit, _ generation: UInt) async -> Bool {
     guard generation == routeGeneration else { return false }
-    let written: [String]
+    let written: [Note]
     do {
       written = try await store.rewrapLockedBlobs(
         kept.notes.map { BlobChange(id: $0.id, expected: $0.oldBlob, blob: $0.newBlob) })
@@ -1231,9 +1249,8 @@ final class AppModel {
     }
     land(generation) { session in
       session.keptCommit = nil
-      for note in kept.notes where written.contains(note.id) {
-        Self.adopt(note.newBlob, key: note.key, of: note.id, in: &session)
-      }
+      session.adopt(
+        written, keys: Dictionary(uniqueKeysWithValues: kept.notes.map { ($0.id, $0.key) }))
       // Ends an earlier attempt's sentence. A note that was locked again stays so: nothing opens it but its Unlock.
       let isRelocked = session.selected?.locked?.isRelocked == true
       session.selected?.locked = isRelocked ? LockedState(isRelocked: true) : nil
@@ -1242,7 +1259,8 @@ final class AppModel {
     await setUpDetail(generation)
     scheduleSync(generation)
     guard
-      let left = await settle(notes.filter(\.isLocked), written: written, kept: kept, generation)
+      let left = await settle(
+        notes.filter(\.isLocked), written: Set(written.map(\.id)), kept: kept, generation)
     else {
       return false
     }
@@ -1253,20 +1271,9 @@ final class AppModel {
     return true
   }
 
-  /// A blob this device writes for a row takes over its copy (given the copy's new key) and its seal here.
-  private static func adopt(
-    _ blob: Data, key: LockedNoteKey?, of id: String, in session: inout Session
-  ) {
-    if let key, session.openCopies[id] != nil {
-      session.openCopies[id]?.key = key
-      session.openCopies[id]?.blob = blob
-    }
-    if session.sealedHere[id] != nil {
-      session.sealedHere[id] = blob
-    }
-  }
-
-  private func settle(_ rows: [Note], written: [String], kept: KeptCommit, _ generation: UInt) async
+  private func settle(
+    _ rows: [Note], written: Set<String>, kept: KeptCommit, _ generation: UInt
+  ) async
     -> [LeftNote]?
   {
     var left: [LeftNote] = []
@@ -1286,13 +1293,15 @@ final class AppModel {
         guard generation == routeGeneration else { return nil }
         let sealed = try NotesCrypto.sealLockedNote(text, key: key)
         guard
-          try await store.rewrapLockedBlobs([BlobChange(id: row.id, expected: blob, blob: sealed)])
-            == [row.id]
+          let moved = try await store.rewrapLockedBlobs(
+            [BlobChange(id: row.id, expected: blob, blob: sealed)]
+          ).first
         else {
           left.append(LeftNote(id: row.id, blob: blob))
           continue
         }
-        land(generation) { Self.adopt(sealed, key: key, of: row.id, in: &$0) }
+        land(generation) { $0.adopt([moved], keys: [row.id: key]) }
+        await readList(generation)
       } catch {
         let failure =
           "a change left the locked note \(row.id) on the password it was locked with: \(error)"
@@ -1531,15 +1540,15 @@ final class AppModel {
     for _ in 1...2 {
       guard let copy = session?.openCopies[id] else { break }
       let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
-      if try await store.replaceLockedBlobs(
+      if let written = try await store.replaceLockedBlobs(
         [BlobChange(id: id, expected: copy.blob, blob: blob)], now: now()
-      ) == [id] {
+      ).first {
         // The copy was closed or given another blob meanwhile (a sync's end, a change's commit): the row keeps what
         // was written.
         land(generation) { session in
           guard session.openCopies[id]?.blob == copy.blob else { return }
           session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
-          Self.adopt(blob, key: nil, of: id, in: &session)
+          session.adopt([written])
         }
         return .stored
       }
@@ -1869,12 +1878,16 @@ final class AppModel {
         guard generation == routeGeneration else { return nil }
         let sealed = try NotesCrypto.sealLockedNote(copy.text, key: key)
         guard
-          try await store.rewrapLockedBlobs([BlobChange(id: id, expected: copy.blob, blob: sealed)])
-            == [id]
+          let moved = try await store.rewrapLockedBlobs(
+            [BlobChange(id: id, expected: copy.blob, blob: sealed)]
+          ).first
         else {
           return .moved
         }
-        land(generation) { $0.show(OpenCopy(key: key, text: copy.text, blob: sealed), for: id) }
+        land(generation) { session in
+          session.show(OpenCopy(key: key, text: copy.text, blob: sealed), for: id)
+          session.adopt([moved])
+        }
         await readList(generation)
         await setUpDetail(generation)
         scheduleSync(generation)

@@ -247,7 +247,8 @@ import Testing
         BlobChange(id: id, expected: blob, blob: rewrapped),
         BlobChange(id: third, expected: thirdBlob, blob: seal),
       ],
-      now: 6) == [id, third])
+      now: 6
+    ).map(\.id) == [id, third])
   let note = try #require(try await store.note(id: id))
   #expect(note.blob == rewrapped)
   #expect(note.isDirty)

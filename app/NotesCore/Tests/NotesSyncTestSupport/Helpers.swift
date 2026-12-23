@@ -77,7 +77,7 @@ public func setLockedBlob(_ store: LocalStore, _ id: String, from old: Data, blo
 {
   guard
     try await store.replaceLockedBlobs([BlobChange(id: id, expected: old, blob: blob)], now: now)
-      == [id]
+      .map(\.id) == [id]
   else {
     throw FixtureWriteRefused(description: "the fixture's new blob for \(id) did not land")
   }

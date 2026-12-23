@@ -2059,7 +2059,8 @@ struct AppModelTests {
       "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
     try #require(
       try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1) == [id])
+        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
+      ).map(\.id) == [id])
 
     try await edit("typed more!", into: id, of: model)
     #expect(
@@ -2092,7 +2093,8 @@ struct AppModelTests {
     await model.settled()
     try #require(
       try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: before, blob: moved)], now: 1) == [id])
+        [BlobChange(id: id, expected: before, blob: moved)], now: 1
+      ).map(\.id) == [id])
 
     try await waitUntil("the open of the moved row") { model.isOpen(id) }
     #expect(model.detail?.lockedLine == nil)
@@ -2689,7 +2691,8 @@ struct AppModelTests {
       "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
     try #require(
       try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1) == [id])
+        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
+      ).map(\.id) == [id])
 
     try type("secret, typed on", into: id, of: model)
     model.pressLock()
@@ -2932,7 +2935,8 @@ struct AppModelTests {
     try await waitUntil("the open working") { model.detail?.lockedLine?.isWorking == true }
     try #require(
       try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: before, blob: moved)], now: 1) == [id])
+        [BlobChange(id: id, expected: before, blob: moved)], now: 1
+      ).map(\.id) == [id])
 
     await open.value
     #expect(model.isOpen(id))
@@ -3448,7 +3452,8 @@ struct AppModelTests {
       "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
     #expect(
       try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1) == [id])
+        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
+      ).map(\.id) == [id])
 
     try await edit("typed over it", into: id, of: model)
     #expect(!model.isOpen(id), "the copy stayed open over a blob it was not opened from")
@@ -3721,6 +3726,25 @@ struct AppModelTests {
     #expect(
       (try? NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text) == "secret",
       "the press before put the old password back")
+  }
+
+  @Test
+  func aNoteLockedByHandStaysLockedAsAChangeRewrapsItThoughNoReadOfTheListLands() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
+
+    #expect(await change(model, current: "pw", new: "pw2"))
+    try #require(model.noteStoreFailure == .couldNotRead, "a read of the list landed")
+    #expect(model.detail == .lockedLook(LockedLine()), "the note opens by itself")
+    try await readTheListAgain(spoiled: other)
+    await model.syncNow()
+    #expect(model.detail == .lockedLook(LockedLine()))
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
   }
 
   @Test
@@ -4231,7 +4255,8 @@ struct AppModelTests {
       "edited elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
     try #require(
       try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1) == [id])
+        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
+      ).map(\.id) == [id])
 
     #expect(await change(model, current: "pw", new: "pw2"))
     let moved = try #require(try await stored(id)?.blob)
