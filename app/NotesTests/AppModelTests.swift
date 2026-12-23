@@ -2159,6 +2159,21 @@ struct AppModelTests {
   }
 
   @Test
+  func anEditTypedAfterTheNotesDeleteWasUndoneMakesNoCopy() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    try await edit("Ab", into: id, of: model)
+    await model.delete(try #require(model.selectedNote))
+    await model.undoDelete()
+    await model.settled()
+
+    try await edit("Abc", into: id, of: model)
+    #expect(try await storedRows().map(\.text) == ["Abc"])
+  }
+
+  @Test
   func editsWhoseActsRunOnceTheirNoteWasLeftMakeNoCopy() async throws {
     defer { keychain.delete() }
     let model = try await launched()
@@ -2254,18 +2269,27 @@ struct AppModelTests {
     #expect(copiedTexts(model) == [])
   }
 
-  /// The model's list is ahead of the editor until the editor's next update.
+  /// The model's list is ahead of the editor until the editor's next update: the key comes between the two.
   @Test
   func aKeyTypedAsTheEditorStillShowsTheTextBeforeTheReadsKeepsBoth() async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let (id, _, phoneKeychain) = try await noteEditedOnAnotherDevice(model)
     defer { phoneKeychain.delete() }
-    let shown = try #require(model.detail?.text)
+    let editor = try await editorOnScreen(of: model)
+    var shown: String?
+    func typeOnceTheListIsAhead() {
+      afterTheNextChange(ofTheRouteOf: model) {
+        guard model.detail?.text == "A, phone" else { return typeOnceTheListIsAhead() }
+        shown = editor.text
+        editor.insertText("x")
+      }
+    }
+    typeOnceTheListIsAhead()
     await model.syncNow()
-    try #require(model.detail?.text == "A, phone")
+    try await waitUntil("the key") { shown != nil }
+    try #require(shown == "A", "the editor was as far as the list")
 
-    model.editTyped(id: id, in: .plain, from: shown, to: "Ax")
     await model.settled()
     #expect(model.notes.first { $0.id == id }?.text == "Ax")
     #expect(copiedTexts(model) == ["A, phone"])
@@ -2372,14 +2396,15 @@ struct AppModelTests {
     #expect(!said.contains { $0.contains("private word") })
   }
 
-  /// Calls `act` with the first change of what the screen is given, once the main actor is free of what made it.
+  /// Calls `act` with the first change of what the screen is given, once the main actor is free of what made it and
+  /// before the screen follows: SwiftUI's update waits for the run loop's next turn, and a block of the loop does not.
   private func afterTheNextChange(
     ofTheRouteOf model: AppModel, _ act: @escaping @MainActor () -> Void
   ) {
     withObservationTracking {
       _ = model.route
     } onChange: {
-      Task { @MainActor in act() }
+      RunLoop.main.perform { MainActor.assumeIsolated { act() } }
     }
   }
 
