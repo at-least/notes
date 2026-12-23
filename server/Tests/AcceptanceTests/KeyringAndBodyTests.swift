@@ -179,6 +179,16 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
+@Test func aNoteWithNoNumberLeftIsRefusedInWordsOfItsNextSave() async throws {
+  try await withServer { s in
+    try await placeNote(
+      s, id: noteA, saveNumber: Int64.max, versions: ["e1": 3], deleted: false, blob: blobOf("x"))
+    let answer = try await s.client.putNote(id: noteA, base: ["e1": 3], blob: blobOf("y"))
+    #expect(answer.status == 400, "\(answer.text)")
+    #expect(answer.refusal == "no number is left for the note's next save", "\(answer.text)")
+  }
+}
+
 @Test func wrongMethodAndPath() async throws {
   try await withServer { s in
     for (method, path, allow) in [

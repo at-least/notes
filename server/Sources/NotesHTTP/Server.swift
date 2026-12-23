@@ -337,7 +337,7 @@ public struct Server: Sendable {
       return .refused(
         .badRequest, "same_as_base must be false when base is {} or deleted is true")
     } catch StoreError.noNextNumber {
-      return .refused(.badRequest, "no number is left for the note's next version")
+      return .refused(.badRequest, "\(StoreError.noNextNumber)")
     } catch {
       return storeFailed("write note", error)
     }

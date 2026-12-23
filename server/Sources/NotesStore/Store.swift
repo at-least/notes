@@ -81,7 +81,7 @@ extension StoreError: CustomStringConvertible {
     switch self {
     case .emptyBlob: "a living note or a keyring was given an empty blob"
     case .nothingToPutBack: "a put back was given no versions, or a deleted note"
-    case .noNextNumber: "no number is left for the note's next version"
+    case .noNextNumber: "no number is left for the note's next save"
     case .schemaWithoutStamp(let path):
       "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. This "
         + "server does not read it, and no table and no row in it was changed: first stop the service, as a start between "
