@@ -111,7 +111,10 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
         write.deleted
         ? try await store.deleteNote(id: write.id, base: write.base, now: 0)
         : try await store.putNote(id: write.id, base: write.base, blob: blobOf("x"), now: 0)
-      #expect(!result.conflict, "\(write.id) base \(write.base) was not written")
+      guard case .written(write.base + 1) = result else {
+        Issue.record("\(write.id) base \(write.base): \(result), want version \(write.base + 1)")
+        return
+      }
       let after = try await store.changes(since: last)
       try #require(
         after.count == 1,

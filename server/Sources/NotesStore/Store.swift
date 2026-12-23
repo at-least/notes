@@ -49,21 +49,10 @@ public struct KeyringRow: Codable, Equatable, Sendable {
   }
 }
 
-/// What a write with a base version did: the version it wrote, or the row that stood against it.
-public struct PutResult<Row: Sendable>: Sendable {
-  public var version: Int64
-  public var conflict: Bool
-  public var current: Row?
-
-  /// The write landed, at `version`.
-  public static func written(_ version: Int64) -> PutResult<Row> {
-    PutResult(version: version, conflict: false, current: nil)
-  }
-
-  /// Nothing was written: `current` is the row that stood (none, when there was no row).
-  public static func conflicts(_ current: Row?) -> PutResult<Row> {
-    PutResult(version: 0, conflict: true, current: current)
-  }
+/// What a guarded write did: it landed, at `written`, or nothing was written, as `current` stood against it.
+public enum WriteResult<Written: Sendable, Current: Sendable>: Sendable {
+  case written(Written)
+  case conflict(current: Current)
 }
 
 public enum StoreError: Error, Equatable {
@@ -142,24 +131,26 @@ public final class Store: Sendable {
   }
 
   /// Writes a live note at the next version when the stored one is at `base`.
-  public func putNote(id: String, base: Int64, blob: Data, now: Int64) async throws -> PutResult<
-    NoteRow
-  > {
+  public func putNote(id: String, base: Int64, blob: Data, now: Int64) async throws
+    -> WriteResult<Int64, NoteRow?>
+  {
     guard !blob.isEmpty else { throw StoreError.emptyBlob }
     return try await writeNote(id: id, base: base, deleted: false, blob: blob, now: now)
   }
 
   /// Writes the note's tombstone at the next version when the stored one is at `base`.
-  public func deleteNote(id: String, base: Int64, now: Int64) async throws -> PutResult<NoteRow> {
+  public func deleteNote(id: String, base: Int64, now: Int64) async throws
+    -> WriteResult<Int64, NoteRow?>
+  {
     try await writeNote(id: id, base: base, deleted: true, blob: nil, now: now)
   }
 
   private func writeNote(
     id: String, base: Int64, deleted: Bool, blob: Data?, now: Int64
-  ) async throws -> PutResult<NoteRow> {
+  ) async throws -> WriteResult<Int64, NoteRow?> {
     try await database.write { tx in
       let stored = try Store.note(id, in: tx)
-      guard base == stored?.version ?? 0 else { return .conflicts(stored) }
+      guard base == stored?.version ?? 0 else { return .conflict(current: stored) }
       let version = base + 1
       // COALESCE answers a row for an empty table too
       guard let seq: Int64 = try tx.value("SELECT COALESCE(MAX(seq), 0) + 1 FROM notes") else {
@@ -187,11 +178,13 @@ public final class Store: Sendable {
   }
 
   /// Writes the keyring at the next version when the stored one is at `base`.
-  public func putKeyring(base: Int64, blob: Data) async throws -> PutResult<KeyringRow> {
+  public func putKeyring(base: Int64, blob: Data) async throws
+    -> WriteResult<Int64, KeyringRow?>
+  {
     guard !blob.isEmpty else { throw StoreError.emptyBlob }
     return try await database.write { tx in
       let stored = try Store.keyring(in: tx)
-      guard base == stored?.version ?? 0 else { return .conflicts(stored) }
+      guard base == stored?.version ?? 0 else { return .conflict(current: stored) }
       let version = base + 1
       try tx.execute(
         """

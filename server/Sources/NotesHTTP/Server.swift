@@ -289,7 +289,7 @@ public struct Server: Sendable {
     guard (put.blob == nil) == put.deleted else {
       return .refused(.badRequest, "blob must be null exactly when deleted is true")
     }
-    let result: PutResult<NoteRow>
+    let result: WriteResult<Int64, NoteRow?>
     do {
       if put.deleted {
         result = try await store.deleteNote(id: id, base: put.baseVersion, now: now())
@@ -302,12 +302,14 @@ public struct Server: Sendable {
     } catch {
       return storeFailed("write note", error)
     }
-    guard result.conflict else {
-      return .json(.ok, VersionAnswer(version: result.version))
+    switch result {
+    case .written(let version):
+      return .json(.ok, VersionAnswer(version: version))
+    case .conflict(let current):
+      return .json(
+        .conflict, ConflictAnswer(current: current),
+        reason: "base_version \(put.baseVersion), stored \(current?.version ?? 0)")
     }
-    return .json(
-      .conflict, ConflictAnswer(current: result.current),
-      reason: "base_version \(put.baseVersion), stored \(result.current?.version ?? 0)")
   }
 
   private func keyring() async -> Reply {
@@ -329,7 +331,7 @@ public struct Server: Sendable {
     case .success(let body): put = body
     case .failure(let refusal): return refusal.reply
     }
-    let result: PutResult<KeyringRow>
+    let result: WriteResult<Int64, KeyringRow?>
     do {
       guard let blob = put.blob else { throw StoreError.emptyBlob }
       result = try await store.putKeyring(base: put.baseVersion, blob: blob)
@@ -338,15 +340,16 @@ public struct Server: Sendable {
     } catch {
       return storeFailed("write keyring", error)
     }
-    guard result.conflict else {
+    switch result {
+    case .written:
       return .json(.ok, Empty())
-    }
-    guard result.current != nil else {
+    case .conflict(nil):
       return .refused(.badRequest, "base_version must be 0 when no keyring exists")
+    case .conflict(let current?):
+      return .json(
+        .conflict, Empty(),
+        reason: "base_version \(put.baseVersion), stored \(current.version)")
     }
-    return .json(
-      .conflict, Empty(),
-      reason: "base_version \(put.baseVersion), stored \(result.current?.version ?? 0)")
   }
 
   /// The request's body as a PUT's, or the refusal of one that is over the limit, unreadable or out of rule.
