@@ -174,12 +174,16 @@ private func refusal(of error: any Error) -> String {
     case "base_version":
       return "base_version must be an integer >= 0"
     default:
-      return "bad JSON body"
+      return notTheJSONWanted
     }
   default:
-    return "bad JSON body"
+    return notTheJSONWanted
   }
 }
+
+/// The decoder names no field for these: a body that is no JSON or no object, and a number that does not fit.
+private let notTheJSONWanted =
+  "bad JSON body: it must be a JSON object, and each number in it an integer that 64 bits hold"
 
 /// Why a note's put was refused with the row: the epochs of the row that `base` is behind in. What else `base` holds is
 /// its sender's text and stays out of the log.

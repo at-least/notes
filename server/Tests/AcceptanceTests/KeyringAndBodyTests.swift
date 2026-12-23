@@ -134,12 +134,26 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test func badJSONIs400() async throws {
+/// The words say each cause, as the server cannot tell which it was: a number that does not fit is no mistake of syntax.
+@Test func aBodyThatIsNotTheJSONWantedIsRefusedInWordsThatNameEachCause() async throws {
   try await withServer { s in
-    for path in ["/v2/notes/\(noteA)", "/v2/keyring"] {
-      let answer = try await s.client.send("PUT", path, body: Data("{oops".utf8))
-      #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
-      #expect(answer.refusal == "bad JSON body", "\(path): \(answer.status) \(answer.text)")
+    let note = "/v2/notes/\(noteA)"
+    let keyring = "/v2/keyring"
+    for (path, body) in [
+      (note, "{oops"), (keyring, "{oops"), (note, "null"), (keyring, "null"), (note, "[]"),
+      (note, #"{"base":{"e1":3.5},"same_as_base":false,"deleted":true,"blob":null}"#),
+      (
+        note,
+        #"{"base":{"e1":9223372036854775808},"same_as_base":false,"deleted":true,"blob":null}"#
+      ),
+      (keyring, #"{"base_version":1.5,"blob":"eA=="}"#),
+    ] {
+      let answer = try await s.client.send("PUT", path, body: Data(body.utf8))
+      #expect(answer.status == 400, "\(path) \(body): \(answer.status) \(answer.text)")
+      #expect(
+        answer.refusal
+          == "bad JSON body: it must be a JSON object, and each number in it an integer that 64 bits hold",
+        "\(path) \(body): \(answer.text)")
     }
   }
 }
@@ -185,16 +199,6 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
       let answer = try await s.client.send("GET", path)
       #expect(answer.status == 404, "\(path)")
       #expect(answer.text == "404 page not found\n")
-    }
-  }
-}
-
-@Test func aNullBodyIs400() async throws {
-  try await withServer { s in
-    for path in ["/v2/notes/\(noteA)", "/v2/keyring"] {
-      let answer = try await s.client.send("PUT", path, body: Data("null".utf8))
-      #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
-      #expect(answer.refusal == "bad JSON body", "\(path): \(answer.status) \(answer.text)")
     }
   }
 }
