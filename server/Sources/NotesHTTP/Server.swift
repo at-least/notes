@@ -60,11 +60,10 @@ private struct Reply {
     return data
   }
 
-  static func text(_ status: HTTPResponse.Status, _ text: String, allow: String? = nil) -> Reply {
+  static func text(_ status: HTTPResponse.Status, _ text: String) -> Reply {
     var reply = Reply(status: status)
     reply.body = Data(text.utf8)
     reply.contentType = "text/plain; charset=utf-8"
-    reply.allow = allow
     return reply
   }
 
@@ -252,18 +251,20 @@ public struct Server: Sendable {
       if let id = Server.noteID(in: path) {
         return await putNote(id, request)
       }
-      return unrouted(method, path)
+      return unrouted(request.method, path)
     default:
-      return unrouted(method, path)
+      return unrouted(request.method, path)
     }
   }
 
-  /// The paths of the API and the methods each answers: any other method on one of them is a 405.
-  private static let methodsByPath: [String: [HTTPRequest.Method]] = [
-    "/healthz": [.get],
-    "/v1/changes": [.get],
-    "/v1/keyring": [.get, .put],
-  ]
+  /// The methods `path` answers, or nil where the API has no such path.
+  private static func methods(of path: String) -> [HTTPRequest.Method]? {
+    switch path {
+    case "/healthz", "/v1/changes": [.get]
+    case "/v1/keyring": [.get, .put]
+    default: noteID(in: path) == nil ? nil : [.put]
+    }
+  }
 
   /// The id in a note's path, `/v1/notes/<id>`: nil for any other path.
   private static func noteID(in path: String) -> String? {
@@ -272,16 +273,16 @@ public struct Server: Sendable {
     return id.isEmpty || id.contains("/") ? nil : String(id)
   }
 
+  /// The refusal of a request that no route answers, for its path or for its method there.
   private func unrouted(_ method: HTTPRequest.Method, _ path: String) -> Reply {
-    if Server.noteID(in: path) != nil {
-      return .text(.methodNotAllowed, "Method Not Allowed\n", allow: "PUT")
+    let asked = "\(method.rawValue) \(path) was asked for"
+    guard let methods = Server.methods(of: path) else {
+      return .refused(.notFound, "\(asked), and this server has no such path")
     }
-    if let methods = Server.methodsByPath[path], !methods.contains(method) {
-      return .text(
-        .methodNotAllowed, "Method Not Allowed\n",
-        allow: methods.map(\.rawValue).joined(separator: ", "))
-    }
-    return .text(.notFound, "404 page not found\n")
+    let taken = methods.map(\.rawValue).joined(separator: ", ")
+    var reply = Reply.refused(.methodNotAllowed, "\(asked), and this path takes \(taken)")
+    reply.allow = taken
+    return reply
   }
 
   private func changes(_ request: Request) async -> Reply {

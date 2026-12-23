@@ -247,11 +247,12 @@ number: the put is accepted when `base_version` equals the stored version (0 = c
 missing is 400, not a 409: a database restored past the keyring reaches clients as `.needsUnlock` long before a
 change-password can run. A missing or empty `blob` is 400.
 
-Every error the handlers answer (400, 413, 500) has the body `{"error": "<message>"}`; a 409
+Every error (400, 404, 405, 413, 500) has the body `{"error": "<message>"}`; a 409
 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause
 and the step that failed go to the log.
 
-Any other path or method is 404 or 405 from the server's routes; a 405 names the methods in `Allow`.
+Any other path is a 404, and any other method on one of the paths a 405. Their message says what was asked for, and a
+405's the methods the path takes, which `Allow` names too.
 
 ### What a restore takes back
 
@@ -785,7 +786,7 @@ What is kept, and the query that reads it:
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
   note's 409, the epochs of the row in which `base` has a lower number or none, each with both numbers, at most four of
   them and then how many more there are, and nothing else of `base`; for the keyring's, the `base_version` sent and the
-  stored version; a 404 or 405 the routes answer has none). A store failure's cause is its own line before it, in the
+  stored version). A store failure's cause is its own line before it, in the
   same journal. No body, blob or key.
   `ssh boss journalctl -u notes --since -7d`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`

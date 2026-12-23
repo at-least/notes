@@ -173,8 +173,18 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
         "\(caddy)", "GET", "/v1/changes?since=1%0A2", "",
         #"^GET /v1/changes 400 \d+ms from 203\.0\.113\.7: since must be from 0 to 9223372036854775807, in the digits 0-9 alone, and 1%0A2 was sent$"#
       ),
-      ("\(caddy)", "GET", "/v1/nothing", "", #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7$"#),
-      ("\(caddy)", "POST", "/v1/keyring", "", #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7$"#),
+      (
+        "\(caddy)", "GET", "/v1/nothing", "",
+        #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7: GET /v1/nothing was asked for, and this server has no such path$"#
+      ),
+      (
+        "\(caddy)", "POST", "/v1/keyring", "",
+        #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7: POST /v1/keyring was asked for, and this path takes GET, PUT$"#
+      ),
+      (
+        "\(caddy)", "HEAD", "/v1/nothing", "",
+        #"^HEAD /v1/nothing 404 \d+ms from 203\.0\.113\.7: HEAD /v1/nothing was asked for, and this server has no such path$"#
+      ),
       ("", "GET", "/healthz", "", #"^GET /healthz 200 \d+ms from 127\.0\.0\.1:\d+$"#),
     ] {
       let answer = try await s.client.send(

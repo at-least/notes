@@ -193,7 +193,10 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
       #expect(
         answer.headers["allow"] == allow,
         "\(method) \(path): Allow \(answer.headers["allow"] ?? "none")")
-      #expect(answer.text == "Method Not Allowed\n")
+      #expect(
+        answer.refusal == "\(method) \(path) was asked for, and this path takes \(allow)",
+        "\(answer.text)")
+      #expect(answer.headers["content-type"] == "application/json", "\(answer.headers)")
     }
     for path in [
       "/v1/nope", "/v1/notes/", "/v1/notes/\(noteA)/more", "/v1/changes/", "/v2/changes",
@@ -201,7 +204,10 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     ] {
       let answer = try await s.client.send("GET", path)
       #expect(answer.status == 404, "\(path)")
-      #expect(answer.text == "404 page not found\n")
+      #expect(
+        answer.refusal == "GET \(path) was asked for, and this server has no such path",
+        "\(answer.text)")
+      #expect(answer.headers["content-type"] == "application/json", "\(answer.headers)")
     }
   }
 }
