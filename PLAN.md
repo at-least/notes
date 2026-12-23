@@ -785,6 +785,12 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   reads its title and second line the same way, through the same parser (`InlineMarkdown` in NotesSync): no `#`,
   `**`, `*` or backtick markers, a link by its text. The title is `Note.title(of:)`, the first trimmed line read that way
   (one that reads blank stays as written), and sync's messages and the conflict copy quote that same name.
+- The Mac's editor is a plain text view, as `scrollableTextView()` makes one and NSTextView's own init does not: a paste
+  brings characters alone, in the body font and the colour of the system's text. It differs from the system's text views
+  in two things. Its undo history is its own and not the window's, so ⌘Z in the search field changes no note. Quotes and
+  dashes stay as they are typed, whatever System Settings says, as a curly quote or a long dash is another character in
+  Markdown; the text replacements a person set up there are made in a note as anywhere, as each is that person's word.
+  No test reaches the Mac's editor yet, so none holds this.
 - On iPhone a bar over the keyboard inserts Markdown (heading, bold, italic, code, link, list); its glyphs take the
   label colour, not the accent, as text-formatting glyphs do.
 - Every password form (setup, unlock, the lock sheet, the locked note's prompt) hangs from the top of its screen
