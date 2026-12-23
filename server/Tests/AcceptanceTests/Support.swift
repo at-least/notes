@@ -40,7 +40,8 @@ struct Served: Sendable {
     self.running = running
   }
 
-  /// The lines the server logged since this was last asked.
+  /// The lines the server and its framework logged since this was last asked. The first time, the start's own are among
+  /// them: a test that reads a request's lines takes those before it sends it.
   func loggedLines() -> [String] {
     lines.take()
   }
@@ -86,8 +87,8 @@ func serve(
   do {
     listening = try await listen(
       server, host: "127.0.0.1", port: 0,
-      // The server's lines are kept from info up; Hummingbird's, kept through the same lines, from warnings up
-      logger: lines.logger(from: .warning), signals: signals
+      // One logger for the server and for the framework, as the notes executable gives them
+      logger: log, signals: signals
     ) { bound in
       port.withLock { $0 = bound }
     }
