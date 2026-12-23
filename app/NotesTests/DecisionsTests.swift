@@ -172,13 +172,22 @@ struct DecisionsTests {
     for password: KeyPassword in [.typed("pw"), .session("pw")] {
       #expect(
         Decisions.sealOutcome(.sealed, of: "a", password: password, selectedID: "a")
-          == .init(password: .set("pw"), seal: nil, sync: .soon))
+          == .init(password: .adopt("pw"), seal: nil, sync: .soon),
+        "a seal replaces a password the session holds")
       #expect(
         Decisions.sealOutcome(.gone, of: "a", password: password, selectedID: "a")
           == .init(password: .keep, seal: nil, sync: .none))
       #expect(
         Decisions.sealOutcome(.noRecord, of: "a", password: password, selectedID: "a")
           == .init(password: .keep, seal: nil, sync: .atOnce), "the sync routes to setup")
+    }
+  }
+
+  @Test func aSealIsWrittenOnlyUnderAPasswordTheSessionStillHoldsOrIntoASessionThatHoldsNone() {
+    for password: KeyPassword in [.typed("pw"), .session("pw")] {
+      #expect(Decisions.sealsUnder(password, held: "pw"))
+      #expect(Decisions.sealsUnder(password, held: nil))
+      #expect(!Decisions.sealsUnder(password, held: "changed"))
     }
   }
 

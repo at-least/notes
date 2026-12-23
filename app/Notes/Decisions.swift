@@ -189,6 +189,12 @@ enum Decisions {
     }
   }
 
+  /// A password change that finished since the press gave the session another password: a seal under the press's would
+  /// leave the note on one the account no longer has.
+  static func sealsUnder(_ password: KeyPassword, held: String?) -> Bool {
+    held == nil || held == password.text
+  }
+
   struct SealOutcome: Equatable {
     var password: PasswordEdit
     /// What stands after the seal: nothing, the sheet with its sentence, or the press's line under the note.
@@ -202,7 +208,7 @@ enum Decisions {
     let failure: Message
     switch end {
     case .sealed:
-      return SealOutcome(password: .set(password.text), seal: nil, sync: .soon)
+      return SealOutcome(password: .adopt(password.text), seal: nil, sync: .soon)
     case .gone:
       return SealOutcome(password: .keep, seal: nil, sync: .none)
     case .noRecord:

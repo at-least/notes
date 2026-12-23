@@ -1622,7 +1622,14 @@ final class AppModel {
   private func writeSeal(
     of id: String, under key: LockedNoteKey, with password: KeyPassword, _ generation: UInt
   ) async -> Bool {
-    guard session?.isEnding == false else { return false }
+    guard let session, !session.isEnding else { return false }
+    guard Decisions.sealsUnder(password, held: session.password) else {
+      sessionLog.error(
+        "the lock of note \(id, privacy: .public) ended before its seal: the session's password is another by now"
+      )
+      await landSeal(.failed, made: nil, of: id, with: password, generation)
+      return false
+    }
     do {
       let made = Mutex<Data?>(nil)
       let sealed = try await store.sealPlainNote(id: id, now: now()) { text in

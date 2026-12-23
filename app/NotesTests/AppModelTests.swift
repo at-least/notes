@@ -3556,6 +3556,44 @@ struct AppModelTests {
         == "edited after the change")
   }
 
+  /// The press has the keyring's word for the password before the change; its write waits until the change finished.
+  @Test(arguments: [true, false])
+  func aLockPressAPasswordChangeOvertookSealsNothingAndKeepsTheNewPassword(
+    sessionHoldsPassword: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    var model = try await launched()
+    let id = try await noted(model, "secret")
+    if !sessionHoldsPassword {
+      model = try await relaunched()
+      model.select(id)
+      await model.settled()
+    }
+    let release = holdTheActs(of: model)
+    model.pressLock()
+    let sheet =
+      sessionHoldsPassword ? nil : Task { await model.submitLockSheet(noteID: id, password: "pw") }
+    try await waitUntil("the seal's turn asked for") { model.actsLeft == 2 }
+    #expect(await change(model, current: "pw", new: "pw2"))
+
+    release()
+    await sheet?.value
+    await model.settled()
+    #expect(try await stored(id)?.text == "secret", "the note was sealed under the old password")
+    if sessionHoldsPassword {
+      #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    } else {
+      #expect(model.lockSheet == LockSheet(noteID: id, failure: .couldNotLock))
+      model.lockSheetDismissed()
+    }
+    model.pressLock()
+    try await waitUntil("the second press's end") { try await stored(id)?.isLocked == true }
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(
+      (try? NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text) == "secret",
+      "the press before put the old password back")
+  }
+
   @Test
   func afterAChangeALockPressSealsUnderTheNewPasswordWithNoSheet() async throws {
     defer { keychain.delete() }
