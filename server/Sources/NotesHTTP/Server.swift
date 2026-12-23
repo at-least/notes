@@ -286,17 +286,15 @@ public struct Server: Sendable {
     case .success(let body): put = body
     case .failure(let refusal): return refusal.reply
     }
-    guard (put.blob == nil) == put.deleted else {
-      return .refused(.badRequest, "blob must be null exactly when deleted is true")
+    let content: NoteContent
+    switch (put.deleted, put.blob) {
+    case (false, let blob?): content = .living(blob)
+    case (true, nil): content = .deleted
+    default: return .refused(.badRequest, "blob must be null exactly when deleted is true")
     }
     let result: WriteResult<Int64, NoteRow?>
     do {
-      if put.deleted {
-        result = try await store.deleteNote(id: id, base: put.baseVersion, now: now())
-      } else {
-        result = try await store.putNote(
-          id: id, base: put.baseVersion, blob: put.blob ?? Data(), now: now())
-      }
+      result = try await store.putNote(id: id, base: put.baseVersion, content: content, now: now())
     } catch StoreError.emptyBlob {
       return .refused(.badRequest, "blob must not be empty")
     } catch {

@@ -230,7 +230,7 @@ struct ChangesAnswer: Decodable {
 }
 
 /// A note row as the app reads it off the wire: `blob` must be there, null or not, as the app's own decoder
-/// insists (NotesAPI's `NoteRow` throws on a row without the key). The server's `NoteRow` would not see it missing.
+/// insists (NotesAPI's `NoteRow` throws on a row without the key).
 struct WireNote: Decodable, Equatable {
   var id: String
   var version: Int64

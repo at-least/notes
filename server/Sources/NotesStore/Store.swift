@@ -1,14 +1,19 @@
 public import Foundation
 import OneSQLite
 
+/// What a note's put gives it and its row holds: a living note's blob, or that it is deleted.
+public enum NoteContent: Equatable, Sendable {
+  case living(Data)
+  case deleted
+}
+
 /// A note as the server keeps it. On the wire it is `id`, `version`, `deleted`, `blob` and `updated_at`; `seq` is the
 /// server's own and stays here.
-public struct NoteRow: Codable, Equatable, Sendable {
+public struct NoteRow: Encodable, Equatable, Sendable {
   public var id: String
   public var version: Int64
-  public var seq: Int64 = 0
-  public var deleted: Bool
-  public var blob: Data?
+  public var seq: Int64
+  public var content: NoteContent
   public var updatedAt: Int64
 
   private enum CodingKeys: String, CodingKey {
@@ -21,20 +26,15 @@ public struct NoteRow: Codable, Equatable, Sendable {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(id, forKey: .id)
     try container.encode(version, forKey: .version)
-    try container.encode(deleted, forKey: .deleted)
-    try container.encode(blob, forKey: .blob)
+    switch content {
+    case .living(let blob):
+      try container.encode(false, forKey: .deleted)
+      try container.encode(blob, forKey: .blob)
+    case .deleted:
+      try container.encode(true, forKey: .deleted)
+      try container.encodeNil(forKey: .blob)
+    }
     try container.encode(updatedAt, forKey: .updatedAt)
-  }
-
-  public init(
-    id: String, version: Int64, seq: Int64 = 0, deleted: Bool, blob: Data?, updatedAt: Int64
-  ) {
-    self.id = id
-    self.version = version
-    self.seq = seq
-    self.deleted = deleted
-    self.blob = blob
-    self.updatedAt = updatedAt
   }
 }
 
@@ -130,25 +130,13 @@ public final class Store: Sendable {
     }
   }
 
-  /// Writes a live note at the next version when the stored one is at `base`.
-  public func putNote(id: String, base: Int64, blob: Data, now: Int64) async throws
+  /// Writes the note, living or deleted, at the next version when the stored one is at `base`.
+  public func putNote(id: String, base: Int64, content: NoteContent, now: Int64) async throws
     -> WriteResult<Int64, NoteRow?>
   {
-    guard !blob.isEmpty else { throw StoreError.emptyBlob }
-    return try await writeNote(id: id, base: base, deleted: false, blob: blob, now: now)
-  }
-
-  /// Writes the note's tombstone at the next version when the stored one is at `base`.
-  public func deleteNote(id: String, base: Int64, now: Int64) async throws
-    -> WriteResult<Int64, NoteRow?>
-  {
-    try await writeNote(id: id, base: base, deleted: true, blob: nil, now: now)
-  }
-
-  private func writeNote(
-    id: String, base: Int64, deleted: Bool, blob: Data?, now: Int64
-  ) async throws -> WriteResult<Int64, NoteRow?> {
-    try await database.write { tx in
+    guard content != .living(Data()) else { throw StoreError.emptyBlob }
+    let (deleted, blob) = Store.columns(of: content)
+    return try await database.write { tx in
       let stored = try Store.note(id, in: tx)
       guard base == stored?.version ?? 0 else { return .conflict(current: stored) }
       let version = base + 1
@@ -199,15 +187,22 @@ public final class Store: Sendable {
     try tx.row("SELECT \(sql: noteColumns) FROM notes WHERE id = \(id)").map(readNote)
   }
 
+  /// The columns `deleted` and `blob` of a note with `content`.
+  private static func columns(of content: NoteContent) -> (deleted: Bool, blob: Data?) {
+    switch content {
+    case .living(let blob): (false, blob)
+    case .deleted: (true, nil)
+    }
+  }
+
   private static func readNote(_ row: SQLiteRow) throws -> NoteRow {
     let id: String = try row["id"]
     let version: Int64 = try row["version"]
     let seq: Int64 = try row["seq"]
     let deleted: Bool = try row["deleted"]
-    let blob: Data? = try row["blob"]
     let updatedAt: Int64 = try row["updated_at"]
-    return NoteRow(
-      id: id, version: version, seq: seq, deleted: deleted, blob: blob, updatedAt: updatedAt)
+    let content: NoteContent = deleted ? .deleted : .living(try row["blob"])
+    return NoteRow(id: id, version: version, seq: seq, content: content, updatedAt: updatedAt)
   }
 
   private static func keyring(in tx: SQLiteReadTx) throws -> KeyringRow? {

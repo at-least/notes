@@ -69,9 +69,9 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
 
 @Test func eachWriteStoresItsRevision() async throws {
   try await withStore { store, path in
-    _ = try await store.putNote(id: noteA, base: 0, blob: blobOf("v1"), now: 1000)
-    _ = try await store.putNote(id: noteA, base: 1, blob: blobOf("v2"), now: 2000)
-    _ = try await store.deleteNote(id: noteA, base: 2, now: 3000)
+    _ = try await store.putNote(id: noteA, base: 0, content: .living(blobOf("v1")), now: 1000)
+    _ = try await store.putNote(id: noteA, base: 1, content: .living(blobOf("v2")), now: 2000)
+    _ = try await store.putNote(id: noteA, base: 2, content: .deleted, now: 3000)
     #expect(
       try await revisions(of: noteA, in: path) == [
         Revision(version: 1, deleted: false, blob: blobOf("v1"), createdAt: 1000),
@@ -84,7 +84,7 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
 @Test func putNoteRefusesAnEmptyBlob() async throws {
   try await withStore { store, _ async throws in
     await #expect(throws: StoreError.emptyBlob) {
-      try await store.putNote(id: noteA, base: 0, blob: Data(), now: 0)
+      try await store.putNote(id: noteA, base: 0, content: .living(Data()), now: 0)
     }
     #expect(try await store.changes(since: 0).isEmpty, "a refused put left a note")
   }
@@ -102,15 +102,14 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
 @Test func eachWriteTakesASeqAboveEveryEarlierOne() async throws {
   try await withStore { store, _ in
     var last: Int64 = 0
+    let x = NoteContent.living(blobOf("x"))
     for write in [
-      (id: noteA, base: Int64(0), deleted: false), (id: noteB, base: Int64(0), deleted: false),
-      (id: noteA, base: Int64(1), deleted: false), (id: noteA, base: Int64(2), deleted: false),
-      (id: noteB, base: Int64(1), deleted: true), (id: noteB, base: Int64(2), deleted: false),
+      (id: noteA, base: Int64(0), content: x), (id: noteB, base: Int64(0), content: x),
+      (id: noteA, base: Int64(1), content: x), (id: noteA, base: Int64(2), content: x),
+      (id: noteB, base: Int64(1), content: .deleted), (id: noteB, base: Int64(2), content: x),
     ] {
-      let result =
-        write.deleted
-        ? try await store.deleteNote(id: write.id, base: write.base, now: 0)
-        : try await store.putNote(id: write.id, base: write.base, blob: blobOf("x"), now: 0)
+      let result = try await store.putNote(
+        id: write.id, base: write.base, content: write.content, now: 0)
       guard case .written(write.base + 1) = result else {
         Issue.record("\(write.id) base \(write.base): \(result), want version \(write.base + 1)")
         return
