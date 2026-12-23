@@ -323,23 +323,25 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     is); that answer, any other but one that opens, and a seal or write that fails leave the note open on the blob
     it had; a row that moved meanwhile opens nothing and says "Notes couldn't unlock the note. Try again."
 - **Stale key**: every sync first `GET /v1/keyring`. If its `keyID` differs from the Keychain key's, or the server has
-  no keyring, delete the Keychain item, stop the sync, and show the unlock screen. The session ends at once, before
-  the screen changes: the password, every open copy, a kept commit, the lock sheet and a Lock press running or failed,
-  the undo offer, and every sentence the notes screen shows but one (the sync's, the store's, the change form's; the
-  left-notes sentence stays, so after the next unlock it still names the rows that are there). The notes screen then
-  stands empty until one more read of the record names the next screen. Local plaintext stays; dirty notes
-  upload after unlock. Two causes beside these keep the item and stop the sync with their own sentence in the attention
-  line: a Keychain item that cannot be read — "Notes can't read its key in the Keychain. Unlock the device. Notes will
-  try again." (the next sync, which an app that becomes active starts, reads it again) — and a keyring that does not
-  parse — "The server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is
-  repaired." One sentence per state, the same on every screen. The launch meets a failed Keychain read the same way:
-  with a keyring on the server, the unlock screen asking "Enter your password." with the Keychain sentence standing in
-  its red line until a password is tried, nothing deleted (no keyring is still setup, a failed read still the
-  no-connection screen, whose recheck that reaches the record brings the same unlock screen, prompt and sentence); that unlock screen reads the Keychain again each time the app becomes active, and a key it
-  finds opens the notes screen as a launch with the key does; and the unlock screen answers a keyring that does not
-  parse with the keyring sentence, not a refused password.
-- Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old
-  password and an old keyring from a NAS snapshot; rotation is the answer to that and will use the format byte.
+  no keyring, delete the Keychain item, stop the sync, and show the unlock screen. What was typed before is written
+  first: the editor finishes an input method's composing, the session and its screen stand until no act is left (Order),
+  and a Lock press still running seals nothing. The session then ends before the screen changes: the password, every
+  open copy, a kept commit, the lock sheet and a Lock press running or failed, the undo offer, and every sentence the
+  notes screen shows but one (the sync's, the store's, the change form's; the left-notes sentence stays, so after the
+  next unlock it still names the rows that are there). The notes screen then stands empty until one more read of the
+  record names the next screen. Local plaintext stays; dirty notes upload after unlock. Two causes beside these keep the
+  item and stop the sync with their own sentence in the attention line: a Keychain item that cannot be read — "Notes
+  can't read its key in the Keychain. Unlock the device. Notes will try again." (the next sync, which an app that
+  becomes active starts, reads it again) — and a keyring that does not parse — "The server's password record is damaged.
+  Notes can't sync, lock, unlock or change a password until it is repaired." One sentence per state, the same on every
+  screen. The launch meets a failed Keychain read the same way: with a keyring on the server, the unlock screen asking
+  "Enter your password." with the Keychain sentence standing in its red line until a password is tried, nothing deleted
+  (no keyring is still setup, a failed read still the no-connection screen, whose recheck that reaches the record brings
+  the same unlock screen, prompt and sentence); that unlock screen reads the Keychain again each time the app becomes
+  active, and a key it finds opens the notes screen as a launch with the key does; and the unlock screen answers a
+  keyring that does not parse with the keyring sentence, not a refused password.
+- Out of v1: rotating the master key. Changing the password does not lock out someone who already has the old password
+  and an old keyring from a NAS snapshot; rotation is the answer to that and will use the format byte.
 
 ## Client store and sync (NotesSync: LocalStore, Sync)
 

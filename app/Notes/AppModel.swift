@@ -600,6 +600,9 @@ struct Session {
   var status: SyncStatus = .idle
   /// The last edit's wait: an edit after it restarts the wait.
   var syncWait: UUID?
+  /// The sync found the key stale: the session stands until what was typed is written, and seals nothing more, as its
+  /// password may be stale with the key.
+  var isEnding = false
 }
 
 /// The two platforms select differently: macOS keeps a selection, iPhone leaves the list bare, since a selection
@@ -630,6 +633,8 @@ final class AppModel {
   private var lastListRead: UInt = 0
   /// The last act asked for, each begun once the one before it ended.
   private var lastAct: Task<Void, Never>?
+  /// The acts asked for that have not ended: no view reads it.
+  @ObservationIgnored private(set) var actsLeft = 0
   /// The open note's editor, which gives itself as it is made: no view reads it.
   @ObservationIgnored weak var editor: (any ComposingEditor)?
   /// The notes whose open copy has a write of its own in flight.
@@ -1372,13 +1377,19 @@ final class AppModel {
       guard generation == routeGeneration else { return nil }
       return await act()
     }
-    lastAct = Task { _ = await asked.value }
+    actsLeft += 1
+    lastAct = Task {
+      _ = await asked.value
+      actsLeft -= 1
+    }
     return asked
   }
 
-  /// Returns once every act asked for so far ended.
+  /// Returns once no act is left: one asked for while this waited is waited for too.
   func settled() async {
-    await lastAct?.value
+    while actsLeft > 0 {
+      await lastAct?.value
+    }
   }
 
   /// An edit typed: shown at once over the row's text or the open copy's, and written as an act.
@@ -1590,6 +1601,7 @@ final class AppModel {
   private func writeSeal(
     of id: String, under key: LockedNoteKey, with password: KeyPassword, _ generation: UInt
   ) async -> Bool {
+    guard session?.isEnding == false else { return false }
     do {
       let made = Mutex<Data?>(nil)
       let sealed = try await store.sealPlainNote(id: id, now: now()) { text in
@@ -1967,7 +1979,7 @@ final class AppModel {
     let answer = await sync.syncNow()
     guard generation == routeGeneration else { return }
     if case .needsUnlock = answer {
-      return await loseSession()
+      return await loseSession(generation)
     }
     land(generation) { $0.status = answer }
     await readList(generation)
@@ -2016,8 +2028,14 @@ final class AppModel {
     }
   }
 
-  private func loseSession() async {
-    sessionLog.log("the session ended: the sync answered needsUnlock")
+  /// An act asked for in a session that ended is not run, so the edits typed until now are written first.
+  private func loseSession(_ generation: UInt) async {
+    sessionLog.log("the session ends once its acts did: the sync answered needsUnlock")
+    land(generation) { $0.isEnding = true }
+    editor?.finishComposing()
+    await settled()
+    // The session stood meanwhile, and another sync may have ended it
+    guard generation == routeGeneration else { return }
     keychain.delete()
     enter(.ending)
     let generation = routeGeneration

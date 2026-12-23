@@ -523,6 +523,65 @@ struct AppModelTests {
     #expect(!model.hasVerifiedPassword, "a lock that outlived its session kept its password")
   }
 
+  /// The edits wait as the sync finds the key stale; the last of them are words the editor hands over only when asked.
+  @Test(arguments: [false, true])
+  func whatWasTypedBeforeTheKeyIsFoundStaleIsWrittenBeforeTheSessionEnds(isOpenLockedNote: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id =
+      isOpenLockedNote ? try await openLocked(model, "secret") : try await noted(model, "secret")
+    try await api.replaceKeyring(
+      with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
+    let release = holdTheActs(of: model)
+    try type("secret, typed on", into: id, of: model)
+    var isAsked = false
+    let editor = Composing {
+      guard !isAsked else { return }
+      isAsked = true
+      model.editTyped(
+        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret, typed on",
+        to: "secret, typed on 注音")
+    }
+    model.editor = editor
+
+    let sync = Task { await model.syncNow() }
+    try await waitUntil("the sync's answer") { isAsked || screen(model) != "ready" }
+    release()
+    await sync.value
+    await model.settled()
+    #expect(screen(model) == "unlock")
+    let text =
+      isOpenLockedNote ? try await sealedText(id) : try await stored(id)?.text ?? "no text"
+    #expect(text == "secret, typed on 注音", "what was typed went with the session")
+    withExtendedLifetime(editor) {}
+  }
+
+  /// The seal's write is an act that waits as the sync finds the key stale.
+  @Test
+  func aLockWhoseWriteWaitsAsTheKeyIsFoundStaleSealsNothing() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    let release = holdTheActs(of: model)
+    model.pressLock()
+    try await waitUntil("the seal's turn asked for") { model.actsLeft == 2 }
+    try await api.replaceKeyring(
+      with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
+    var isAsked = false
+    let editor = Composing { isAsked = true }
+    model.editor = editor
+    let sync = Task { await model.syncNow() }
+    try await waitUntil("the sync's answer") { isAsked || screen(model) != "ready" }
+
+    release()
+    await sync.value
+    await model.settled()
+    #expect(screen(model) == "unlock")
+    #expect(try await stored(id)?.text == "secret", "a press sealed under a key found stale")
+  }
+
   @Test
   func aKeystrokeOnANoteLockedMeanwhileIsKeptInACopyAndTheBlobStands() async throws {
     defer { keychain.delete() }
