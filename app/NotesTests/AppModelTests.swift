@@ -705,6 +705,47 @@ struct AppModelTests {
     await line.releaseHeldRead()
   }
 
+  enum EditTheSessionDoesNotShow: CaseIterable {
+    case typedAfterTheSessionsEnd
+    case typedIntoAnOpenCopyASyncClosed
+  }
+
+  @Test(arguments: EditTheSessionDoesNotShow.allCases)
+  func aQuitThatGivesUpNamesTheNoteOfAnEditThatTheSessionDoesNotShow(
+    _ edit: EditTheSessionDoesNotShow
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.shortWaits)
+    let id: String
+    let release: () -> Void
+    switch edit {
+    case .typedAfterTheSessionsEnd:
+      id = try await noted(model, "A")
+      try await api.replaceKeyring(
+        with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
+      await model.syncNow()
+      try #require(screen(model) == "unlock")
+      release = holdTheActs(of: model)
+      model.editTyped(id: id, in: .plain, from: "A", to: "private word")
+    case .typedIntoAnOpenCopyASyncClosed:
+      id = try await openLocked(model, "A")
+      await model.syncNow()
+      release = holdTheActs(of: model)
+      try type("private word", into: id, of: model)
+      _ = try await lockElsewhere(id, "from elsewhere")
+      await model.syncNow()
+      try #require(!model.isOpen(id))
+    }
+    defer { release() }
+    let start = Date.now
+
+    let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
+    try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
+    let said = try storeLog(since: start)
+    #expect(said.contains { $0.contains("typing was not written: \(id)") }, "the log says \(said)")
+    #expect(!said.contains { $0.contains("private word") })
+  }
+
   /// The key reaches the editor once the session has ended, before its view is gone; its turn comes in the next one.
   @Test(arguments: [false, true])
   func anEditWhoseTurnComesOnceItsSessionIsGoneIsWrittenOrTheLogSaysWhyNot(isOpenLockedNote: Bool)

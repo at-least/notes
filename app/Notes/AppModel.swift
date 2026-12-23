@@ -706,6 +706,9 @@ final class AppModel {
   private var lastAct: Task<Void, Never>?
   /// The acts asked for that have not ended: no view reads it.
   @ObservationIgnored private(set) var actsLeft = 0
+  /// The note of each edit whose write has not ended, in the session's typing or not: one typed as the session had ended,
+  /// or into an open copy that a sync closed since, is not. No view reads it.
+  @ObservationIgnored private var editsToWrite: [String] = []
   /// The Lock presses that seal a note, until the store's files are rid of its text, each by its own number: no view
   /// reads it. The close of an open note is an act, and is not among them.
   @ObservationIgnored private var lockPresses: [UInt: SealingPress] = [:]
@@ -1516,7 +1519,7 @@ final class AppModel {
   }
 
   private func logUnwrittenAtQuit() {
-    let unwritten = (session?.typing ?? [:]).filter { $0.value.run.waiting > 0 }.keys.sorted()
+    let unwritten = Set(editsToWrite).sorted()
     let unlocked = lockPresses.values.filter { !$0.hasEnded }.map(\.noteID).sorted()
     storeLog.error(
       "the app quits with \(self.actsLeft, privacy: .public) acts left, which did not end in time: the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public)"
@@ -1538,6 +1541,7 @@ final class AppModel {
     let run = session?.standingRun(of: id, for: note) ?? EditRun(in: note, typedOver: shown)
     run.begin()
     land(routeGeneration) { $0.type(text, into: id, in: run) }
+    editsToWrite.append(id)
     act { await self.saveEdit(id: id, to: text, in: run) }
   }
 
@@ -1545,6 +1549,7 @@ final class AppModel {
     let generation = routeGeneration
     let end: EditEnd
     do {
+      defer { endEditToWrite(of: id) }
       end = try await write(id: id, to: text, in: run, generation)
     } catch {
       logUnwrittenEdit(of: id, "the store refused it: \(error)")
@@ -1571,6 +1576,13 @@ final class AppModel {
     await setUpDetail(generation)
     if case .dropped = end { return }
     scheduleSync(generation)
+  }
+
+  private func endEditToWrite(of id: String) {
+    guard let written = editsToWrite.firstIndex(of: id) else {
+      fatalError("the write of an edit of note \(id) ended that was never asked for")
+    }
+    editsToWrite.remove(at: written)
   }
 
   /// Says why nothing holds what was typed into `id`: never the text.
