@@ -9,10 +9,12 @@ import os
 #endif
 
 private let serverURL: URL = {
-  guard let url = URL(string: "https://notes.example.com") else {
-    fatalError("the server's address written in NotesApp.swift is no valid URL")
+  do {
+    return try ServerAddress.url(
+      host: Bundle.main.object(forInfoDictionaryKey: ServerAddress.infoKey) as? String)
+  } catch {
+    fatalError("\(error)")
   }
-  return url
 }()
 
 private let storeDirectory: URL = {

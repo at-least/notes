@@ -102,13 +102,15 @@ onegate.json            the gate, which `onegate test` runs: its parts, and the 
 onegate.Dockerfile      the system and the packages Linux's whole gate runs on
 checks/                 Swift package of what the gate runs that onegate.json cannot say
   Sources/release-builds/
-                        refuses a Release build of the app that holds what only a UI test is to reach
+                        refuses a Release build of the app that holds what only a UI test is to reach, or that is
+                        built without its server's host
 .github/workflows/gate.yml
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
 scripts/deploy.sh       run on boss: build the release binary, install ~/.local/bin/notes, restart notes.service
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
+  server-host.sh        both apps' first build phase: ends a build that was given no server's host
   Notes/                SwiftUI sources; FakeServerAPI (the server contract in process) and UITestHooks
                         exist for the UI tests, UITestPasswordSetUp sets a password up for
                         those not about the setup, DebugLaunch tells a test's launch from a person's
@@ -126,13 +128,14 @@ The server of this tree speaks the contract below, and its app the one before it
 paths of the same name ("Client store and sync" describes the app as it is): until the app's half is written the two do
 not work together, and neither is released.
 
-JSON over HTTPS at `https://notes.example.com`. Blobs are standard base64 (the JSON default of `Data` on both sides).
-`deleted` is a JSON bool. Ids are lowercase UUIDs created by clients (`UUID().uuidString.lowercased()`), sent as made:
-the local store's one insert of a new note (create, conflict copy, pulled row) refuses an id with a capital
-(`NoteIDNotLowercase`), so the id in a blob's authenticated data is the one on the wire. An id not matching
-`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400 `{"error":"id must be a lowercase UUID"}`, and the app's fake
-server refuses it the same way. Every request body is at most 4 MiB; larger is 413, and the rest of it is read before
-the connection's next request, so that caddy may keep the connection.
+JSON over HTTPS at `https://notes.example.com`, which stands in this file for the real host (App, "Server host"). Blobs
+are standard base64 (the JSON default of `Data` on both sides). `deleted` is a JSON bool. Ids are lowercase UUIDs
+created by clients (`UUID().uuidString.lowercased()`), sent as made: the local store's one insert of a new note (create,
+conflict copy, pulled row) refuses an id with a capital (`NoteIDNotLowercase`), so the id in a blob's authenticated data
+is the one on the wire. An id not matching `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400
+`{"error":"id must be a lowercase UUID"}`, and the app's fake server refuses it the same way. Every request body is at
+most 4 MiB; larger is 413, and the rest of it is read before the connection's next request, so that caddy may keep the
+connection.
 
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.
@@ -676,7 +679,12 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 
 ## App (app/Notes)
 
-- Server URL is a constant, `https://notes.example.com`. No setting.
+- Server host: a build setting, `NOTES_SERVER_HOST`, which reaches the app by its Info.plist (`NotesServerHost`); the
+  app puts `https://` before it (`ServerAddress`) and has no setting of its own for it. The repository is public and
+  does not name the user's server. A Release build is given it from `~/dotfiles/config/notes/server.xcconfig`, a file of
+  the user's machines alone, by a word of xcodebuild's, and one with no host fails and says the word
+  (`app/server-host.sh`). The project does not include that file itself, as OneGate's standard takes no xcconfig in a
+  `project.yml`. A Debug build, and so every test, has `notes.example.com` from `app/project.yml`.
 - A local store that will not open shows one screen, "Can't Open Notes" over "Notes can't open its notes on this
   device. Restart the device, then try again. Notes that finished syncing are safe on the server.", with a "Try Again"
   that opens the notes afresh; no loop — a store does not heal by itself.
@@ -819,10 +827,11 @@ a change whose tree is recorded is merged on that record.
    goes back is, below.
    `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as
    `~/.local/bin/notes` and restarts `notes.service`, a unit in dotfiles `debian/boss/services/system/`
-   (`User = newlix`); a `notes.example.com` block in dotfiles `debian/boss/Caddyfile`. The database's backup was the NAS's
-   hourly zrepl pull of the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any more (seen
-   2026-12-22): an install makes a dataset at `/srv/db` and its pull (dotfiles `debian/boss/etc/zrepl/zrepl.yml` and
-   `debian/nas/etc/zrepl/zrepl.yml`). Gate: from the mini, `curl -fsS https://notes.example.com/healthz` prints `ok`, and
+   (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` in dotfiles `debian/boss/Caddyfile`. The database's
+   backup was the NAS's hourly zrepl pull of the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any
+   more (seen 2026-12-22): an install makes a dataset at `/srv/db` and its pull (dotfiles
+   `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). Gate: from the mini,
+   `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
    `systemctl is-active notes` on boss prints `active`. Since 2026-12-14 nothing is installed (the owner had it
    removed), so this gate applies when notes is installed again.
 
@@ -884,11 +893,11 @@ a change whose tree is recorded is merged on that record.
    (`app/Notes/DebugLaunch.swift`). A test that reaches the store's file from outside the
    store does so through OneSQLite too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
-   The gate's part `app` (`onegate.json`), on macOS, builds the app for both platforms and its
-   iOS tests, then runs NotesCore's tests, a build of both apps in the Release configuration, which is refused when it
-   holds what only a UI test is to reach (its flags, the fake server, the password set up for it), the iOS unit tests
-   and the iOS UI tests, each a step of its own. The
-   macOS UI tests stay out, for the reason in AGENTS.md.
+   The gate's part `app` (`onegate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs
+   NotesCore's tests, a build of both apps in the Release configuration, which is refused when it holds what only a UI
+   test is to reach (its flags, the fake server, the password set up for it) or goes through without its server's host,
+   the iOS unit tests and the iOS UI tests, each a step of its own. The macOS UI tests stay out, for the reason in
+   AGENTS.md.
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.

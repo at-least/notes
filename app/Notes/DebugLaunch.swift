@@ -1,13 +1,13 @@
 #if DEBUG
   /// What started a Debug build, as its launch arguments say. A Release build has none of it.
   enum DebugLaunch: Equatable, Sendable {
-    /// No test's flag: the person's own store, and the real server.
+    /// No test's flag: the person's own store, and a server over the network.
     case person
     /// A UI test: a store of the test's own, and the fake server.
     case uiTest(UITestHooks)
     /// The process the unit tests are loaded into, which opens no store and asks no server.
     case unitTestHost
-    /// A UI test's flag without the store it is to use: opened as a person's, it would ask the real server, so it opens
+    /// A UI test's flag without the store it is to use: opened as a person's, it would open their store, so it opens
     /// no store and asks no server, and its test fails for want of a screen.
     case uiTestWithoutStore
 

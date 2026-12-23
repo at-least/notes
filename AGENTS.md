@@ -70,7 +70,7 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
     leaves, is written by the program `/usr/bin/sqlite3`.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
-    of its own, never `notes.example.com` or the user's master key.
+    of its own, never a real server or the user's master key.
     `-uitest-password-set-up <password>` beside it has the app set that password up before it opens, by its own code
     (`app/Notes/UITestPasswordSetUp.swift`). A test begins so, with `launchWithPasswordSetUp()`, unless it is about the
     setup or its session must hold the password from its start, as after a relaunch none does.

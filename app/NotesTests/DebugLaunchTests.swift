@@ -5,14 +5,14 @@ import Testing
 
 @Suite
 struct DebugLaunchTests {
-  /// The launch that hosts the tests is asked itself: started as a person's, it opens the real store and asks the
-  /// real server while the tests run.
+  /// The launch that hosts the tests is asked itself: started as a person's, it opens the person's store and asks a server
+  /// while the tests run.
   @Test
   func theseTestsRunInAnAppThatAsksNoServer() {
     #expect(
       DebugLaunch(launchArguments: ProcessInfo.processInfo.arguments) == .unitTestHost,
       """
-      the app these tests run in was started as a person starts it, and asks the real server: run them with the \
+      the app these tests run in was started as a person starts it, and opens the person's store: run them with the \
       scheme Notes-iOS, whose test action in app/project.yml gives commandLineArguments "-unit-test-host": true
       """)
   }
@@ -43,7 +43,7 @@ struct DebugLaunchTests {
 
     #expect(launch == .uiTestWithoutStore)
     #expect(
-      NotesApp.parts(for: launch) == nil, "it opens the person's store and asks the real server")
+      NotesApp.parts(for: launch) == nil, "it opens the person's store and asks a server")
   }
 
   @Test

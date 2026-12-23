@@ -8,20 +8,64 @@ private let uiTestTexts = [
   "-uitest-", "no password was set up for the UI test", "fake-server-changes-served",
 ]
 
-/// Builds the app of `scheme` in the Release configuration, and refuses one that holds a text of `uiTestTexts`.
+/// Given to xcodebuild for the Release builds here: the real host is in a file of the user's machines
+/// (app/server-host.sh), and the gate runs where that file is not.
+private let serverHost = "notes.example.com"
+
+/// Builds the app of `scheme` in the Release configuration, and refuses one that holds a text of `uiTestTexts` or lacks
+/// the server's host, and a build that goes through without one.
 /// `xcodebuild` is xcodebuild with the project and the folder it builds in, where the gate's checks have made the Debug
 /// build.
-func refuseUITestCodeInARelease(
+func refuseAWrongRelease(
   of scheme: String, destination: String, xcodebuild: [String]
 ) throws {
   let words = xcodebuild + ["-scheme", scheme, "-destination", destination, "-configuration"]
   try refuseABlindLook(atDebugApp: builtApp(words + ["Debug"]))
-  let (end, output) = try attempt(words + ["Release", "ARCHS=arm64", "build"])
+  let release = words + ["Release", "ARCHS=arm64"]
+  let (end, output) = try attempt(release + ["NOTES_SERVER_HOST=\(serverHost)", "build"])
   guard end == .exited(0) else {
     throw Refused(
       "\(output)\nthe Release build of \(scheme) ended with \(end): mend each error above")
   }
-  try refuseUITestCode(inReleaseApp: builtApp(words + ["Release"]))
+  let app = try builtApp(words + ["Release"])
+  try refuseUITestCode(inReleaseApp: app)
+  try refuseAnotherServer(than: serverHost, inReleaseApp: app)
+  let (endWithNone, outputWithNone) = try attempt(release + ["NOTES_SERVER_HOST=", "build"])
+  try refuseABuildWithNoServer(of: scheme, ended: endWithNone, saying: outputWithNone)
+}
+
+/// Refuses an app whose Info.plist does not name `host`, which the build was given.
+func refuseAnotherServer(than host: String, inReleaseApp app: String) throws {
+  let plists = ["\(app)/Contents/Info.plist", "\(app)/Info.plist"]
+  guard let plist = plists.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+    throw Refused("the Release build \(app) holds no Info.plist")
+  }
+  struct Info: Decodable {
+    let serverHost: String?
+    enum CodingKeys: String, CodingKey { case serverHost = "NotesServerHost" }
+  }
+  let found = try PropertyListDecoder().decode(
+    Info.self, from: Data(contentsOf: URL(filePath: plist))
+  ).serverHost
+  guard found == host else {
+    throw Refused(
+      "NotesServerHost in \(plist) is \(found.map { "\"\($0)\"" } ?? "missing"), and the build was given \(host): "
+        + "write NotesServerHost: $(NOTES_SERVER_HOST) among the info properties of the app's target in app/project.yml"
+    )
+  }
+}
+
+/// Refuses a Release build that was given no server's host and went through, or failed without the words to write.
+func refuseABuildWithNoServer(of scheme: String, ended end: End, saying output: String) throws {
+  let said = "NOTES_SERVER_HOST = <the host alone, with no https://>"
+  guard end != .exited(0), output.contains("error: the build setting NOTES_SERVER_HOST is empty"),
+    output.contains(said)
+  else {
+    throw Refused(
+      "\(output)\nthe Release build of \(scheme) with an empty NOTES_SERVER_HOST ended with \(end), and is to fail "
+        + "with the line to write: give both apps' targets the build phase of app/server-host.sh in app/project.yml"
+    )
+  }
 }
 
 /// Refuses a Debug build in which a text is not found: the look for it in a Release build would then show nothing.

@@ -54,4 +54,43 @@ private func inFolder(_ work: (String) throws -> Void) throws {
       try refuseABlindLook(atDebugApp: folder)
     }
   }
+
+  /// An app's Info.plist, as macOS or iOS keeps it, with `host` as its server's.
+  private func plist(in folder: String, at path: String, host: String?) throws {
+    let file = URL(filePath: "\(folder)/\(path)")
+    try FileManager.default.createDirectory(
+      at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let values = host.map { ["NotesServerHost": $0] } ?? ["CFBundleName": "Notes"]
+    try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0).write(
+      to: file)
+  }
+
+  @Test(arguments: ["Contents/Info.plist", "Info.plist"])
+  func aReleaseBuildWhoseInfoPlistLacksTheHostItWasGivenIsRefused(path: String) throws {
+    for host in [nil, "", "another.example.com"] {
+      try inFolder { folder in
+        try plist(in: folder, at: path, host: host)
+        #expect(throws: Refused.self, "\(host ?? "none")") {
+          try refuseAnotherServer(than: "notes.example.com", inReleaseApp: folder)
+        }
+      }
+    }
+    try inFolder { folder in
+      try plist(in: folder, at: path, host: "notes.example.com")
+      try refuseAnotherServer(than: "notes.example.com", inReleaseApp: folder)
+    }
+  }
+
+  @Test func aReleaseBuildThatGoesThroughWithNoServerOrDoesNotSayWhatToWriteIsRefused() throws {
+    let words = """
+      error: the build setting NOTES_SERVER_HOST is empty, and Release takes it from a file: write there the line \
+      NOTES_SERVER_HOST = <the host alone, with no https://>
+      """
+    for (end, output) in [(End.exited(0), words), (.exited(65), "error: no such module")] {
+      #expect(throws: Refused.self, "\(end)") {
+        try refuseABuildWithNoServer(of: "Notes-macOS", ended: end, saying: output)
+      }
+    }
+    try refuseABuildWithNoServer(of: "Notes-macOS", ended: .exited(65), saying: words)
+  }
 }

@@ -6,6 +6,11 @@ options:
     iOS: "26.0"
     macOS: "26.0"
 settings:
+  configs:
+    Debug:
+      # No server's: a Debug build, which every test runs in, asks none that there is. Release has no value here
+      # (server-host.sh).
+      NOTES_SERVER_HOST: notes.example.com
   base:
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     # The compiler settings every Swift package's targets take (/style's swift.md): a warning fails the build, an
@@ -29,6 +34,10 @@ targets:
     platform: iOS
     sources:
       - Notes
+    preBuildScripts:
+      - name: The server's host
+        path: server-host.sh
+        basedOnDependencyAnalysis: false
     dependencies:
       - package: NotesCore
     settings:
@@ -51,11 +60,16 @@ targets:
         UILaunchScreen: {}
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NotesServerHost: $(NOTES_SERVER_HOST)
   Notes:
     type: application
     platform: macOS
     sources:
       - Notes
+    preBuildScripts:
+      - name: The server's host
+        path: server-host.sh
+        basedOnDependencyAnalysis: false
     dependencies:
       - package: NotesCore
     settings:
@@ -75,6 +89,7 @@ targets:
         CFBundleDisplayName: Notes
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NotesServerHost: $(NOTES_SERVER_HOST)
   NotesUITests_iOS:
     type: bundle.ui-testing
     platform: iOS
