@@ -230,7 +230,7 @@ import Testing
   try await lockNote(store, id, blob: blob, now: 3)
 
   let (relock, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-  #expect(try await store.sealPlainNote(id: id, now: 4) { _ in relock } == nil)
+  #expect(try await !store.sealPlainNote(id: id, now: 4) { _ in relock }.isSealed)
   #expect(
     try await store.replaceLockedBlobs(
       [BlobChange(id: other, expected: blob, blob: relock)], now: 5

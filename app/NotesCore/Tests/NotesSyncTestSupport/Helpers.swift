@@ -67,7 +67,7 @@ public func editNote(_ store: LocalStore, _ id: String, to text: String, now: In
 }
 
 public func lockNote(_ store: LocalStore, _ id: String, blob: Data, now: Int) async throws {
-  guard try await store.sealPlainNote(id: id, now: now, seal: { _ in blob }) != nil else {
+  guard try await store.sealPlainNote(id: id, now: now, seal: { _ in blob }).isSealed else {
     throw FixtureWriteRefused(description: "the fixture's seal of \(id) did not land")
   }
 }

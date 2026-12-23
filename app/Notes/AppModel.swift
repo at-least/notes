@@ -320,8 +320,9 @@ private struct SealingPress {
 /// How the turn of a seal's write ended.
 private enum SealTurn {
   case sealed
-  /// Another device had locked the note, and what was typed into it before the press is in this note of its own.
-  case typedInto(TypedCopy)
+  /// Another device had locked the note, whose row is `beside`, and what was typed into it before the press is in this
+  /// note of its own.
+  case typedInto(TypedCopy, beside: Note?)
   case ended
 }
 
@@ -631,8 +632,8 @@ struct Session {
     deletedHere.subtract(rows.map(\.id))
   }
 
-  /// Puts each row a write of this session left in its place in the list, ahead of the read that follows the write: a
-  /// note this session locked is not shown plain until then. One the list holds no longer stays out of it.
+  /// Puts each row a write of this session left, or found locked, in its place in the list, ahead of the read that follows
+  /// the write: a locked note is not shown plain until then. One the list holds no longer stays out of it.
   mutating func showWritten(_ rows: [Note]) {
     let written = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
     notes = notes.map { written[$0.id] ?? $0 }
@@ -716,7 +717,7 @@ final class AppModel {
   /// The open note's editor, which gives itself as it is made: no view reads it.
   @ObservationIgnored weak var editor: (any ComposingEditor)?
   /// The write of a seal, from the look at the session's password before it to its end: no view reads it.
-  @ObservationIgnored private var sealWrite: Task<Note?, any Error>?
+  @ObservationIgnored private var sealWrite: Task<PlainNoteSeal, any Error>?
   /// The notes whose open copy has a write of its own in flight.
   private var copyWrites: Set<String> = []
 
@@ -1778,8 +1779,10 @@ final class AppModel {
     switch await seal(id, pressedOn: id, with: password, generation) {
     case .sealed:
       return true
-    case .typedInto(let copy):
-      if case .sealed = await seal(copy.id, pressedOn: id, with: password, generation) {
+    case .typedInto(let copy, let locked):
+      if case .sealed = await seal(
+        copy.id, pressedOn: id, lockedElsewhere: locked, with: password, generation)
+      {
         return true
       }
       return false
@@ -1788,9 +1791,11 @@ final class AppModel {
     }
   }
 
-  /// Seals `id` for the Lock press on `pressed`: that note itself, or the copy its typing went into.
+  /// Seals `id` for the Lock press on `pressed`: that note itself, or the copy its typing went into, with the row the
+  /// other device locked in `lockedElsewhere`.
   private func seal(
-    _ id: String, pressedOn pressed: String, with password: KeyPassword, _ generation: UInt
+    _ id: String, pressedOn pressed: String, lockedElsewhere: Note? = nil,
+    with password: KeyPassword, _ generation: UInt
   ) async -> SealTurn {
     let key: LockedNoteKey
     do {
@@ -1799,14 +1804,17 @@ final class AppModel {
       }
     } catch {
       logFailure(error)
-      await landSeal(.failed, of: pressed, with: password, generation)
+      await landSeal(
+        .failed, foundLocked: [lockedElsewhere], of: pressed, with: password, generation)
       return .ended
     }
     guard generation == routeGeneration else { return .ended }
     while true {
       // An act of its own, asked for only now: the acts after the press do not wait for the server and the derivations
       let turn = await act {
-        await self.writeSeal(of: id, pressedOn: pressed, under: key, with: password, generation)
+        await self.writeSeal(
+          of: id, pressedOn: pressed, lockedElsewhere: lockedElsewhere, under: key, with: password,
+          generation)
       }
       .value
       // Asked for again behind an edit that waits. The editor is held by its next update after the press, so this ends
@@ -1816,8 +1824,8 @@ final class AppModel {
 
   /// Nil, with nothing written, where an edit typed before the editor was held waits behind this turn.
   private func writeSeal(
-    of id: String, pressedOn pressed: String, under key: LockedNoteKey, with password: KeyPassword,
-    _ generation: UInt
+    of id: String, pressedOn pressed: String, lockedElsewhere: Note?, under key: LockedNoteKey,
+    with password: KeyPassword, _ generation: UInt
   ) async -> SealTurn? {
     guard let session, !session.isEnding else { return .ended }
     if hasWordsBeforeTheHold(id) { return nil }
@@ -1825,7 +1833,8 @@ final class AppModel {
       sessionLog.error(
         "the lock of note \(id, privacy: .public) ended before its seal: the session no longer holds the press's password"
       )
-      await landSeal(.failed, of: pressed, with: password, generation)
+      await landSeal(
+        .failed, foundLocked: [lockedElsewhere], of: pressed, with: password, generation)
       return .ended
     }
     do {
@@ -1836,27 +1845,36 @@ final class AppModel {
       }
       sealWrite = write
       defer { sealWrite = nil }
-      let sealed = try await write.value
-      if sealed == nil, id == pressed, let copy = self.session?.pressedRun?.copy {
-        return .typedInto(copy)
+      switch try await write.value {
+      case .sealed(let row):
+        await landSeal(
+          .sealed, sealed: row, foundLocked: [lockedElsewhere], of: pressed, with: password,
+          generation)
+        return .sealed
+      case .notPlain(let locked):
+        if id == pressed, let copy = self.session?.pressedRun?.copy {
+          return .typedInto(copy, beside: locked)
+        }
+        await landSeal(
+          .gone, foundLocked: [lockedElsewhere, locked], of: pressed, with: password, generation)
+        return .ended
       }
-      await landSeal(
-        sealed == nil ? .gone : .sealed, row: sealed, of: pressed, with: password, generation)
-      return sealed == nil ? .ended : .sealed
     } catch {
       logFailure(error)
-      await landSeal(.failed, of: pressed, with: password, generation)
+      await landSeal(
+        .failed, foundLocked: [lockedElsewhere], of: pressed, with: password, generation)
       return .ended
     }
   }
 
-  /// `id` is the note of the press, and `sealed` the row its seal left, that note's or its copy's.
+  /// `id` is the note of the press, `sealed` the row its seal left, that note's or its copy's, and `foundLocked` the rows
+  /// that another device had locked.
   ///
-  /// The press ends in the landing that shows its note locked: an editor given back over the note's plain text takes keys,
-  /// and a read of the list after the seal can be refused or superseded.
+  /// The press ends in the landing that shows its note locked, by this device or another: an editor given back over the
+  /// note's plain text takes keys, and a read of the list after the seal can be refused or superseded.
   private func landSeal(
-    _ end: SealEnd, row sealed: Note? = nil, of id: String, with password: KeyPassword,
-    _ generation: UInt
+    _ end: SealEnd, sealed: Note? = nil, foundLocked: [Note?] = [], of id: String,
+    with password: KeyPassword, _ generation: UInt
   ) async {
     let outcome = Decisions.sealOutcome(
       end, of: id, password: password, selectedID: selectedNoteID)
@@ -1864,6 +1882,7 @@ final class AppModel {
       land(
         generation, password: outcome.password,
         { session in
+          session.showWritten(foundLocked.compactMap(\.self))
           if let sealed {
             session.showWritten([sealed])
             session.sealedHere[sealed.id] = sealed.blob

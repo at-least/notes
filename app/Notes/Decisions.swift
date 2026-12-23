@@ -8,7 +8,7 @@ enum Decisions {
   enum LockRoute: Equatable {
     case relock
     case sheet
-    /// The password is read at the press, so nothing can drop it between the press and the seal.
+    /// The password as the press read it: the session can drop it before the seal's turn (`sealsUnder`).
     case sealWithVerified(String)
   }
 

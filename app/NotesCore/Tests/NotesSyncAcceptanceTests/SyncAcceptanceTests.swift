@@ -292,7 +292,7 @@ import Testing
 
   #expect(
     try await store.sealPlainNote(id: id, now: 3) { try NotesCrypto.sealLockedNote($0, key: key) }
-      != nil)
+      .isSealed)
   let note = try #require(try await store.note(id: id))
   #expect(note.isLocked)
   #expect(note.text == nil)
@@ -321,10 +321,10 @@ import Testing
 
   for id in [locked, deleted, testID()] {
     #expect(
-      try await store.sealPlainNote(id: id, now: 4) { text in
+      try await !store.sealPlainNote(id: id, now: 4) { text in
         Issue.record("the seal was handed \(text) for a row that is no plain note")
         return try NotesCrypto.sealLockedNote(text, key: noteKey)
-      } == nil)
+      }.isSealed)
   }
   #expect(try await store.note(id: locked)?.blob == blob)
   #expect(try await store.note(id: locked)?.updatedAt == 2)
@@ -1156,7 +1156,8 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   _ = try #require(try await store.deleteNote(id: id, now: 2))
   let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
 
-  #expect(try await store.sealPlainNote(id: id, now: 3) { _ in blob } == nil)
+  #expect(
+    try await store.sealPlainNote(id: id, now: 3) { _ in blob } == .notPlain(locked: nil))
 
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)

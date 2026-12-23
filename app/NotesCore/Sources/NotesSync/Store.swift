@@ -270,15 +270,18 @@ public final class LocalStore: Sendable {
     return answer
   }
 
-  /// Seals a live plain note's text into a locked blob and answers its row as it is then; nil when no live plain note has
-  /// that id. The text can be read in the store's files until `clearRemovedTexts`.
+  /// Seals a live plain note's text into a locked blob. The text can be read in the store's files until
+  /// `clearRemovedTexts`.
   ///
   /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store.
   public func sealPlainNote(id: String, now: Int, seal: @Sendable (String) throws -> Data)
-    async throws -> Note?
+    async throws -> PlainNoteSeal
   {
     try await database.write { tx in
-      guard let text = try readNote(id, in: tx)?.text else { return nil }
+      let row = try readNote(id, in: tx)
+      guard let text = row?.text else {
+        return .notPlain(locked: row.flatMap { $0.isLocked ? $0 : nil })
+      }
       let blob = try seal(text)
       requireLocked(blob, id: id)
       let revision = try nextRevision(tx)
@@ -287,7 +290,10 @@ public final class LocalStore: Sendable {
         UPDATE notes SET text = NULL, blob = \(blob), dirty = 1, revision = \(revision), edited_at = \(now)
           WHERE id = \(id)
         """)
-      return try readNote(id, in: tx)
+      guard let sealed = try readNote(id, in: tx) else {
+        fatalError("the row of note \(id) is gone in the write that sealed it")
+      }
+      return .sealed(sealed)
     }
   }
 
@@ -697,6 +703,17 @@ public enum EditAnswer: Equatable, Sendable {
     case locked
     case deleted
     case gone
+  }
+}
+
+public enum PlainNoteSeal: Equatable, Sendable {
+  /// The note's row as the seal left it.
+  case sealed(Note)
+  /// Nothing was sealed: the note is locked already, with its row as it was found, or gone or deleted, with none.
+  case notPlain(locked: Note?)
+
+  public var isSealed: Bool {
+    if case .sealed = self { true } else { false }
   }
 }
 
