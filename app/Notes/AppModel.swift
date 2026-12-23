@@ -2176,6 +2176,13 @@ final class AppModel {
 
   // MARK: Delete and undo
 
+  /// Deletes `row` as an act, after the edits before it: the words its editor still composes are asked for first, so an
+  /// undo of the delete brings them back with the rest.
+  func pressDelete(_ row: Note) {
+    if selectedNoteID == row.id { editor?.finishComposing() }
+    act { await self.delete(row) }
+  }
+
   func delete(_ row: Note) async {
     guard let session else { return }
     let generation = routeGeneration

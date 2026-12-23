@@ -17,7 +17,7 @@ struct ContentView: View {
             let note = model.visibleNotes.indices.contains(offset)
               ? model.visibleNotes[offset] : nil
           else { return }
-          model.act { await model.delete(note) }
+          model.pressDelete(note)
         }
       }
       .searchable(text: $model.searchQuery)

@@ -3288,6 +3288,29 @@ struct AppModelTests {
     withExtendedLifetime(editor) {}
   }
 
+  @Test
+  func aDeleteOfTheOpenNoteAsksForTheWordsStillBeingComposedAndItsUndoBringsThemBack() async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "typed")
+    let editor = Composing {
+      model.editTyped(id: id, in: .plain, from: "typed", to: "typed 注音")
+    }
+    model.editor = editor
+
+    model.pressDelete(try #require(model.notes.first { $0.id == other }))
+    await model.settled()
+    #expect(editor.words != nil, "a delete of another note broke off the composing")
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    try #require(model.notes.isEmpty)
+    await model.undoDelete()
+    await model.settled()
+    #expect(model.notes.map(\.text) == ["typed 注音"], "the undo brought the note without the words")
+  }
+
   enum EditorTakenBySync: CaseIterable {
     case byAnotherDevicesLock
     case byAnotherDevicesDelete
