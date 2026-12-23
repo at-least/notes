@@ -2679,6 +2679,55 @@ struct AppModelTests {
     #expect(await api.row(id)?.isDeleted == false, "the note stays deleted on the server")
   }
 
+  enum LostNote: CaseIterable {
+    case locked
+    case deleted
+  }
+
+  /// All of the text is deleted in the editor while another device locks or deletes the note. `isTypedBefore` has a text
+  /// typed first, which the emptying follows.
+  @Test(arguments: LostNote.allCases, [false, true])
+  func anEmptiedNoteThatAnotherDeviceLockedOrDeletedMakesNoNote(
+    _ lost: LostNote, isTypedBefore: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    var blob: Data?
+    switch lost {
+    case .locked:
+      blob = try await lockElsewhere(id, "from elsewhere")
+    case .deleted:
+      let version = try #require(await api.row(id)?.version)
+      _ = try await api.putNote(id: id, baseVersion: version, content: .deleted)
+    }
+    let release = holdTheActs(of: model)
+    if isTypedBefore { try type("Ax", into: id, of: model) }
+    try type("", into: id, of: model)
+    await model.syncNow()
+    let start = Date.now
+
+    release()
+    await model.settled()
+    #expect(model.noteStoreFailure == nil)
+    switch (lost, isTypedBefore) {
+    case (.locked, false):
+      #expect(try await storedRows().map(\.blob) == [blob])
+    case (.locked, true):
+      #expect(copiedTexts(model) == ["Ax"], "the text typed before is kept as it was written")
+    case (.deleted, false):
+      #expect(try await storedRows() == [])
+    case (.deleted, true):
+      #expect(try await stored(id)?.text == "", "the note that is back takes the edit as any other")
+    }
+    guard !isTypedBefore else { return }
+    let said = try storeLog(since: start)
+    #expect(
+      said.contains { $0.contains("an edit of note \(id) was not written: it left no text") },
+      "the log says \(said)")
+  }
+
   /// Uploaded, its row is gone as well by the time the edit is written: the sync pushed the delete.
   @Test(arguments: [false, true])
   func anEditWhoseTurnComesAfterTheNoteWasDeletedHereIsNotWrittenAndTheLogSaysSo(

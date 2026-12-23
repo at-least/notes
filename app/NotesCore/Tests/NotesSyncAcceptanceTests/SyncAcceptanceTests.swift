@@ -826,6 +826,32 @@ func whatWasTypedIntoANoteAnotherDeviceDeletedBringsItBackOnEveryDevice() async 
   }
 }
 
+@Test(.temporaryFolder) func anEditThatLeftNoTextBringsNoNoteBackAndMakesOrEmptiesNoCopy()
+  async throws
+{
+  let store = try await openStore(at: tempStoreURL("emptied-note"))
+  let (gone, locked) = (testID(), testID())
+  func empty(_ id: String, after copy: TypedCopy?) async throws -> EditAnswer {
+    try await store.writeEdit(
+      id: id, text: "", typedOver: "A", ifRowIsLost: .keepsTheEdit(in: copy, bringsBack: true),
+      now: 4, timeZone: .gmt)
+  }
+  #expect(try await empty(gone, after: nil) == .notWritten(.gone))
+  #expect(try await store.notes() == [])
+
+  try await store.createNote(id: locked, text: "A", now: 1)
+  let (blob, _) = try makeLockedNoteData("A", id: locked, password: "lock password 12")
+  try await lockNote(store, locked, blob: blob, now: 2)
+  #expect(try await empty(locked, after: nil) == .notWritten(.locked))
+  #expect(try await store.notes().map(\.id) == [locked])
+  let typed = try await store.writeEdit(
+    id: locked, text: "Ax", typedOver: "A", ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true),
+    now: 3, timeZone: .gmt)
+  let copy: TypedCopy = try #require(typed.copy)
+  #expect(try await empty(locked, after: copy) == .notWritten(.locked))
+  #expect(try await store.note(id: copy.id)?.text?.hasSuffix("\n\nAx") == true)
+}
+
 /// The delete waits to upload, or its upload is under way.
 @Test(.temporaryFolder, arguments: [false, true])
 func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isPushing: Bool)

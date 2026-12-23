@@ -448,6 +448,8 @@ an edit does that meets another device's at a push (Push, the table):
   base 0 and dirty, and its push meets the deleted row and brings the note back. So is a note discarded on this device as
   empty and typed into since (left and selected again, its discard had its turn after): a tombstone of it holds the text
   again on the version it stands on.
+- The edit left no text, and its row is locked or gone: it brings nothing back and makes no copy, and a copy that holds
+  what was typed before keeps it. The log says so.
 - The person deleted the note on this device (`Session.deletedHere`): nothing is written, and the log says why, as for
   every typed text that is not written.
 

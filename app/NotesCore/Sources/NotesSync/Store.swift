@@ -204,7 +204,9 @@ public final class LocalStore: Sendable {
   ) async throws -> EditAnswer {
     let answer = try await database.write { tx -> EditAnswer in
       guard let note = try readNote(id, in: tx) else {
-        guard case .keepsTheEdit(_, bringsBack: true) = lost else { return .notWritten(.gone) }
+        guard case .keepsTheEdit(_, bringsBack: true) = lost, !text.isEmpty else {
+          return .notWritten(.gone)
+        }
         // On version 0: its push meets the deleted row on the server and moves the note onto that one's version
         try insert(
           tx, id: id, body: .text(text), editedAt: now, base: 0, waiting: true,
@@ -213,7 +215,9 @@ public final class LocalStore: Sendable {
       }
       switch note.body {
       case .deleted:
-        guard case .keepsTheEdit(_, bringsBack: true) = lost else { return .notWritten(.deleted) }
+        guard case .keepsTheEdit(_, bringsBack: true) = lost, !text.isEmpty else {
+          return .notWritten(.deleted)
+        }
         // On the version the tombstone stands on, as a restore: a push of the delete under way finds another revision
         let revision = try nextRevision(tx)
         try tx.execute(
@@ -223,7 +227,9 @@ public final class LocalStore: Sendable {
           """)
         return .broughtBack
       case .locked:
-        guard case .keepsTheEdit(let copy, _) = lost else { return .notWritten(.locked) }
+        guard case .keepsTheEdit(let copy, _) = lost, !text.isEmpty else {
+          return .notWritten(.locked)
+        }
         return .keptInCopy(
           try writeTypedCopy(
             tx, of: text, after: copy, lockedAt: note.updatedAt, timeZone: timeZone))
@@ -658,7 +664,8 @@ private func requireLocked(_ blob: Data, id: String) {
   }
 }
 
-/// What becomes of an edit whose note has no living plain row by the time it is written.
+/// What becomes of an edit whose note has no living plain row by the time it is written. One that left no text is written
+/// nowhere: it brings no note back and makes no copy, and a copy made before keeps what it holds.
 public enum LostRow: Equatable, Sendable {
   case dropsTheEdit
   /// As a push keeps an edit that meets another device's: a locked row stays as it is and a new note holds the typed

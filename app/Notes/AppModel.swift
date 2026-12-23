@@ -1613,6 +1613,9 @@ final class AppModel {
       return .stored
     case .keptInCopy(let copy):
       return .kept(in: copy)
+    case .notWritten(let reason) where text.isEmpty && run.note == .plain:
+      let found = reason == .locked ? "locked" : "deleted"
+      return .dropped(why: "it left no text, and the note was \(found) by then")
     case .notWritten(.locked):
       return .dropped(why: "the note was open, and another device locked it with another text")
     case .notWritten(.deleted), .notWritten(.gone):
