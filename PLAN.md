@@ -727,17 +727,23 @@ a change whose tree is recorded is merged on that record.
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
    `onegate test` on boss.
-2. **Deploy**. This server is installed once an app that speaks `/v2` is on every device: any other gets a 410 to all it
-   sends, and does not sync until it is replaced. No server from before `/v2` is installed again: beside the apps up to
-   51e1f9c it can put an older text over a newer one with no copy after its database went back, as both compare version
-   numbers of before with those of after. The first install is itself such a case, as the devices hold more than any copy
-   of the database does.
+2. **Deploy**. This server is installed only after an app that speaks `/v2` is on every device: any other gets a 410 to
+   all it sends, and does not sync until it is replaced. No server from before `/v2` is installed again: beside the apps
+   up to 51e1f9c it can put an older text over a newer one with no copy after its database went back, as both compare
+   version numbers of before with those of after. Installed again it would meet that at once, as the devices hold more
+   than any copy of the database does.
    The database is the backup's copy: with the service stopped and no `notes.db`, `-wal` or `-shm` of another database in
-   `/srv/db/notes/`, copy `notes.db`, with its `-wal` and `-shm` where there are any, there; the original stays. The server
-   converts the copy at its first start (Schema, Conversion). Its journal then holds the line `converted` with the count of
-   the copy's notes. The line `made a new, empty database` in its place says that the server found no table `notes` at
-   the path it names, as the copy is elsewhere or is not whole; that server has no notes, though `/healthz` answers `ok`
-   there too. Then the service is stopped, what the server made at that path is taken away, and the copy is made again.
+   `/srv/db/notes/`, look beside the original for a `-wal` and a `-shm`, and copy `notes.db` there with each that is
+   found; the original stays. The last saves may be in the `-wal` alone. The server converts the copy at its first start
+   (Schema, Conversion). Its journal then holds the line `converted` with the count of the copy's notes. The line alone
+   does not prove the copy whole: one made without its `-wal` converts too, with fewer notes or older ones. So the count
+   is held against `select count(*) from notes` on the original, read with `sqlite3 -readonly`, as without that option
+   `sqlite3` writes the `-wal` into the original and removes it. Where the counts differ, the copy is not whole. Equal
+   counts may still hide older texts, which only the `-wal` copied with it rules out.
+   The line `made a new, empty database` in its place says that the server found no table `notes` at the path it names,
+   as the copy is elsewhere or is not whole; that server has no notes, though `/healthz` answers `ok` there too.
+   After either sign of a copy that is not whole the service is stopped, the database at that path is moved aside with
+   its `-wal` and `-shm`, and not deleted, as a device may have saved into it, and the copy is made again.
    What a copy takes back is said in the Server contract.
    `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
    `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`); a `notes.example.com` block in
