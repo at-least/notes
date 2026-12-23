@@ -260,6 +260,46 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
+/// That a note's saves in one epoch are one chain rests on it. The puts are sent while another connection holds the
+/// writer, so a server that looked at the row before its write began would find none for every one of them. Each client
+/// has fewer than the six connections URLSession opens to one server, so that none waits for another's answer.
+@Test func ofPutsOfOneNoteFromOneBaseSentSideBySideOneLands() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withServer(database: path) { first in
+      try await withServer(database: path) { second in
+        let texts = (0..<8).map { blobOf("text \($0)") }
+        var answers: [(text: Data, answer: Answer)] = []
+        try await withTheWriterHeld(of: first) {
+          answers = try await withThrowingTaskGroup(of: (text: Data, answer: Answer).self) {
+            group in
+            for (i, text) in texts.enumerated() {
+              let client = (i % 2 == 0 ? first : second).client
+              group.addTask {
+                (text, try await client.putNote(id: noteA, base: [:], blob: text))
+              }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+          }
+        }
+        #expect(answers.count == texts.count)
+        let landed = answers.filter { $0.answer.status == 200 }
+        try #require(
+          landed.count == 1, "\(answers.map { "\($0.answer.status) \($0.answer.text)" })")
+        let versions = try landed[0].answer.versions()
+        for (text, answer) in answers where text != landed[0].text {
+          #expect(answer.status == 409, "\(answer.text)")
+          let current = answer.decoded(ConflictAnswer.self)?.current
+          #expect(current?.versions == versions, "\(answer.text)")
+          #expect(current?.blob == landed[0].text, "\(answer.text)")
+        }
+        let revisions = try await everyRow(of: first).filter { $0.hasPrefix("revision ") }
+        #expect(revisions.count == 1, "\(revisions)")
+      }
+    }
+  }
+}
+
 @Test func serveClosesItsDatabaseWhenItStops() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path

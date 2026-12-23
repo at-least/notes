@@ -64,9 +64,13 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
       let first = try await c.putNote(id: noteA, base: older, blob: blobOf("typed on older"))
       let second = try await c.putNote(
         id: noteA, base: try first.versions(), blob: blobOf("typed on older again"))
-      #expect(try second.versions().values.max() == lost.values.max())
+      let newer = try second.versions()
+      #expect(newer.values.max() == lost.values.max(), "the same number was to be given again")
       let refused = try await c.putNote(id: noteA, base: lost, blob: blobOf("typed on lost"))
       #expect(refused.status == 409, "\(refused.text)")
+      let current = refused.decoded(ConflictAnswer.self)?.current
+      #expect(current?.versions == newer)
+      #expect(current?.blob == blobOf("typed on older again"))
       #expect(try await onlyRow(c).blob == blobOf("typed on older again"))
     }
   }
