@@ -69,8 +69,9 @@ public enum StoreError: Error, Equatable {
   case nothingToPutBack
   /// The number of the note's last save, or the one its base has in this epoch, is the largest there is.
   case noNextNumber
-  /// The file has tables and no stamp (its `PRAGMA user_version` is 0): a database from before this server.
-  case tablesWithoutStamp(path: String)
+  /// The file's schema holds something and the file has no stamp (its `PRAGMA user_version` is 0): a database from before
+  /// this server.
+  case schemaWithoutStamp(path: String)
   /// The file's `PRAGMA user_version` is another than this build's.
   case formNotRead(stamp: Int64, path: String)
 }
@@ -81,11 +82,12 @@ extension StoreError: CustomStringConvertible {
     case .emptyBlob: "a living note or a keyring was given an empty blob"
     case .nothingToPutBack: "a put back was given no versions, or a deleted note"
     case .noNextNumber: "no number is left for the note's next version"
-    case .tablesWithoutStamp(let path):
-      "\(path) has tables and no form (its PRAGMA user_version is 0), as a database from before this server has. This "
-        + "server does not read it, and no table and no row in it was changed: move the file into another folder, with "
-        + "its -wal and -shm where they are there, each under the name it has, and start the server again, which then "
-        + "makes a new, empty database"
+    case .schemaWithoutStamp(let path):
+      "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. This "
+        + "server does not read it, and no table and no row in it was changed: first stop the service, as a start between "
+        + "two moves mixes this file with the new one, then move the file into another folder, with its -wal and -shm "
+        + "where they are there, each under the name it has, and only then start the service, which makes a new, empty "
+        + "database"
     case .formNotRead(let stamp, let path):
       stamp > Store.form
         ? "\(path) is of form \(stamp) (its PRAGMA user_version), later than form \(Store.form), the last this server "
@@ -109,13 +111,15 @@ public final class Store: Sendable {
 
   private static let noteColumns: SQL = "id, versions, deleted, blob, updated_at"
 
-  /// Opens the database at `path`. A file that is not there or has no table is made a new, empty database, which one line
-  /// of `log` says; one of another form is refused.
+  /// Opens the database at `path`. A file that is not there or has nothing in it is made a new, empty database, which
+  /// one line of `log` says; one of another form is refused.
   public init(path: String, log: Logger) async throws {
     database = try SQLiteDatabase(path: path, file: .madeIfMissing)
     do {
       let started = ContinuousClock.now
-      if try await Store.makeTablesOfANewFile(in: database, path: path) {
+      if try await Store.makeNewDatabase(
+        ofAnEmptyFile: database, path: path, by: Store.newDatabase)
+      {
         let took = Int((ContinuousClock.now - started) / .milliseconds(1))
         log.info("made a new, empty database at \(path) in \(took)ms")
       }
@@ -125,50 +129,55 @@ public final class Store: Sendable {
     }
   }
 
-  /// Makes the tables and the stamp of a file with neither, in one transaction. Returns whether it did: false where the
-  /// file is of this form already.
-  private static func makeTablesOfANewFile(in database: SQLiteDatabase, path: String) async throws
-    -> Bool
-  {
+  /// What makes a new database of an empty file: its tables, then its stamp.
+  static let newDatabase: [SQL] = [
+    """
+    CREATE TABLE notes (
+      id          TEXT PRIMARY KEY,
+      save_number INTEGER NOT NULL,
+      versions    TEXT NOT NULL,
+      seq         INTEGER NOT NULL UNIQUE,
+      deleted     INTEGER NOT NULL,
+      blob        BLOB,
+      updated_at  INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE revisions (
+      note_id     TEXT NOT NULL,
+      save_number INTEGER NOT NULL,
+      deleted     INTEGER NOT NULL,
+      blob        BLOB,
+      created_at  INTEGER NOT NULL,
+      PRIMARY KEY (note_id, save_number)
+    )
+    """,
+    """
+    CREATE TABLE keyring (
+      id      INTEGER PRIMARY KEY CHECK (id = 1),
+      version INTEGER NOT NULL,
+      blob    BLOB NOT NULL
+    )
+    """,
+    "PRAGMA user_version = \(literal: form)",
+  ]
+
+  /// Runs `statements` on a file with no stamp and nothing in its schema, all in one transaction. Returns whether it did:
+  /// false where the file is of this form already.
+  static func makeNewDatabase(
+    ofAnEmptyFile database: SQLiteDatabase, path: String, by statements: [SQL]
+  ) async throws -> Bool {
     try await database.write { tx in
-      let stamp: Int64 = try tx.value("PRAGMA user_version") ?? 0
+      guard let stamp: Int64 = try tx.value("PRAGMA user_version") else {
+        fatalError("the stamp of \(path) was read from no row")
+      }
       guard stamp != form else { return false }
       guard stamp == 0 else { throw StoreError.formNotRead(stamp: stamp, path: path) }
-      let tables: Int64 =
-        try tx.value("SELECT count(*) FROM sqlite_schema WHERE type = 'table'") ?? 0
-      guard tables == 0 else { throw StoreError.tablesWithoutStamp(path: path) }
-      try tx.execute(
-        """
-        CREATE TABLE notes (
-          id          TEXT PRIMARY KEY,
-          save_number INTEGER NOT NULL,
-          versions    TEXT NOT NULL,
-          seq         INTEGER NOT NULL UNIQUE,
-          deleted     INTEGER NOT NULL,
-          blob        BLOB,
-          updated_at  INTEGER NOT NULL
-        )
-        """)
-      try tx.execute(
-        """
-        CREATE TABLE revisions (
-          note_id     TEXT NOT NULL,
-          save_number INTEGER NOT NULL,
-          deleted     INTEGER NOT NULL,
-          blob        BLOB,
-          created_at  INTEGER NOT NULL,
-          PRIMARY KEY (note_id, save_number)
-        )
-        """)
-      try tx.execute(
-        """
-        CREATE TABLE keyring (
-          id      INTEGER PRIMARY KEY CHECK (id = 1),
-          version INTEGER NOT NULL,
-          blob    BLOB NOT NULL
-        )
-        """)
-      try tx.execute("PRAGMA user_version = \(literal: form)")
+      guard let objects: Int64 = try tx.value("SELECT count(*) FROM sqlite_schema") else {
+        fatalError("what is in the schema of \(path) was read from no row")
+      }
+      guard objects == 0 else { throw StoreError.schemaWithoutStamp(path: path) }
+      for statement in statements { try tx.execute(statement) }
       return true
     }
   }

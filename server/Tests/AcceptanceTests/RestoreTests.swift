@@ -96,3 +96,26 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
     }
   }
 }
+
+/// The last saves of a database that is served are in its `-wal` alone, and a snapshot is taken of such a one.
+@Test func aCopyTakenWhileTheServerRunsHoldsTheSaveThatIsInTheLogAlone() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let copy = folder.appendingPathComponent("copy.db").path
+    let last = blobOf("the last save")
+    let saved = try await withServer(database: path) { s in
+      let versions = try await s.client.putNote(id: noteA, base: [:], blob: last).versions()
+      for suffix in ["", "-wal", "-shm"] {
+        try FileManager.default.copyItem(atPath: path + suffix, toPath: copy + suffix)
+      }
+      return versions
+    }
+    let withoutTheLog = try Data(contentsOf: URL(fileURLWithPath: copy))
+    try #require(withoutTheLog.range(of: last) == nil, "the save was to be in the -wal alone")
+    try await withServer(database: copy) { s in
+      let row = try await onlyRow(s.client)
+      #expect(row.versions == saved)
+      #expect(row.blob == last)
+    }
+  }
+}
