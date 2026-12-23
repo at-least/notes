@@ -723,8 +723,8 @@ a change whose tree is recorded is merged on that record.
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
    `onegate test` on boss.
 2. **Deploy**. The server starts with no database and makes one: its first start logs `made a new, empty database`
-   (Records). At any later start that line says that no database was at the path it names; `/healthz` answers `ok` there
-   too.
+   (Records). At any later start that line says that no file, or one without a table, was at the path it names, so that
+   the server has no notes; `/healthz` answers `ok` there too.
    `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
    `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`); a `notes.example.com` block in
    dotfiles `debian/boss/Caddyfile`. The database's backup was the NAS's hourly zrepl pull of
@@ -735,18 +735,23 @@ a change whose tree is recorded is merged on that record.
    notes is installed again.
 
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand:
-   1. The service is stopped. What stands in `/srv/db/notes/` is moved aside, `notes.db` with its `-wal` and `-shm`, and
-      not deleted, as it may hold saves the snapshot does not.
+   1. The service is stopped. `notes.db`, `notes.db-wal` and `notes.db-shm`, those that stand in `/srv/db/notes/`, are
+      moved into a new folder, each under the name it has: SQLite finds a `-wal` by its database's name alone, and
+      leaves it out without a word where the names part. They are not deleted, as they may hold saves the snapshot does
+      not.
    2. `notes.db` is copied there from the snapshot, with the `-wal` and the `-shm` that stand beside it: the last saves
       may be in the `-wal` alone.
    3. Before the service starts, the copy is held against the original in the snapshot, each read with
-      `sqlite3 -readonly <path> "select (select count(*) from revisions), (select version from keyring)"`. Where the
-      answers differ the copy is not whole, and is made again. `revisions` is counted and not `notes`, as it gains a row
-      at each accepted put: a copy without its `-wal` can hold every note and an older text of one. Without `-readonly`,
-      `sqlite3` writes the `-wal` into the file and removes it. An original with no `-wal` beside it, in a folder that
-      cannot be written, opens only as `"file:<path>?immutable=1"`, which is for that case alone: it leaves a `-wal` out
-      without a word.
-   4. The service is started. A line `made a new, empty database` now says that the copy is not at the server's path.
+      `sqlite3 -readonly <path> "select (select count(*) from revisions), (select version from keyring)"`. `revisions`
+      is counted and not `notes`, as it gains a row at each accepted put: a copy without its `-wal` can hold every note
+      and an older text of one. Where the answers differ the copy is not whole: its `notes.db`, `-wal` and `-shm` in
+      `/srv/db/notes/` are deleted, never the snapshot's, and steps 2 and 3 are done again. All three go, as a `-wal`
+      left there would be read into the next copy.
+      Without `-readonly`, `sqlite3` writes the `-wal` into the file and removes it. An original with no `-wal` beside
+      it, in a folder that cannot be written, opens only as `"file:<path>?immutable=1"`, which is for that case alone: it
+      leaves a `-wal` out without a word.
+   4. The service is started. Where the journal now has a line `made a new, empty database`, the copy was not at the
+      server's path: it is begun again at step 1, which keeps what a device has saved into the empty one since.
 
    What the devices then find is said in the Server contract, "What a restore takes back".
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
@@ -784,7 +789,8 @@ What is kept, and the query that reads it:
   same journal. No body, blob or key.
   `ssh boss journalctl -u notes --since -7d`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
-  line; a start on a database that was there logs no such line. `ssh boss "journalctl -u notes -g 'made a new'"`
+  line: there was no file, or one without a table. A start on a file of this form logs no such line.
+  `ssh boss "journalctl -u notes -g 'made a new'"`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
