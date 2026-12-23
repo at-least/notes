@@ -1293,6 +1293,39 @@ struct AppModelTests {
       "the open copy went on sealing under the old password")
   }
 
+  /// The open moves the note to the session's password and reads the list before it ends: a long one, so that the press
+  /// made as the note is shown is over by then.
+  @Test
+  func aLeftNoteLockedAgainWhileItsOpenEndsStaysLockedWithItsUnlock() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let left = try await leftByAChange(model)
+    model.select(left.id)
+    await model.settled()
+    try await waitUntil("the open's failure") { model.detail?.lockedLine?.failure != nil }
+    try await exec(
+      "INSERT INTO notes WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 20000) "
+        + "SELECT printf('%08d-0000-4000-8000-000000000000', x), 'one of many', NULL, 1, 1, 0, 0, 0 FROM n"
+    )
+    var isLockedAgain = false
+    func pressOnceOpen() {
+      afterTheNextChange(ofTheRouteOf: model) {
+        guard model.isOpen(left.id) else { return pressOnceOpen() }
+        model.pressLock()
+        Task {
+          await model.settled()
+          isLockedAgain = !model.isOpen(left.id) && model.notes.count < 20_000
+        }
+      }
+    }
+    pressOnceOpen()
+
+    await model.openLockedNote(id: left.id, password: "another password 12")
+    try #require(isLockedAgain, "the open ended before the press did")
+    #expect(model.detail == .lockedLook(LockedLine()), "the locked note offers no Unlock")
+    await model.settled()
+  }
+
   @Test
   func anOpenStartedBeforeTheSessionEndedLandsNothingInTheNextOne() async throws {
     defer { keychain.delete() }

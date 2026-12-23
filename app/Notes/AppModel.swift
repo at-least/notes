@@ -1886,7 +1886,8 @@ final class AppModel {
       end, standing: selectedHere ? session?.selected?.locked : nil)
     land(generation, password: outcome.password) { session in
       session.opening.remove(id)
-      if selectedHere {
+      // A note that opened may be locked again by now, and shows what that left
+      if selectedHere, end != .opened || session.openCopies[id] != nil {
         session.selected?.locked = outcome.locked
       }
     }
