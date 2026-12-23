@@ -248,13 +248,14 @@ number: the put is accepted when `base_version` equals the stored version (0 = c
 missing is 400, not a 409: a database restored past the keyring reaches clients as `.needsUnlock` long before a
 change-password can run. A missing or empty `blob` is 400.
 
-Every error (400, 404, 405, 413, 500) has the body `{"error": "<message>"}`; a 409
+Every error the server's routes and handlers answer (400, 404, 405, 413, 500) has the body `{"error": "<message>"}`; a 409
 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause
-and the step that failed go to the log.
+and the step that failed go to the log. A request that HTTP cannot parse, or whose target is too long (some 80 KiB), never
+reaches them: the web framework answers it a 400 with no body, and no line is logged.
 
 Any other path is a 404, and any other method on one of the paths a 405. Their message says what was asked for, and a
 405's the methods the path takes, which `Allow` names too. A long path and a long `since` are named in an answer and in
-the log by their start and their length.
+the log by their start and their length. A `HEAD` is answered as the `GET` of its path, without the body.
 
 ### What a restore takes back
 

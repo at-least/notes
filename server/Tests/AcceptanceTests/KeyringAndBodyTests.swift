@@ -179,6 +179,27 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
+@Test func aHeadIsAnsweredAsTheGetBesideItWithoutTheBody() async throws {
+  try await withServer { s in
+    for (path, status) in [
+      ("/healthz", 200), ("/v1/keyring", 200), ("/v1/changes?since=0", 200), ("/v1/changes", 400),
+      ("/v1/nothing", 404),
+    ] {
+      let get = try s.client.sendRaw("GET", path)
+      let head = try s.client.sendRaw("HEAD", path)
+      #expect(get.status == status, "GET \(path)")
+      #expect(!get.body.isEmpty, "GET \(path)")
+      #expect(head.status == status, "HEAD \(path)")
+      #expect(head.body.isEmpty, "HEAD \(path): \(head.text)")
+      #expect(head.headers["content-type"] == get.headers["content-type"], "\(head.headers)")
+      // A refusal of the path names the method, which is one letter longer
+      let longer = status == 404 ? 1 : 0
+      #expect(
+        head.headers["content-length"] == "\(get.body.count + longer)", "\(path): \(head.headers)")
+    }
+  }
+}
+
 @Test func aNoteWithNoNumberLeftIsRefusedInWordsOfItsNextSave() async throws {
   try await withServer { s in
     try await placeNote(

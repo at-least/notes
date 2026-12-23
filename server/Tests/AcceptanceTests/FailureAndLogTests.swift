@@ -185,6 +185,10 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
         "\(caddy)", "HEAD", "/v1/nothing", "",
         #"^HEAD /v1/nothing 404 \d+ms from 203\.0\.113\.7: no such path$"#
       ),
+      (
+        "\(caddy)", "HEAD", "/v1/keyring", "",
+        #"^HEAD /v1/keyring 200 \d+ms from 203\.0\.113\.7$"#
+      ),
       ("", "GET", "/healthz", "", #"^GET /healthz 200 \d+ms from 127\.0\.0\.1:\d+$"#),
     ] {
       let answer = try await s.client.send(
