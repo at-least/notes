@@ -30,7 +30,8 @@ func refuseAWrongRelease(
   let app = try builtApp(words + ["Release"])
   try refuseUITestCode(inReleaseApp: app)
   try refuseAnotherServer(than: serverHost, inReleaseApp: app)
-  let (endWithNone, outputWithNone) = try attempt(release + ["NOTES_SERVER_HOST=", "build"])
+  // Given no word at all, as an empty one would hide a host that the project gives a Release build by itself
+  let (endWithNone, outputWithNone) = try attempt(release + ["build"])
   try refuseABuildWithNoServer(of: scheme, ended: endWithNone, saying: outputWithNone)
 }
 
@@ -62,8 +63,9 @@ func refuseABuildWithNoServer(of scheme: String, ended end: End, saying output: 
     output.contains(said)
   else {
     throw Refused(
-      "\(output)\nthe Release build of \(scheme) with an empty NOTES_SERVER_HOST ended with \(end), and is to fail "
-        + "with the line to write: give both apps' targets the build phase of app/server-host.sh in app/project.yml"
+      "\(output)\nthe Release build of \(scheme) that was given no NOTES_SERVER_HOST ended with \(end), and is to fail "
+        + "with the line to write: give both apps' targets the build phase of app/server-host.sh in app/project.yml, "
+        + "and write NOTES_SERVER_HOST under its Debug configuration alone"
     )
   }
 }
