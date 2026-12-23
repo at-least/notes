@@ -68,13 +68,15 @@ private func object(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
-@Test func changesTakesASignedSince() async throws {
+/// Each of the two is a number that is not below 0, and is refused for its sign.
+@Test func changesRefusesASignedSince() async throws {
   try await withServer { s in
-    // The first server read `since` as Go's ParseInt does, a sign allowed.
-    let plus = try await s.client.send("GET", "/v2/changes?since=+5")
-    #expect(plus.status == 200, "+5: \(plus.status) \(plus.text)")
-    let minusZero = try await s.client.send("GET", "/v2/changes?since=-0")
-    #expect(minusZero.status == 200, "-0: \(minusZero.status) \(minusZero.text)")
+    for since in ["+5", "-0"] {
+      let answer = try await s.client.send("GET", "/v2/changes?since=\(since)")
+      #expect(answer.status == 400, "\(since): \(answer.status) \(answer.text)")
+      #expect(
+        answer.refusal == "since must be a non-negative integer", "\(since): \(answer.text)")
+    }
   }
 }
 

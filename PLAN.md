@@ -216,8 +216,8 @@ Responses carry no `seq`: the server keeps the global `seq` column internally as
 anchor, and the client's resume point comes from `next`. The client reads every answer from the server itself: its
 session keeps no response cache, no cookies and no credentials.
 
-`GET /v2/changes?since=<seq>`: `since` is required, an integer ≥ 0, else 400. There is no `limit` parameter; every
-page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
+`GET /v2/changes?since=<seq>`: `since` is required, an integer ≥ 0 in digits alone, with no sign, else 400. There is no
+`limit` parameter; every page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
 
 `PUT /v2/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.

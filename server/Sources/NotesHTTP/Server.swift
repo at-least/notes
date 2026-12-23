@@ -428,15 +428,9 @@ public struct Server: Sendable {
   }
 }
 
-/// A decimal integer with an optional sign, as the first server's `strconv.ParseInt` read one: nil for anything
-/// else, and for a negative one.
+/// The number `text` writes in the digits 0-9 alone: nil for anything else, a sign included, which `Int64` would take.
 private func nonNegative(_ text: Substring) -> Int64? {
-  let digits = text.hasPrefix("+") || text.hasPrefix("-") ? text.dropFirst() : text[...]
-  guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int64(text)
-  else {
-    return nil
-  }
-  return value < 0 ? nil : value
+  text.utf8.allSatisfy { (48...57).contains($0) } ? Int64(text) : nil
 }
 
 /// `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`: the client makes every id lowercase.
