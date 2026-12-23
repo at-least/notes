@@ -240,7 +240,8 @@ page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "n
 - Otherwise 409 `{"current": row}`: there is always a row.
 
 What a put answers is held case by case by `note-put-cases.json` at the repository's root, whose `about` says how a case
-reads: the server's tests run it whole, and whatever stands in for the server in a test is held to the same file.
+reads. Whoever reads JSON, as the server's tests do, runs both its lists whole, `cases` and `bodies`; whoever takes
+values, as a stand-in for the server in a test does, runs `cases` whole.
 
 `GET /v2/keyring` → 200 `{"keyring": {"version","blob"}}`, or 200 `{"keyring": null}` before the first setup. No 404, as a
 404 is then only a server that does not know the path.

@@ -1,5 +1,5 @@
 {
-  "about": "What a put of a note answers: PUT /v2/notes/{id}, PLAN.md, \"Server contract\". The server that has started as `epoch` and holds `row` for the note (null: no row; `version` is the row's own count) is sent `put` as its body, and gives `answer`: 200 with these `versions`, which are then the row's, 409 with `row` as `current`, or 400. After a 409 and a 400 the row stands as it was. Each server, and each stand-in for it in a test, runs every case.",
+  "about": "What a put of a note answers: PUT /v2/notes/{id}, PLAN.md, \"Server contract\". The server that has started as `epoch` and holds `row` for the note (null: no row; `version` is the row's own count) is sent `put` as its body, and gives `answer`: 200 with these `versions`, which are then the row's, 409 with `row` as `current`, or 400. After a 409 and a 400 the row stands as it was. `cases` differ in values alone: each has every field in its type, and epochs and numbers of a version's form. `bodies` are what no such values make. Whoever reads JSON runs both lists whole; whoever takes values, as a stand-in for the server in a test does, runs `cases` whole.",
   "cases": [
     {
       "name": "a create",
@@ -72,6 +72,13 @@
       "answer": {"status": 200, "versions": {"e2": 4}}
     },
     {
+      "name": "a delete of a deleted row's own versions",
+      "epoch": "e2",
+      "row": {"version": 3, "versions": {"e2": 3}, "deleted": true},
+      "put": {"base": {"e2": 3}, "same_as_base": false, "deleted": true, "blob": null},
+      "answer": {"status": 200, "versions": {"e2": 4}}
+    },
+    {
       "name": "a base newer than the row, by its number",
       "epoch": "e2",
       "row": {"version": 2, "versions": {"e1": 2}, "deleted": false},
@@ -111,6 +118,13 @@
       "epoch": "e2",
       "row": {"version": 3, "versions": {"e1": 3}, "deleted": false},
       "put": {"base": {"e1": 2}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "an older base, by its number in this epoch",
+      "epoch": "e2",
+      "row": {"version": 3, "versions": {"e2": 3}, "deleted": false},
+      "put": {"base": {"e2": 2}, "same_as_base": false, "deleted": false, "blob": "eA=="},
       "answer": {"status": 409}
     },
     {
@@ -233,6 +247,13 @@
       "answer": {"status": 409}
     },
     {
+      "name": "a put back onto a newer row that is deleted",
+      "epoch": "e2",
+      "row": {"version": 5, "versions": {"e1": 4, "e2": 5}, "deleted": true},
+      "put": {"base": {"e1": 4}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
       "name": "a put back onto a row that neither covers it nor is covered",
       "epoch": "e2",
       "row": {"version": 3, "versions": {"e1": 2, "e2": 3}, "deleted": false},
@@ -275,12 +296,42 @@
       "answer": {"status": 400}
     },
     {
+      "name": "same_as_base with an empty base where a row stands",
+      "epoch": "e2",
+      "row": {"version": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
       "name": "same_as_base of a deleted note",
       "epoch": "e2",
       "row": {"version": 3, "versions": {"e1": 3}, "deleted": false},
       "put": {"base": {"e1": 3}, "same_as_base": true, "deleted": true, "blob": null},
       "answer": {"status": 400}
     },
+    {
+      "name": "blob: empty for a living note",
+      "epoch": "e2",
+      "row": {"version": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": ""},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "no number is left after the base's in this epoch",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {"e2": 9223372036854775807}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "no number is left after the row's count",
+      "epoch": "e2",
+      "row": {"version": 9223372036854775807, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    }
+  ],
+  "bodies": [
     {
       "name": "a body that is null",
       "epoch": "e2",
@@ -450,13 +501,6 @@
       "answer": {"status": 400}
     },
     {
-      "name": "blob: empty for a living note",
-      "epoch": "e2",
-      "row": {"version": 3, "versions": {"e1": 3}, "deleted": false},
-      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": ""},
-      "answer": {"status": 400}
-    },
-    {
       "name": "blob: not null for a deleted note",
       "epoch": "e2",
       "row": {"version": 3, "versions": {"e1": 3}, "deleted": false},
@@ -468,20 +512,6 @@
       "epoch": "e2",
       "row": {"version": 3, "versions": {"e1": 3}, "deleted": false},
       "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "%"},
-      "answer": {"status": 400}
-    },
-    {
-      "name": "no number is left after the base's in this epoch",
-      "epoch": "e2",
-      "row": null,
-      "put": {"base": {"e2": 9223372036854775807}, "same_as_base": false, "deleted": false, "blob": "eA=="},
-      "answer": {"status": 400}
-    },
-    {
-      "name": "no number is left after the row's count",
-      "epoch": "e2",
-      "row": {"version": 9223372036854775807, "versions": {"e1": 3}, "deleted": false},
-      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
       "answer": {"status": 400}
     }
   ]

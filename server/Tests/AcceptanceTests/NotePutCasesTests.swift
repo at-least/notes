@@ -21,15 +21,18 @@ private struct Case: CustomTestStringConvertible {
   var put: Data
   var answer: Answer
 
-  /// Every case of the file at the repository's root. `put` is kept as the file has it, as a body that is to be refused
-  /// decodes as nothing.
-  static func all() throws -> [Case] {
+  /// Every case of `lists` of the file at the repository's root. `put` is kept as the file has it, as a body that is to
+  /// be refused decodes as nothing.
+  static func all(of lists: [String]) throws -> [Case] {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let file = try Data(contentsOf: root.appendingPathComponent("note-put-cases.json"))
     let table = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
-    let cases = try #require(table["cases"] as? [[String: Any]])
-    try #require(!cases.isEmpty, "note-put-cases.json holds no case, so none would be run")
+    let cases = try lists.flatMap { list in
+      let cases = try #require(table[list] as? [[String: Any]], "note-put-cases.json: no \(list)")
+      try #require(!cases.isEmpty, "note-put-cases.json: \(list) is empty, so none would be run")
+      return cases
+    }
     return try cases.map { fields in
       let name = try #require(fields["name"] as? String, "a case with no name: \(fields)")
       func json(_ key: String) throws -> Data {
@@ -45,8 +48,46 @@ private struct Case: CustomTestStringConvertible {
   }
 }
 
-/// What a put of a note answers, whole: the app's stand-ins for the server are held to the same file.
-@Test(arguments: try Case.all())
+/// What a stand-in for the server takes: a put whose every field is of its type, and its base a version's form.
+private struct Values: Decodable {
+  var base: Versions
+  var sameAsBase: Bool
+  var deleted: Bool
+  var blob: Data?
+
+  private enum CodingKeys: String, CodingKey {
+    case base, deleted, blob
+    case sameAsBase = "same_as_base"
+  }
+
+  /// Whether `put` is made of such values, a living note's blob being there and a deleted one's not.
+  static func make(_ put: Data) -> Bool {
+    // Decoded, a blob that is missing is one that is null
+    guard let fields = try? JSONSerialization.jsonObject(with: put) as? [String: Any],
+      fields.keys.contains("blob"),
+      let values = try? JSONDecoder().decode(Values.self, from: put)
+    else { return false }
+    return values.deleted == (values.blob == nil)
+      && values.base.allSatisfy { epoch, number in
+        number >= 1 && epoch.range(of: "^[a-z0-9]{1,32}$", options: .regularExpression) != nil
+      }
+  }
+}
+
+/// A stand-in runs `cases` whole, so none of them may be a body it cannot be given; and one it can be given, put among
+/// the `bodies`, it would never run.
+@Test func theTablesCasesAreMadeOfValuesAndItsBodiesAreNot() throws {
+  for test in try Case.all(of: ["cases"]) {
+    #expect(Values.make(test.put), "\(test.name): it belongs to bodies")
+  }
+  for test in try Case.all(of: ["bodies"]) {
+    #expect(!Values.make(test.put), "\(test.name): it belongs to cases")
+  }
+}
+
+/// Both lists, whole, as this server reads JSON. A stand-in for it in the app's tests takes values, and runs `cases`
+/// whole.
+@Test(arguments: try Case.all(of: ["cases", "bodies"]))
 private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws {
   try await withTemporaryFolder { folder in
     try await withServer(
