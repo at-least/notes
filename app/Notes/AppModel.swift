@@ -1366,16 +1366,14 @@ final class AppModel {
   }
 
   /// Runs an act once the acts asked for before it ended, so the store hears them in the order made: a Task started
-  /// for each reaches it in no set order (two started one after the other were seen reversed). An act asked for in
-  /// a session that ended before its turn is not run: it would land in the next one. Its answer is nil then.
+  /// for each reaches it in no set order (two started one after the other were seen reversed). Every act is run: a
+  /// session ends only once no act is left (`loseSession`), and an edit typed after that is written all the same.
   @discardableResult
-  func act<Answer: Sendable>(_ act: @escaping @MainActor () async -> Answer) -> Task<Answer?, Never>
+  func act<Answer: Sendable>(_ act: @escaping @MainActor () async -> Answer) -> Task<Answer, Never>
   {
-    let generation = routeGeneration
     let before = lastAct
-    let asked = Task { () -> Answer? in
+    let asked = Task {
       await before?.value
-      guard generation == routeGeneration else { return nil }
       return await act()
     }
     actsLeft += 1
@@ -1410,8 +1408,9 @@ final class AppModel {
     return Task {
       for await isSettled in ends {
         if !isSettled {
+          let unwritten = (session?.typing ?? [:]).filter { $0.value.run.waiting > 0 }.keys.sorted()
           storeLog.error(
-            "the app quits with \(self.actsLeft, privacy: .public) acts left: they did not end in time, and what was typed in them is not written"
+            "the app quits with \(self.actsLeft, privacy: .public) acts left, which did not end in time: the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public)"
           )
         }
         return
@@ -1424,6 +1423,13 @@ final class AppModel {
   /// `shown` is the text the editor held before the edit, which the list may have left behind already: a read lands in
   /// the model before the editor shows it.
   func editTyped(id: String, in note: EditedNote, from shown: String, to text: String) {
+    // A key can reach the editor of a session that has just ended, before the next update takes its view away. A plain
+    // note takes it still, by the act below.
+    if session == nil, note == .openLocked {
+      logUnwrittenEdit(
+        of: id, "the session the locked note was open in had ended, and its key with it")
+      return
+    }
     let run = session?.typing[id]?.run ?? EditRun(in: note, typedOver: shown)
     run.begin()
     land(routeGeneration) { $0.type(text, into: id, in: run) }
@@ -1617,7 +1623,7 @@ final class AppModel {
     .value
     // Once the lock has landed, as this can wait for a read: until `sealedHere` holds the note, a read of the list
     // that finds it locked opens it again
-    if isSealed == true { await store.clearRemovedTexts() }
+    if isSealed { await store.clearRemovedTexts() }
   }
 
   /// True when the note was sealed.
@@ -2059,7 +2065,7 @@ final class AppModel {
     }
   }
 
-  /// An act asked for in a session that ended is not run, so the edits typed until now are written first.
+  /// The acts asked for until now end first, in the session they were asked for in: no other place leaves its screen.
   private func loseSession(_ generation: UInt) async {
     sessionLog.log("the session ends once its acts did: the sync answered needsUnlock")
     land(generation) { $0.isEnding = true }

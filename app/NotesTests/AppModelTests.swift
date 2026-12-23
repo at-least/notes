@@ -583,16 +583,58 @@ struct AppModelTests {
   func aQuitGivesUpOnActsThatDoNotEndAndTheLogSaysSo() async throws {
     defer { keychain.delete() }
     let model = try await launched(waits: Self.shortWaits)
+    _ = try await noted(model, "written before")
     let id = try await noted(model, "A")
     let release = holdTheActs(of: model)
-    try type("Ab", into: id, of: model)
+    try type("private word", into: id, of: model)
     let start = Date.now
 
     await model.actsLeftAtQuit()?.value
     #expect(model.actsLeft == 2)
     let said = try storeLog(since: start)
-    #expect(said.contains { $0.contains("quits with 2 acts left") }, "the log says \(said)")
+    #expect(
+      said.contains {
+        $0.contains("quits with 2 acts left") && $0.hasSuffix("typing was not written: \(id)")
+      }, "the log says \(said)")
+    #expect(!said.contains { $0.contains("private word") })
     release()
+  }
+
+  /// The key reaches the editor once the session has ended, before its view is gone; its turn comes in the next one.
+  @Test(arguments: [false, true])
+  func anEditWhoseTurnComesOnceItsSessionIsGoneIsWrittenOrTheLogSaysWhyNot(isOpenLockedNote: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id =
+      isOpenLockedNote ? try await openLocked(model, "secret") : try await noted(model, "secret")
+    try await api.replaceKeyring(
+      with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
+    await model.syncNow()
+    try #require(screen(model) == "unlock")
+    let start = Date.now
+    let release = holdTheActs(of: model)
+    model.editTyped(
+      id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret", to: "private word")
+    await model.unlock(with: "pw")
+    try #require(screen(model) == "ready")
+
+    release()
+    await model.settled()
+    if isOpenLockedNote {
+      #expect(try await sealedText(id) == "secret")
+      let said = try storeLog(since: start)
+      #expect(
+        said.contains {
+          $0.contains(
+            "an edit of note \(id) was not written: the session the locked note was open in had")
+        }, "the log says \(said)")
+      #expect(!said.contains { $0.contains("private word") })
+    } else {
+      #expect(try await stored(id)?.text == "private word")
+      #expect(model.notes.first { $0.id == id }?.text == "private word")
+    }
   }
 
   /// The seal's write is an act that waits as the sync finds the key stale.

@@ -382,21 +382,24 @@ vacuum made shorter, and of the temporary file a vacuum writes.
 
 **Order**: a view starts no task of its own. An act the user asks for (a delete, a new note, an undo, an edit, what a
 Lock press does to its note) goes to the model's one chain, `act`, and begins once the acts before it ended, so the
-store hears them as they were made: a Task started for each was seen reaching it in the other order. A Lock press shows
-itself at once, and its close of an open note is an act, as is the write of its seal, asked for once the keyring is read
-and the key is derived, which hold no other act up. So what was typed before the press is in the note once it is locked.
-Words an input method still composes were typed before it too: the press first has the editor finish them
-(`ComposingEditor`), as the Mac's editor hands over finished words alone. A key that reaches the editor of an open note
-between the press and the update that holds the editor goes before the close as well. So does what takes the editor
-away, a selection and the Preview toggle: it asks for the words first. A selection lands the moment it is made; the note
-it leaves is discarded and the detail read as an act. A quit of the Mac's app has the editor finish an input method's
-composing and then waits until no act is left, for `Waits.quit` at most: AppKit would end the program over them. An
-edit's text is shown the moment it is typed (`editTyped`), on an open copy as on a plain note and over a refused edit's
-text: the detail shows it until a read of the list lands with no edit of the note left waiting, whatever the row holds
-by then; a refused edit's stands until the store takes one. A read of the list lands only when no later one was issued
-in the session, the store's reads running side by side. The notes screen is entered only once its list is read and its
-empty notes discarded, so no frame shows it empty or without a selection. After a sync a copy is closed only against a
-read of its own row made after the sync's read of the list.
+store hears them as they were made: a Task started for each was seen reaching it in the other order. Every act is run: a
+session's screen is left only once no act is left (Flows, Stale key). A key that reaches the editor after that, before
+the editor is gone, is written into a plain note all the same, and the log says that an open locked one did not take it.
+A Lock press shows itself at once, and its close of an open note is an act, as is the write of its seal, asked for once
+the keyring is read and the key is derived, which hold no other act up. So what was typed before the press is in the
+note once it is locked. Words an input method still composes were typed before it too: the press first has the editor
+finish them (`ComposingEditor`), as the Mac's editor hands over finished words alone. A key that reaches the editor of
+an open note between the press and the update that holds the editor goes before the close as well. So does what takes
+the editor away, a selection and the Preview toggle: it asks for the words first. A selection lands the moment it is
+made; the note it leaves is discarded and the detail read as an act. A quit of the Mac's app has the editor finish an
+input method's composing and then waits until no act is left, for `Waits.quit` at most: AppKit would end the program
+over them. Where that bound ends the wait, the log names the notes whose typing was not written. An edit's text is shown
+the moment it is typed (`editTyped`), on an open copy as on a plain note and over a refused edit's text: the detail
+shows it until a read of the list lands with no edit of the note left waiting, whatever the row holds by then; a refused
+edit's stands until the store takes one. A read of the list lands only when no later one was issued in the session, the
+store's reads running side by side. The notes screen is entered only once its list is read and its empty notes
+discarded, so no frame shows it empty or without a selection. After a sync a copy is closed only against a read of its
+own row made after the sync's read of the list.
 
 ```sql
 CREATE TABLE notes (
@@ -632,11 +635,11 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   parse says the keyring sentence (Flows, Stale key). No keyring on the server ends the press and starts a sync at once,
   which routes to setup (Stale key), as a Change Password does. Locking an open copy again writes nothing of its own:
   once the edits before it ended (Order) the store holds its latest blob, so the row keeps its last edit's date, and the
-  detail keeps the just-sealed look until the note is left; left and selected again, a note this session did not seal
-  opens by itself. A press that a password change overtakes seals nothing and says "Notes couldn't lock the note. Try
-  again.": its password is no longer the account's, and a seal never replaces a password the session holds. A failed
-  press's sentence stands under its note until the selection leaves the note or the session ends; a later Lock press
-  tries again.
+  detail keeps the just-sealed look until Unlock is pressed or the note is left; left and selected again, a note this
+  session did not seal opens by itself. A press that a password change overtakes seals nothing and says "Notes couldn't
+  lock the note. Try again.": its password is no longer the account's, and a seal never replaces a password the session
+  holds. A failed press's sentence stands under its note until the selection leaves the note or the session ends; a
+  later Lock press tries again.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
   incorrect. Try again." and clear the field; a blob in a format this reader does not know says "This note was locked by
   a newer version of Notes. Update Notes on this device to open it." and keeps the typing. Opening is local crypto: no
