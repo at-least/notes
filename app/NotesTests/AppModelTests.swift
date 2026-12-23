@@ -3579,6 +3579,16 @@ struct AppModelTests {
     #expect(model.detail?.text == "typed more")
   }
 
+  /// Runs `work` off the main actor and keeps that actor until it ended, so nothing else runs there meanwhile.
+  private func holdTheMainActor(during work: @escaping @Sendable () async -> Void) {
+    let end = DispatchSemaphore(value: 0)
+    Task.detached {
+      await work()
+      end.signal()
+    }
+    end.wait()
+  }
+
   @Test
   func aTypedUnlockOfARowThatMovedDuringItsDerivationOpensTheNewRow() async throws {
     defer { keychain.delete() }
@@ -3590,16 +3600,18 @@ struct AppModelTests {
     model.select(id)
     await model.settled()
     try #require(model.detail?.lockedLine?.isWorking == false, "the detail is no prompt")
-    // Sealed before the open starts: the write lands while the derivation runs, which lasts as long as this seal's.
     let moved = try NotesCrypto.sealLockedNote(
       "moved meanwhile", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
 
+    let other = try await otherStore()
     let open = Task { await model.openLockedNote(id: id, password: "pw") }
-    try await waitUntil("the open working") { model.detail?.lockedLine?.isWorking == true }
-    try #require(
-      try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: before, blob: moved)], now: 1
-      ).map(\.id) == [id])
+    while model.detail?.lockedLine?.isWorking != true { await Task.yield() }
+    // The open is back on the main actor, to look at the row again, only once the row has moved
+    holdTheMainActor {
+      _ = try? await other.replaceLockedBlobs(
+        [BlobChange(id: id, expected: before, blob: moved)], now: 1)
+    }
+    try #require(try await stored(id)?.blob == moved)
 
     await open.value
     #expect(model.isOpen(id))
