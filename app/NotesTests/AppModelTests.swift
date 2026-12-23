@@ -2654,6 +2654,28 @@ struct AppModelTests {
     #expect(copiedTexts(model) == ["Axy"])
   }
 
+  /// The first key's write finds the lock, and the editor still stands over the plain note as the second is typed.
+  @Test
+  func aKeyTypedBeforeTheListShowsAnotherDevicesLockGoesIntoTheCopyOfTheKeyBeforeIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "A")
+    let blob = try NotesCrypto.sealLockedNote(
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+    _ = try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob })
+    try await refuseReadsOfTheListOnceARowIsMade(spoiling: other)
+
+    try await edit("Ax", into: id, of: model)
+    try #require(model.noteStoreFailure == .couldNotRead, "a read of the list landed")
+    #expect(model.detail == .plain(text: "Ax"))
+    try await edit("Axy", into: id, of: model)
+    try await readTheListAgain(spoiled: other)
+    await model.syncNow()
+    #expect(copiedTexts(model) == ["Axy"], "one spell of typing made two copies")
+    #expect(try await stored(id)?.blob == blob)
+  }
+
   @Test
   func keysTypedIntoANoteAnotherDeviceDeletedBringItBackOnTheServerToo() async throws {
     defer { keychain.delete() }
@@ -2771,6 +2793,13 @@ struct AppModelTests {
     } onChange: {
       RunLoop.main.perform { MainActor.assumeIsolated { act() } }
     }
+  }
+
+  /// From the next new row on, every read of the list is refused.
+  private func refuseReadsOfTheListOnceARowIsMade(spoiling other: String) async throws {
+    try await exec(
+      "CREATE TRIGGER spoil AFTER INSERT ON notes "
+        + "BEGIN UPDATE notes SET edited_at = 'no time' WHERE id = '\(other)'; END")
   }
 
   /// From the next write of the row of `id` on, every read of the list is refused.
