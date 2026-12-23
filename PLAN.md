@@ -227,7 +227,8 @@ page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "n
 
 `PUT /v2/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.
-- `base` is an object of epochs (not empty) and numbers from 1, `{}` for a note never uploaded; anything else is 400.
+- `base` is an object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1, `{}` for a note never
+  uploaded; anything else is 400.
 - `same_as_base` says that the content is the very version `base` names, put back because the server lost it. With an
   empty `base` or with `deleted` true it is 400.
 - `blob` is null exactly when `deleted` is true; anything else is 400, an empty blob included: a living note's blob is
@@ -770,8 +771,8 @@ What is kept, and the query that reads it:
 
 - Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
-  409, what the put was made from and what stands: a note's `base` and `versions`, the keyring's `base_version` and
-  version; a 404 or 405 the routes answer has none). A store
+  note's 409, the epochs of the row in which `base` has a lower number or none, each with both numbers, and nothing else
+  of `base`; for the keyring's, the `base_version` sent and the stored version; a 404 or 405 the routes answer has none). A store
   failure's cause is its own line before it, in the same journal. No body, blob or key. The conversion of a file of the
   form before is one line, `converted`, before the `listening` one.
   `ssh boss journalctl -u notes --since -7d`

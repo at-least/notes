@@ -164,7 +164,9 @@ private func refusal(of error: any Error) -> String {
     DecodingError.dataCorrupted(let context):
     switch context.codingPath.first?.stringValue {
     case "base":
-      return "base must be an object of epochs and numbers from 1, or {} for a note never uploaded"
+      return
+        "base must be an object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1, "
+        + "or {} for a note never uploaded"
     case let field? where ["same_as_base", "deleted"].contains(field):
       return "\(field) must be true or false"
     case "blob":
@@ -177,6 +179,15 @@ private func refusal(of error: any Error) -> String {
   default:
     return "bad JSON body"
   }
+}
+
+/// Why a note's put was refused with the row: the epochs of the row that `base` is behind in. What else `base` holds is
+/// its sender's text and stays out of the log.
+private func conflictReason(_ base: SavedVersions, _ row: SavedVersions) -> String {
+  let epochs = base.epochsBehind(row).map { behind in
+    "\(behind.epoch) (\(behind.own.map(String.init) ?? "none"), the row \(behind.other))"
+  }
+  return "base is behind the row in " + epochs.joined(separator: ", ")
 }
 
 /// The server's whole API over one database: the routes, their answers, and one log line per request. It never logs
@@ -328,7 +339,7 @@ public struct Server: Sendable {
     case .conflict(let current):
       return .json(
         .conflict, ConflictAnswer(current: current),
-        reason: "base \(put.base.json), stored \(current.versions.json)")
+        reason: conflictReason(put.base, current.versions))
     }
   }
 

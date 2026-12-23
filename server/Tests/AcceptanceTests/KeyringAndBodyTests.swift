@@ -246,13 +246,17 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 
 @Test func aBaseThatIsNoVersionIsRefusedInItsOwnWords() async throws {
   try await withServer { s in
-    for base in [#"{"":1}"#, #"{"e1":0}"#, "[]", "4", "null"] {
+    for base in [
+      #"{"":1}"#, #"{"E1":1}"#, #"{"\#(String(repeating: "e", count: 33))":1}"#, #"{"e1":0}"#, "[]",
+      "4", "null",
+    ] {
       let answer = try await s.client.send(
         "PUT", "/v2/notes/\(noteA)",
         body: Data(#"{"base":\#(base),"same_as_base":false,"deleted":true,"blob":null}"#.utf8))
       #expect(
         answer.refusal
-          == "base must be an object of epochs and numbers from 1, or {} for a note never uploaded",
+          == "base must be an object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1, "
+          + "or {} for a note never uploaded",
         "base \(base): \(answer.status) \(answer.text)")
     }
   }

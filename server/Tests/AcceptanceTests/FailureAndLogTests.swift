@@ -151,8 +151,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       ),
       (
         "\(caddy)", "PUT", "/v2/notes/\(noteA)",
-        #"{"base":{"e/2":5,"e1":7},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
-        #"^PUT /v2/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base \{"e/2":5,"e1":7\}, stored \{"[0-9a-f]{32}":1\}$"#
+        #"{"base":{"e1":7},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
+        #"^PUT /v2/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base is behind the row in [0-9a-f]{32} \(none, the row 1\)$"#
       ),
       (
         "\(caddy)", "PUT", "/v2/notes/\(noteA)",
@@ -182,6 +182,24 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
         line.range(of: want, options: .regularExpression) != nil, "logged \(line), want \(want)")
       #expect(!line.contains(blob), "logged \(line): no blob")
     }
+  }
+}
+
+/// A request's text of up to 4 MiB stays out of the log: of the base, what the row has too and no more.
+@Test func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async throws {
+  try await withServer { s in
+    try await placeNote(
+      s, id: noteA, version: 5, versions: ["e1": 3, "e2": 5, "e3": 2], deleted: false,
+      blob: blobOf("x"))
+    _ = s.loggedLines()
+    let answer = try await s.client.putNote(
+      id: noteA, base: ["e1": 2, "e3": 9, "sentalone": 4], blob: blobOf("y"))
+    #expect(answer.status == 409, "\(answer.text)")
+    let lines = s.loggedLines()
+    let line = try #require(lines.count == 1 ? lines.first : nil, "logged \(lines)")
+    #expect(
+      line.hasSuffix(": base is behind the row in e1 (2, the row 3), e2 (none, the row 5)"),
+      "logged \(line)")
   }
 }
 

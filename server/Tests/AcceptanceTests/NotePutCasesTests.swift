@@ -69,7 +69,7 @@ private struct Values: Decodable {
     else { return false }
     return values.deleted == (values.blob == nil)
       && values.base.allSatisfy { epoch, number in
-        number >= 1 && epoch.range(of: "^[a-z0-9]{1,32}$", options: .regularExpression) != nil
+        number >= 1 && epoch.range(of: #"^[a-z0-9]{1,32}\z"#, options: .regularExpression) != nil
       }
   }
 }

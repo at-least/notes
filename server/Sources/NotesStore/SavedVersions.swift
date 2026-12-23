@@ -13,14 +13,21 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     self.numbers = numbers
   }
 
-  /// Of a JSON object of epochs, none empty, and numbers from 1; it throws for any other.
+  /// Of a JSON object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1; it throws for any other.
   public init(from decoder: any Decoder) throws {
     let container = try decoder.singleValueContainer()
     numbers = try container.decode([String: Int64].self)
-    guard numbers.allSatisfy({ epoch, number in !epoch.isEmpty && number >= 1 }) else {
+    guard numbers.allSatisfy({ epoch, number in Self.isEpoch(epoch) && number >= 1 }) else {
       throw DecodingError.dataCorruptedError(
-        in: container, debugDescription: "an epoch is empty or a number is below 1")
+        in: container,
+        debugDescription:
+          "an epoch is not 1 to 32 characters of a-z and 0-9, or a number is below 1")
     }
+  }
+
+  private static func isEpoch(_ epoch: String) -> Bool {
+    (1...32).contains(epoch.utf8.count)
+      && epoch.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
   }
 
   public func encode(to encoder: any Encoder) throws {
@@ -32,7 +39,15 @@ public struct SavedVersions: Codable, Equatable, Sendable {
 
   /// Whether whoever made this had seen `other`: for each epoch of `other` this has the same number or a higher one.
   public func covers(_ other: SavedVersions) -> Bool {
-    other.numbers.allSatisfy { epoch, number in numbers[epoch, default: 0] >= number }
+    epochsBehind(other).isEmpty
+  }
+
+  /// The epochs of `other` that keep this from covering it, sorted, with this's number (nil where it has none) and
+  /// `other`'s.
+  public func epochsBehind(_ other: SavedVersions) -> [(epoch: String, own: Int64?, other: Int64)] {
+    other.numbers.filter { epoch, number in numbers[epoch, default: 0] < number }
+      .sorted { $0.key < $1.key }
+      .map { (epoch: $0.key, own: numbers[$0.key], other: $0.value) }
   }
 
   /// The number of the next save under `epoch` made from this, over a row whose count is `version`: past both. Nil
@@ -42,17 +57,16 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     return overflow ? nil : number
   }
 
-  /// The versions of what is saved from this under `epoch` as `number`.
   func saved(under epoch: String, as number: Int64) -> SavedVersions {
     var saved = self
     saved.numbers[epoch] = number
     return saved
   }
 
-  /// One line of JSON, its keys sorted: what the table holds and a log line shows.
+  /// One line of JSON, its keys sorted: what the table holds.
   public var json: String {
     let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    encoder.outputFormatting = .sortedKeys
     // Strings and integers, which JSON holds
     guard let data = try? encoder.encode(self) else {
       fatalError("the versions \(numbers) did not encode as JSON")
