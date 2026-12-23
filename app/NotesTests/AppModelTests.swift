@@ -2844,6 +2844,8 @@ struct AppModelTests {
     let model = try await launched()
     let other = try await noted(model, "other")
     let id = try await noted(model, "secret")
+    // Sent, or the press would tell of a copy a push may have made
+    await model.syncNow()
     let blob = try NotesCrypto.sealLockedNote(
       "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw2"))
     try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
@@ -3015,6 +3017,116 @@ struct AppModelTests {
     model.select(copy.id)
     await model.settled()
     #expect(model.detail == .lockedLook(LockedLine()))
+  }
+
+  /// Where the push that carries what was typed meets another device's lock, against the Lock press on the note.
+  enum PushOfTypedText: CaseIterable {
+    case answeredWhileTheSheetIsUp
+    case answeredBeforeTheSealOfAPressWithTheSessionsPassword
+  }
+
+  @Test(arguments: PushOfTypedText.allCases)
+  func aLockPressOnANoteAnotherDeviceLockedSaysThatWhatWasTypedMayStandInAPlainCopy(
+    _ push: PushOfTypedText
+  ) async throws {
+    defer { keychain.delete() }
+    var model = try await launched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    if push == .answeredWhileTheSheetIsUp {
+      model = try await relaunched()
+      model.select(id)
+      await model.settled()
+    }
+    let blob = try await lockElsewhere(id, "from elsewhere")
+    try await edit("Ax, private", into: id, of: model)
+    let began = Date.now
+
+    switch push {
+    case .answeredWhileTheSheetIsUp:
+      model.pressLock()
+      try #require(model.lockSheet == LockSheet(noteID: id))
+      await model.syncNow()
+      await model.submitLockSheet(noteID: id, password: "pw")
+    case .answeredBeforeTheSealOfAPressWithTheSessionsPassword:
+      await line.holdNextKeyringRead()
+      model.pressLock()
+      try await waitUntil("the press at its read of the record") { await line.heldReadCount == 1 }
+      await model.syncNow()
+      await line.releaseHeldRead()
+      try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    }
+    await model.settled()
+
+    #expect(copiedTexts(model) == ["Ax, private"], "the text has no plain copy to tell of")
+    #expect(try await stored(id)?.blob == blob)
+    #expect(model.lockSheet == nil, "a sheet asks for a password that would find the same")
+    #expect(
+      model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst),
+      "a text the person asked to lock stands in a plain note, and nothing says so")
+    let log = try storeLog(since: began)
+    #expect(log.filter { $0.contains(id) && $0.contains("not locked") }.count == 1)
+    #expect(!log.contains { $0.contains("private") }, "the log holds what was typed")
+  }
+
+  @Test
+  func aLockPressThatLocksTheCopyOfTheLastEditSaysThatAPushMayHaveMadeAnother() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    try await edit("Ax", into: id, of: model)
+    let release = holdTheActs(of: model)
+    try type("Axy", into: id, of: model)
+    model.pressLock()
+    try await waitUntil("the seal's turn asked for") { model.actsLeft == 3 }
+    await model.syncNow()
+    try #require(model.selectedNote?.isLocked == true, "the sync did not bring the lock")
+
+    release()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    await model.settled()
+    try #require(copiedTexts(model) == ["Ax"], "the push made no copy beside the edit's")
+    let locked = try #require(try await storedRows().first { $0.id != id && $0.isLocked })
+    #expect(try await sealedText(locked.id).hasSuffix("\n\nAxy"))
+    #expect(
+      model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst),
+      "the push's copy stays plain, and nothing says so")
+  }
+
+  @Test(arguments: [true, false])
+  func aLockPressOnANoteAnotherDeviceLockedSaysNothingWhereNothingWasTypedHere(
+    sessionHoldsPassword: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    var model = try await launched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    if !sessionHoldsPassword {
+      model = try await relaunched()
+      model.select(id)
+      await model.settled()
+    }
+    _ = try await lockElsewhere(id, "from elsewhere")
+    if sessionHoldsPassword { await line.holdNextKeyringRead() }
+    model.pressLock()
+    if sessionHoldsPassword {
+      try await waitUntil("the press at its read of the record") { await line.heldReadCount == 1 }
+    }
+    await model.syncNow()
+    try #require(model.selectedNote?.isLocked == true, "the sync did not bring the lock")
+
+    if sessionHoldsPassword {
+      await line.releaseHeldRead()
+      try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    } else {
+      await model.submitLockSheet(noteID: id, password: "pw")
+    }
+    await model.settled()
+    #expect(model.lockSheet == nil)
+    #expect(model.lockPress == nil, "the press tells of a copy of a text nobody typed")
+    #expect(copiedTexts(model) == [])
   }
 
   @Test
@@ -5364,6 +5476,10 @@ struct AppModelTests {
     (Message.couldNotSetUp, "Notes couldn't set your password. Try again."),
     (Message.couldNotChangePassword, "Notes couldn't change the password. Try again."),
     (Message.couldNotLock, "Notes couldn't lock the note. Try again."),
+    (
+      .lockedElsewhereFirst,
+      "Another device locked this note first. What you typed here may be in a conflicted copy that isn't locked."
+    ),
     (Message.couldNotUnlock, "Notes couldn't unlock the note. Try again."),
     (
       Message.noConnectionToLock,

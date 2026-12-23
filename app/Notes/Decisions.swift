@@ -211,13 +211,20 @@ enum Decisions {
   ) -> SealOutcome {
     let failure: Message
     switch end {
-    case .sealed:
+    case .sealed, .copySealed:
       let edit: PasswordEdit =
         switch password {
         case .session: .keep
         case .typed(let typed): .adopt(typed)
         }
-      return SealOutcome(password: edit, seal: nil, sync: .soon)
+      let standing: Seal? =
+        end == .copySealed ? .refused(noteID: noteID, failure: .lockedElsewhereFirst) : nil
+      return SealOutcome(password: edit, seal: standing, sync: .soon)
+    case .lockedElsewhere:
+      // Under the note and in no sheet, whose password would find the same
+      return SealOutcome(
+        password: .keep, seal: .refused(noteID: noteID, failure: .lockedElsewhereFirst), sync: .none
+      )
     case .gone:
       return SealOutcome(password: .keep, seal: nil, sync: .none)
     case .noRecord:

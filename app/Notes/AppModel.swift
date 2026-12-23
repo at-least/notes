@@ -22,6 +22,8 @@ enum Message: Equatable {
   case couldNotSetUp
   case couldNotChangePassword
   case couldNotLock
+  /// The press locked nothing of what was typed into the note, or not all of it.
+  case lockedElsewhereFirst
   case couldNotUnlock
   case noConnectionToLock
   /// Sync says the same sentence (SyncMessages.keyringUnusable).
@@ -62,6 +64,9 @@ enum Message: Equatable {
       return "Notes couldn't change the password. Try again."
     case .couldNotLock:
       return "Notes couldn't lock the note. Try again."
+    case .lockedElsewhereFirst:
+      return "Another device locked this note first. "
+        + "What you typed here may be in a conflicted copy that isn't locked."
     case .couldNotUnlock:
       return "Notes couldn't unlock the note. Try again."
     case .noConnectionToLock:
@@ -283,6 +288,8 @@ final class EditRun {
   private(set) var waiting = 0
   /// The conflict copy these edits go into, once one found the note locked by another device.
   private(set) var copy: TypedCopy?
+  /// Whether the note's row took an edit, which a push can then have sent.
+  private(set) var isStored = false
 
   init(in note: EditedNote, typedOver shown: String) {
     self.note = note
@@ -296,6 +303,7 @@ final class EditRun {
   /// Ends the write of one edit, which left `text` in the note's row.
   func end(storing text: String) {
     waiting -= 1
+    isStored = true
     held = text
   }
 
@@ -486,6 +494,12 @@ enum ChangeEnd: Equatable {
 
 enum SealEnd: Equatable {
   case sealed
+  /// Another device had locked the note, and the copy its edits went into is locked. A push may have made another copy,
+  /// which is not.
+  case copySealed
+  /// Another device had locked the note, and nothing was locked of what was typed into it.
+  case lockedElsewhere
+  /// Nothing is left to lock, and nothing typed here is outside a lock.
   case gone
   case noRecord
   case refused
@@ -597,6 +611,13 @@ struct Session {
   mutating func press(_ press: Seal) {
     seal = press
     pressedRun = typing[press.noteID]?.run
+    pressedUnsent = notes.contains { $0.id == press.noteID && $0.isDirty }
+  }
+
+  /// Whether a push can have put what was typed into the pressed note into a plain copy, as it found the note locked by
+  /// another device: only of a text the note's row took and the server had not.
+  @MainActor var pressedNoteMayHaveAPushsCopy: Bool {
+    pressedUnsent || pressedRun?.isStored == true
   }
 
   /// The store refused the edit that left `text`: the last text typed stands, this one or a later one's.
@@ -672,6 +693,8 @@ struct Session {
   /// The edits last typed into the note of the last Lock press, up to the press or before it held the editor. Kept here
   /// as their typing ends with a read of the list, which can land before the seal's turn.
   private(set) var pressedRun: EditRun?
+  /// Whether the server lacked the text of that note as the press began.
+  private(set) var pressedUnsent = false
   var change = ChangeForm()
   var keptCommit: KeptCommit?
   /// A kept commit's write and settle while they run: a change pressed meanwhile waits for them.
@@ -1553,7 +1576,7 @@ final class AppModel {
   /// the model before the editor shows it.
   func editTyped(id: String, in note: EditedNote, from shown: String, to text: String) {
     // A key can reach the editor of a session that has just ended, before the next update takes its view away. A plain
-    // note takes it still, by the act below.
+    // note takes it still, by the act below, but for one deleted by then.
     if session == nil, note == .openLocked {
       logUnwrittenEdit(
         of: id, "the session the locked note was open in had ended, and its key with it")
@@ -1859,16 +1882,24 @@ final class AppModel {
       defer { sealWrite = nil }
       switch try await write.value {
       case .sealed(let row):
+        let end: SealEnd =
+          id != pressed && self.session?.pressedNoteMayHaveAPushsCopy == true
+          ? .copySealed : .sealed
         await landSeal(
-          .sealed, sealed: row, foundLocked: [lockedElsewhere], of: pressed, with: password,
+          end, sealed: row, foundLocked: [lockedElsewhere], of: pressed, with: password,
           generation)
         return .sealed
       case .notPlain(let locked):
         if id == pressed, let copy = self.session?.pressedRun?.copy {
           return .typedInto(copy, beside: locked)
         }
+        // A push's copy is known to no note but by its title, so it is told of and not locked
+        let isTypedInto =
+          self.session?.pressedRun != nil || self.session?.pressedNoteMayHaveAPushsCopy == true
+        let end: SealEnd =
+          (locked ?? lockedElsewhere) != nil && isTypedInto ? .lockedElsewhere : .gone
         await landSeal(
-          .gone, foundLocked: [lockedElsewhere, locked], of: pressed, with: password, generation)
+          end, foundLocked: [lockedElsewhere, locked], of: pressed, with: password, generation)
         return .ended
       }
     } catch {
@@ -1890,6 +1921,11 @@ final class AppModel {
   ) async {
     let outcome = Decisions.sealOutcome(
       end, of: id, password: password, selectedID: selectedNoteID)
+    if end == .copySealed || end == .lockedElsewhere {
+      storeLog.error(
+        "a Lock press on note \(id, privacy: .public) found it locked by another device: what was typed into it here may be in a conflicted copy that is not locked"
+      )
+    }
     guard
       land(
         generation, password: outcome.password,

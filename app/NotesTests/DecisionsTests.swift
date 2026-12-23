@@ -186,6 +186,22 @@ struct DecisionsTests {
     }
   }
 
+  @Test
+  func aSealThatFoundItsNoteLockedByAnotherDeviceSaysSoUnderTheNoteAndInNoSheet() {
+    let said = Seal.refused(noteID: "a", failure: .lockedElsewhereFirst)
+    let edits: [(KeyPassword, PasswordEdit)] = [
+      (.typed("pw"), .adopt("pw")), (.session("pw"), .keep),
+    ]
+    for (password, edit) in edits {
+      #expect(
+        Decisions.sealOutcome(.lockedElsewhere, of: "a", password: password, selectedID: "a")
+          == .init(password: .keep, seal: said, sync: .none))
+      #expect(
+        Decisions.sealOutcome(.copySealed, of: "a", password: password, selectedID: "a")
+          == .init(password: edit, seal: said, sync: .soon), "the copy it locked is to be sent")
+    }
+  }
+
   @Test func aSealIsWrittenOnlyUnderAPasswordTheSessionStillHoldsOrATypedOneWhereItHoldsNone() {
     for password: KeyPassword in [.typed("pw"), .session("pw")] {
       #expect(Decisions.sealsUnder(password, held: "pw"))
