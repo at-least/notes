@@ -164,7 +164,8 @@ private struct MarkdownPreview: View {
 
       /// A UITextView hands the words over as they are composed: this leaves none to change after it.
       func finishComposing() {
-        textView?.unmarkText()
+        guard let textView, textView.markedTextRange != nil else { return }
+        textView.unmarkText()
       }
 
       func makeToolbar() -> UIView {
@@ -265,6 +266,9 @@ private struct MarkdownPreview: View {
       let textView = Self.textView(of: scrollView)
       textView.delegate = context.coordinator
       context.coordinator.textView = textView
+      textView.onComposingCancelled = { [weak coordinator = context.coordinator] in
+        coordinator?.showTheNotesText()
+      }
       onMake(context.coordinator)
       textView.font = .preferredFont(forTextStyle: .body)
       textView.allowsUndo = true
@@ -280,13 +284,7 @@ private struct MarkdownPreview: View {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
       let textView = Self.textView(of: scrollView)
       context.coordinator.parent = self
-      if text != context.coordinator.exchangedText {
-        context.coordinator.exchangedText = text
-        textView.string = text
-        textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
-        // Its undos are of edits of the text replaced: one lands at a wrong place, or past the end.
-        textView.history.removeAllActions()
-      }
+      context.coordinator.showTheNotesText()
       if focusRequest != context.coordinator.answeredRequest {
         context.coordinator.answeredRequest = focusRequest
         if focusRequest != nil {
@@ -312,7 +310,7 @@ private struct MarkdownPreview: View {
 
     final class Coordinator: NSObject, NSTextViewDelegate, ComposingEditor {
       var parent: MarkdownEditor
-      weak var textView: NSTextView?
+      weak var textView: FocusTextView?
       /// The text the view was last given, or gave: none while it is new. The view's own string is another while an
       /// input method composes, as textDidChange is called for the finished characters alone: compared with it, each
       /// update would end the composing.
@@ -323,10 +321,26 @@ private struct MarkdownPreview: View {
         self.parent = parent
       }
 
+      /// Gives the view the note's text where it has another, once no input method composes in it: its words would go
+      /// with the text replaced. They come as an edit of the text shown (textDidChange), and both texts are kept.
+      func showTheNotesText() {
+        guard let textView, parent.text != exchangedText, !textView.hasMarkedText() else { return }
+        exchangedText = parent.text
+        textView.string = parent.text
+        textView.setSelectedRange(
+          NSRange(location: (parent.text as NSString).length, length: 0))
+        // Its undos are of edits of the text replaced: one lands at a wrong place, or past the end.
+        textView.history.removeAllActions()
+      }
+
       func textDidChange(_ notification: Notification) {
         guard let textView = notification.object as? NSTextView else { return }
+        // A composing that ended with nothing typed
+        guard textView.string != exchangedText else { return showTheNotesText() }
         let shown = exchangedText
         exchangedText = textView.string
+        // Until the next update brings it: the text before the edit is not the note's any more
+        parent.text = textView.string
         parent.onEdit(shown, textView.string)
       }
 
@@ -341,6 +355,25 @@ private struct MarkdownPreview: View {
   }
 
   private final class FocusTextView: NSTextView {
+    /// Called as an input method takes back the words it composed, where the delegate hears nothing (macOS 27.3,
+    /// 2026-12-23).
+    var onComposingCancelled: (() -> Void)?
+    private var isUnmarking = false
+
+    override func setMarkedText(
+      _ string: Any, selectedRange: NSRange, replacementRange: NSRange
+    ) {
+      super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+      if !isUnmarking, !hasMarkedText() { onComposingCancelled?() }
+    }
+
+    /// It takes the words out by a setMarkedText of its own and puts them in again as typed.
+    override func unmarkText() {
+      isUnmarking = true
+      super.unmarkText()
+      isUnmarking = false
+    }
+
     private var isFocusAsked = false
 
     /// A view outside a window cannot have the focus: it is taken once the view is in one.

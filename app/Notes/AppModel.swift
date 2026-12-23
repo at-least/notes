@@ -323,7 +323,7 @@ struct Typing {
   var isRefused = false
 }
 
-/// The editor on the screen, as a Lock press asks for it.
+/// The editor on the screen, as the model asks for it before it is held or taken away.
 @MainActor
 protocol ComposingEditor: AnyObject {
   /// Ends an input method's composing: the words it holds so far are the editor's text, and an edit was made of them
@@ -702,7 +702,11 @@ final class AppModel {
 
   var showsPreview: Bool {
     get { session?.selected?.showsPreview ?? false }
-    set { land(routeGeneration) { $0.selected?.showsPreview = newValue } }
+    set {
+      // The preview takes the editor away, and the words it still composes with it
+      editor?.finishComposing()
+      land(routeGeneration) { $0.selected?.showsPreview = newValue }
+    }
   }
 
   var focusRequest: UInt? {
@@ -1295,6 +1299,7 @@ final class AppModel {
   /// Selects `id` at once. The note left is discarded and the detail read as an act, after the acts before it.
   func select(_ id: String?) {
     guard let session, session.selected?.id != id else { return }
+    editor?.finishComposing()
     let generation = routeGeneration
     let left = session.selected?.id
     land(generation) { session in

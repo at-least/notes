@@ -2566,6 +2566,34 @@ struct AppModelTests {
     }
   }
 
+  enum Leaving: CaseIterable {
+    case theNote
+    case theEditorForThePreview
+  }
+
+  @Test(arguments: Leaving.allCases)
+  func whatTakesTheEditorAwayAsksForTheWordsStillBeingComposed(by leaving: Leaving) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "typed")
+    let editor = Composing {
+      model.editTyped(id: id, in: .plain, from: "typed", to: "typed 注音")
+    }
+    model.editor = editor
+
+    switch leaving {
+    case .theNote:
+      model.select(other)
+    case .theEditorForThePreview:
+      model.showsPreview = true
+      #expect(model.detail?.text == "typed 注音")
+    }
+    await model.settled()
+    #expect(try await stored(id)?.text == "typed 注音", "the words went with the editor")
+    withExtendedLifetime(editor) {}
+  }
+
   @Test(arguments: [true, false])
   func aLockPressAsksForTheWordsStillBeingComposed(isOpenLockedNote: Bool) async throws {
     defer { keychain.delete() }
