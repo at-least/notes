@@ -3774,6 +3774,59 @@ struct AppModelTests {
     #expect(model.lockPress == nil)
   }
 
+  enum PasswordDropped: CaseIterable {
+    /// A note locked elsewhere refuses the session's password, and so does the record by the time it is asked.
+    case asStale
+    case byAChangeAnotherDeviceBeat
+  }
+
+  /// The press has the record's word for the password before another device changes it; its write waits until the session
+  /// dropped it.
+  @Test(arguments: PasswordDropped.allCases)
+  func aLockPressWhosePasswordTheSessionDroppedSealsNothingAndDoesNotPutItBack(
+    _ dropped: PasswordDropped
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let elsewhere = try await noted(model, "sealed elsewhere")
+    let id = try await noted(model, "secret")
+    let sealed = try NotesCrypto.sealLockedNote(
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: elsewhere, password: "pw2"))
+    let masterKey = try #require(try keychain.masterKey())
+    let changed = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw2")
+    if dropped == .asStale {
+      _ = try #require(try await otherStore().sealPlainNote(id: elsewhere, now: 1) { _ in sealed })
+      await model.syncNow()
+      await line.holdNextKeyringRead()
+      model.select(elsewhere)
+      try await waitUntil("the record asked about the refused password") {
+        await line.heldReadCount == 1
+      }
+      model.select(id)
+      await model.settled()
+    }
+    let release = holdTheActs(of: model)
+    model.pressLock()
+    try await waitUntil("the seal's turn asked for") { model.actsLeft == 2 }
+
+    switch dropped {
+    case .asStale:
+      try await api.replaceKeyring(with: changed)
+      await line.releaseHeldRead()
+    case .byAChangeAnotherDeviceBeat:
+      await line.beforeNextKeyringPut { [api] in try await api.replaceKeyring(with: changed) }
+      #expect(await change(model, current: "pw", new: "pw3") == false)
+    }
+    try await waitUntil("the password's end") { !model.hasVerifiedPassword }
+    release()
+    await model.settled()
+    #expect(try await stored(id)?.text == "secret", "the note was sealed under the old password")
+    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    #expect(!model.hasVerifiedPassword, "the press put the dropped password back")
+    model.pressLock()
+    #expect(model.lockSheet == LockSheet(noteID: id))
+  }
+
   @Test
   func afterAChangeALockPressSealsUnderTheNewPasswordWithNoSheet() async throws {
     defer { keychain.delete() }

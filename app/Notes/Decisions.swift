@@ -189,10 +189,14 @@ enum Decisions {
     }
   }
 
-  /// A password change that finished since the press gave the session another password: a seal under the press's would
-  /// leave the note on one the account no longer has.
+  /// A note is locked under the session's password alone. Since the press, a password change can have given the session
+  /// another one, and a check of the record or a change another device beat can have dropped the one the press began
+  /// with. A typed one becomes the session's where it holds none.
   static func sealsUnder(_ password: KeyPassword, held: String?) -> Bool {
-    held == nil || held == password.text
+    switch password {
+    case .session(let pressed): held == pressed
+    case .typed(let typed): held == nil || held == typed
+    }
   }
 
   struct SealOutcome: Equatable {
@@ -208,7 +212,12 @@ enum Decisions {
     let failure: Message
     switch end {
     case .sealed:
-      return SealOutcome(password: .adopt(password.text), seal: nil, sync: .soon)
+      let edit: PasswordEdit =
+        switch password {
+        case .session: .keep
+        case .typed(let typed): .adopt(typed)
+        }
+      return SealOutcome(password: edit, seal: nil, sync: .soon)
     case .gone:
       return SealOutcome(password: .keep, seal: nil, sync: .none)
     case .noRecord:

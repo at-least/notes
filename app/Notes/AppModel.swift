@@ -1658,7 +1658,7 @@ final class AppModel {
     guard let session, !session.isEnding else { return false }
     guard Decisions.sealsUnder(password, held: session.password) else {
       sessionLog.error(
-        "the lock of note \(id, privacy: .public) ended before its seal: the session's password is another by now"
+        "the lock of note \(id, privacy: .public) ended before its seal: the session no longer holds the press's password"
       )
       await landSeal(.failed, of: id, with: password, generation)
       return false

@@ -168,12 +168,15 @@ struct DecisionsTests {
   }
 
   @Test
-  func aSealThatSealedAdoptsItsPasswordAndSyncsSoonAndOneThatFoundNothingOrNoRecordEndsSilent() {
-    for password: KeyPassword in [.typed("pw"), .session("pw")] {
+  func aSealThatSealedAdoptsATypedPasswordAndSyncsSoonAndOneThatFoundNothingOrNoRecordEndsSilent() {
+    let edits: [(KeyPassword, PasswordEdit)] = [
+      (.typed("pw"), .adopt("pw")), (.session("pw"), .keep),
+    ]
+    for (password, edit) in edits {
       #expect(
         Decisions.sealOutcome(.sealed, of: "a", password: password, selectedID: "a")
-          == .init(password: .adopt("pw"), seal: nil, sync: .soon),
-        "a seal replaces a password the session holds")
+          == .init(password: edit, seal: nil, sync: .soon),
+        "a seal replaces a password the session holds, or puts back one it dropped")
       #expect(
         Decisions.sealOutcome(.gone, of: "a", password: password, selectedID: "a")
           == .init(password: .keep, seal: nil, sync: .none))
@@ -183,12 +186,13 @@ struct DecisionsTests {
     }
   }
 
-  @Test func aSealIsWrittenOnlyUnderAPasswordTheSessionStillHoldsOrIntoASessionThatHoldsNone() {
+  @Test func aSealIsWrittenOnlyUnderAPasswordTheSessionStillHoldsOrATypedOneWhereItHoldsNone() {
     for password: KeyPassword in [.typed("pw"), .session("pw")] {
       #expect(Decisions.sealsUnder(password, held: "pw"))
-      #expect(Decisions.sealsUnder(password, held: nil))
       #expect(!Decisions.sealsUnder(password, held: "changed"))
     }
+    #expect(Decisions.sealsUnder(.typed("pw"), held: nil))
+    #expect(!Decisions.sealsUnder(.session("pw"), held: nil), "the session dropped it as stale")
   }
 
   @Test(arguments: [

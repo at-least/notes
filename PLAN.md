@@ -646,9 +646,10 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   which routes to setup (Stale key), as a Change Password does. Locking an open copy again writes nothing of its own:
   once the edits before it ended (Order) the store holds its latest blob, so the row keeps its last edit's date, and the
   detail keeps the just-sealed look until Unlock is pressed or the note is left; left and selected again, a note this
-  session did not seal opens by itself. A press that a password change overtakes seals nothing and says "Notes couldn't
-  lock the note. Try again.": its password is no longer the account's, and a seal never replaces a password the session
-  holds. A failed press's sentence stands under its note until the selection leaves the note or the session ends; a
+  session did not seal opens by itself. A note is locked under the session's password alone. A press that began with it
+  needs it to be the session's still as the seal is written, and a typed one is taken where the session holds none and
+  becomes its own. So a press that a password change overtakes, or whose password the session dropped meanwhile as
+  stale, seals nothing and says "Notes couldn't lock the note. Try again.", and puts no password back. A failed press's sentence stands under its note until the selection leaves the note or the session ends; a
   later Lock press tries again.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
   incorrect. Try again." and clear the field; a blob in a format this reader does not know says "This note was locked by
