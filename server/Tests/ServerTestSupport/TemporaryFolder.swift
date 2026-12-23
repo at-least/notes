@@ -1,4 +1,5 @@
 public import Foundation
+public import Logging
 public import NotesStore
 import Testing
 
@@ -18,9 +19,14 @@ public func withTemporaryFolder(_ test: (URL) async throws -> Void) async throws
   try await test(folder)
 }
 
-/// Runs `test` over a store on the database at `path`, closed once `test` returns or throws.
-public func withStore(at path: String, _ test: (Store) async throws -> Void) async throws {
-  let store = try await Store(path: path)
+/// Runs `test` over a store on the database at `path`, closed once `test` returns or throws. What the store logs as it
+/// opens goes to `log`, and nowhere where none is given.
+public func withStore(
+  at path: String,
+  log: Logger = Logger(label: "test", factory: { _ in SwiftLogNoOpLogHandler() }),
+  _ test: (Store) async throws -> Void
+) async throws {
+  let store = try await Store(path: path, log: log)
   do {
     try await test(store)
   } catch {

@@ -1,0 +1,553 @@
+{
+  "about": "What a put of a note answers: PUT /v1/notes/{id}, PLAN.md, \"Server contract\". The server that has started as `epoch` and holds `row` for the note (null: no row; `save_number` is the number of the note's last save) is sent `put` as its body, and gives `answer`: 200 with these `versions`, which are then the row's, 409 with `row` as `current`, or 400. After a 409 and a 400 the row stands as it was. `cases` differ in values alone: each has every field in its type, epochs and numbers of a version's form, and a `blob` that is null exactly when `deleted` is true. `bodies` are what no such values make. Whoever reads JSON runs both lists whole; whoever takes values, as a stand-in for the server in a test does, runs `cases` whole.",
+  "cases": [
+    {
+      "name": "a create",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e2": 1}}
+    },
+    {
+      "name": "a create that is deleted",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {}, "same_as_base": false, "deleted": true, "blob": null},
+      "answer": {"status": 200, "versions": {"e2": 1}}
+    },
+    {
+      "name": "a save of a note the server lost",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {"e1": 4}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 4, "e2": 1}}
+    },
+    {
+      "name": "a delete of a note the server lost",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {"e1": 4}, "same_as_base": false, "deleted": true, "blob": null},
+      "answer": {"status": 200, "versions": {"e1": 4, "e2": 1}}
+    },
+    {
+      "name": "a save of a note the server lost, its base numbered in this epoch",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {"e2": 4}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e2": 5}}
+    },
+    {
+      "name": "the row's own versions, in one epoch",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e2": 3}, "deleted": false},
+      "put": {"base": {"e2": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e2": 4}}
+    },
+    {
+      "name": "the row's own versions, after a start",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 3, "e2": 4}}
+    },
+    {
+      "name": "the row's own versions, of three epochs",
+      "epoch": "e2",
+      "row": {"save_number": 9, "versions": {"e0": 4, "e1": 6, "e2": 9}, "deleted": false},
+      "put": {"base": {"e0": 4, "e1": 6, "e2": 9}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e0": 4, "e1": 6, "e2": 10}}
+    },
+    {
+      "name": "a delete of the row's own versions",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e2": 3}, "deleted": false},
+      "put": {"base": {"e2": 3}, "same_as_base": false, "deleted": true, "blob": null},
+      "answer": {"status": 200, "versions": {"e2": 4}}
+    },
+    {
+      "name": "a save over a deleted row's own versions",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e2": 3}, "deleted": true},
+      "put": {"base": {"e2": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e2": 4}}
+    },
+    {
+      "name": "a delete of a deleted row's own versions",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e2": 3}, "deleted": true},
+      "put": {"base": {"e2": 3}, "same_as_base": false, "deleted": true, "blob": null},
+      "answer": {"status": 200, "versions": {"e2": 4}}
+    },
+    {
+      "name": "a base newer than the row, by its number",
+      "epoch": "e2",
+      "row": {"save_number": 2, "versions": {"e1": 2}, "deleted": false},
+      "put": {"base": {"e1": 5}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 5, "e2": 3}}
+    },
+    {
+      "name": "a base newer than the row, by an epoch the row does not have",
+      "epoch": "e2",
+      "row": {"save_number": 2, "versions": {"e1": 2}, "deleted": false},
+      "put": {"base": {"e1": 2, "e3": 7}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 2, "e3": 7, "e2": 3}}
+    },
+    {
+      "name": "a base newer than the row, its number in this epoch past the row's save number",
+      "epoch": "e2",
+      "row": {"save_number": 2, "versions": {"e1": 2}, "deleted": false},
+      "put": {"base": {"e1": 2, "e2": 7}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 2, "e2": 8}}
+    },
+    {
+      "name": "a base that has seen both of two versions that part",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e1": 3, "e2": 4}, "deleted": false},
+      "put": {"base": {"e1": 5, "e2": 4}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 5, "e2": 5}}
+    },
+    {
+      "name": "an epoch of 32 characters",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3, "0123456789abcdefghijklmnopqrstuv": 1}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 3, "0123456789abcdefghijklmnopqrstuv": 1, "e2": 4}}
+    },
+    {
+      "name": "an older base, by its number",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 2}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "an older base, by its number in this epoch",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e2": 3}, "deleted": false},
+      "put": {"base": {"e2": 2}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "an older base, by an epoch it does not have",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e1": 3, "e2": 4}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a delete with an older base",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 2}, "same_as_base": false, "deleted": true, "blob": null},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a create over a row",
+      "epoch": "e2",
+      "row": {"save_number": 1, "versions": {"e1": 1}, "deleted": false},
+      "put": {"base": {}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a create over a deleted row",
+      "epoch": "e2",
+      "row": {"save_number": 2, "versions": {"e1": 2}, "deleted": true},
+      "put": {"base": {}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a base that neither covers the row nor is covered",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e1": 3, "e2": 4}, "deleted": false},
+      "put": {"base": {"e1": 5}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a delete with a base that neither covers the row nor is covered",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e1": 3, "e2": 4}, "deleted": false},
+      "put": {"base": {"e1": 5}, "same_as_base": false, "deleted": true, "blob": null},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a base that neither covers a deleted row nor is covered",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e1": 3, "e2": 4}, "deleted": true},
+      "put": {"base": {"e1": 5}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "the same number in two epochs",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e2": 4}, "deleted": false},
+      "put": {"base": {"e1": 4}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "the same number in two epochs, both saved from one version",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e1": 3, "e2": 4}, "deleted": false},
+      "put": {"base": {"e1": 4}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "two restores of one copy: a save of the first over the copy's row",
+      "epoch": "e3",
+      "row": {"save_number": 2, "versions": {"e1": 2}, "deleted": false},
+      "put": {"base": {"e1": 2, "e2": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 2, "e2": 3, "e3": 3}}
+    },
+    {
+      "name": "two restores of one copy: a save of the first over a save of the second with its number",
+      "epoch": "e3",
+      "row": {"save_number": 3, "versions": {"e1": 2, "e3": 3}, "deleted": false},
+      "put": {"base": {"e1": 2, "e2": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a put back onto no row",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {"e1": 4}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 4}}
+    },
+    {
+      "name": "a put back of a version of several epochs onto no row",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {"e0": 4, "e1": 6}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e0": 4, "e1": 6}}
+    },
+    {
+      "name": "a put back onto an older row",
+      "epoch": "e2",
+      "row": {"save_number": 2, "versions": {"e1": 2}, "deleted": false},
+      "put": {"base": {"e1": 4}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 4}}
+    },
+    {
+      "name": "a put back onto an older row that is deleted",
+      "epoch": "e2",
+      "row": {"save_number": 2, "versions": {"e1": 2}, "deleted": true},
+      "put": {"base": {"e1": 4}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 4}}
+    },
+    {
+      "name": "a put back onto the same version",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e1": 4}, "deleted": false},
+      "put": {"base": {"e1": 4}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 4}}
+    },
+    {
+      "name": "a put back onto a newer row",
+      "epoch": "e2",
+      "row": {"save_number": 5, "versions": {"e1": 4, "e2": 5}, "deleted": false},
+      "put": {"base": {"e1": 4}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a put back onto a newer row that is deleted",
+      "epoch": "e2",
+      "row": {"save_number": 5, "versions": {"e1": 4, "e2": 5}, "deleted": true},
+      "put": {"base": {"e1": 4}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a put back onto a row that neither covers it nor is covered",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 2, "e2": 3}, "deleted": false},
+      "put": {"base": {"e1": 4}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "the next save after a put back, whose save number is below the number put back",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 4}, "deleted": false},
+      "put": {"base": {"e1": 4}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e1": 4, "e2": 4}}
+    },
+    {
+      "name": "the next save after a put back in the epoch of its number, whose save number is past it",
+      "epoch": "e2",
+      "row": {"save_number": 6, "versions": {"e2": 4}, "deleted": false},
+      "put": {"base": {"e2": 4}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e2": 7}}
+    },
+    {
+      "name": "a save after a put back, from a version before it",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 4}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "a second save after a put back, from the version put back",
+      "epoch": "e2",
+      "row": {"save_number": 4, "versions": {"e1": 4, "e2": 4}, "deleted": false},
+      "put": {"base": {"e1": 4}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 409}
+    },
+    {
+      "name": "same_as_base with an empty base",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "same_as_base with an empty base where a row stands",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "same_as_base of a deleted note",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": true, "deleted": true, "blob": null},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "blob: empty for a living note",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": ""},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "no number is left after the base's in this epoch",
+      "epoch": "e2",
+      "row": null,
+      "put": {"base": {"e2": 9223372036854775807}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "no number is left after the row's save number",
+      "epoch": "e2",
+      "row": {"save_number": 9223372036854775807, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    }
+  ],
+  "bodies": [
+    {
+      "name": "a body that is null",
+      "epoch": "e2",
+      "row": null,
+      "put": null,
+      "answer": {"status": 400}
+    },
+    {
+      "name": "a body that is a list",
+      "epoch": "e2",
+      "row": null,
+      "put": [],
+      "answer": {"status": 400}
+    },
+    {
+      "name": "no base",
+      "epoch": "e2",
+      "row": null,
+      "put": {"same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "no same_as_base",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "no deleted",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "no blob",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": true},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: null",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": null, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: a number",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": 3, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: a string",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": "e1", "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: a list",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": ["e1", 3], "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: an empty epoch",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: an epoch of 33 characters",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3, "0123456789abcdefghijklmnopqrstuvw": 1}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: an epoch with a capital",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"E1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: an epoch with a dash",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e-1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: an epoch with a letter that is none of a-z",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"é1": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: an epoch with a line break",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1\n": 3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: the number 0",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 0}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: a number below 0",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": -3}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: a fraction",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3.5}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: a number as a string",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": "3"}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: null as a number",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": null}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: true as a number",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": true}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: a number no 64 bits hold",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 9223372036854775808}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "base: one number that is none beside one that is",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3, "e3": 0}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "same_as_base: null",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": null, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "same_as_base: a number",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": 0, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "deleted: null",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": null, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "deleted: a number",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": 0, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "blob: null for a living note",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": null},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "blob: not null for a deleted note",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": true, "blob": "eA=="},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "blob: not base64",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "%"},
+      "answer": {"status": 400}
+    }
+  ]
+}

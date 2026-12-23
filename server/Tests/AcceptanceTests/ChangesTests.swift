@@ -15,7 +15,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
 
 @Test func emptyBlobWithLiveNoteIs400() async throws {
   try await withServer { s in
-    let answer = try await s.client.putNote(id: noteA, base: 0, blob: Data())
+    let answer = try await s.client.putNote(id: noteA, base: [:], blob: Data())
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
     #expect(answer.refusal == "blob must not be empty", "\(answer.status) \(answer.text)")
   }
@@ -24,8 +24,8 @@ private func object(_ answer: Answer) throws -> [String: Any] {
 @Test func blobDeletedMismatchIs400() async throws {
   try await withServer { s in
     for body in [
-      try noteBody(base: 0, deleted: false, blob: nil),
-      try noteBody(base: 0, deleted: true, blob: blobOf("x")),
+      try noteBody(base: [:], deleted: false, blob: nil),
+      try noteBody(base: [:], deleted: true, blob: blobOf("x")),
     ] {
       let answer = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: body)
       #expect(answer.status == 400, "\(answer.status) \(answer.text)")
@@ -43,7 +43,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
       upper, "0B79EC50" + noteA.dropFirst(8), "short", String(noteA.prefix(35)), "not-a-uuid",
       "xx" + noteA, noteA + "yy",
     ] {
-      let body = try noteBody(base: 0, deleted: false, blob: blobOf("x"))
+      let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
       let answer = try await s.client.send("PUT", "/v1/notes/\(id)", body: body)
       #expect(answer.status == 400, "\(id): \(answer.status) \(answer.text)")
       #expect(
@@ -54,27 +54,51 @@ private func object(_ answer: Answer) throws -> [String: Any] {
 
 @Test func changesRequiresSince() async throws {
   try await withServer { s in
-    for (path, message) in [
-      ("/v1/changes", "since is required"),
-      ("/v1/changes?since=-1", "since must be a non-negative integer"),
-      ("/v1/changes?since=abc", "since must be a non-negative integer"),
-      ("/v1/changes?since=1x", "since must be a non-negative integer"),
-      ("/v1/changes?since=", "since must be a non-negative integer"),
-    ] {
-      let answer = try await s.client.send("GET", path)
-      #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
-      #expect(answer.refusal == message, "\(path): \(answer.status) \(answer.text)")
-    }
+    let answer = try await s.client.send("GET", "/v1/changes")
+    #expect(answer.status == 400, "\(answer.status) \(answer.text)")
+    #expect(answer.refusal == "since is required", "\(answer.text)")
   }
 }
 
-@Test func changesTakesASignedSince() async throws {
+private let sixtyNines = String(repeating: "9", count: 60)
+
+/// Each wrong `since`, and how its refusal names it: as it was sent, and a long one by its start. `+5` and `-0` are wrong
+/// for their sign alone, `%35` as it is no digit, though it stands for one; `%FF` and `5%` stand for no text.
+private let wrongSinces: [(since: String, named: String)] = [
+  ("-1", "-1"),
+  ("+5", "+5"),
+  ("-0", "-0"),
+  ("abc", "abc"),
+  ("1x", "1x"),
+  ("", "nothing"),
+  ("9223372036854775808", "9223372036854775808"),
+  ("1%0A2", "1%0A2"),
+  ("%EF%BC%95", "%EF%BC%95"),
+  ("%35", "%35"),
+  ("%FF", "%FF"),
+  ("5%", "5%"),
+  ("5=6", "5=6"),
+  (sixtyNines, sixtyNines),
+  ("\(sixtyNines)9", "\(sixtyNines)… (61 characters)"),
+]
+
+@Test(arguments: wrongSinces)
+func aWrongSinceIsRefusedWithWhatItIsToBeAndWhatWasSent(since: String, named: String) async throws {
   try await withServer { s in
-    // The first server read `since` as Go's ParseInt does, a sign allowed.
-    let plus = try await s.client.send("GET", "/v1/changes?since=+5")
-    #expect(plus.status == 200, "+5: \(plus.status) \(plus.text)")
-    let minusZero = try await s.client.send("GET", "/v1/changes?since=-0")
-    #expect(minusZero.status == 200, "-0: \(minusZero.status) \(minusZero.text)")
+    // On a connection of the test's own: URLSession sends no `5%` as it is written
+    let answer = try s.client.sendRaw("GET", "/v1/changes?since=\(since)")
+    #expect(answer.status == 400, "\(answer.status) \(answer.text)")
+    #expect(
+      answer.refusal
+        == "since must be from 0 to 9223372036854775807, in the digits 0-9 alone, and \(named) was sent",
+      "\(answer.text)")
+  }
+}
+
+@Test func theLargestSinceThereIsIsTaken() async throws {
+  try await withServer { s in
+    let page = try changePage(try await s.client.changes(since: Int64.max))
+    #expect(page.next == Int64.max)
   }
 }
 
@@ -83,7 +107,8 @@ private func object(_ answer: Answer) throws -> [String: Any] {
     let c = s.client
     for i in 0..<1200 {
       let id = noteID(i)
-      #expect(try await c.putNote(id: id, base: 0, blob: blobOf("x")).status == 200, "create \(i)")
+      #expect(
+        try await c.putNote(id: id, base: [:], blob: blobOf("x")).status == 200, "create \(i)")
     }
     var since: Int64 = 0
     var total = 0
@@ -97,6 +122,8 @@ private func object(_ answer: Answer) throws -> [String: Any] {
     #expect(total == 1200)
     for path in [
       "/v1/changes?since=0", "/v1/changes?since=0&limit=5", "/v1/changes?since=0&limit=abc",
+      // The first `since` counts, wherever it stands
+      "/v1/changes?limit=5&since=0", "/v1/changes?since=0&since=9999",
     ] {
       let answer = try changePage(try await c.send("GET", path))
       #expect(
@@ -108,15 +135,15 @@ private func object(_ answer: Answer) throws -> [String: Any] {
 
 @Test func partialPageSaysNoMore() async throws {
   try await withServer { s in
-    _ = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x"))
-    _ = try await s.client.putNote(id: noteB, base: 0, blob: blobOf("x"))
+    _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
+    _ = try await s.client.putNote(id: noteB, base: [:], blob: blobOf("x"))
     #expect(try changePage(try await s.client.changes(since: 0)).more == false)
   }
 }
 
 @Test func emptyChangesPageKeepsSince() async throws {
   try await withServer { s in
-    _ = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x"))
+    _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     let page = try changePage(try await s.client.changes(since: 50))
     #expect(page.notes.isEmpty)
     #expect(page.next == 50)
@@ -131,12 +158,12 @@ private func object(_ answer: Answer) throws -> [String: Any] {
 
 @Test func changesRowsCarryNoSeq() async throws {
   try await withServer { s in
-    _ = try await s.client.putNote(id: noteA, base: 0, blob: blobOf("x"))
+    _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     let body = try object(try await s.client.changes(since: 0))
     let notes = try #require(body["notes"] as? [[String: Any]])
     let row = try #require(notes.first)
     #expect(!row.keys.contains("seq"), "\(row.keys.sorted()): next is the cursor")
-    #expect(Set(row.keys) == ["id", "version", "deleted", "blob", "updated_at"])
+    #expect(Set(row.keys) == ["id", "versions", "deleted", "blob", "updated_at"])
   }
 }
 

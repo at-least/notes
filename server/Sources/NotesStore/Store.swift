@@ -1,18 +1,22 @@
 public import Foundation
+public import Logging
 import OneSQLite
 
-/// A note as the server keeps it. On the wire it is `id`, `version`, `deleted`, `blob` and `updated_at`; `seq` is the
-/// server's own and stays here.
-public struct NoteRow: Codable, Equatable, Sendable {
+/// What a note's put gives it and its row holds: a living note's blob, or that it is deleted.
+public enum NoteContent: Equatable, Sendable {
+  case living(Data)
+  case deleted
+}
+
+/// A note as the server answers it. On the wire it is `id`, `versions`, `deleted`, `blob` and `updated_at`.
+public struct NoteRow: Encodable, Equatable, Sendable {
   public var id: String
-  public var version: Int64
-  public var seq: Int64 = 0
-  public var deleted: Bool
-  public var blob: Data?
+  public var versions: SavedVersions
+  public var content: NoteContent
   public var updatedAt: Int64
 
   private enum CodingKeys: String, CodingKey {
-    case id, version, deleted, blob
+    case id, versions, deleted, blob
     case updatedAt = "updated_at"
   }
 
@@ -20,22 +24,25 @@ public struct NoteRow: Codable, Equatable, Sendable {
   public func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(id, forKey: .id)
-    try container.encode(version, forKey: .version)
-    try container.encode(deleted, forKey: .deleted)
-    try container.encode(blob, forKey: .blob)
+    try container.encode(versions, forKey: .versions)
+    switch content {
+    case .living(let blob):
+      try container.encode(false, forKey: .deleted)
+      try container.encode(blob, forKey: .blob)
+    case .deleted:
+      try container.encode(true, forKey: .deleted)
+      try container.encodeNil(forKey: .blob)
+    }
     try container.encode(updatedAt, forKey: .updatedAt)
   }
+}
 
-  public init(
-    id: String, version: Int64, seq: Int64 = 0, deleted: Bool, blob: Data?, updatedAt: Int64
-  ) {
-    self.id = id
-    self.version = version
-    self.seq = seq
-    self.deleted = deleted
-    self.blob = blob
-    self.updatedAt = updatedAt
-  }
+/// One page of the notes changed after a `since`, oldest change first.
+public struct ChangesPage: Sendable {
+  public var notes: [NoteRow]
+  /// The `since` of the page after this one: the seq of the last note, or the `since` asked for where none came.
+  public var next: Int64
+  public var more: Bool
 }
 
 /// The keyring's one row.
@@ -49,81 +56,129 @@ public struct KeyringRow: Codable, Equatable, Sendable {
   }
 }
 
-/// What a write with a base version did: the version it wrote, or the row that stood against it.
-public struct PutResult<Row: Sendable>: Sendable {
-  public var version: Int64
-  public var conflict: Bool
-  public var current: Row?
-
-  /// The write landed, at `version`.
-  public static func written(_ version: Int64) -> PutResult<Row> {
-    PutResult(version: version, conflict: false, current: nil)
-  }
-
-  /// Nothing was written: `current` is the row that stood (none, when there was no row).
-  public static func conflicts(_ current: Row?) -> PutResult<Row> {
-    PutResult(version: 0, conflict: true, current: current)
-  }
+/// What a guarded write did: it landed, at `written`, or nothing was written, as `current` stood against it.
+public enum WriteResult<Written: Sendable, Current: Sendable>: Sendable {
+  case written(Written)
+  case conflict(current: Current)
 }
 
 public enum StoreError: Error, Equatable {
   /// A live note or a keyring cannot be written without its blob.
   case emptyBlob
+  /// Only a living content that has versions can be put back under them.
+  case nothingToPutBack
+  /// The number of the note's last save, or the one its base has in this epoch, is the largest there is.
+  case noNextNumber
+  /// The file's schema holds something and the file has no stamp (its `PRAGMA user_version` is 0): a database from before
+  /// this server.
+  case schemaWithoutStamp(path: String)
+  /// The file's `PRAGMA user_version` is another than this build's.
+  case formNotRead(stamp: Int64, path: String)
+}
+
+extension StoreError: CustomStringConvertible {
+  public var description: String {
+    switch self {
+    case .emptyBlob: "a living note or a keyring was given an empty blob"
+    case .nothingToPutBack: "a put back was given no versions, or a deleted note"
+    case .noNextNumber: "no number is left for the note's next save"
+    case .schemaWithoutStamp(let path):
+      "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. This "
+        + "server does not read it, and no table and no row in it was changed: first stop the service, as a start between "
+        + "two moves mixes this file with the new one, then move the file into another folder, with its -wal and -shm "
+        + "where they are there, each under the name it has, and only then start the service, which makes a new, empty "
+        + "database"
+    case .formNotRead(let stamp, let path):
+      stamp > Store.form
+        ? "\(path) is of form \(stamp) (its PRAGMA user_version), later than form \(Store.form), the last this server "
+          + "reads: no table and no row in it was changed; start the server that wrote it, or a later one"
+        : "\(path) has PRAGMA user_version \(stamp), which no server of this repository wrote: no table and no "
+          + "row in it was changed; look at what wrote it"
+    }
+  }
 }
 
 /// The server's database: the notes with their change counter, the revisions written beside each change, and the
 /// keyring. Every write is one transaction, so the counter cannot race.
 public final class Store: Sendable {
   /// Rows in one page of changes.
-  public static let changesPageSize: Int64 = 500
+  static let changesPageSize: Int64 = 500
 
   private let database: SQLiteDatabase
 
-  private static let noteColumns: SQL = "id, version, seq, deleted, blob, updated_at"
+  /// The form of the file this build reads and writes, its `PRAGMA user_version`.
+  static let form: Int64 = 1
 
-  /// Opens the database at `path`, making it and its tables when they are not there.
-  public init(path: String) async throws {
+  private static let noteColumns: SQL = "id, versions, deleted, blob, updated_at"
+
+  /// Opens the database at `path`. A file that is not there or has nothing in it is made a new, empty database, which
+  /// one line of `log` says; one of another form is refused.
+  public init(path: String, log: Logger) async throws {
     database = try SQLiteDatabase(path: path, file: .madeIfMissing)
     do {
-      try await Store.makeTables(in: database)
+      let started = ContinuousClock.now
+      if try await Store.makeNewDatabase(
+        ofAnEmptyFile: database, path: path, by: Store.newDatabase)
+      {
+        let took = Int((ContinuousClock.now - started) / .milliseconds(1))
+        log.info("made a new, empty database at \(path) in \(took)ms")
+      }
     } catch {
       await database.close()
       throw error
     }
   }
 
-  private static func makeTables(in database: SQLiteDatabase) async throws {
+  /// What makes a new database of an empty file: its tables, then its stamp.
+  static let newDatabase: [SQL] = [
+    """
+    CREATE TABLE notes (
+      id          TEXT PRIMARY KEY,
+      save_number INTEGER NOT NULL,
+      versions    TEXT NOT NULL,
+      seq         INTEGER NOT NULL UNIQUE,
+      deleted     INTEGER NOT NULL,
+      blob        BLOB,
+      updated_at  INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE revisions (
+      note_id     TEXT NOT NULL,
+      save_number INTEGER NOT NULL,
+      deleted     INTEGER NOT NULL,
+      blob        BLOB,
+      created_at  INTEGER NOT NULL,
+      PRIMARY KEY (note_id, save_number)
+    )
+    """,
+    """
+    CREATE TABLE keyring (
+      id      INTEGER PRIMARY KEY CHECK (id = 1),
+      version INTEGER NOT NULL,
+      blob    BLOB NOT NULL
+    )
+    """,
+    "PRAGMA user_version = \(literal: form)",
+  ]
+
+  /// Runs `statements` on a file with no stamp and nothing in its schema, all in one transaction. Returns whether it did:
+  /// false where the file is of this form already.
+  static func makeNewDatabase(
+    ofAnEmptyFile database: SQLiteDatabase, path: String, by statements: [SQL]
+  ) async throws -> Bool {
     try await database.write { tx in
-      try tx.execute(
-        """
-        CREATE TABLE IF NOT EXISTS notes (
-          id         TEXT PRIMARY KEY,
-          version    INTEGER NOT NULL,
-          seq        INTEGER NOT NULL UNIQUE,
-          deleted    INTEGER NOT NULL,
-          blob       BLOB,
-          updated_at INTEGER NOT NULL
-        )
-        """)
-      try tx.execute(
-        """
-        CREATE TABLE IF NOT EXISTS revisions (
-          note_id    TEXT NOT NULL,
-          version    INTEGER NOT NULL,
-          deleted    INTEGER NOT NULL,
-          blob       BLOB,
-          created_at INTEGER NOT NULL,
-          PRIMARY KEY (note_id, version)
-        )
-        """)
-      try tx.execute(
-        """
-        CREATE TABLE IF NOT EXISTS keyring (
-          id      INTEGER PRIMARY KEY CHECK (id = 1),
-          version INTEGER NOT NULL,
-          blob    BLOB NOT NULL
-        )
-        """)
+      guard let stamp: Int64 = try tx.value("PRAGMA user_version") else {
+        fatalError("the stamp of \(path) was read from no row")
+      }
+      guard stamp != form else { return false }
+      guard stamp == 0 else { throw StoreError.formNotRead(stamp: stamp, path: path) }
+      guard let objects: Int64 = try tx.value("SELECT count(*) FROM sqlite_schema") else {
+        fatalError("what is in the schema of \(path) was read from no row")
+      }
+      guard objects == 0 else { throw StoreError.schemaWithoutStamp(path: path) }
+      for statement in statements { try tx.execute(statement) }
+      return true
     }
   }
 
@@ -132,52 +187,58 @@ public final class Store: Sendable {
     await database.close()
   }
 
-  /// The rows changed after `since`, oldest first, at most one page.
-  public func changes(since: Int64) async throws -> [NoteRow] {
+  /// The page of the notes changed after `since`.
+  public func changes(since: Int64) async throws -> ChangesPage {
     try await database.read { tx in
-      try tx.rows(
-        "SELECT \(sql: Store.noteColumns) FROM notes WHERE seq > \(since) ORDER BY seq LIMIT \(Store.changesPageSize)"
-      ).map(Store.readNote)
+      let rows = try tx.rows(
+        "SELECT \(sql: Store.noteColumns), seq FROM notes WHERE seq > \(since) ORDER BY seq LIMIT \(Store.changesPageSize)"
+      )
+      return ChangesPage(
+        notes: try rows.map(Store.readNote), next: try rows.last.map { try $0["seq"] } ?? since,
+        more: rows.count == Int(Store.changesPageSize))
     }
   }
 
-  /// Writes a live note at the next version when the stored one is at `base`.
-  public func putNote(id: String, base: Int64, blob: Data, now: Int64) async throws -> PutResult<
-    NoteRow
-  > {
-    guard !blob.isEmpty else { throw StoreError.emptyBlob }
-    return try await writeNote(id: id, base: base, deleted: false, blob: blob, now: now)
-  }
-
-  /// Writes the note's tombstone at the next version when the stored one is at `base`.
-  public func deleteNote(id: String, base: Int64, now: Int64) async throws -> PutResult<NoteRow> {
-    try await writeNote(id: id, base: base, deleted: true, blob: nil, now: now)
-  }
-
-  private func writeNote(
-    id: String, base: Int64, deleted: Bool, blob: Data?, now: Int64
-  ) async throws -> PutResult<NoteRow> {
-    try await database.write { tx in
-      let stored = try Store.note(id, in: tx)
-      guard base == stored?.version ?? 0 else { return .conflicts(stored) }
-      let version = base + 1
+  /// Writes the note, made from `base`, when there is no row or `base` covers the row's versions. Its versions are then
+  /// `base` with its number under `epoch`, or, `sameAsBase`, `base` alone: the very version `base` names, put back.
+  public func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String,
+    now: Int64
+  ) async throws -> WriteResult<SavedVersions, NoteRow> {
+    guard content != .living(Data()) else { throw StoreError.emptyBlob }
+    guard !sameAsBase || (!base.isEmpty && content != .deleted) else {
+      throw StoreError.nothingToPutBack
+    }
+    let (deleted, blob) = Store.columns(of: content)
+    return try await database.write { tx in
+      let stored = try tx.row(
+        "SELECT save_number, \(sql: Store.noteColumns) FROM notes WHERE id = \(id)")
+      if let current = try stored.map(Store.readNote), !base.covers(current.versions) {
+        return .conflict(current: current)
+      }
+      let lastSaveNumber: Int64 = try stored.map { try $0["save_number"] } ?? 0
+      guard let saveNumber = base.nextNumber(over: lastSaveNumber, under: epoch) else {
+        throw StoreError.noNextNumber
+      }
+      let versions = sameAsBase ? base : base.saved(under: epoch, as: saveNumber)
       // COALESCE answers a row for an empty table too
       guard let seq: Int64 = try tx.value("SELECT COALESCE(MAX(seq), 0) + 1 FROM notes") else {
         fatalError("the next seq was read from no row")
       }
       try tx.execute(
         """
-        INSERT INTO notes (id, version, seq, deleted, blob, updated_at)
-          VALUES (\(id), \(version), \(seq), \(deleted), \(blob), \(now))
-          ON CONFLICT(id) DO UPDATE SET version = excluded.version, seq = excluded.seq,
-            deleted = excluded.deleted, blob = excluded.blob, updated_at = excluded.updated_at
+        INSERT INTO notes (id, save_number, versions, seq, deleted, blob, updated_at)
+          VALUES (\(id), \(saveNumber), \(versions.json), \(seq), \(deleted), \(blob), \(now))
+          ON CONFLICT(id) DO UPDATE SET save_number = excluded.save_number,
+            versions = excluded.versions, seq = excluded.seq, deleted = excluded.deleted,
+            blob = excluded.blob, updated_at = excluded.updated_at
         """)
       try tx.execute(
         """
-        INSERT INTO revisions (note_id, version, deleted, blob, created_at)
-          VALUES (\(id), \(version), \(deleted), \(blob), \(now))
+        INSERT INTO revisions (note_id, save_number, deleted, blob, created_at)
+          VALUES (\(id), \(saveNumber), \(deleted), \(blob), \(now))
         """)
-      return .written(version)
+      return .written(versions)
     }
   }
 
@@ -187,11 +248,13 @@ public final class Store: Sendable {
   }
 
   /// Writes the keyring at the next version when the stored one is at `base`.
-  public func putKeyring(base: Int64, blob: Data) async throws -> PutResult<KeyringRow> {
+  public func putKeyring(base: Int64, blob: Data) async throws
+    -> WriteResult<Int64, KeyringRow?>
+  {
     guard !blob.isEmpty else { throw StoreError.emptyBlob }
     return try await database.write { tx in
       let stored = try Store.keyring(in: tx)
-      guard base == stored?.version ?? 0 else { return .conflicts(stored) }
+      guard base == stored?.version ?? 0 else { return .conflict(current: stored) }
       let version = base + 1
       try tx.execute(
         """
@@ -202,19 +265,22 @@ public final class Store: Sendable {
     }
   }
 
-  private static func note(_ id: String, in tx: SQLiteReadTx) throws -> NoteRow? {
-    try tx.row("SELECT \(sql: noteColumns) FROM notes WHERE id = \(id)").map(readNote)
+  /// The columns `deleted` and `blob` of a note with `content`.
+  private static func columns(of content: NoteContent) -> (deleted: Bool, blob: Data?) {
+    switch content {
+    case .living(let blob): (false, blob)
+    case .deleted: (true, nil)
+    }
   }
 
   private static func readNote(_ row: SQLiteRow) throws -> NoteRow {
     let id: String = try row["id"]
-    let version: Int64 = try row["version"]
-    let seq: Int64 = try row["seq"]
+    let versionsJSON: String = try row["versions"]
     let deleted: Bool = try row["deleted"]
-    let blob: Data? = try row["blob"]
     let updatedAt: Int64 = try row["updated_at"]
-    return NoteRow(
-      id: id, version: version, seq: seq, deleted: deleted, blob: blob, updatedAt: updatedAt)
+    let content: NoteContent = deleted ? .deleted : .living(try row["blob"])
+    let versions = try JSONDecoder().decode(SavedVersions.self, from: Data(versionsJSON.utf8))
+    return NoteRow(id: id, versions: versions, content: content, updatedAt: updatedAt)
   }
 
   private static func keyring(in tx: SQLiteReadTx) throws -> KeyringRow? {

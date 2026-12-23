@@ -14,7 +14,7 @@
           "check": "server-acceptance-over-http",
           "why": "Support.swift, the harness, makes the store the server serves",
           "refuse-lines": {
-            "pattern": "@testable|Store\\(path:|store\\.(putNote|deleteNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneSQLite",
+            "pattern": "@testable|Store\\(path:|store\\.(putNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneSQLite",
             "among": ["server/Tests/AcceptanceTests"],
             "except": ["server/Tests/AcceptanceTests/Support.swift"]
           },
@@ -118,7 +118,7 @@
         {
           "step": "tests",
           "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests"] },
-          "reads": ["server"]
+          "reads": ["server", "note-put-cases.json"]
         }
       ]
     },

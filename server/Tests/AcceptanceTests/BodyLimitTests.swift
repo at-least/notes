@@ -3,12 +3,13 @@ import Testing
 
 /// A PUT's body of exactly `size` bytes, its blob as long as the room left.
 private func notePutBody(ofSize size: Int) -> Data {
-  let fixed = Data(#"{"base_version":0,"deleted":false,"blob":""}"#.utf8).count
+  let fixed = Data(#"{"base":{},"same_as_base":false,"deleted":false,"blob":""}"#.utf8).count
   let b64 = size - fixed
   let pad = b64 % 4
   let blob = Data(repeating: 0, count: (b64 - pad) / 4 * 3)
   let text =
-    "{\"base_version\":0" + String(repeating: " ", count: pad) + ",\"deleted\":false,\"blob\":\""
+    "{\"base\":{}" + String(repeating: " ", count: pad)
+    + ",\"same_as_base\":false,\"deleted\":false,\"blob\":\""
     + blob.base64EncodedString() + "\"}"
   return Data(text.utf8)
 }
@@ -20,7 +21,7 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
 @Test func bodyOver4MiBIs413() async throws {
   try await withServer { s in
     let answer = try await s.client.putNote(
-      id: noteA, base: 0, blob: Data(repeating: 120, count: 5 << 20))
+      id: noteA, base: [:], blob: Data(repeating: 120, count: 5 << 20))
     #expect(answer.status == 413, "\(answer.status) \(answer.text)")
     #expect(answer.refusal == "body over 4 MiB", "\(answer.status) \(answer.text)")
   }
@@ -29,9 +30,9 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
 @Test func bodyUnder4MiBIsAccepted() async throws {
   try await withServer { s in
     let answer = try await s.client.putNote(
-      id: noteA, base: 0, blob: Data(repeating: 120, count: 3_000_000))
-    #expect(answer.status == 200, "a 4,000,044-byte body: \(answer.status)")
-    #expect(answer.decoded(VersionAnswer.self)?.version == 1)
+      id: noteA, base: [:], blob: Data(repeating: 120, count: 3_000_000))
+    #expect(answer.status == 200, "a body of about 4,000,000 bytes: \(answer.status)")
+    #expect(try Array(answer.versions().values) == [1])
   }
 }
 
@@ -46,7 +47,7 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
     try connection.send(limit)
     let accepted = try connection.readResponse()
     #expect(accepted.status == 200, "a 4,194,304-byte body: \(accepted.status) \(accepted.text)")
-    #expect(accepted.decoded(VersionAnswer.self)?.version == 1)
+    #expect(try Array(accepted.versions().values) == [1])
 
     // The same connection: the cap reads the body to its end, so it stays for the client's next request.
     let oversized = 4 << 20 + 1

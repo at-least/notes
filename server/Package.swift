@@ -26,14 +26,18 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
     // Hummingbird's base, named for the HTTP field types the HTTP target reads (a header by its name)
     .package(url: "https://github.com/apple/swift-http-types.git", exact: "1.8.0"),
-    // the logging API Hummingbird logs through, and the server's own lines
+    // the logging API Hummingbird logs through, and the server's and the store's own lines
     .package(url: "https://github.com/apple/swift-log.git", exact: "1.18.0"),
     // the server's run and stop: a service group takes a signal and shuts every service down gracefully
     .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", exact: "2.13.0"),
   ],
   targets: [
     .target(
-      name: "NotesStore", dependencies: [.product(name: "OneSQLite", package: "OneSQLite")],
+      name: "NotesStore",
+      dependencies: [
+        .product(name: "OneSQLite", package: "OneSQLite"),
+        .product(name: "Logging", package: "swift-log"),
+      ],
       swiftSettings: strict),
     .target(
       name: "NotesHTTP",
@@ -67,12 +71,14 @@ let package = Package(
       path: "Sources/RehearsalServer",
       swiftSettings: strict),
     .target(
-      name: "ServerTestSupport", dependencies: ["NotesStore"], path: "Tests/ServerTestSupport",
-      swiftSettings: strict),
+      name: "ServerTestSupport",
+      dependencies: ["NotesStore", .product(name: "Logging", package: "swift-log")],
+      path: "Tests/ServerTestSupport", swiftSettings: strict),
     .testTarget(
       name: "NotesStoreTests",
       dependencies: [
         "NotesStore", "ServerTestSupport", .product(name: "OneSQLite", package: "OneSQLite"),
+        .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: strict),
     .testTarget(

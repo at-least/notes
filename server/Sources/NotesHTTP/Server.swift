@@ -9,8 +9,8 @@ import ServiceLifecycle
 import Synchronization
 public import UnixSignals
 
-/// The epoch every page of changes names: 16 random bytes as hex, made once per start. A database restored from a
-/// backup is served only after a restart, so a new epoch tells every client that seqs may have gone backwards.
+/// An epoch: one start of the server, 16 random bytes as hex. The rule on versions rests on no two starts having the
+/// same (PLAN.md, "Server contract", Versions).
 public enum Epoch {
   private static let hexDigits = Array("0123456789abcdef")
 
@@ -60,16 +60,18 @@ private struct Reply {
     return data
   }
 
-  static func text(_ status: HTTPResponse.Status, _ text: String, allow: String? = nil) -> Reply {
+  static func text(_ status: HTTPResponse.Status, _ text: String) -> Reply {
     var reply = Reply(status: status)
     reply.body = Data(text.utf8)
     reply.contentType = "text/plain; charset=utf-8"
-    reply.allow = allow
     return reply
   }
 
-  static func refused(_ status: HTTPResponse.Status, _ message: String) -> Reply {
-    json(status, Refusal(error: message), reason: message)
+  /// `reason` is the log line's, where the line says part of `message` already.
+  static func refused(
+    _ status: HTTPResponse.Status, _ message: String, reason: String? = nil
+  ) -> Reply {
+    json(status, Refusal(error: message), reason: reason ?? message)
   }
 
   var response: Response {
@@ -92,21 +94,25 @@ private struct Refused: Error {
   var reply: Reply
 }
 
-private struct VersionAnswer: Encodable {
-  var version: Int64
+private struct VersionsAnswer: Encodable {
+  var versions: SavedVersions
 }
 
-/// A 409's body: `current` is the stored row, or null under its key when there is none.
 private struct ConflictAnswer: Encodable {
-  var current: NoteRow?
+  var current: NoteRow
+}
+
+/// `keyring` is null under its key before the first setup.
+private struct KeyringAnswer: Encodable {
+  var keyring: KeyringRow?
 
   private enum CodingKeys: String, CodingKey {
-    case current
+    case keyring
   }
 
   func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encode(current, forKey: .current)
+    try container.encode(keyring, forKey: .keyring)
   }
 }
 
@@ -119,52 +125,80 @@ private struct ChangesAnswer: Encodable {
   var more: Bool
 }
 
-/// A PUT's body. `base_version` is 0 when the client left it out, as a JSON decoder that fills a missing field with
-/// its zero value does; `deleted` is false then.
-private struct PutBody: Decodable {
+/// The body of a note's PUT. Every field is required: a missing one is no create.
+private struct NotePutBody: Decodable {
+  var base: SavedVersions
+  var sameAsBase: Bool
+  var deleted: Bool
+  var blob: Data?
+
+  private enum CodingKeys: String, CodingKey {
+    case base, deleted, blob
+    case sameAsBase = "same_as_base"
+  }
+
+  /// `blob` may be null and may not be missing, which the synthesized one takes for null.
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    base = try container.decode(SavedVersions.self, forKey: .base)
+    sameAsBase = try container.decode(Bool.self, forKey: .sameAsBase)
+    deleted = try container.decode(Bool.self, forKey: .deleted)
+    blob = try container.decode(Data?.self, forKey: .blob)
+  }
+}
+
+private struct KeyringPutBody: Decodable {
   var baseVersion: Int64
   var blob: Data?
-  var deleted = false
 
   private enum CodingKeys: String, CodingKey {
     case baseVersion = "base_version"
     case blob
-    case deleted
   }
+}
 
-  /// The body of a PUT that names no field.
-  private static let empty = PutBody(baseVersion: 0, blob: nil, deleted: false)
-
-  private init(baseVersion: Int64, blob: Data?, deleted: Bool) {
-    self.baseVersion = baseVersion
-    self.blob = blob
-    self.deleted = deleted
-  }
-
-  init(from decoder: any Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    baseVersion = try container.decodeIfPresent(Int64.self, forKey: .baseVersion) ?? 0
-    blob = try container.decodeIfPresent(Data.self, forKey: .blob)
-    deleted = try container.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
-  }
-
-  /// The body of `data` once it is a JSON object whose fields are of their types (`null` being an object with no
-  /// field); a refusal otherwise.
-  static func read(_ data: Data) -> Result<PutBody, Refused> {
-    let isNull =
-      String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-      == "null"
-    if isNull {
-      return .success(.empty)
+/// Why a PUT's body did not decode, in the names its sender wrote.
+private func refusal(of error: any Error) -> String {
+  switch error {
+  case DecodingError.keyNotFound(let key, _):
+    return "\(key.stringValue) is required"
+  case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context),
+    DecodingError.dataCorrupted(let context):
+    switch context.codingPath.first?.stringValue {
+    case "base":
+      return
+        "base must be an object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1, "
+        + "or {} for a note never uploaded"
+    case let field? where ["same_as_base", "deleted"].contains(field):
+      return "\(field) must be true or false"
+    case "blob":
+      return "blob must be standard base64, or null for a deleted note"
+    case "base_version":
+      return "base_version must be an integer >= 0"
+    default:
+      return notTheJSONWanted
     }
-    guard let body = try? JSONDecoder().decode(PutBody.self, from: data) else {
-      return .failure(Refused(reply: .refused(.badRequest, "bad JSON body")))
-    }
-    guard body.baseVersion >= 0 else {
-      return .failure(Refused(reply: .refused(.badRequest, "base_version must be >= 0")))
-    }
-    return .success(body)
+  default:
+    return notTheJSONWanted
   }
+}
+
+/// The decoder names no field for these: a body that is no JSON or no object, and a number that does not fit.
+private let notTheJSONWanted =
+  "bad JSON body: it must be a JSON object, and each number in it an integer that 64 bits hold"
+
+/// Why a note's put was refused with the row: the epochs of the row that `base` is behind in, four at most and then how
+/// many more, as nothing bounds how many a row holds. What else `base` holds is its sender's text and stays out of the
+/// log.
+private func conflictReason(_ base: SavedVersions, _ row: SavedVersions) -> String {
+  let behind = base.epochsBehind(row)
+  let named = behind.prefix(4)
+  let names = named.map { epoch, own, other in
+    "\(epoch) (\(own.map(String.init) ?? "none"), the row \(other))"
+  }
+  let more = behind.count - named.count
+  return "base is behind the row in " + names.joined(separator: ", ")
+    + (more > 0 ? " and \(more) more" : "")
 }
 
 /// The server's whole API over one database: the routes, their answers, and one log line per request. It never logs
@@ -198,7 +232,7 @@ public struct Server: Sendable {
     let took = Int((ContinuousClock.now - started) / .milliseconds(1))
     let reason = reply.reason.map { ": " + $0 } ?? ""
     log.info(
-      "\(request.method.rawValue) \(request.uri.path) \(reply.status.code) \(took)ms from \(from)\(reason)"
+      "\(request.method.rawValue) \(cut(request.uri.path)) \(reply.status.code) \(took)ms from \(from)\(reason)"
     )
     return reply.response
   }
@@ -220,18 +254,20 @@ public struct Server: Sendable {
       if let id = Server.noteID(in: path) {
         return await putNote(id, request)
       }
-      return unrouted(method, path)
+      return unrouted(request.method, path)
     default:
-      return unrouted(method, path)
+      return unrouted(request.method, path)
     }
   }
 
-  /// The paths of the API and the methods each answers: any other method on one of them is a 405.
-  private static let methodsByPath: [String: [HTTPRequest.Method]] = [
-    "/healthz": [.get],
-    "/v1/changes": [.get],
-    "/v1/keyring": [.get, .put],
-  ]
+  /// The methods `path` answers, or nil where the API has no such path.
+  private static func methods(of path: String) -> [HTTPRequest.Method]? {
+    switch path {
+    case "/healthz", "/v1/changes": [.get]
+    case "/v1/keyring": [.get, .put]
+    default: noteID(in: path) == nil ? nil : [.put]
+    }
+  }
 
   /// The id in a note's path, `/v1/notes/<id>`: nil for any other path.
   private static func noteID(in path: String) -> String? {
@@ -240,74 +276,79 @@ public struct Server: Sendable {
     return id.isEmpty || id.contains("/") ? nil : String(id)
   }
 
+  /// The refusal of a request that no route answers, for its path or for its method there. The log line has the method
+  /// and the path before the reason, so the reason does not say them again.
   private func unrouted(_ method: HTTPRequest.Method, _ path: String) -> Reply {
-    if Server.noteID(in: path) != nil {
-      return .text(.methodNotAllowed, "Method Not Allowed\n", allow: "PUT")
+    let asked = "\(method.rawValue) \(cut(path)) was asked for"
+    guard let methods = Server.methods(of: path) else {
+      return .refused(
+        .notFound, "\(asked), and this server has no such path", reason: "no such path")
     }
-    if let methods = Server.methodsByPath[path], !methods.contains(method) {
-      return .text(
-        .methodNotAllowed, "Method Not Allowed\n",
-        allow: methods.map(\.rawValue).joined(separator: ", "))
-    }
-    return .text(.notFound, "404 page not found\n")
+    let taken = methods.map(\.rawValue).joined(separator: ", ")
+    var reply = Reply.refused(
+      .methodNotAllowed, "\(asked), and this path takes \(taken)", reason: "takes \(taken)")
+    reply.allow = taken
+    return reply
   }
 
   private func changes(_ request: Request) async -> Reply {
-    var raw: Substring?
-    for (key, value) in request.uri.queryParameters where key == "since" {
-      raw = value
-      break
-    }
-    guard let raw else {
+    guard let sent = sentSince(in: request.uri) else {
       return .refused(.badRequest, "since is required")
     }
-    guard let since = nonNegative(raw) else {
-      return .refused(.badRequest, "since must be a non-negative integer")
+    guard let since = nonNegative(sent) else {
+      return .refused(
+        .badRequest,
+        "since must be from 0 to \(Int64.max), in the digits 0-9 alone, and "
+          + "\(sent.isEmpty ? "nothing" : cut(sent)) was sent")
     }
-    let notes: [NoteRow]
+    let page: ChangesPage
     do {
-      notes = try await store.changes(since: since)
+      page = try await store.changes(since: since)
     } catch {
       return storeFailed("read changes", error)
     }
     return .json(
-      .ok,
-      ChangesAnswer(
-        epoch: epoch, notes: notes, next: notes.last?.seq ?? since,
-        more: notes.count == Int(Store.changesPageSize)))
+      .ok, ChangesAnswer(epoch: epoch, notes: page.notes, next: page.next, more: page.more))
   }
 
   private func putNote(_ id: String, _ request: Request) async -> Reply {
     guard isLowercaseUUID(id) else {
       return .refused(.badRequest, "id must be a lowercase UUID")
     }
-    let put: PutBody
-    switch await self.put(in: request) {
+    let put: NotePutBody
+    switch await body(of: request, as: NotePutBody.self) {
     case .success(let body): put = body
     case .failure(let refusal): return refusal.reply
     }
-    guard (put.blob == nil) == put.deleted else {
-      return .refused(.badRequest, "blob must be null exactly when deleted is true")
+    let content: NoteContent
+    switch (put.deleted, put.blob) {
+    case (false, let blob?): content = .living(blob)
+    case (true, nil): content = .deleted
+    default: return .refused(.badRequest, "blob must be null exactly when deleted is true")
     }
-    let result: PutResult<NoteRow>
+    let result: WriteResult<SavedVersions, NoteRow>
     do {
-      if put.deleted {
-        result = try await store.deleteNote(id: id, base: put.baseVersion, now: now())
-      } else {
-        result = try await store.putNote(
-          id: id, base: put.baseVersion, blob: put.blob ?? Data(), now: now())
-      }
+      result = try await store.putNote(
+        id: id, base: put.base, sameAsBase: put.sameAsBase, content: content, epoch: epoch,
+        now: now())
     } catch StoreError.emptyBlob {
       return .refused(.badRequest, "blob must not be empty")
+    } catch StoreError.nothingToPutBack {
+      return .refused(
+        .badRequest, "same_as_base must be false when base is {} or deleted is true")
+    } catch StoreError.noNextNumber {
+      return .refused(.badRequest, "\(StoreError.noNextNumber)")
     } catch {
       return storeFailed("write note", error)
     }
-    guard result.conflict else {
-      return .json(.ok, VersionAnswer(version: result.version))
+    switch result {
+    case .written(let versions):
+      return .json(.ok, VersionsAnswer(versions: versions))
+    case .conflict(let current):
+      return .json(
+        .conflict, ConflictAnswer(current: current),
+        reason: conflictReason(put.base, current.versions))
     }
-    return .json(
-      .conflict, ConflictAnswer(current: result.current),
-      reason: "base_version \(put.baseVersion), stored \(result.current?.version ?? 0)")
   }
 
   private func keyring() async -> Reply {
@@ -317,19 +358,19 @@ public struct Server: Sendable {
     } catch {
       return storeFailed("read keyring", error)
     }
-    guard let row else {
-      return .refused(.notFound, "keyring not set up")
-    }
-    return .json(.ok, row)
+    return .json(.ok, KeyringAnswer(keyring: row))
   }
 
   private func putKeyring(_ request: Request) async -> Reply {
-    let put: PutBody
-    switch await self.put(in: request) {
+    let put: KeyringPutBody
+    switch await body(of: request, as: KeyringPutBody.self) {
     case .success(let body): put = body
     case .failure(let refusal): return refusal.reply
     }
-    let result: PutResult<KeyringRow>
+    guard put.baseVersion >= 0 else {
+      return .refused(.badRequest, "base_version must be >= 0")
+    }
+    let result: WriteResult<Int64, KeyringRow?>
     do {
       guard let blob = put.blob else { throw StoreError.emptyBlob }
       result = try await store.putKeyring(base: put.baseVersion, blob: blob)
@@ -338,20 +379,26 @@ public struct Server: Sendable {
     } catch {
       return storeFailed("write keyring", error)
     }
-    guard result.conflict else {
+    switch result {
+    case .written:
       return .json(.ok, Empty())
-    }
-    guard result.current != nil else {
+    case .conflict(nil):
       return .refused(.badRequest, "base_version must be 0 when no keyring exists")
+    case .conflict(let current?):
+      return .json(
+        .conflict, Empty(),
+        reason: "base_version \(put.baseVersion), stored \(current.version)")
     }
-    return .json(
-      .conflict, Empty(),
-      reason: "base_version \(put.baseVersion), stored \(result.current?.version ?? 0)")
   }
 
-  /// The request's body as a PUT's, or the refusal of one that is over the limit, unreadable or out of rule.
-  private func put(in request: Request) async -> Result<PutBody, Refused> {
-    await read(request).flatMap(PutBody.read)
+  /// The request's body as `type`, or the refusal of one that is over the limit, unreadable or not of that form.
+  private func body<Body: Decodable>(of request: Request, as type: Body.Type) async
+    -> Result<Body, Refused>
+  {
+    await read(request).flatMap { data in
+      Result { try JSONDecoder().decode(type, from: data) }
+        .mapError { Refused(reply: .refused(.badRequest, refusal(of: $0))) }
+    }
   }
 
   /// The request's body, or the refusal of one over the limit or left unread. Reading stops at the first part
@@ -368,7 +415,8 @@ public struct Server: Sendable {
         body.writeBuffer(&part)
       }
     } catch {
-      return .failure(Refused(reply: .refused(.badRequest, "bad JSON body")))
+      return .failure(
+        Refused(reply: .refused(.badRequest, "the body could not be read to its end")))
     }
     return .success(Data(body.readableBytesView))
   }
@@ -379,15 +427,27 @@ public struct Server: Sendable {
   }
 }
 
-/// A decimal integer with an optional sign, as the first server's `strconv.ParseInt` read one: nil for anything
-/// else, and for a negative one.
-private func nonNegative(_ text: Substring) -> Int64? {
-  let digits = text.hasPrefix("+") || text.hasPrefix("-") ? text.dropFirst() : text[...]
-  guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int64(text)
-  else {
-    return nil
+/// The text of the query's first `since`, as it was sent: not decoded, so that what is read and what a refusal names are
+/// one text. Nil where the query has none.
+private func sentSince(in uri: URI) -> Substring? {
+  for parameter in (uri.query ?? "").split(separator: "&") {
+    let parts = parameter.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+    if parts[0] == "since" { return parts.count == 2 ? parts[1] : "" }
   }
-  return value < 0 ? nil : value
+  return nil
+}
+
+/// A part of a request's target as an answer and a log line name it: whole up to 60 characters, which is more than any
+/// path of the API has, and a longer one by its first 60 and its length. No line break and no other control character is
+/// in it, as the HTTP parser takes a target of printable ASCII alone.
+private func cut(_ part: some StringProtocol) -> String {
+  let length = part.count
+  return length <= 60 ? String(part) : "\(part.prefix(60))… (\(length) characters)"
+}
+
+/// The number `text` writes in the digits 0-9 alone: nil for anything else, a sign included, which `Int64` would take.
+private func nonNegative(_ text: Substring) -> Int64? {
+  text.utf8.allSatisfy { (48...57).contains($0) } ? Int64(text) : nil
 }
 
 /// `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`: the client makes every id lowercase.
