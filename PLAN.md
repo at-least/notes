@@ -131,8 +131,8 @@ JSON over HTTPS at `https://notes.example.com`. Blobs are standard base64 (the J
 the local store's one insert of a new note (create, conflict copy, pulled row) refuses an id with a capital
 (`NoteIDNotLowercase`), so the id in a blob's authenticated data is the one on the wire. An id not matching
 `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400 `{"error":"id must be a lowercase UUID"}`, and the app's fake
-server refuses it the same way. Every request body is at most 4 MiB; larger is 413, and the rest of it is read before the connection's next
-request, so that caddy may keep the connection.
+server refuses it the same way. Every request body is at most 4 MiB; larger is 413, and the rest of it is read before
+the connection's next request, so that caddy may keep the connection.
 
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.
@@ -205,21 +205,20 @@ written under the versions that stand there would be a second text of one name, 
 see nothing new and write over it. The put replaces the text that stands, whichever is newer: which text of a database
 that was replaced is to come back is said in Deploy, "A database that goes back".
 
-Through OneSQLite, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign keys
-enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
-`max(seq)+1` cannot race. Each write is one `BEGIN IMMEDIATE` transaction that is never cancelled by its client leaving (Hummingbird cancels no
-request whose client went away, and a test holds it): it is committed or rolled back whole. A commit SQLite refuses answers 500 and is
-rolled back, so the next write succeeds.
+Through OneSQLite, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign
+keys enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
+`max(seq)+1` cannot race. Each write is one `BEGIN IMMEDIATE` transaction that is never cancelled by its client leaving
+(Hummingbird cancels no request whose client went away, and a test holds it): it is committed or rolled back whole. A
+commit SQLite refuses answers 500 and is rolled back, so the next write succeeds.
 
 ### Endpoints
 
 `GET /healthz` → 200 `ok`.
 
-The paths begin with `/v1`, which names the form of the wire. A later change of that form gets paths of its own, `/v2/…`,
-and those before it go: an app of the other form then reads a 404, which no path of its own form answers, and says that
-the versions differ. That is why a keyring not set up is no 404 (below). The 404 tells apart this form and those after it
-alone: the app from before this server asks under `/v1` too, and is kept away by this, that every device has the new app
-before the server is deployed (Deploy).
+The paths begin with `/v1`, which names the form of the wire. A later change of that form gets paths of its own,
+`/v2/…`, and those before it go: an app of the other form then reads a 404, which no path of its own form answers, and
+says that the versions differ. That is why a keyring not set up is no 404 (below). The app from before this server asks
+under `/v1` too, so no 404 stops it: Deploy says what does.
 
 A note row in responses is `{"id","versions","deleted","blob","updated_at"}`; a deleted one has `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
@@ -227,7 +226,9 @@ anchor, and the client's resume point comes from `next`. The client reads every 
 session keeps no response cache, no cookies and no credentials.
 
 `GET /v1/changes?since=<seq>`: `since` is required, from 0 to 9223372036854775807 in digits alone, with no sign and none
-of them percent-encoded, else 400 with words that name what was sent, as it was sent. There is no `limit` parameter; every page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
+of them percent-encoded, else 400 with words that name what was sent, as it was sent. There is no `limit` parameter;
+every page is a fixed 500 rows. → 200
+`{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
 
 `PUT /v1/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.
@@ -237,11 +238,12 @@ of them percent-encoded, else 400 with words that name what was sent, as it was 
   empty `base` or with `deleted` true it is 400.
 - `blob` is null exactly when `deleted` is true; anything else is 400, an empty blob included: a living note's blob is
   never empty, so an empty one is a client's fault.
-- Accepted when there is no row, or `base` covers the row's `versions`. The number is one more than the row's `save_number`
-  (0 with no row) or than the number `base` has in this epoch, whichever is larger. The row's `versions` becomes `base` with this epoch
-  at that number, or `base` alone where `same_as_base` is true: a version put back keeps its name, so a device that holds
-  it, or has typed on from it, sees nothing new. The row gets a new `seq` and `revisions` a row, all in one transaction;
-  200 `{"versions": {…}}`. Where no 64-bit number is left it is 400, which only a base the server never gave can bring about.
+- Accepted when there is no row, or `base` covers the row's `versions`. The number is one more than the row's
+  `save_number` (0 with no row) or than the number `base` has in this epoch, whichever is larger. The row's `versions`
+  becomes `base` with this epoch at that number, or `base` alone where `same_as_base` is true: a version put back keeps
+  its name, so a device that holds it, or has typed on from it, sees nothing new. The row gets a new `seq` and
+  `revisions` a row, all in one transaction; 200 `{"versions": {…}}`. Where no 64-bit number is left it is 400, which
+  only a base the server never gave can bring about.
 - Otherwise 409 `{"current": row}`: there is always a row.
 
 What a put answers is held case by case by `note-put-cases.json` at the repository's root, whose `about` says how a case
@@ -256,12 +258,13 @@ number: the put is accepted when `base_version` equals the stored version (0 = c
 missing is 400, not a 409: a database restored past the keyring reaches clients as `.needsUnlock` long before a
 change-password can run. A missing or empty `blob` is 400.
 
-Every error the server's routes and handlers answer (400, 404, 405, 413, 500) has the body `{"error": "<message>"}`; a 409
-carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause
-and the step that failed go to the log. A request whose head HTTP cannot parse never reaches them, nor does one whose
-target and headers' names and values are over 80 KiB together or that has more than 1,000 headers: the web framework
-answers it a 400 with no body, and no line is logged. A body that cannot be read, as where a chunk's size is no number, is the server's
-own 400 on a path that takes one, with its message and its log line.
+Every error the server's routes and handlers answer (400, 404, 405, 413, 500) has the body `{"error": "<message>"}`; a
+409 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause and
+the step that failed go to the log. A request whose head HTTP cannot parse never reaches them, nor does one whose target
+and headers' names and values are over 80 KiB together or that has more than 1,000 headers: the web framework answers it
+a 400 with no body, and no line is logged. The server reads a body in a `PUT` of a note or of the keyring alone: one
+that cannot be read there, as where a chunk's size is no number, is the server's own 400, with its message and its log
+line. After the answer to any other request with such a body the framework's 400 with no body follows on the connection.
 
 Any other path is a 404, and any other method on one of the paths a 405. Their message says what was asked for, and a
 405's the methods the path takes, which `Allow` names too. A long path and a long `since` are named in an answer and in
@@ -380,13 +383,13 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. Which these are,
     the commit's own transaction answers, and it waits for the seal of a Lock press that is being written. One that
     opens under the new password already (locked since a commit the store refused) is left alone and not named. One that
-    opens under neither, whose row moved again under the settle, or whose write the store refuses, never fails the change: it is
-    left as it is and named by one sentence for all three kinds: "Notes changed the password. One locked note still has
-    the password it was locked with: the one last edited {date}. To move it to the new password, open it with that
-    password." (for several: "{n} locked notes still have the password they were locked with: the ones last edited
-    {d1}, {d2}. To move them to the new password, open each with that password."); each date is the relative one its
-    list row shows. The sentence stands in the attention line (Status), red. A change that leaves notes is finished all
-    the same, and the form closes saying nothing. A finished change, whether it left notes or not, starts the short
+    opens under neither, whose row moved again under the settle, or whose write the store refuses, never fails the
+    change: it is left as it is and named by one sentence for all three kinds: "Notes changed the password. One locked
+    note still has the password it was locked with: the one last edited {date}. To move it to the new password, open it
+    with that password." (for several: "{n} locked notes still have the password they were locked with: the ones last
+    edited {d1}, {d2}. To move them to the new password, open each with that password."); each date is the relative one
+    its list row shows. The sentence stands in the attention line (Status), red. A change that leaves notes is finished
+    all the same, and the form closes saying nothing. A finished change, whether it left notes or not, starts the short
     sync any write starts (Sync, When), so the notes it moved upload with no further trigger.
   - A locked note that opens under a typed password while the session holds its own, verified one is moved at that
     open, once one keyring read confirms the session's password is still the account's (one KDF; another device may
@@ -571,12 +574,12 @@ Three writes are not guarded by `revision`, and none touches content: an accepte
 `base_version` alone on a row still on the sent base, and inserts the first-upload tombstone where no row is left
 (Push, 200); the resync sweep's conditions (living, clean, `base_version > 0`) are read in the write itself.
 
-`Sync` is an actor; one sync runs at a time. The app gives it the device's locale and calendar, whose time zone
-dates the undecryptable sentence and the line of a push's conflict copy. A sync is: keyring check (see Stale key), push, then pull. A call
-while a sync runs waits for it, and one more sync runs for every caller that arrived meanwhile, each getting its
-status: an edit made during a sync is pushed as soon as that sync ends, not at the next trigger. A run that leaves a note
-dirty on the server's version (the push rebased it, or the pull kept it over a restored server's older row or swept
-it as lost) is followed by one more run, once per sync; the last run's status is the sync's.
+`Sync` is an actor; one sync runs at a time. The app gives it the device's locale and calendar, whose time zone dates
+the undecryptable sentence and the line of a push's conflict copy. A sync is: keyring check (see Stale key), push, then
+pull. A call while a sync runs waits for it, and one more sync runs for every caller that arrived meanwhile, each
+getting its status: an edit made during a sync is pushed as soon as that sync ends, not at the next trigger. A run that
+leaves a note dirty on the server's version (the push rebased it, or the pull kept it over a restored server's older row
+or swept it as lost) is followed by one more run, once per sync; the last run's status is the sync's.
 
 **Push**: the snapshot is the dirty notes' ids, oldest edit first (ties by id); each row is read again right before its own
 request, so a note edited while earlier notes uploaded goes up with its latest text and guard.
@@ -594,10 +597,10 @@ Remember `revision`, encrypt (a locked note uploads its stored blob verbatim), `
 - Other 409: resolve by this table, then continue with the next note.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
   continue with the next note.
-- 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. Copy its text into a new note.", continue with the
-  next note. A 413 anywhere in the sync makes its message win. A locked note's title is unreadable, so both name it
-  by its edit time, as the undecryptable sentence does: "A locked note last edited <relative date> is too large to
-  sync. Shorten it or split it." and "A locked note last edited <relative date> couldn't sync. Copy its text into a
+- 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. Copy its text into a new note.", continue
+  with the next note. A 413 anywhere in the sync makes its message win. A locked note's title is unreadable, so both
+  name it by its edit time, as the undecryptable sentence does: "A locked note last edited <relative date> is too large
+  to sync. Shorten it or split it." and "A locked note last edited <relative date> couldn't sync. Copy its text into a
   new note."
 - Network error: end the sync silent; nothing is lost, the next trigger retries — unless the push already refused
   a note: the too-large or rejected message is shown even when the pull then goes offline, since that note will not
@@ -650,10 +653,10 @@ restore: set `base_version = 0` and mark it dirty; the same sync's second run re
 
 **When**: app launch, app becomes active (on the notes screen alone: the no-connection screen rechecks instead, and no
 sync runs on the unlock and setup screens: the unlock screen reads the Keychain again, Flows, Stale key), at once when a
-lock or a Change Password finds no keyring on the server (App), and 2 s after the last edit — a delete, an
-undo, a discarded empty note, a lock and an edit to an open locked note included; a lock of a note the session holds
-open writes nothing and schedules nothing; creating a note is not a
-trigger, its first edit is. Pull-to-refresh is not offered: it would duplicate the automatic triggers and has no gesture on macOS.
+lock or a Change Password finds no keyring on the server (App), and 2 s after the last edit — a delete, an undo, a
+discarded empty note, a lock and an edit to an open locked note included; a lock of a note the session holds open writes
+nothing and schedules nothing; creating a note is not a trigger, its first edit is. Pull-to-refresh is not offered: it
+would duplicate the automatic triggers and has no gesture on macOS.
 
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its
 words are the first of these that stands: a sync failure's message (red where the user must act or the sync
@@ -732,8 +735,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   session did not seal opens by itself. A note is locked under the session's password alone. A press that began with it
   needs it to be the session's still as the seal is written, and a typed one is taken where the session holds none and
   becomes its own. So a press that a password change overtakes, or whose password the session dropped meanwhile as
-  stale, seals nothing and says "Notes couldn't lock the note. Try again.", and puts no password back. A failed press's sentence stands under its note until the selection leaves the note or the session ends; a
-  later Lock press tries again.
+  stale, seals nothing and says "Notes couldn't lock the note. Try again.", and puts no password back. A failed press's
+  sentence stands under its note until the selection leaves the note or the session ends; a later Lock press tries
+  again.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
   incorrect. Try again." and clear the field; a blob in a format this reader does not know says "This note was locked by
   a newer version of Notes. Update Notes on this device to open it." and keeps the typing. Opening is local crypto: no
@@ -813,14 +817,14 @@ a change whose tree is recorded is merged on that record.
    `sudo systemctl stop notes`, and the database is looked for, before a device sets a password up there: a setup makes a
    new master key, and what is saved under it opens beside no other database. Once found it is put in place as one that
    goes back is, below.
-   `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
-   `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`); a `notes.example.com` block in
-   dotfiles `debian/boss/Caddyfile`. The database's backup was the NAS's hourly zrepl pull of
-   the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any more (seen 2026-12-22): an install makes a
-   dataset at `/srv/db` and its pull (dotfiles `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`).
-   Gate: from the mini, `curl -fsS https://notes.example.com/healthz` prints `ok`, and `systemctl is-active notes` on
-   boss prints `active`. Since 2026-12-14 nothing is installed (the owner had it removed), so this gate applies when
-   notes is installed again.
+   `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as
+   `~/.local/bin/notes` and restarts `notes.service`, a unit in dotfiles `debian/boss/services/system/`
+   (`User = newlix`); a `notes.example.com` block in dotfiles `debian/boss/Caddyfile`. The database's backup was the NAS's
+   hourly zrepl pull of the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any more (seen
+   2026-12-22): an install makes a dataset at `/srv/db` and its pull (dotfiles `debian/boss/etc/zrepl/zrepl.yml` and
+   `debian/nas/etc/zrepl/zrepl.yml`). Gate: from the mini, `curl -fsS https://notes.example.com/healthz` prints `ok`, and
+   `systemctl is-active notes` on boss prints `active`. Since 2026-12-14 nothing is installed (the owner had it
+   removed), so this gate applies when notes is installed again.
 
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
    Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
@@ -839,24 +843,27 @@ a change whose tree is recorded is merged on that record.
       can still give the counts of its rows (tried 2026-12-23). What opens the copy, `sqlite3` too, may change its files.
    4. On boss the service is started and the lines of this start are read:
       `now=$(date '+%F %T'); sudo systemctl start notes; sleep 15; journalctl -u notes --since "$now" -g 'made a new|listening|serve:'`.
-      `listening` with no `made a new, empty database` before it says that the copy was opened; with one, that the copy is
-      not at the server's path: it is begun again at step 1. A line `serve:` says why the server did not start. The 15
-      seconds are for the ten the store waits for a lock another process holds. Where none of the lines is there, the
-      start ended in words none of them has, as a `Fatal error:` does, or has not come so far yet: all of this start's lines
-      are read, `journalctl -u notes --since "$now"`, and again until one of the three is there or the line that the
-      service's process has exited.
+      `listening` with no `made a new, empty database` before it says that the copy was opened; with one, that the copy
+      is not at the server's path: it is begun again at step 1. A line `serve:` says why the server did not start. The
+      15 seconds are for the ten the store waits for a lock another process holds. Where none of the lines is there, the
+      start ended in words none of them has, as a `Fatal error:` does, or has not come so far yet: all of this start's
+      lines are read, `journalctl -u notes --since "$now"`, and again until `made a new`, `listening` or `serve:` is
+      there, or systemd's own `notes.service: Main process exited`.
    5. The folder of step 1 stays until every device has synced, as the devices bring the later saves back themselves,
-      and may have typed on from them. What is left is a save of a device that is gone, and once that is back too, the
-      folder may go:
+      and may have typed on from them. What is left is each save of a device that is gone, and each note deleted since
+      the copy, whichever devices are there: no device brings a deletion back ("What a restore takes back"). The folder
+      may go once all of it that is to come back is back.
       - What is in the folder alone is told by the two `notes` tables: a row whose `versions` the server's row does not
         cover (Versions), or that the server has not. `revisions` does not tell, as it has no `versions` and a text is
         sealed anew at each push: a save that a device brought back, and typed on from, stands there like one that is
         lost, and put back it would replace the newer text.
       - It comes back through the server, by a `PUT` of the folder row's content, its blob or `deleted` true and a null
-        blob. `base` is both rows' `versions` joined, for each epoch the higher number: with the server's alone the note
-        would still count as in the folder alone, and be put again over what was typed since. Where neither row covers
-        the other, the text that stands is read in the app first, and copied into a note of its own where it is to stay,
-        as the put replaces it on every device.
+        blob. `same_as_base` is false, which makes it a new version, though the contract's words for true, "put back
+        because the server lost it", read as this case: the put stands on both rows' `versions`, and true would give the
+        text the name of a version that nobody saved. `base` is both rows' `versions` joined, for each epoch the higher
+        number: with the server's alone the note would still count as in the folder alone, and be put again over what
+        was typed since. Where neither row covers the other, the text that stands is read in the app first, and copied
+        into a note of its own where it is to stay, as the put replaces it on every device.
       - Nothing is put from a folder whose keyring has another `keyID` than the server's, or that has no keyring: a blob
         sealed under another master key ends each device's sync.
       - No command for this is kept here, as none would be run before the day it is needed. It is written then, and
@@ -890,13 +897,13 @@ a change whose tree is recorded is merged on that record.
 
 What is kept, and the query that reads it:
 
-- Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
-  ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
-  note's 409, the epochs of the row in which `base` has a lower number or none, each with both numbers, at most four of
-  them and then how many more there are, and nothing else of `base`; for the keyring's, the `base_version` sent and the
-  stored version; for a 404 `no such path` and for a 405 the methods the path takes, as the line has the method and the
-  path already). A store failure's cause is its own line before it, in the same journal. No body, blob or key.
-  `ssh boss journalctl -u notes --since -7d`
+- Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the
+  `notes` unit's journal: method, path, status, duration in ms, the client's address (caddy's `X-Forwarded-For`), and
+  for a 4xx or 5xx the reason the client was sent (for a note's 409, the epochs of the row in which `base` has a lower
+  number or none, each with both numbers, at most four of them and then how many more there are, and nothing else of
+  `base`; for the keyring's, the `base_version` sent and the stored version; for a 404 `no such path` and for a 405 the
+  methods the path takes, as the line has the method and the path already). A store failure's cause is its own line
+  before it, in the same journal. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
   line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.
   `ssh boss "journalctl -u notes -g 'made a new'"`

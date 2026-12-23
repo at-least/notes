@@ -226,22 +226,27 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 }
 
 /// The framework answers a head that its HTTP parser refuses, and the server never sees it. The log rests on that: a path and a
-/// `since` are written there as they were sent, and no target that is taken holds a line break or an escape.
-@Test func aHeadHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLine() async throws {
+/// `since` are written there as they were sent, and no target that is taken holds a line break or an escape. A head of the
+/// very size and the very number of headers that are taken gets the server's own answer.
+@Test func aHeadHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLineAndTheLargestOneTheServersAnswer()
+  async throws
+{
   try await withServer { s in
     _ = s.loggedLines()
     let end = Data(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".utf8)
-    // What the head's target and its headers' names and values may come to together, in bytes, those of `end` included
-    let taken = 80 * 1024 - "Host".count - "localhost".count - "Connection".count - "close".count
+    // The target and the headers' names and values may come to 80 KiB together: the bytes left for a request's own beside
+    // the two headers of `end`
+    let leftBesideEnd =
+      80 * 1024 - "Host".count - "localhost".count - "Connection".count - "close".count
     var requests = [
       ("no HTTP", Data("no HTTP\r\n\r\n".utf8)),
       (
         "a target one byte too long",
-        Data("GET /\(String(repeating: "a", count: taken))".utf8) + end
+        Data("GET /\(String(repeating: "a", count: leftBesideEnd))".utf8) + end
       ),
       (
         "a header one byte too long",
-        Data("GET / HTTP/1.1\r\nX: \(String(repeating: "a", count: taken - 1))".utf8)
+        Data("GET / HTTP/1.1\r\nX: \(String(repeating: "a", count: leftBesideEnd - 1))".utf8)
           + end.dropFirst(9)
       ),
       (
@@ -259,6 +264,26 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       #expect(answer.status == 400, "\(what): \(answer.status) \(answer.text)")
       #expect(answer.body.isEmpty, "\(what): \(answer.text)")
       #expect(s.loggedLines().isEmpty, "\(what)")
+    }
+    for (what, request) in [
+      (
+        "the longest target",
+        Data("GET /\(String(repeating: "a", count: leftBesideEnd - 1))".utf8) + end
+      ),
+      (
+        "the longest header",
+        Data("GET / HTTP/1.1\r\nX: \(String(repeating: "a", count: leftBesideEnd - 2))".utf8)
+          + end.dropFirst(9)
+      ),
+      (
+        "1,000 headers",
+        Data("GET / HTTP/1.1\(String(repeating: "\r\na: b", count: 998))".utf8) + end.dropFirst(9)
+      ),
+    ] {
+      let answer = try await s.client.sendRaw(request)
+      #expect(answer.status == 404, "\(what): \(answer.status) \(answer.text)")
+      #expect(answer.refusal?.hasSuffix("this server has no such path") == true, "\(what)")
+      #expect(s.loggedLines().count == 1, "\(what)")
     }
   }
 }
