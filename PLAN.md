@@ -162,8 +162,9 @@ devices.
 CREATE TABLE notes (
   id          TEXT PRIMARY KEY,
   save_number INTEGER NOT NULL,         -- the number of the note's last save: it rises at each accepted put, and is the
-                                        -- key of revisions. A put with same_as_base raises it and leaves versions as
-                                        -- base, so it is no number of versions
+                                        -- key of revisions. After an ordinary save it is the number versions has under
+                                        -- that save's epoch; after one with same_as_base, which leaves versions as
+                                        -- base, it is none of them
   versions    TEXT NOT NULL,            -- the JSON object, its keys sorted
   seq         INTEGER NOT NULL UNIQUE,  -- global change counter; max(seq)+1 inside the write transaction
   deleted     INTEGER NOT NULL,         -- 0/1
@@ -211,7 +212,8 @@ rolled back, so the next write succeeds.
 
 The paths begin with `/v1`, which names the form of the wire. A later change of that form gets paths of its own, `/v2/…`,
 and those before it go: an app of the other form then reads a 404, which no path of its own form answers, and says that
-the versions differ. That is why a keyring not set up is no 404 (below).
+the versions differ. That is why a keyring not set up is no 404 (below). It holds for the forms after this one alone: the
+app from before this server asks under `/v1` too, and what keeps it away is Deploy's first step.
 
 A note row in responses is `{"id","versions","deleted","blob","updated_at"}`; a deleted one has `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
@@ -726,8 +728,10 @@ a change whose tree is recorded is merged on that record.
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
    `onegate test` on boss.
-2. **Deploy**. Before the server is deployed every device has the app of this repository, and one from before is deleted
-   there: an app of another form that is left meets a server it does not know.
+2. **Deploy**. Before the server is deployed the app's half of the Server contract is in the app, every device has that
+   app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it: left at
+   its setup screen, its `PUT /v1/keyring` with `base_version` 0 would set the account's password on a server that has
+   none yet.
    At the install the folder `/srv/db/notes` is made on boss, owned by `newlix`, whom the service runs as: the store makes
    the database and makes no folder. The server starts with no database and makes one: its first start logs `made a new,
    empty database` (Records).
@@ -750,7 +754,9 @@ a change whose tree is recorded is merged on that record.
    to the other is as the machines allow by then.
    1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal` and `notes.db-shm`, those
       that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has: SQLite finds a `-wal` by its
-      database's name alone, and leaves it out without a word where the names part.
+      database's name alone, and leaves it out without a word where the names part. The new folder is outside
+      `/srv/db/notes`: inside it, under a name that begins with `notes.db`, it would end step 3's `sha256sum notes.db*` with
+      an error on a good copy.
    2. On the NAS, in the snapshot's folder of the database, `sha256sum notes.db*` is run, and every file it names is
       copied into `/srv/db/notes` on boss: the last saves may be in the `-wal` alone. The copies belong to `newlix` and
       can be written by them, as the files of a snapshot may not be: the server refuses a database it cannot write.
@@ -759,9 +765,12 @@ a change whose tree is recorded is merged on that record.
       from one copy would be read into the next. Nothing less than the sums will do: a file with 60 pages of zeros in it
       can still give the counts of its rows (tried 2026-12-23). What opens the copy, `sqlite3` too, may change its files.
    4. On boss the service is started and the lines of this start are read:
-      `now=$(date '+%F %T'); sudo systemctl start notes; sleep 5; journalctl -u notes --since "$now" -g 'made a new|listening|serve:'`.
+      `now=$(date '+%F %T'); sudo systemctl start notes; sleep 15; journalctl -u notes --since "$now" -g 'made a new|listening|serve:'`.
       `listening` with no `made a new, empty database` before it says that the copy was opened; with one, that the copy is
-      not at the server's path: it is begun again at step 1. A line `serve:` says why the server did not start.
+      not at the server's path: it is begun again at step 1. A line `serve:` says why the server did not start. The 15
+      seconds are for the ten the store waits for a lock another process holds. Where none of the lines is there, the
+      start ended in words none of them has, as a `Fatal error:` does, or has not come so far yet: all of this start's lines
+      are read, `journalctl -u notes --since "$now"`.
    5. The folder of step 1 stays until every device has synced. A save that is in it alone is in `revisions` of its
       `notes.db`, with a `created_at` later than any the copy came with, and comes back as a revision is put back, by a
       PUT (Schema). Then the folder may go.
