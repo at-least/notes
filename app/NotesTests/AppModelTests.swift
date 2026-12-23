@@ -97,7 +97,8 @@ struct AppModelTests {
 
   /// Short enough that a test of a timer waits a second, not five.
   private static let shortWaits = Waits(
-    launchFloor: .zero, syncDelay: .seconds(1), undoOffer: .seconds(1), recheck: .milliseconds(100))
+    launchFloor: .zero, syncDelay: .seconds(1), undoOffer: .seconds(1), recheck: .milliseconds(100),
+    quit: .milliseconds(100))
 
   /// The person's, but an Undo offer outlasts the test: one that presses Undo five seconds late is no fault of the app.
   private static let unhurriedWaits = {
@@ -556,6 +557,42 @@ struct AppModelTests {
       isOpenLockedNote ? try await sealedText(id) : try await stored(id)?.text ?? "no text"
     #expect(text == "secret, typed on 注音", "what was typed went with the session")
     withExtendedLifetime(editor) {}
+  }
+
+  @Test
+  func aQuitWaitsForWhatWasTypedAndForTheWordsStillBeingComposed() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    #expect(model.actsLeftAtQuit() == nil, "a quit with nothing to write waits")
+    let release = holdTheActs(of: model)
+    try type("Ab", into: id, of: model)
+    let editor = Composing {
+      model.editTyped(id: id, in: .plain, from: "Ab", to: "Ab 注音")
+    }
+    model.editor = editor
+
+    let left = try #require(model.actsLeftAtQuit(), "the quit goes on over an edit that waits")
+    release()
+    await left.value
+    #expect(try await stored(id)?.text == "Ab 注音")
+    withExtendedLifetime(editor) {}
+  }
+
+  @Test
+  func aQuitGivesUpOnActsThatDoNotEndAndTheLogSaysSo() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.shortWaits)
+    let id = try await noted(model, "A")
+    let release = holdTheActs(of: model)
+    try type("Ab", into: id, of: model)
+    let start = Date.now
+
+    await model.actsLeftAtQuit()?.value
+    #expect(model.actsLeft == 2)
+    let said = try storeLog(since: start)
+    #expect(said.contains { $0.contains("quits with 2 acts left") }, "the log says \(said)")
+    release()
   }
 
   /// The seal's write is an act that waits as the sync finds the key stale.
@@ -3513,6 +3550,7 @@ struct AppModelTests {
     #expect(Waits.standard.syncDelay == .seconds(2))
     #expect(Waits.standard.undoOffer == .seconds(5))
     #expect(Waits.standard.recheck == .seconds(5))
+    #expect(Waits.standard.quit == .seconds(15))
     // An Undo can follow the delete's upload, so the restore over a delete the server holds is a path users meet.
     #expect(Waits.standard.undoOffer > Waits.standard.syncDelay)
   }
@@ -4233,7 +4271,7 @@ struct AppModelTests {
     let model = try await launched(
       waits: Waits(
         launchFloor: .zero, syncDelay: .milliseconds(200), undoOffer: .seconds(3_600),
-        recheck: .seconds(5)))
+        recheck: .seconds(5), quit: .seconds(15)))
     let id = UUID().uuidString.lowercased()
     try await otherStore().createNote(id: id, text: "secret", now: 1)
     await model.syncNow()

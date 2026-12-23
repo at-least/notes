@@ -388,12 +388,14 @@ and the key is derived, which hold no other act up. So what was typed before the
 Words an input method still composes were typed before it too: the press first has the editor finish them
 (`ComposingEditor`), as the Mac's editor hands over finished words alone. A key that reaches the editor of an open note
 between the press and the update that holds the editor goes before the close as well. A selection lands the moment it is
-made; the note it leaves is discarded and the detail read as an act. An edit's text is shown the moment it is typed
-(`editTyped`), on an open copy as on a plain note and over a refused edit's text: the detail shows it until the store is
-read holding it with no edit left waiting, since a read that began before the edit's write may land the text before it.
-A read of the list lands only when no later one was issued in the session, the store's reads running side by side. The
-notes screen is entered only once its list is read and its empty notes discarded, so no frame shows it empty or without
-a selection. After a sync a copy is closed only against a read of its own row made after the sync's read of the list.
+made; the note it leaves is discarded and the detail read as an act. A quit of the Mac's app has the editor finish an
+input method's composing and then waits until no act is left, for `Waits.quit` at most: AppKit would end the program
+over them. An edit's text is shown the moment it is typed (`editTyped`), on an open copy as on a plain note and over a
+refused edit's text: the detail shows it until the store is read holding it with no edit left waiting, since a read that
+began before the edit's write may land the text before it. A read of the list lands only when no later one was issued in
+the session, the store's reads running side by side. The notes screen is entered only once its list is read and its
+empty notes discarded, so no frame shows it empty or without a selection. After a sync a copy is closed only against a
+read of its own row made after the sync's read of the list.
 
 ```sql
 CREATE TABLE notes (

@@ -57,6 +57,9 @@ struct NotesApp: App {
       }
     }
   #endif
+  #if os(macOS)
+    @NSApplicationDelegateAdaptor(QuitAfterTheActsLeft.self) private var quit
+  #endif
   @State private var model: AppModel?
   private enum Opening {
     /// Not tried, under way (the window shows a progress indicator), or refused: Try Again alone tries more, so
@@ -121,7 +124,11 @@ struct NotesApp: App {
         }
       #endif
       let store = try await LocalStore.open(path: storePath)
-      model = AppModel(api: api, store: store, keychain: keychain, waits: waits)
+      let made = AppModel(api: api, store: store, keychain: keychain, waits: waits)
+      model = made
+      #if os(macOS)
+        quit.model = made
+      #endif
     } catch is CancellationError {
       // The view went away mid-opening (a closed window): the next appearance opens again.
       opening = .untried
@@ -272,6 +279,20 @@ private struct AppRootView: View {
 }
 
 #if os(macOS)
+  /// AppKit ends the program as soon as it is asked to: an edit whose write waited for another then was lost.
+  private final class QuitAfterTheActsLeft: NSObject, NSApplicationDelegate {
+    var model: AppModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+      guard let left = model?.actsLeftAtQuit() else { return .terminateNow }
+      Task {
+        await left.value
+        sender.reply(toApplicationShouldTerminate: true)
+      }
+      return .terminateLater
+    }
+  }
+
   private let changePasswordWindowID = "change-password"
 
   private struct ChangePasswordMenuItem: View {

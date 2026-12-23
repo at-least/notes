@@ -149,9 +149,12 @@ struct Waits {
   var syncDelay: Duration
   var undoOffer: Duration
   var recheck: Duration
+  /// A quit's, for the acts left: longer than the ten seconds a store's write may wait for another program.
+  var quit: Duration
 
   static let standard = Waits(
-    launchFloor: .seconds(1), syncDelay: .seconds(2), undoOffer: .seconds(5), recheck: .seconds(5))
+    launchFloor: .seconds(1), syncDelay: .seconds(2), undoOffer: .seconds(5), recheck: .seconds(5),
+    quit: .seconds(15))
 }
 
 /// The screen, each with the state only it has: leaving a screen drops its state with it.
@@ -1389,6 +1392,32 @@ final class AppModel {
   func settled() async {
     while actsLeft > 0 {
       await lastAct?.value
+    }
+  }
+
+  /// What a quit asks before the program ends: nil when nothing is left to write, or a wait for the acts left, the
+  /// words an input method still composed among them. It gives up after `waits.quit`.
+  func actsLeftAtQuit() -> Task<Void, Never>? {
+    editor?.finishComposing()
+    guard actsLeft > 0 else { return nil }
+    let (ends, end) = AsyncStream.makeStream(of: Bool.self)
+    Task {
+      await settled()
+      end.yield(true)
+    }
+    Task {
+      try? await Task.sleep(for: waits.quit)
+      end.yield(false)
+    }
+    return Task {
+      for await isSettled in ends {
+        if !isSettled {
+          storeLog.error(
+            "the app quits with \(self.actsLeft, privacy: .public) acts left: they did not end in time, and what was typed in them is not written"
+          )
+        }
+        return
+      }
     }
   }
 
