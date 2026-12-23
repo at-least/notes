@@ -190,9 +190,9 @@ CREATE TABLE keyring (
 The file is stamped `PRAGMA user_version = 1`. A file so stamped is opened as it stands. One with no stamp and
 nothing in its schema, a missing one included, is made a new, empty database, its tables and its stamp in one transaction.
 Any third is refused with no table and no row in it changed (OneSQLite puts it in WAL mode as it opens it, and folds its
-`-wal` into it as it closes it), and the server does not start: one with anything in its schema and no stamp is as a
-database from before this server, and the line in the journal says how it is moved away; one with another stamp is of a
-form this server does not read.
+`-wal` into it as it closes it, unless another process has the file open or the start is stopped before), and the server
+does not start: one with anything in its schema and no stamp is as a database from before this server, and the line in the
+journal says how it is moved away, with its `-wal`; one with another stamp is of a form this server does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
 `versions` as `base`, `{}` where the note has no row, and `same_as_base` false, which makes it a new version. A blob

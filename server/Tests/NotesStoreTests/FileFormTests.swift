@@ -101,13 +101,10 @@ func aStartThatMakesANewDatabaseSaysSoInOneLineWithItsPath(from what: String) as
   ["CREATE VIEW others AS SELECT 1 AS id"],
   ["CREATE VIEW keyring AS SELECT 1 AS id"],
 ])
-func aDatabaseFromBeforeThisServerIsRefusedInWordsThatHoldTheWayOut(statements: [String])
-  async throws
-{
+func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     try await write(path, statements.map { SQL(trusted: $0) })
-    let before = try Data(contentsOf: URL(fileURLWithPath: path))
     let opening = try await opening(of: path)
     #expect(
       opening.refusal
@@ -118,21 +115,57 @@ func aDatabaseFromBeforeThisServerIsRefusedInWordsThatHoldTheWayOut(statements: 
         + "new, empty database"
     )
     #expect(opening.isFileAsItWas)
+  }
+}
 
-    // As the words say: stopped, as no store is open, then moved, and started only then
+/// A start that is refused folds the `-wal` into the file as it closes it, unless another process has the file open or
+/// the start is stopped before: then the last rows are in the `-wal` alone, and go with it. The files are taken here as
+/// they stand while another connection has them open, which is what is left on the disk where that process is killed.
+@Test func aDatabaseMovedAwayAsTheRefusalSaysKeepsTheRowThatIsInItsLogAlone() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("open.db").path
+    let left = folder.appendingPathComponent("left")
     let aside = folder.appendingPathComponent("aside")
-    try FileManager.default.createDirectory(at: aside, withIntermediateDirectories: false)
-    for name in ["notes.db", "notes.db-wal", "notes.db-shm"] {
-      let file = folder.appendingPathComponent(name)
-      guard FileManager.default.fileExists(atPath: file.path) else { continue }
-      try FileManager.default.moveItem(at: file, to: aside.appendingPathComponent(name))
+    for made in [left, aside] {
+      try FileManager.default.createDirectory(at: made, withIntermediateDirectories: false)
     }
-    try await withStore(at: path) { store async throws in
+    let names = ["notes.db", "notes.db-wal", "notes.db-shm"]
+    let last = "the last row"
+    try await write(path, ["CREATE TABLE others (id TEXT PRIMARY KEY)"])
+    let other = try SQLiteDatabase(path: path, file: .mustExist)
+    do {
+      try await other.write { tx in try tx.execute("INSERT INTO others VALUES (\(last))") }
+      #expect(try await opening(of: path).refusal != nil)
+      for (suffix, name) in zip(["", "-wal", "-shm"], names) {
+        try FileManager.default.copyItem(
+          atPath: path + suffix, toPath: left.appendingPathComponent(name).path)
+      }
+      await other.close()
+    } catch {
+      await other.close()
+      throw error
+    }
+
+    let file = try Data(contentsOf: left.appendingPathComponent("notes.db"))
+    try #require(file.range(of: Data(last.utf8)) == nil, "the row was to be in the -wal alone")
+    // As the words say: with no service running, all three moved, and only then the start
+    for name in names {
+      try FileManager.default.moveItem(
+        at: left.appendingPathComponent(name), to: aside.appendingPathComponent(name))
+    }
+    try await withStore(at: left.appendingPathComponent("notes.db").path) { store async throws in
       #expect(try await store.changes(since: 0).notes.isEmpty)
     }
-    #expect(
-      try Data(contentsOf: aside.appendingPathComponent("notes.db")) == before,
-      "the file moved is not what it was")
+    let moved = try SQLiteDatabase(
+      path: aside.appendingPathComponent("notes.db").path, file: .mustExist)
+    do {
+      let rows: [String] = try await moved.read { tx in try tx.values("SELECT id FROM others") }
+      #expect(rows == [last])
+      await moved.close()
+    } catch {
+      await moved.close()
+      throw error
+    }
   }
 }
 
