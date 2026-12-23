@@ -58,7 +58,7 @@ struct NotesApp: App {
     }
   #endif
   #if os(macOS)
-    @NSApplicationDelegateAdaptor(QuitAfterTheActsLeft.self) private var quit
+    @NSApplicationDelegateAdaptor(QuitAfterTheWriting.self) private var quit
   #endif
   @State private var model: AppModel?
   private enum Opening {
@@ -279,14 +279,14 @@ private struct AppRootView: View {
 }
 
 #if os(macOS)
-  /// AppKit ends the program as soon as it is asked to: an edit whose write waited for another then was lost.
-  private final class QuitAfterTheActsLeft: NSObject, NSApplicationDelegate {
+  /// AppKit ends the program as soon as it is asked to, over the writes still under way.
+  private final class QuitAfterTheWriting: NSObject, NSApplicationDelegate {
     var model: AppModel?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-      guard let left = model?.actsLeftAtQuit() else { return .terminateNow }
+      guard let writing = model?.finishWritingBeforeQuit() else { return .terminateNow }
       Task {
-        await left.value
+        await writing.value
         sender.reply(toApplicationShouldTerminate: true)
       }
       return .terminateLater

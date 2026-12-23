@@ -1467,31 +1467,39 @@ final class AppModel {
     }
   }
 
-  /// What a quit asks before the program ends: nil when nothing is left to write, or a wait for the acts left, the
-  /// words an input method still composed among them. It gives up after `waits.quit`.
-  func actsLeftAtQuit() -> Task<Void, Never>? {
+  /// Ends an input method's composing and begins the wait a quit needs before the program ends, which gives up after
+  /// `waits.quit`; nil when nothing is left to write.
+  func finishWritingBeforeQuit() -> Task<Void, Never>? {
     editor?.finishComposing()
     guard actsLeft > 0 else { return nil }
     let (ends, end) = AsyncStream.makeStream(of: Bool.self)
-    Task {
-      await settled()
-      end.yield(true)
+    func waitForTheWrites() {
+      Task {
+        await settled()
+        end.yield(true)
+      }
     }
+    waitForTheWrites()
     Task {
       try? await Task.sleep(for: waits.quit)
       end.yield(false)
     }
     return Task {
-      for await isSettled in ends {
-        if !isSettled {
-          let unwritten = (session?.typing ?? [:]).filter { $0.value.run.waiting > 0 }.keys.sorted()
-          storeLog.error(
-            "the app quits with \(self.actsLeft, privacy: .public) acts left, which did not end in time: the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public)"
-          )
-        }
-        return
+      for await isInTime in ends {
+        guard isInTime else { return logUnwrittenAtQuit() }
+        // Words begun while this waited
+        editor?.finishComposing()
+        guard actsLeft > 0 else { return }
+        waitForTheWrites()
       }
     }
+  }
+
+  private func logUnwrittenAtQuit() {
+    let unwritten = (session?.typing ?? [:]).filter { $0.value.run.waiting > 0 }.keys.sorted()
+    storeLog.error(
+      "the app quits with \(self.actsLeft, privacy: .public) acts left, which did not end in time: the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public)"
+    )
   }
 
   /// An edit typed: shown at once over the row's text or the open copy's, and written as an act.
@@ -2191,7 +2199,11 @@ final class AppModel {
     sessionLog.log("the session ends once its acts did: the sync answered needsUnlock")
     land(generation) { $0.isEnding = true }
     editor?.finishComposing()
-    await settled()
+    while actsLeft > 0 {
+      await settled()
+      // Words begun while this waited
+      editor?.finishComposing()
+    }
     // The session stood meanwhile, and another sync may have ended it
     guard generation == routeGeneration else { return }
     keychain.delete()

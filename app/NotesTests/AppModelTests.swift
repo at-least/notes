@@ -560,24 +560,77 @@ struct AppModelTests {
     withExtendedLifetime(editor) {}
   }
 
+  /// The words come while the end waits for the edits before them.
+  @Test(arguments: [false, true])
+  func wordsBegunWhileTheSessionsEndWaitsAreWrittenBeforeItEnds(isOpenLockedNote: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id =
+      isOpenLockedNote ? try await openLocked(model, "secret") : try await noted(model, "secret")
+    try await api.replaceKeyring(
+      with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
+    let release = holdTheActs(of: model)
+    var isAsked = false
+    let editor = Composing { isAsked = true }
+    model.editor = editor
+    let sync = Task { await model.syncNow() }
+    try await waitUntil("the sync's answer") { isAsked || screen(model) != "ready" }
+
+    editor.words = {
+      model.editTyped(
+        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret", to: "secret 注音")
+    }
+    release()
+    await sync.value
+    await model.settled()
+    #expect(screen(model) == "unlock")
+    let text =
+      isOpenLockedNote ? try await sealedText(id) : try await stored(id)?.text ?? "no text"
+    #expect(text == "secret 注音", "the words went with the session")
+  }
+
+  /// A quit's wait, run beside the test, which says when it is over and how many acts were left then.
+  @MainActor
+  private final class QuitWait {
+    private(set) var actsLeftAtItsEnd: Int?
+
+    init(_ wait: Task<Void, Never>, of model: AppModel) {
+      Task {
+        await wait.value
+        actsLeftAtItsEnd = model.actsLeft
+      }
+    }
+  }
+
   @Test
   func aQuitWaitsForWhatWasTypedAndForTheWordsStillBeingComposed() async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let id = try await noted(model, "A")
-    #expect(model.actsLeftAtQuit() == nil, "a quit with nothing to write waits")
-    let release = holdTheActs(of: model)
+    #expect(model.finishWritingBeforeQuit() == nil, "a quit with nothing to write waits")
+    let release = try await holdTheWriter()
     try type("Ab", into: id, of: model)
     let editor = Composing {
       model.editTyped(id: id, in: .plain, from: "Ab", to: "Ab 注音")
     }
     model.editor = editor
 
-    let left = try #require(model.actsLeftAtQuit(), "the quit goes on over an edit that waits")
+    let quit = QuitWait(
+      try #require(
+        model.finishWritingBeforeQuit(), "the quit goes on over an edit that waits"), of: model)
+    // The store reads while its writer is held: the wait has had its turns to end by then
+    #expect(try await stored(id)?.text == "A")
+    #expect(quit.actsLeftAtItsEnd == nil, "the quit's wait ended before the write did")
+    editor.words = {
+      model.editTyped(id: id, in: .plain, from: "Ab 注音", to: "Ab 注音 ㄅㄆ")
+    }
     release()
-    await left.value
-    #expect(try await stored(id)?.text == "Ab 注音")
-    withExtendedLifetime(editor) {}
+    try await waitUntil("the quit's end") { quit.actsLeftAtItsEnd != nil }
+    #expect(quit.actsLeftAtItsEnd == 0)
+    #expect(
+      try await stored(id)?.text == "Ab 注音 ㄅㄆ", "words begun while the quit waited were lost")
   }
 
   @Test
@@ -587,18 +640,19 @@ struct AppModelTests {
     _ = try await noted(model, "written before")
     let id = try await noted(model, "A")
     let release = holdTheActs(of: model)
+    defer { release() }
     try type("private word", into: id, of: model)
     let start = Date.now
 
-    await model.actsLeftAtQuit()?.value
-    #expect(model.actsLeft == 2)
+    let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
+    try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
+    #expect(quit.actsLeftAtItsEnd == 2)
     let said = try storeLog(since: start)
     #expect(
       said.contains {
-        $0.contains("quits with 2 acts left") && $0.hasSuffix("typing was not written: \(id)")
+        $0.contains("quits with 2 acts left") && $0.contains("typing was not written: \(id)")
       }, "the log says \(said)")
     #expect(!said.contains { $0.contains("private word") })
-    release()
   }
 
   /// The key reaches the editor once the session has ended, before its view is gone; its turn comes in the next one.
