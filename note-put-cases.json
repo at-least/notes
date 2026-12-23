@@ -53,9 +53,9 @@
     {
       "name": "the row's own versions, of three epochs",
       "epoch": "e2",
-      "row": {"version": 9, "versions": {"first": 4, "e1": 6, "e2": 9}, "deleted": false},
-      "put": {"base": {"first": 4, "e1": 6, "e2": 9}, "same_as_base": false, "deleted": false, "blob": "eA=="},
-      "answer": {"status": 200, "versions": {"first": 4, "e1": 6, "e2": 10}}
+      "row": {"version": 9, "versions": {"e0": 4, "e1": 6, "e2": 9}, "deleted": false},
+      "put": {"base": {"e0": 4, "e1": 6, "e2": 9}, "same_as_base": false, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e0": 4, "e1": 6, "e2": 10}}
     },
     {
       "name": "a delete of the row's own versions",
@@ -98,13 +98,6 @@
       "row": {"version": 2, "versions": {"e1": 2}, "deleted": false},
       "put": {"base": {"e1": 2, "e2": 7}, "same_as_base": false, "deleted": false, "blob": "eA=="},
       "answer": {"status": 200, "versions": {"e1": 2, "e2": 8}}
-    },
-    {
-      "name": "a base of before the first epoch, newer than a converted row",
-      "epoch": "e2",
-      "row": {"version": 4, "versions": {"first": 4}, "deleted": false},
-      "put": {"base": {"first": 7}, "same_as_base": false, "deleted": false, "blob": "eA=="},
-      "answer": {"status": 200, "versions": {"first": 7, "e2": 5}}
     },
     {
       "name": "a base that has seen both of two versions that part",
@@ -222,8 +215,8 @@
       "name": "a put back of a version of several epochs onto no row",
       "epoch": "e2",
       "row": null,
-      "put": {"base": {"first": 4, "e1": 6}, "same_as_base": true, "deleted": false, "blob": "eA=="},
-      "answer": {"status": 200, "versions": {"first": 4, "e1": 6}}
+      "put": {"base": {"e0": 4, "e1": 6}, "same_as_base": true, "deleted": false, "blob": "eA=="},
+      "answer": {"status": 200, "versions": {"e0": 4, "e1": 6}}
     },
     {
       "name": "a put back onto an older row",
@@ -389,7 +382,7 @@
       "answer": {"status": 400}
     },
     {
-      "name": "base: a number, as the form before had it",
+      "name": "base: a number",
       "epoch": "e2",
       "row": {"version": 3, "versions": {"e1": 3}, "deleted": false},
       "put": {"base": 3, "same_as_base": false, "deleted": false, "blob": "eA=="},

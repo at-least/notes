@@ -26,7 +26,6 @@ These are settled; do not reopen them in code or in questions.
 |---|---|
 | Total notes fit on every device (thousands, text only) | guessed |
 | No images or attachments in v1 | guessed |
-| No database of notes went back in time or began anew under a server of the form before `versions` (up to 2026-12-14) while a device held synced notes. If one did, its numbers were given twice, and `first` counts them as one epoch: two texts may share a name, and the older one may replace the newer with nobody told | guessed 2026-12-23 |
 | Every client is on the user's tailnet when it syncs | stated by user (Tailscale-only access), measured: the server and the iPhone are on it |
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
@@ -83,8 +82,8 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
-  Sources/NotesStore/   Store.swift: the schema, the conversion of the form before it and the queries, over OneSQLite;
-                        SavedVersions.swift: what a version is, and when one covers another
+  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite; SavedVersions.swift: what a version
+                        is, and when one covers another
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
                         serves until stopped
   Sources/notes/        the deployed executable: no flags; constants for the listen address and database path
@@ -156,7 +155,6 @@ devices.
   nothing of which is newer.
 - `versions` gains an entry at each start of the server under which the note is saved, some 40 bytes, and never loses
   one: without an entry of the row's, a save whose maker had not seen that text would cover the row and replace it.
-- The epoch `first` stands for every start before notes had `versions` (Schema, Conversion).
 
 ### Schema
 
@@ -165,8 +163,7 @@ CREATE TABLE notes (
   id         TEXT PRIMARY KEY,
   version    INTEGER NOT NULL,          -- the note's own count: it rises at each accepted put, and is the key of
                                         -- revisions. A put with same_as_base raises it and leaves versions as base
-  versions   TEXT NOT NULL,             -- the JSON object, its keys sorted. No default: a server of the form before
-                                        -- cannot write a note into this file
+  versions   TEXT NOT NULL,             -- the JSON object, its keys sorted
   seq        INTEGER NOT NULL UNIQUE,   -- global change counter; max(seq)+1 inside the write transaction
   deleted    INTEGER NOT NULL,          -- 0/1
   blob       BLOB,                      -- NULL exactly when deleted = 1
@@ -189,17 +186,14 @@ CREATE TABLE keyring (
 );
 ```
 
-The file is stamped `PRAGMA user_version = 2`.
+The file is stamped `PRAGMA user_version = 1`. A file with no stamp and no table, a missing one included, is made a new,
+empty database, its tables and its stamp in one transaction. Any other file is refused, with nothing in it changed, and
+the server does not start: one with tables and no stamp is a database from before this server, and the line in the journal
+says to move it aside; one with another stamp is of a form this server does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
 `versions` as `base` and `same_as_base` false, which makes it a new version. A blob written under the versions that stand
 there would be a second text of one name, and the devices that hold the first would see nothing new and write over it.
-
-**Conversion**: a file of the form before, `user_version` 0 with a table `notes`, is converted as the store opens it, in
-one transaction: a new table filled from the old one (SQLite adds no NOT NULL column without a default to a table with
-rows), each row's `versions` = `{"first": <version>}`, then the stamp. A failure leaves the file as it was, and the server does not start. A file with a later stamp is
-refused with words that say so, and so is any other stamp. The conversion stays in the code: each backup of the database
-from before is such a file.
 
 Through OneSQLite, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign keys
 enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
@@ -788,9 +782,8 @@ What is kept, and the query that reads it:
   stored version; a 404 or 405 the routes answer has none). A store failure's cause is its own line before it, in the
   same journal. No body, blob or key.
   `ssh boss journalctl -u notes --since -7d`
-- What a start did to the database's file, before its `listening` line: `converted`, with the file's path and how many
-  notes, for a file of the form before; `made a new, empty database at`, with the path, where there was no file, or one
-  without a table `notes`; no line for a file of this form. `ssh boss "journalctl -u notes -g 'converted|made a new'"`
+- A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
+  line; a start on a database that was there logs no such line. `ssh boss "journalctl -u notes -g 'made a new'"`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line

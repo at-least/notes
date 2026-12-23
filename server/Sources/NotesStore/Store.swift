@@ -69,9 +69,10 @@ public enum StoreError: Error, Equatable {
   case nothingToPutBack
   /// The note's count, or the number its base has in this epoch, is the largest there is.
   case noNextNumber
-  /// The file's `PRAGMA user_version` is one this build neither reads nor converts.
+  /// The file has tables and no stamp (its `PRAGMA user_version` is 0): a database from before this server.
+  case tablesWithoutStamp(path: String)
+  /// The file's `PRAGMA user_version` is another than this build's.
   case formNotRead(stamp: Int64, path: String)
-  case notConverted(path: String, cause: String)
 }
 
 extension StoreError: CustomStringConvertible {
@@ -80,14 +81,16 @@ extension StoreError: CustomStringConvertible {
     case .emptyBlob: "a living note or a keyring was given an empty blob"
     case .nothingToPutBack: "a put back was given no versions, or a deleted note"
     case .noNextNumber: "no number is left for the note's next version"
+    case .tablesWithoutStamp(let path):
+      "\(path) is a database from before this server, with tables and no form (its PRAGMA user_version is 0). This "
+        + "server does not read it, and nothing in it was changed: move the file aside, with its -wal and -shm where "
+        + "they are there, and start the server again, which then makes a new, empty database"
     case .formNotRead(let stamp, let path):
       stamp > Store.form
         ? "\(path) is of form \(stamp) (its PRAGMA user_version), later than form \(Store.form), the last this server "
           + "reads: nothing in it was changed; start the server that wrote it, or a later one"
         : "\(path) has PRAGMA user_version \(stamp), which no server of this repository wrote: nothing in it was "
           + "changed; look at what wrote it"
-    case .notConverted(let path, let cause):
-      "converting \(path) to form \(Store.form) failed, and the file is as it was: \(cause)"
     }
   }
 }
@@ -100,31 +103,20 @@ public final class Store: Sendable {
 
   private let database: SQLiteDatabase
 
-  /// The form of the file this build writes, its `PRAGMA user_version`. The form before it has no stamp.
-  static let form: Int64 = 2
+  /// The form of the file this build reads and writes, its `PRAGMA user_version`.
+  static let form: Int64 = 1
 
   private static let noteColumns: SQL = "id, versions, deleted, blob, updated_at"
 
-  /// What the opening of the database did to its file.
-  private enum Opening {
-    case asItStood
-    case made
-    case converted(notes: Int)
-  }
-
-  /// Opens the database at `path`, making it and its tables when they are not there. A file of the form before is
-  /// converted. One line of `log` says that it did either.
+  /// Opens the database at `path`. A file that is not there or has no table is made a new, empty database, which one line
+  /// of `log` says; one of another form is refused.
   public init(path: String, log: Logger) async throws {
     database = try SQLiteDatabase(path: path, file: .madeIfMissing)
     do {
       let started = ContinuousClock.now
-      let opening = try await Store.bringToForm(database, path: path)
-      let took = Int((ContinuousClock.now - started) / .milliseconds(1))
-      switch opening {
-      case .asItStood: break
-      case .made: log.info("made a new, empty database at \(path) in \(took)ms")
-      case .converted(let notes):
-        log.info("converted \(path) to form \(Store.form): \(notes) notes in \(took)ms")
+      if try await Store.makeTablesOfANewFile(in: database, path: path) {
+        let took = Int((ContinuousClock.now - started) / .milliseconds(1))
+        log.info("made a new, empty database at \(path) in \(took)ms")
       }
     } catch {
       await database.close()
@@ -132,84 +124,52 @@ public final class Store: Sendable {
     }
   }
 
-  /// Makes the tables of a new file, or converts a file of the form before, in one transaction with the stamp.
-  private static func bringToForm(_ database: SQLiteDatabase, path: String) async throws -> Opening
+  /// Makes the tables and the stamp of a file with neither, in one transaction. Returns whether it did: false where the
+  /// file is of this form already.
+  private static func makeTablesOfANewFile(in database: SQLiteDatabase, path: String) async throws
+    -> Bool
   {
     try await database.write { tx in
       let stamp: Int64 = try tx.value("PRAGMA user_version") ?? 0
-      guard stamp != form else { return .asItStood }
+      guard stamp != form else { return false }
       guard stamp == 0 else { throw StoreError.formNotRead(stamp: stamp, path: path) }
-      let holdsNotes =
-        try tx.value(
-          "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'notes')")
-        ?? false
-      let opening: Opening
-      if holdsNotes {
-        do {
-          opening = .converted(notes: try convertNotes(in: tx))
-        } catch {
-          throw StoreError.notConverted(path: path, cause: String(describing: error))
-        }
-      } else {
-        try makeNotes(in: tx)
-        try makeRevisionsAndKeyring(in: tx)
-        opening = .made
-      }
+      let tables: Int64 =
+        try tx.value("SELECT count(*) FROM sqlite_schema WHERE type = 'table'") ?? 0
+      guard tables == 0 else { throw StoreError.tablesWithoutStamp(path: path) }
+      try tx.execute(
+        """
+        CREATE TABLE notes (
+          id         TEXT PRIMARY KEY,
+          version    INTEGER NOT NULL,
+          versions   TEXT NOT NULL,
+          seq        INTEGER NOT NULL UNIQUE,
+          deleted    INTEGER NOT NULL,
+          blob       BLOB,
+          updated_at INTEGER NOT NULL
+        )
+        """)
+      try tx.execute(
+        """
+        CREATE TABLE revisions (
+          note_id    TEXT NOT NULL,
+          version    INTEGER NOT NULL,
+          deleted    INTEGER NOT NULL,
+          blob       BLOB,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (note_id, version)
+        )
+        """)
+      try tx.execute(
+        """
+        CREATE TABLE keyring (
+          id      INTEGER PRIMARY KEY CHECK (id = 1),
+          version INTEGER NOT NULL,
+          blob    BLOB NOT NULL
+        )
+        """)
       try tx.execute("PRAGMA user_version = \(literal: form)")
-      return opening
+      return true
     }
-  }
-
-  /// It stays for as long as a backup of the form before does.
-  private static func convertNotes(in tx: SQLiteWriteTx) throws -> Int {
-    try tx.execute("ALTER TABLE notes RENAME TO notes_before")
-    try makeNotes(in: tx)
-    let converted = try tx.execute(
-      """
-      INSERT INTO notes (id, version, versions, seq, deleted, blob, updated_at)
-        SELECT id, version, json_object('first', version), seq, deleted, blob, updated_at
-          FROM notes_before
-      """)
-    try tx.execute("DROP TABLE notes_before")
-    return converted
-  }
-
-  /// `versions` has no default on purpose (PLAN.md, Schema).
-  private static func makeNotes(in tx: SQLiteWriteTx) throws {
-    try tx.execute(
-      """
-      CREATE TABLE notes (
-        id         TEXT PRIMARY KEY,
-        version    INTEGER NOT NULL,
-        versions   TEXT NOT NULL,
-        seq        INTEGER NOT NULL UNIQUE,
-        deleted    INTEGER NOT NULL,
-        blob       BLOB,
-        updated_at INTEGER NOT NULL
-      )
-      """)
-  }
-
-  private static func makeRevisionsAndKeyring(in tx: SQLiteWriteTx) throws {
-    try tx.execute(
-      """
-      CREATE TABLE revisions (
-        note_id    TEXT NOT NULL,
-        version    INTEGER NOT NULL,
-        deleted    INTEGER NOT NULL,
-        blob       BLOB,
-        created_at INTEGER NOT NULL,
-        PRIMARY KEY (note_id, version)
-      )
-      """)
-    try tx.execute(
-      """
-      CREATE TABLE keyring (
-        id      INTEGER PRIMARY KEY CHECK (id = 1),
-        version INTEGER NOT NULL,
-        blob    BLOB NOT NULL
-      )
-      """)
   }
 
   /// Closes the database: returns once its file is closed and its log file gone, and every later call throws.
