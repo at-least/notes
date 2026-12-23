@@ -1457,7 +1457,8 @@ final class AppModel {
 
   /// Runs an act once the acts asked for before it ended, so the store hears them in the order made: a Task started
   /// for each reaches it in no set order (two started one after the other were seen reversed). Every act is run: a
-  /// session ends only once no act is left (`loseSession`), and an edit typed after that is written all the same.
+  /// session ends only once no act is left (`loseSession`), and an edit typed into a plain note after that is written all
+  /// the same.
   @discardableResult
   func act<Answer: Sendable>(_ act: @escaping @MainActor () async -> Answer) -> Task<Answer, Never>
   {
@@ -1602,7 +1603,8 @@ final class AppModel {
       case .plain:
         .keepsTheEdit(in: run.copy, bringsBack: session?.deletedHere.contains(id) == false)
       case .openLocked:
-        // What was typed into a locked note goes into no plain one
+        // No copy in the clear of what was typed into a locked note. A row that is plain again by now takes it all the
+        // same (PLAN.md, Editing)
         .dropsTheEdit
       }
     let answer = try await store.writeEdit(
@@ -2031,6 +2033,8 @@ final class AppModel {
   /// is no longer the account's.
   ///
   /// Any other answer, and a seal or a write that fails, leaves the note open on the blob it had.
+  ///
+  /// How the open ends, or nil once its end has landed: the session's, or the note's opening on its new blob.
   private func moveToSessionsPassword(
     _ id: String, _ copy: OpenCopy, under current: String, _ generation: UInt
   ) async -> OpenEnd? {
@@ -2055,10 +2059,12 @@ final class AppModel {
           session.show(OpenCopy(key: key, text: copy.text, blob: sealed), for: id)
           session.adopt([moved])
         }
+        // Before the reads: the note is open from here on, and can be locked again as they run
+        landOpen(.opened, of: id, generation)
         await readList(generation)
         await setUpDetail(generation)
         scheduleSync(generation)
-        return .opened
+        return nil
       } catch {
         logFailure(error)
         guard generation == routeGeneration else { return nil }
@@ -2090,10 +2096,7 @@ final class AppModel {
       end, standing: selectedHere ? session?.selected?.locked : nil)
     land(generation, password: outcome.password) { session in
       session.opening.remove(id)
-      // A note that opened may be locked again by now, and shows what that left
-      if selectedHere, end != .opened || session.openCopies[id] != nil {
-        session.selected?.locked = outcome.locked
-      }
+      if selectedHere { session.selected?.locked = outcome.locked }
     }
   }
 
@@ -2285,25 +2288,22 @@ final class AppModel {
 
   // MARK: Reads
 
-  /// True when the read landed.
-  @discardableResult
-  private func readList(_ generation: UInt) async -> Bool {
-    guard generation == routeGeneration else { return true }
+  private func readList(_ generation: UInt) async {
+    guard generation == routeGeneration else { return }
     lastListRead &+= 1
     let read = lastListRead
     do {
       let rows = try await store.notes()
       // Superseded by a read issued after it in the same session, which lands a list at least as new.
-      guard read == lastListRead else { return true }
+      guard read == lastListRead else { return }
       land(generation) { session in
         session.list(rows)
       }
     } catch {
       recordRefusal(.read, error, generation)
-      return false
+      return
     }
     endRefusal(of: .read, generation)
-    return true
   }
 
   /// A derivation is slow enough to be felt on the main actor, so it runs off it.

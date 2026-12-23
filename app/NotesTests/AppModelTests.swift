@@ -746,9 +746,12 @@ struct AppModelTests {
     #expect(!said.contains { $0.contains("private word") })
   }
 
-  /// The key reaches the editor once the session has ended, before its view is gone; its turn comes in the next one.
+  /// The key reaches the editor once the session has ended, before its view is gone. A plain note's edit has its turn in
+  /// the next session; an open locked note's is refused as it is typed, and has none.
   @Test(arguments: [false, true])
-  func anEditWhoseTurnComesOnceItsSessionIsGoneIsWrittenOrTheLogSaysWhyNot(isOpenLockedNote: Bool)
+  func anEditTypedOnceItsSessionIsGoneIsWrittenIntoAPlainNoteOrTheLogSaysWhyNot(
+    isOpenLockedNote: Bool
+  )
     async throws
   {
     defer { keychain.delete() }
@@ -1541,8 +1544,8 @@ struct AppModelTests {
       "the open copy went on sealing under the old password")
   }
 
-  /// The open moves the note to the session's password and reads the list before it ends: a long one, so that the press
-  /// made as the note is shown is over by then.
+  /// The note is locked again as soon as it is shown open: its open moves it to the session's password, and reads the list
+  /// after that.
   @Test
   func aLeftNoteLockedAgainWhileItsOpenEndsStaysLockedWithItsUnlock() async throws {
     defer { keychain.delete() }
@@ -1551,27 +1554,21 @@ struct AppModelTests {
     model.select(left.id)
     await model.settled()
     try await waitUntil("the open's failure") { model.detail?.lockedLine?.failure != nil }
-    try await exec(
-      "INSERT INTO notes WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 20000) "
-        + "SELECT printf('%08d-0000-4000-8000-000000000000', x), 'one of many', NULL, 1, 1, 0, 0, 0 FROM n"
-    )
-    var isLockedAgain = false
+    var isPressed = false
     func pressOnceOpen() {
       afterTheNextChange(ofTheRouteOf: model) {
         guard model.isOpen(left.id) else { return pressOnceOpen() }
         model.pressLock()
-        Task {
-          await model.settled()
-          isLockedAgain = !model.isOpen(left.id) && model.notes.count < 20_000
-        }
+        isPressed = true
       }
     }
     pressOnceOpen()
 
     await model.openLockedNote(id: left.id, password: "another password 12")
-    try #require(isLockedAgain, "the open ended before the press did")
-    #expect(model.detail == .lockedLook(LockedLine()), "the locked note offers no Unlock")
+    try await waitUntil("the press") { isPressed }
     await model.settled()
+    #expect(!model.isOpen(left.id))
+    #expect(model.detail == .lockedLook(LockedLine()), "the locked note offers no Unlock")
   }
 
   @Test
@@ -3259,28 +3256,23 @@ struct AppModelTests {
     #expect(copiedTexts(model) == [])
   }
 
-  /// The note is left and opened again as the edit's write has ended and the list is not read yet.
+  /// The note is left and opened again once the edit is written, and no read of the list has landed since.
   @Test
   func aNoteLeftAndOpenedAgainBeforeTheListIsReadShowsTheEditAndTypingOnMakesNoCopy() async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let other = try await noted(model, "other")
     let id = try await noted(model, "A")
-    let release = holdTheActs(of: model)
-    try type("Ab", into: id, of: model)
-    var shown: String?
-    afterTheNextChange(ofTheRouteOf: model) {
-      #expect(model.notes.first { $0.id == id }?.text == "A", "the list was read already")
-      model.select(other)
-      model.select(id)
-      shown = model.detail?.text
-      model.editTyped(id: id, in: .plain, from: shown ?? "", to: (shown ?? "") + "c")
-    }
-    release()
-    try await waitUntil("the return to the note") { shown != nil }
-
+    try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
+    try await edit("Ab", into: id, of: model)
+    try #require(model.notes.first { $0.id == id }?.text == "A", "a read of the list landed")
+    model.select(other)
     await model.settled()
-    #expect(shown == "Ab", "the editor shows the text from before the edit")
+    model.select(id)
+    #expect(model.detail?.text == "Ab", "the editor shows the text from before the edit")
+
+    try await readTheListAgain(spoiled: other)
+    try await edit((model.detail?.text ?? "") + "c", into: id, of: model)
     #expect(Set(try await storedRows().map(\.text)) == ["Abc", "other"])
   }
 

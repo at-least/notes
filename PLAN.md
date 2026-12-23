@@ -400,11 +400,11 @@ meanwhile, until asking makes no act, for `Waits.quit` at most: AppKit would end
 ends the wait, the log names the notes whose typing was not written, and those whose lock was not. The end of a session
 asks and waits the same way, with no bound, but for no Lock press, as it seals nothing more. An edit's text is shown the
 moment it is typed (`editTyped`), on an open copy as on a plain note and over a refused edit's text: the detail shows it
-until a read of the list lands with no edit of the note left waiting, whatever the row holds by then; a refused edit's
-stands until the store takes one. A read of the list lands only when no later one was issued in the session, the store's
-reads running side by side. The notes screen is entered only once its list is read and its empty notes discarded, so no
-frame shows it empty or without a selection. After a sync a copy is closed only against a read of its own row made after
-the sync's read of the list.
+until a read of the list lands with no edit of the note left waiting, whatever the row holds by then, or until a sync
+closes the open copy it was typed into; a refused edit's stands until the store takes one. A read of the list lands only
+when no later one was issued in the session, the store's reads running side by side. The notes screen is entered only
+once its list is read and its empty notes discarded, so no frame shows it empty or without a selection. After a sync a
+copy is closed only against a read of its own row made after the sync's read of the list.
 
 ```sql
 CREATE TABLE notes (
