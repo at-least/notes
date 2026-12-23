@@ -122,6 +122,8 @@ func aWrongSinceIsRefusedWithWhatItIsToBeAndWhatWasSent(since: String, named: St
     #expect(total == 1200)
     for path in [
       "/v1/changes?since=0", "/v1/changes?since=0&limit=5", "/v1/changes?since=0&limit=abc",
+      // The first `since` counts, wherever it stands
+      "/v1/changes?limit=5&since=0", "/v1/changes?since=0&since=9999",
     ] {
       let answer = try changePage(try await c.send("GET", path))
       #expect(
