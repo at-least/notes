@@ -32,7 +32,7 @@ These are settled; do not reopen them in code or in questions.
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
 | boss has Swift 6.4.3, installed by swiftly | measured 2026-12-22 |
-| notes is not installed on boss: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled | told 2026-12-14 |
+| notes is not installed on boss: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled. Nothing of it is carried over, nor any account or app's store of before: notes starts over, every device gets the new app fresh, and that copy is the owner's to delete | told 2026-12-14, the starting over 2026-12-23 |
 | A hung connection holds the editor and the forms for at most 20 s (the app's own `URLSession`, idle between packets) | guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
@@ -54,9 +54,9 @@ These are settled; do not reopen them in code or in questions.
                                                   NAS (snapshots)
 
 Not installed (since 2026-12-14, on the owner's word): the unit, the binary, the Caddy site and the dataset are gone
-from boss, and the NAS no longer pulls the database. The last copy of the database is on the NAS,
-`/vault/db/notes/notes.db`. The design above is what an install builds again: a dataset or folder for the database,
-the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
+from boss, and the NAS no longer pulls the database. Nothing is carried over: the last copy of the database, on the NAS
+at `/vault/db/notes/notes.db`, is the owner's to delete. The design above is what an install builds again: a dataset or
+folder for the database, the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 ```
 
 - The server stores opaque blobs plus the metadata it serves: id, versions, deleted, updated_at, and two numbers of its
@@ -727,24 +727,9 @@ a change whose tree is recorded is merged on that record.
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
    `onegate test` on boss.
-2. **Deploy**. This server is installed only after an app that speaks `/v2` is on every device: any other gets a 410 to
-   all it sends, and does not sync until it is replaced. No server from before `/v2` is installed again: beside the apps
-   up to 51e1f9c it can put an older text over a newer one with no copy after its database went back, as both compare
-   version numbers of before with those of after. Installed again it would meet that at once, as the devices hold more
-   than any copy of the database does.
-   The database is the backup's copy: with the service stopped and no `notes.db`, `-wal` or `-shm` of another database in
-   `/srv/db/notes/`, look beside the original for a `-wal` and a `-shm`, and copy `notes.db` there with each that is
-   found; the original stays. The last saves may be in the `-wal` alone. The server converts the copy at its first start
-   (Schema, Conversion). Its journal then holds the line `converted` with the count of the copy's notes. The line alone
-   does not prove the copy whole: one made without its `-wal` converts too, with fewer notes or older ones. So the count
-   is held against `select count(*) from notes` on the original, read with `sqlite3 -readonly`, as without that option
-   `sqlite3` writes the `-wal` into the original and removes it. Where the counts differ, the copy is not whole. Equal
-   counts may still hide older texts, which only the `-wal` copied with it rules out.
-   The line `made a new, empty database` in its place says that the server found no table `notes` at the path it names,
-   as the copy is elsewhere or is not whole; that server has no notes, though `/healthz` answers `ok` there too.
-   After either sign of a copy that is not whole the service is stopped, the database at that path is moved aside with
-   its `-wal` and `-shm`, and not deleted, as a device may have saved into it, and the copy is made again.
-   What a copy takes back is said in the Server contract.
+2. **Deploy**. The server starts with no database and makes one: its first start logs `made a new, empty database`
+   (Records). At any later start that line says that no database was at the path it names; `/healthz` answers `ok` there
+   too.
    `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
    `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`); a `notes.example.com` block in
    dotfiles `debian/boss/Caddyfile`. The database's backup was the NAS's hourly zrepl pull of
@@ -753,6 +738,22 @@ a change whose tree is recorded is merged on that record.
    Gate: from the mini, `curl -fsS https://notes.example.com/healthz` prints `ok`, and `systemctl is-active notes` on
    boss prints `active`. Since 2026-12-14 nothing is installed (the owner had it removed), so this gate applies when
    notes is installed again.
+
+   **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand:
+   1. The service is stopped. What stands in `/srv/db/notes/` is moved aside, `notes.db` with its `-wal` and `-shm`, and
+      not deleted, as it may hold saves the snapshot does not.
+   2. `notes.db` is copied there from the snapshot, with the `-wal` and the `-shm` that stand beside it: the last saves
+      may be in the `-wal` alone.
+   3. Before the service starts, the copy is held against the original in the snapshot, each read with
+      `sqlite3 -readonly <path> "select (select count(*) from revisions), (select version from keyring)"`. Where the
+      answers differ the copy is not whole, and is made again. `revisions` is counted and not `notes`, as it gains a row
+      at each accepted put: a copy without its `-wal` can hold every note and an older text of one. Without `-readonly`,
+      `sqlite3` writes the `-wal` into the file and removes it. An original with no `-wal` beside it, in a folder that
+      cannot be written, opens only as `"file:<path>?immutable=1"`, which is for that case alone: it leaves a `-wal` out
+      without a word.
+   4. The service is started. A line `made a new, empty database` now says that the copy is not at the server's path.
+
+   What the devices then find is said in the Server contract, "What a restore takes back".
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
 4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. The fake `NotesAPI` that applies the
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
