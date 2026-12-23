@@ -62,7 +62,7 @@ private struct Values: Decodable {
   }
 
   /// Whether `put` is made of such values.
-  static func make(_ put: Data) -> Bool {
+  static func canMake(_ put: Data) -> Bool {
     // Decoded, a blob that is missing is one that is null
     guard let fields = try? JSONSerialization.jsonObject(with: put) as? [String: Any],
       fields.keys.contains("blob"),
@@ -79,10 +79,10 @@ private struct Values: Decodable {
 /// the `bodies`, it would never run.
 @Test func theTablesCasesAreMadeOfValuesAndItsBodiesAreNot() throws {
   for test in try Case.all(of: ["cases"]) {
-    #expect(Values.make(test.put), "\(test.name): it belongs to bodies")
+    #expect(Values.canMake(test.put), "\(test.name): it belongs to bodies")
   }
   for test in try Case.all(of: ["bodies"]) {
-    #expect(!Values.make(test.put), "\(test.name): it belongs to cases")
+    #expect(!Values.canMake(test.put), "\(test.name): it belongs to cases")
   }
 }
 

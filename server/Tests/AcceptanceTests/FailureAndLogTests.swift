@@ -187,7 +187,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
-/// Of the refused put's base the line holds the numbers of epochs the row has too, and none of the rest of its text.
+/// Of the refused put's base the line holds the numbers of the epochs in which it is behind the row, and none of the rest
+/// of its text.
 @Test func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async throws {
   try await withServer { s in
     try await placeNote(
@@ -202,6 +203,28 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     #expect(
       line.hasSuffix(": base is behind the row in e1 (2, the row 3), e2 (none, the row 5)"),
       "logged \(line)")
+  }
+}
+
+/// A row holds as many epochs as its saves have had, so the line has a bound of its own.
+@Test func aConflictsLogLineNamesFourEpochsAndSaysHowManyMoreThereAre() async throws {
+  try await withServer { s in
+    try await placeNote(
+      s, id: noteA, version: 9, versions: ["e1": 1, "e2": 2, "e3": 3, "e4": 4, "e5": 5, "e6": 6],
+      deleted: false, blob: blobOf("x"))
+    let four = "e1 (none, the row 1), e2 (1, the row 2), e3 (none, the row 3), e4 (none, the row 4)"
+    let refused: [(base: [String: Int64], reason: String)] = [
+      (["e2": 1], "\(four) and 2 more"),
+      (["e2": 1, "e5": 5, "e6": 6], four),
+    ]
+    for (base, reason) in refused {
+      _ = s.loggedLines()
+      let answer = try await s.client.putNote(id: noteA, base: base, blob: blobOf("y"))
+      #expect(answer.status == 409, "\(answer.text)")
+      let lines = s.loggedLines()
+      let line = try #require(lines.count == 1 ? lines.first : nil, "logged \(lines)")
+      #expect(line.hasSuffix(": base is behind the row in \(reason)"), "logged \(line)")
+    }
   }
 }
 

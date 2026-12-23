@@ -776,9 +776,10 @@ What is kept, and the query that reads it:
 
 - Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the `notes` unit's journal: method, path, status, duration in
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
-  note's 409, the epochs of the row in which `base` has a lower number or none, each with both numbers, and nothing else
-  of `base`; for the keyring's, the `base_version` sent and the stored version; a 404 or 405 the routes answer has none). A store
-  failure's cause is its own line before it, in the same journal. No body, blob or key.
+  note's 409, the epochs of the row in which `base` has a lower number or none, each with both numbers, at most four of
+  them and then how many more there are, and nothing else of `base`; for the keyring's, the `base_version` sent and the
+  stored version; a 404 or 405 the routes answer has none). A store failure's cause is its own line before it, in the
+  same journal. No body, blob or key.
   `ssh boss journalctl -u notes --since -7d`
 - What a start did to the database's file, before its `listening` line: `converted`, with the file's path and how many
   notes, for a file of the form before; `made a new, empty database at`, with the path, where there was no file, or one

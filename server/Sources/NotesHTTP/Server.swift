@@ -185,13 +185,18 @@ private func refusal(of error: any Error) -> String {
 private let notTheJSONWanted =
   "bad JSON body: it must be a JSON object, and each number in it an integer that 64 bits hold"
 
-/// Why a note's put was refused with the row: the epochs of the row that `base` is behind in. What else `base` holds is
-/// its sender's text and stays out of the log.
+/// Why a note's put was refused with the row: the epochs of the row that `base` is behind in, four at most and then how
+/// many more, as nothing bounds how many a row holds. What else `base` holds is its sender's text and stays out of the
+/// log.
 private func conflictReason(_ base: SavedVersions, _ row: SavedVersions) -> String {
-  let epochs = base.epochsBehind(row).map { behind in
-    "\(behind.epoch) (\(behind.own.map(String.init) ?? "none"), the row \(behind.other))"
+  let behind = base.epochsBehind(row)
+  let named = behind.prefix(4)
+  let names = named.map { epoch, own, other in
+    "\(epoch) (\(own.map(String.init) ?? "none"), the row \(other))"
   }
-  return "base is behind the row in " + epochs.joined(separator: ", ")
+  let more = behind.count - named.count
+  return "base is behind the row in " + names.joined(separator: ", ")
+    + (more > 0 ? " and \(more) more" : "")
 }
 
 /// The server's whole API over one database: the routes, their answers, and one log line per request. It never logs
