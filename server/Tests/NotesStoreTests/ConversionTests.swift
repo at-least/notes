@@ -186,19 +186,28 @@ private func contents(of path: String) async throws -> [String] {
     #expect(try await contents(of: path) == converted)
 
     let new = folder.appendingPathComponent("new.db").path
-    try await withStore(at: new, log: lines.logger(from: .trace)) { _ in }
-    let logged = lines.take()
-    #expect(logged.count == 1, "\(logged)")
-    #expect(
-      logged.first?.hasPrefix("made a new, empty database at \(new) in ") == true, "\(logged)")
-    try await withStore(at: new, log: lines.logger(from: .trace)) { _ in }
-    #expect(lines.take().isEmpty, "a file that was there already was said to be new")
+    try await withStore(at: new) { _ in }
     let made = try await contents(of: new)
     let isRow = { (line: String) in
       ["notes ", "revisions ", "keyring "].contains { line.hasPrefix($0) }
     }
     #expect(
       converted.filter { !isRow($0) } == made, "a converted file is not laid out as a new one")
+  }
+}
+
+/// A backup's copy put under another name shows by it: that server answers, and has no notes.
+@Test func aStartThatMakesANewDatabaseSaysSoInOneLineWithItsPath() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let lines = KeptLines()
+    try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
+    let logged = lines.take()
+    #expect(logged.count == 1, "\(logged)")
+    #expect(
+      logged.first?.hasPrefix("made a new, empty database at \(path) in ") == true, "\(logged)")
+    try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
+    #expect(lines.take().isEmpty, "a file that was there already was said to be new")
   }
 }
 

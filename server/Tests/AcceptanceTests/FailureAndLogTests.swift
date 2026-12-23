@@ -187,7 +187,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
-/// A request's text of up to 4 MiB stays out of the log: of the base, what the row has too and no more.
+/// Of the refused put's base the line holds the numbers of epochs the row has too, and none of the rest of its text.
 @Test func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async throws {
   try await withServer { s in
     try await placeNote(

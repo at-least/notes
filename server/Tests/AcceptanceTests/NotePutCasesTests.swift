@@ -48,7 +48,8 @@ private struct Case: CustomTestStringConvertible {
   }
 }
 
-/// What a stand-in for the server takes: a put whose every field is of its type, and its base a version's form.
+/// What a stand-in for the server takes: a put whose every field is of its type, its base of a version's form, and its
+/// content a living note's blob or that it is deleted.
 private struct Values: Decodable {
   var base: Versions
   var sameAsBase: Bool
@@ -60,7 +61,7 @@ private struct Values: Decodable {
     case sameAsBase = "same_as_base"
   }
 
-  /// Whether `put` is made of such values, a living note's blob being there and a deleted one's not.
+  /// Whether `put` is made of such values.
   static func make(_ put: Data) -> Bool {
     // Decoded, a blob that is missing is one that is null
     guard let fields = try? JSONSerialization.jsonObject(with: put) as? [String: Any],

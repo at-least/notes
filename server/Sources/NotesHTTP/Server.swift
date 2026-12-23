@@ -411,7 +411,8 @@ public struct Server: Sendable {
         body.writeBuffer(&part)
       }
     } catch {
-      return .failure(Refused(reply: .refused(.badRequest, "bad JSON body")))
+      return .failure(
+        Refused(reply: .refused(.badRequest, "the body could not be read to its end")))
     }
     return .success(Data(body.readableBytesView))
   }
