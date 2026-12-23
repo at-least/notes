@@ -26,6 +26,7 @@ These are settled; do not reopen them in code or in questions.
 |---|---|
 | Total notes fit on every device (thousands, text only) | guessed |
 | No images or attachments in v1 | guessed |
+| No database of notes went back in time or began anew under a server of the form before `versions` (up to 2026-12-14) while a device held synced notes. If one did, its numbers were given twice, and `first` counts them as one epoch: two texts may share a name, and the older one may replace the newer with nobody told | guessed 2026-12-23 |
 | Every client is on the user's tailnet when it syncs | stated by user (Tailscale-only access), measured: the server and the iPhone are on it |
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
@@ -59,8 +60,8 @@ the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
 ```
 
 - The server stores opaque blobs plus the metadata it serves: id, versions, deleted, updated_at, and two numbers of its
-  own that no response carries: `seq`, for ordering and paging, and `version`, a note's own count, which rises at each put. It
-  never sees a key or plaintext, so it has no auth of its own: the tailnet is its boundary, the same as ferry in the
+  own that no response carries: `seq`, for ordering and paging, and `version`, a note's own count (Schema).
+  It never sees a key or plaintext, so it has no auth of its own: the tailnet is its boundary, the same as ferry in the
   Caddyfile.
 - Each client keeps every note locally in plaintext, in its app container (iOS Data Protection; FileVault on the
   Mac). Search runs locally. Encryption happens at the network boundary in `NotesCore`.
@@ -150,9 +151,9 @@ devices.
 
 - a **covers** b when for each epoch of b, a has the same or a higher number. In one epoch a note's saves are one chain,
   each made by a device that had seen the one before, so the highest number stands for all below it.
-- A save says what it was made from, `base`. It is accepted when there is no row or `base` covers the row's `versions`:
-  whoever made it had seen what stands there. Two versions of which neither covers the other are two texts made apart,
-  and their numbers say nothing of which is newer.
+- A save says what it was made from, `base`. One that covers the row's `versions` was made by a device that had seen
+  what stands there. Two versions of which neither covers the other are two texts made apart, and their numbers say
+  nothing of which is newer.
 - `versions` gains an entry at each start of the server under which the note is saved, some 40 bytes, and never loses
   one: without an entry of the row's, a save whose maker had not seen that text would cover the row and replace it.
 - The epoch `first` stands for every start before notes had `versions` (Schema, Conversion).
@@ -726,14 +727,17 @@ a change whose tree is recorded is merged on that record.
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
    `onegate test` on boss.
-2. **Deploy**. No server is installed until an app that speaks `/v2` is on every device: the apps up to 51e1f9c compare
-   version numbers of a database that went back with those from before, and can put an older text over a newer one with no
-   copy. The first install is itself such a case, as the devices hold more than any copy of the database does.
+2. **Deploy**. This server is installed once an app that speaks `/v2` is on every device: any other gets a 410 to all it
+   sends, and does not sync until it is replaced. No server from before `/v2` is installed again: beside the apps up to
+   51e1f9c it can put an older text over a newer one with no copy after its database went back, as both compare version
+   numbers of before with those of after. The first install is itself such a case, as the devices hold more than any copy
+   of the database does.
    The database is the backup's copy: with the service stopped and no `notes.db`, `-wal` or `-shm` of another database in
    `/srv/db/notes/`, copy `notes.db`, with its `-wal` and `-shm` where there are any, there; the original stays. The server
    converts the copy at its first start (Schema, Conversion). Its journal then holds the line `converted` with the count of
-   the copy's notes. The line `made a new, empty database` in its place says that the copy is not where the server looks,
-   by its name or its folder, and that server has no notes, though `/healthz` answers `ok` there too.
+   the copy's notes. The line `made a new, empty database` in its place says that the server found no table `notes` at
+   the path it names, as the copy is elsewhere or is not whole; that server has no notes, though `/healthz` answers `ok`
+   there too. Then the service is stopped, what the server made at that path is taken away, and the copy is made again.
    What a copy takes back is said in the Server contract.
    `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
    `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`); a `notes.example.com` block in
@@ -777,8 +781,8 @@ What is kept, and the query that reads it:
   failure's cause is its own line before it, in the same journal. No body, blob or key.
   `ssh boss journalctl -u notes --since -7d`
 - What a start did to the database's file, before its `listening` line: `converted`, with the file's path and how many
-  notes, for a file of the form before; `made a new, empty database at`, with the path, where no database was; no line
-  for a file of this form. `ssh boss "journalctl -u notes -g 'converted|made a new'"`
+  notes, for a file of the form before; `made a new, empty database at`, with the path, where there was no file, or one
+  without a table `notes`; no line for a file of this form. `ssh boss "journalctl -u notes -g 'converted|made a new'"`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
