@@ -967,6 +967,25 @@ struct AppModelTests {
   }
 
   @Test
+  func anEmptyNoteLeftAndSelectedAgainAtOnceTakesWhatIsTyped() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    await model.openNewNote()
+    let id = try #require(model.selectedNoteID, "New Note selected nothing")
+    await model.settled()
+    let release = holdTheActs(of: model)
+    model.select(other)
+    model.select(id)
+    try type("typed", into: id, of: model)
+
+    release()
+    await model.settled()
+    #expect(try await stored(id)?.text == "typed", "the note was discarded under its editor")
+    #expect(model.detail?.text == "typed")
+  }
+
+  @Test
   func anEmptyNoteLeftAfterItsUploadBecomesATombstoneTheSyncPushes() async throws {
     defer { keychain.delete() }
     let model = try await launched()

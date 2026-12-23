@@ -1300,7 +1300,8 @@ final class AppModel {
       }
     }
     act {
-      if let left, await self.discard(left, generation) {
+      // A note selected again by now is in the editor, and takes keys
+      if let left, self.selectedNoteID != left, await self.discard(left, generation) {
         await self.readList(generation)
         self.scheduleSync(generation)
       }

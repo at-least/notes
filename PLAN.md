@@ -453,20 +453,20 @@ them to one who comes back, and goes on from them. The Mac's editor keeps the te
 composes in it: the words then come typed over that text, and a composing that ends with nothing typed gives way to the
 note's text. The text is what tells: a pull keeps the row's `revision`, and an answered push moves `base_version` alone.
 A row that holds the typed text already makes no copy. An empty note is discarded when it is left (the selection moves
-off it or clears) and each time the notes screen is entered, by the store's one rule (`discardEmptyNote`): a
-never-uploaded row is removed, an uploaded one becomes a tombstone, and a note with text or a locked one stays. A write
-the store refuses keeps the typed text on screen and says "Notes couldn't save this change. Your next change saves the
-note." — red, where the user is, no retry button: the next change writes the whole text again, and leaving the note
-drops it (the row too, once it is empty); an open locked note's refused write is the same: the copy stays open, the
-typing stays on screen. A read the store refuses keeps the list as it was and says "Notes couldn't load your notes. It
-will try again." The edit's stands under the open note; a refused create ("Notes couldn't create a note. Try again."),
-delete ("Notes couldn't delete the note. Try again.") or undo ("Notes couldn't undo the delete. Try again.") says it in
-the attention line instead, where it happened; a refused read stands under the open note, or in the attention line when
-none is open. Each ends with the next attempt of its own kind that lands (an edit's also when its note is left, an
-undo's also when its offer ends). Only the sync trigger waits 2 s. Deleting a note with `base_version = 0` removes the
-local row; otherwise it becomes a tombstone (`deleted = 1`, no content). `deleteNote` deletes a living row alone and
-returns it as it stood, which the undo restores: a delete of a row already deleted here (a tombstone waiting to upload)
-writes nothing, says nothing and offers no undo.
+off it or clears, and is not on it again by the turn of that act) and each time the notes screen is entered, by the
+store's one rule (`discardEmptyNote`): a never-uploaded row is removed, an uploaded one becomes a tombstone, and a note
+with text or a locked one stays. A write the store refuses keeps the typed text on screen and says "Notes couldn't save
+this change. Your next change saves the note." — red, where the user is, no retry button: the next change writes the
+whole text again, and leaving the note drops it (the row too, once it is empty); an open locked note's refused write is
+the same: the copy stays open, the typing stays on screen. A read the store refuses keeps the list as it was and says
+"Notes couldn't load your notes. It will try again." The edit's stands under the open note; a refused create ("Notes
+couldn't create a note. Try again."), delete ("Notes couldn't delete the note. Try again.") or undo ("Notes couldn't
+undo the delete. Try again.") says it in the attention line instead, where it happened; a refused read stands under the
+open note, or in the attention line when none is open. Each ends with the next attempt of its own kind that lands (an
+edit's also when its note is left, an undo's also when its offer ends). Only the sync trigger waits 2 s. Deleting a note
+with `base_version = 0` removes the local row; otherwise it becomes a tombstone (`deleted = 1`, no content).
+`deleteNote` deletes a living row alone and returns it as it stood, which the undo restores: a delete of a row already
+deleted here (a tombstone waiting to upload) writes nothing, says nothing and offers no undo.
 
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
