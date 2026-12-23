@@ -67,7 +67,7 @@ public enum StoreError: Error, Equatable {
   case emptyBlob
   /// Only a living content that has versions can be put back under them.
   case nothingToPutBack
-  /// The note's count, or the number its base has in this epoch, is the largest there is.
+  /// The number of the note's last save, or the one its base has in this epoch, is the largest there is.
   case noNextNumber
   /// The file has tables and no stamp (its `PRAGMA user_version` is 0): a database from before this server.
   case tablesWithoutStamp(path: String)
@@ -140,24 +140,24 @@ public final class Store: Sendable {
       try tx.execute(
         """
         CREATE TABLE notes (
-          id         TEXT PRIMARY KEY,
-          version    INTEGER NOT NULL,
-          versions   TEXT NOT NULL,
-          seq        INTEGER NOT NULL UNIQUE,
-          deleted    INTEGER NOT NULL,
-          blob       BLOB,
-          updated_at INTEGER NOT NULL
+          id          TEXT PRIMARY KEY,
+          save_number INTEGER NOT NULL,
+          versions    TEXT NOT NULL,
+          seq         INTEGER NOT NULL UNIQUE,
+          deleted     INTEGER NOT NULL,
+          blob        BLOB,
+          updated_at  INTEGER NOT NULL
         )
         """)
       try tx.execute(
         """
         CREATE TABLE revisions (
-          note_id    TEXT NOT NULL,
-          version    INTEGER NOT NULL,
-          deleted    INTEGER NOT NULL,
-          blob       BLOB,
-          created_at INTEGER NOT NULL,
-          PRIMARY KEY (note_id, version)
+          note_id     TEXT NOT NULL,
+          save_number INTEGER NOT NULL,
+          deleted     INTEGER NOT NULL,
+          blob        BLOB,
+          created_at  INTEGER NOT NULL,
+          PRIMARY KEY (note_id, save_number)
         )
         """)
       try tx.execute(
@@ -203,31 +203,31 @@ public final class Store: Sendable {
     let (deleted, blob) = Store.columns(of: content)
     return try await database.write { tx in
       let stored = try tx.row(
-        "SELECT version, \(sql: Store.noteColumns) FROM notes WHERE id = \(id)")
+        "SELECT save_number, \(sql: Store.noteColumns) FROM notes WHERE id = \(id)")
       if let current = try stored.map(Store.readNote), !base.covers(current.versions) {
         return .conflict(current: current)
       }
-      let storedVersion: Int64 = try stored.map { try $0["version"] } ?? 0
-      guard let version = base.nextNumber(over: storedVersion, under: epoch) else {
+      let lastSaveNumber: Int64 = try stored.map { try $0["save_number"] } ?? 0
+      guard let saveNumber = base.nextNumber(over: lastSaveNumber, under: epoch) else {
         throw StoreError.noNextNumber
       }
-      let versions = sameAsBase ? base : base.saved(under: epoch, as: version)
+      let versions = sameAsBase ? base : base.saved(under: epoch, as: saveNumber)
       // COALESCE answers a row for an empty table too
       guard let seq: Int64 = try tx.value("SELECT COALESCE(MAX(seq), 0) + 1 FROM notes") else {
         fatalError("the next seq was read from no row")
       }
       try tx.execute(
         """
-        INSERT INTO notes (id, version, versions, seq, deleted, blob, updated_at)
-          VALUES (\(id), \(version), \(versions.json), \(seq), \(deleted), \(blob), \(now))
-          ON CONFLICT(id) DO UPDATE SET version = excluded.version, versions = excluded.versions,
-            seq = excluded.seq, deleted = excluded.deleted, blob = excluded.blob,
-            updated_at = excluded.updated_at
+        INSERT INTO notes (id, save_number, versions, seq, deleted, blob, updated_at)
+          VALUES (\(id), \(saveNumber), \(versions.json), \(seq), \(deleted), \(blob), \(now))
+          ON CONFLICT(id) DO UPDATE SET save_number = excluded.save_number,
+            versions = excluded.versions, seq = excluded.seq, deleted = excluded.deleted,
+            blob = excluded.blob, updated_at = excluded.updated_at
         """)
       try tx.execute(
         """
-        INSERT INTO revisions (note_id, version, deleted, blob, created_at)
-          VALUES (\(id), \(version), \(deleted), \(blob), \(now))
+        INSERT INTO revisions (note_id, save_number, deleted, blob, created_at)
+          VALUES (\(id), \(saveNumber), \(deleted), \(blob), \(now))
         """)
       return .written(versions)
     }

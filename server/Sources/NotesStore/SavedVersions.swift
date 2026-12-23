@@ -50,10 +50,10 @@ public struct SavedVersions: Codable, Equatable, Sendable {
       .map { (epoch: $0.key, own: numbers[$0.key], other: $0.value) }
   }
 
-  /// The number of the next save under `epoch` made from this, over a row whose count is `version`: past both. Nil
-  /// where an Int64 holds none.
-  func nextNumber(over version: Int64, under epoch: String) -> Int64? {
-    let (number, overflow) = max(version, numbers[epoch, default: 0]).addingReportingOverflow(1)
+  /// The number of the next save under `epoch` made from this, over a row whose last save had the number `saveNumber`:
+  /// past both. Nil where an Int64 holds none.
+  func nextNumber(over saveNumber: Int64, under epoch: String) -> Int64? {
+    let (number, overflow) = max(saveNumber, numbers[epoch, default: 0]).addingReportingOverflow(1)
     return overflow ? nil : number
   }
 

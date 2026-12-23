@@ -38,7 +38,7 @@ private func withStore(_ test: (_ store: Store, _ path: String) async throws -> 
 }
 
 private struct Revision: Equatable {
-  var version: Int64
+  var saveNumber: Int64
   var deleted: Bool
   var blob: Data?
   var createdAt: Int64
@@ -61,20 +61,20 @@ private func readInAWrite(
   }
 }
 
-/// The rows of `revisions` for a note, oldest version first.
+/// The rows of `revisions` for a note, oldest save first.
 private func revisions(of note: String, in path: String) async throws -> [Revision] {
   let db = try SQLiteDatabase(path: path, file: .mustExist)
   do {
     let rows: [Revision] = try await db.read { tx in
       try tx.rows(
-        "SELECT version, deleted, blob, created_at FROM revisions WHERE note_id = \(note) ORDER BY version"
+        "SELECT save_number, deleted, blob, created_at FROM revisions WHERE note_id = \(note) ORDER BY save_number"
       )
       .map { row in
-        let version: Int64 = try row["version"]
+        let saveNumber: Int64 = try row["save_number"]
         let deleted: Bool = try row["deleted"]
         let blob: Data? = try row["blob"]
         let createdAt: Int64 = try row["created_at"]
-        return Revision(version: version, deleted: deleted, blob: blob, createdAt: createdAt)
+        return Revision(saveNumber: saveNumber, deleted: deleted, blob: blob, createdAt: createdAt)
       }
     }
     await db.close()
@@ -92,9 +92,9 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
     _ = try await save(store, noteA, from: v2, .deleted, now: 3000)
     #expect(
       try await revisions(of: noteA, in: path) == [
-        Revision(version: 1, deleted: false, blob: blobOf("v1"), createdAt: 1000),
-        Revision(version: 2, deleted: false, blob: blobOf("v2"), createdAt: 2000),
-        Revision(version: 3, deleted: true, blob: nil, createdAt: 3000),
+        Revision(saveNumber: 1, deleted: false, blob: blobOf("v1"), createdAt: 1000),
+        Revision(saveNumber: 2, deleted: false, blob: blobOf("v2"), createdAt: 2000),
+        Revision(saveNumber: 3, deleted: true, blob: nil, createdAt: 3000),
       ])
   }
 }
@@ -138,7 +138,7 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
   }
 }
 
-/// A put back moves the note's own count, the key of its revisions, and not its versions.
+/// A put back raises the note's save number, the key of its revisions, and leaves its versions as they are.
 @Test func aPutBackStoresItsRevisionAndTheSaveAfterItAnother() async throws {
   try await withStore { store, path in
     let base = try JSONDecoder().decode(SavedVersions.self, from: Data(#"{"lost":4}"#.utf8))
@@ -155,9 +155,9 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
     #expect(next.json == #"{"e":3,"lost":4}"#)
     #expect(
       try await revisions(of: noteA, in: path) == [
-        Revision(version: 1, deleted: false, blob: blobOf("v4"), createdAt: 1000),
-        Revision(version: 2, deleted: false, blob: blobOf("v4"), createdAt: 2000),
-        Revision(version: 3, deleted: false, blob: blobOf("v5"), createdAt: 3000),
+        Revision(saveNumber: 1, deleted: false, blob: blobOf("v4"), createdAt: 1000),
+        Revision(saveNumber: 2, deleted: false, blob: blobOf("v4"), createdAt: 2000),
+        Revision(saveNumber: 3, deleted: false, blob: blobOf("v5"), createdAt: 3000),
       ])
   }
 }

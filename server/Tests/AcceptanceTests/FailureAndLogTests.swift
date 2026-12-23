@@ -192,7 +192,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 @Test func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async throws {
   try await withServer { s in
     try await placeNote(
-      s, id: noteA, version: 5, versions: ["e1": 3, "e2": 5, "e3": 2], deleted: false,
+      s, id: noteA, saveNumber: 5, versions: ["e1": 3, "e2": 5, "e3": 2], deleted: false,
       blob: blobOf("x"))
     _ = s.loggedLines()
     let answer = try await s.client.putNote(
@@ -210,7 +210,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 @Test func aConflictsLogLineNamesFourEpochsAndSaysHowManyMoreThereAre() async throws {
   try await withServer { s in
     try await placeNote(
-      s, id: noteA, version: 9, versions: ["e1": 1, "e2": 2, "e3": 3, "e4": 4, "e5": 5, "e6": 6],
+      s, id: noteA, saveNumber: 9,
+      versions: ["e1": 1, "e2": 2, "e3": 3, "e4": 4, "e5": 5, "e6": 6],
       deleted: false, blob: blobOf("x"))
     let four = "e1 (none, the row 1), e2 (1, the row 2), e3 (none, the row 3), e4 (none, the row 4)"
     let refused: [(base: [String: Int64], reason: String)] = [

@@ -5,9 +5,14 @@ import Testing
 /// One case of note-put-cases.json, whose `about` says what each field is.
 private struct Case: CustomTestStringConvertible {
   struct Row: Decodable {
-    var version: Int64
+    var saveNumber: Int64
     var versions: Versions
     var deleted: Bool
+
+    private enum CodingKeys: String, CodingKey {
+      case versions, deleted
+      case saveNumber = "save_number"
+    }
   }
   struct Answer: Decodable {
     var status: Int
@@ -97,7 +102,7 @@ private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws 
       let standing = blobOf("standing")
       if let row = test.row {
         try await placeNote(
-          s, id: noteA, version: row.version, versions: row.versions, deleted: row.deleted,
+          s, id: noteA, saveNumber: row.saveNumber, versions: row.versions, deleted: row.deleted,
           blob: row.deleted ? nil : standing)
       }
       let before = try await everyRow(of: s)

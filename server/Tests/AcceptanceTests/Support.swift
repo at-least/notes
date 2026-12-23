@@ -317,9 +317,9 @@ func statements(_ served: Served, _ sql: [String]) async throws {
   }
 }
 
-/// Puts a note's row into the served database as it could stand there: `version` is its own count.
+/// Puts a note's row into the served database as it could stand there: `saveNumber` is the number of its last save.
 func placeNote(
-  _ served: Served, id: String, version: Int64, versions: Versions, deleted: Bool, blob: Data?
+  _ served: Served, id: String, saveNumber: Int64, versions: Versions, deleted: Bool, blob: Data?
 ) async throws {
   let json = String(
     decoding: try JSONSerialization.data(withJSONObject: versions, options: .sortedKeys),
@@ -329,8 +329,8 @@ func placeNote(
     try await db.write { tx in
       try tx.execute(
         """
-        INSERT INTO notes (id, version, versions, seq, deleted, blob, updated_at)
-          VALUES (\(id), \(version), \(json), 1, \(deleted), \(blob), 1)
+        INSERT INTO notes (id, save_number, versions, seq, deleted, blob, updated_at)
+          VALUES (\(id), \(saveNumber), \(json), 1, \(deleted), \(blob), 1)
         """)
     }
     await db.close()
@@ -347,9 +347,9 @@ func everyRow(of served: Served) async throws -> [String] {
     let rows: [String] = try await db.read { tx in
       try tx.values(
         """
-        SELECT 'note ' || quote(id) || quote(version) || quote(versions) || quote(seq) || quote(deleted)
+        SELECT 'note ' || quote(id) || quote(save_number) || quote(versions) || quote(seq) || quote(deleted)
             || quote(blob) || quote(updated_at) FROM notes
-          UNION ALL SELECT 'revision ' || quote(note_id) || quote(version) || quote(deleted) || quote(blob)
+          UNION ALL SELECT 'revision ' || quote(note_id) || quote(save_number) || quote(deleted) || quote(blob)
             || quote(created_at) FROM revisions
           UNION ALL SELECT 'keyring ' || quote(version) || quote(blob) FROM keyring
           ORDER BY 1

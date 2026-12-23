@@ -59,7 +59,7 @@ folder for the database, the unit and the Caddy site back in dotfiles, then `scr
 ```
 
 - The server stores opaque blobs plus the metadata it serves: id, versions, deleted, updated_at, and two numbers of its
-  own that no response carries: `seq`, for ordering and paging, and `version`, a note's own count (Schema).
+  own that no response carries: `seq`, for ordering and paging, and `save_number`, of a note's last save (Schema).
   It never sees a key or plaintext, so it has no auth of its own: the tailnet is its boundary, the same as ferry in the
   Caddyfile.
 - Each client keeps every note locally in plaintext, in its app container (iOS Data Protection; FileVault on the
@@ -160,24 +160,25 @@ devices.
 
 ```sql
 CREATE TABLE notes (
-  id         TEXT PRIMARY KEY,
-  version    INTEGER NOT NULL,          -- the note's own count: it rises at each accepted put, and is the key of
-                                        -- revisions. A put with same_as_base raises it and leaves versions as base
-  versions   TEXT NOT NULL,             -- the JSON object, its keys sorted
-  seq        INTEGER NOT NULL UNIQUE,   -- global change counter; max(seq)+1 inside the write transaction
-  deleted    INTEGER NOT NULL,          -- 0/1
-  blob       BLOB,                      -- NULL exactly when deleted = 1
-  updated_at INTEGER NOT NULL           -- unix ms, server clock
+  id          TEXT PRIMARY KEY,
+  save_number INTEGER NOT NULL,         -- the number of the note's last save: it rises at each accepted put, and is the
+                                        -- key of revisions. A put with same_as_base raises it and leaves versions as
+                                        -- base, so it is no number of versions
+  versions    TEXT NOT NULL,            -- the JSON object, its keys sorted
+  seq         INTEGER NOT NULL UNIQUE,  -- global change counter; max(seq)+1 inside the write transaction
+  deleted     INTEGER NOT NULL,         -- 0/1
+  blob        BLOB,                     -- NULL exactly when deleted = 1
+  updated_at  INTEGER NOT NULL          -- unix ms, server clock
 );
 CREATE TABLE revisions (                -- append-only; write-only in v1, read by hand with sqlite3 (a revision is put
                                         -- back by a PUT, below). Kept because hourly snapshots miss edits made within
                                         -- the hour.
-  note_id    TEXT NOT NULL,
-  version    INTEGER NOT NULL,
-  deleted    INTEGER NOT NULL,
-  blob       BLOB,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (note_id, version)
+  note_id     TEXT NOT NULL,
+  save_number INTEGER NOT NULL,
+  deleted     INTEGER NOT NULL,
+  blob        BLOB,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (note_id, save_number)
 );
 CREATE TABLE keyring (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
@@ -226,7 +227,7 @@ else 400. There is no `limit` parameter; every page is a fixed 500 rows. → 200
   empty `base` or with `deleted` true it is 400.
 - `blob` is null exactly when `deleted` is true; anything else is 400, an empty blob included: a living note's blob is
   never empty, so an empty one is a client's fault.
-- Accepted when there is no row, or `base` covers the row's `versions`. The number is one more than the row's `version`
+- Accepted when there is no row, or `base` covers the row's `versions`. The number is one more than the row's `save_number`
   (0 with no row) or than the number `base` has in this epoch, whichever is larger. The row's `versions` becomes `base` with this epoch
   at that number, or `base` alone where `same_as_base` is true: a version put back keeps its name, so a device that holds
   it, or has typed on from it, sees nothing new. The row gets a new `seq` and `revisions` a row, all in one transaction;
@@ -790,7 +791,7 @@ What is kept, and the query that reads it:
   line: there was no file, or one without a table. A start on a file of this form logs no such line.
   `ssh boss "journalctl -u notes -g 'made a new'"`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
-  `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,version,deleted,created_at,length(blob) from revisions order by created_at"'`
+  `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,save_number,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh boss journalctl -u notes -g listening`).
 - Gate passes: the full run on each system (Linux's on GitHub's machine, by `.github/workflows/gate.yml`; macOS's on the
