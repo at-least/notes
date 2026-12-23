@@ -164,7 +164,7 @@ CREATE TABLE notes (
   save_number INTEGER NOT NULL,         -- the number of the note's last save: it rises at each accepted put, and is the
                                         -- key of revisions. After an ordinary save it is the number versions has under
                                         -- that save's epoch; after one with same_as_base, which leaves versions as
-                                        -- base, it is none of them
+                                        -- base, it belongs to none of them, though it may be equal to one
   versions    TEXT NOT NULL,            -- the JSON object, its keys sorted
   seq         INTEGER NOT NULL UNIQUE,  -- global change counter; max(seq)+1 inside the write transaction
   deleted     INTEGER NOT NULL,         -- 0/1
