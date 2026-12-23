@@ -4880,6 +4880,49 @@ struct AppModelTests {
       "the change sealed a stale copy's text over another device's edit")
   }
 
+  /// The pull writes the other device's edit as the change sends its keyring, and the sync has not closed the copy yet.
+  @Test
+  func whatIsTypedOnAStaleCopyIsNotSealedOverAnotherDevicesEditThatAChangeMoved() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "typed here")
+    let sealed = try #require(try await stored(id)?.blob)
+    let elsewhere = try NotesCrypto.sealLockedNote(
+      "edited elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+    await line.beforeNextKeyringPut {
+      _ = try await otherStore().replaceLockedBlobs(
+        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
+    }
+
+    #expect(await change(model, current: "pw", new: "pw2"))
+    try #require(model.isOpen(id), "the copy was closed before the key")
+    try await edit("typed here, and on", into: id, of: model)
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(
+      try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "edited elsewhere")
+  }
+
+  @Test
+  func aNoteOpenedWhileAChangeRunsGoesOnTakingEditsUnderTheNewPassword() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+    await model.openLockedNote(id: id)
+    try #require(model.isOpen(id))
+
+    await line.releaseHeldPut()
+    #expect(await attempt.value)
+    try await edit("secret, typed on", into: id, of: model)
+    #expect(model.isOpen(id), "the first edit after the change closed the note")
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(
+      try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret, typed on")
+  }
+
   @Test
   func aChangeThatMovesANoteEndsTheSentenceOfAnEarlierAttemptOnIt() async throws {
     defer { keychain.delete() }

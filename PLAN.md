@@ -232,11 +232,12 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   (another device locked, unlocked or deleted the note) closes the copy, because its key would otherwise seal edits
   into a blob no password opens. A copy closed that way, over a row that moved, or by a keystroke that found the row
   moved, ends the note's seal here: selected, the note opens by itself again.
-- **Locked-blob writes are compare-and-swap on the blob they replace**: an edit (`replaceLockedBlobs`) writes
-  against the copy's blob and dates the row now; a re-wrap under another password (`rewrapLockedBlobs`: a change's
-  commit against the blob it read, its settle, a left note's move) edits nothing, so the row keeps its edit date and
-  its place in the list — all in one transaction when there are several. A pull's write keeps the `revision`, so the
-  blob is what tells a row moved; a moved row is never overwritten, and the write answers the rows it took.
+- **Locked-blob writes are compare-and-swap on the blob they replace**: an edit (`replaceLockedBlobs`) writes against
+  the copy's blob and dates the row now; a re-wrap under another password (`rewrapLockedBlobs`: a change's commit
+  against the blob it read, its settle, a left note's move) edits nothing, so the row keeps its edit date and its place
+  in the list — all in one transaction when there are several. A pull's write keeps the `revision`, so the blob is what
+  tells a row moved; a moved row is never overwritten, and the write answers the rows it took. An open copy goes on
+  under the new password only where it was opened from the very blob the re-wrap replaced (`Session.adopt`).
 - **The seal of a plain note is one transaction on the text the row holds** (`sealPlainNote`): the lock verifies the
   password against the keyring and makes the note's key first (the two KDFs, neither needing the text), then the store
   reads the row and writes its text sealed under that key. A pull or a keystroke that lands while the KDFs run is the

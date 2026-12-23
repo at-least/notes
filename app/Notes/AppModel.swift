@@ -447,7 +447,13 @@ struct RewrappedNote: Equatable, Sendable {
   let id: String
   let oldBlob: Data
   let newBlob: Data
-  let key: LockedNoteKey?
+  let key: LockedNoteKey
+}
+
+/// The blob a row held before it was moved to another password, and the key it is sealed under since.
+struct MovedBlob {
+  let from: Data
+  let key: LockedNoteKey
 }
 
 /// A change's write the store refused, retried before every sync and every change.
@@ -639,16 +645,19 @@ struct Session {
     notes = notes.map { written[$0.id] ?? $0 }
   }
 
-  /// The blob this device wrote into each row takes over the row's place in the list, its open copy, given the copy's new
-  /// key, and its seal here.
-  mutating func adopt(_ rows: [Note], keys: [String: LockedNoteKey?] = [:]) {
+  /// The blob this device wrote into each row takes over the row's place in the list and its seal here, and, where the
+  /// row was moved to another password, its open copy.
+  ///
+  /// Only a copy of the blob that was moved: one opened from an earlier blob, whose row a pull wrote since, would seal
+  /// its text over the other device's.
+  mutating func adopt(_ rows: [Note], moved: [String: MovedBlob] = [:]) {
     showWritten(rows)
     for row in rows {
       guard let blob = row.blob else {
         fatalError("a row this device wrote a blob into holds one; \(row.id) has none")
       }
-      if let key = keys[row.id] ?? nil, openCopies[row.id] != nil {
-        openCopies[row.id]?.key = key
+      if let moved = moved[row.id], openCopies[row.id]?.blob == moved.from {
+        openCopies[row.id]?.key = moved.key
         openCopies[row.id]?.blob = blob
       }
       if sealedHere[row.id] != nil {
@@ -1288,7 +1297,7 @@ final class AppModel {
             try NotesCrypto.makeLockedNoteKey(id: row.id, password: new)
           }
           let newBlob = try NotesCrypto.sealLockedNote(text, key: key)
-          return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: newBlob, key: nil)
+          return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: newBlob, key: key)
         }
       }
       var rewrapped: [RewrappedNote] = []
@@ -1322,7 +1331,10 @@ final class AppModel {
     land(generation) { session in
       session.keptCommit = nil
       session.adopt(
-        written, keys: Dictionary(uniqueKeysWithValues: kept.notes.map { ($0.id, $0.key) }))
+        written,
+        moved: Dictionary(
+          uniqueKeysWithValues: kept.notes.map { ($0.id, MovedBlob(from: $0.oldBlob, key: $0.key)) }
+        ))
       // Ends an earlier attempt's sentence. A note that was locked again stays so: nothing opens it but its Unlock.
       let isRelocked = session.selected?.locked?.isRelocked == true
       session.selected?.locked = isRelocked ? LockedState(isRelocked: true) : nil
@@ -1374,7 +1386,7 @@ final class AppModel {
           left.append(LeftNote(id: row.id, blob: blob))
           continue
         }
-        land(generation) { $0.adopt([moved], keys: [row.id: key]) }
+        land(generation) { $0.adopt([moved], moved: [row.id: MovedBlob(from: blob, key: key)]) }
         await readList(generation)
       } catch {
         let failure =
