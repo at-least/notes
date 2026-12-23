@@ -108,6 +108,12 @@ struct AppModelTests {
     return waits
   }()
 
+  /// The same, and the wait for the sync that follows an edit outlasts the test too: a test asks for each sync itself.
+  private static let waitsWithNoSyncAfterAnEdit = {
+    var waits = unhurriedWaits
+    waits.syncDelay = .seconds(3_600)
+    return waits
+  }()
   private func launched(
     password: String = "pw", waits: Waits = unhurriedWaits,
     now: @escaping @Sendable () -> Int = millisecondsSince1970
@@ -620,15 +626,13 @@ struct AppModelTests {
     let quit = QuitWait(
       try #require(
         model.finishWritingBeforeQuit(), "the quit goes on over an edit that waits"), of: model)
-    // The store reads while its writer is held: the wait has had its turns to end by then
-    #expect(try await stored(id)?.text == "A")
-    #expect(quit.actsLeftAtItsEnd == nil, "the quit's wait ended before the write did")
+    // Asked for by the wait alone, once what is typed by now is written: no other thing asks after the quit's press
     editor.words = {
       model.editTyped(id: id, in: .plain, from: "Ab 注音", to: "Ab 注音 ㄅㄆ")
     }
     release()
     try await waitUntil("the quit's end") { quit.actsLeftAtItsEnd != nil }
-    #expect(quit.actsLeftAtItsEnd == 0)
+    #expect(quit.actsLeftAtItsEnd == 0, "the quit's wait ended before the write did")
     #expect(
       try await stored(id)?.text == "Ab 注音 ㄅㄆ", "words begun while the quit waited were lost")
   }
@@ -971,7 +975,8 @@ struct AppModelTests {
     async throws
   {
     defer { keychain.delete() }
-    let model = try await launched()
+    // A sync that comes while the store refuses each write says its own sentence
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
     let sealedUnderOld = try #require(try await stored(id)?.blob)
@@ -1072,9 +1077,7 @@ struct AppModelTests {
   func aSettleWriteTheStoreRefusesLeavesTheNoteAsItIsNamesItAndTheChangeFinishes() async throws {
     defer { keychain.delete() }
     // The edits' own sync meets the refusing trigger too, and its sentence would stand before the one looked for.
-    var waits = Self.unhurriedWaits
-    waits.syncDelay = .seconds(3_600)
-    let model = try await launched(waits: waits)
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let arriving = try await noted(model, "arrives sealed")
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
@@ -3507,8 +3510,13 @@ struct AppModelTests {
     let release = try await holdTheWriter()
 
     let row = try #require(model.notes.first { $0.id == victim })
-    model.act { await model.delete(row) }
-    try await Task.sleep(for: .milliseconds(20))
+    var isDeleting = false
+    // The act keeps the main actor until it waits for the store, whose writer is held: seen from here, the delete writes
+    model.act {
+      isDeleting = true
+      await model.delete(row)
+    }
+    try await waitUntil("the delete's act") { isDeleting }
     model.select(other)
     release()
     await model.settled()
@@ -5248,25 +5256,29 @@ struct AppModelTests {
     #expect(waited >= Self.shortWaits.syncDelay, "the keystroke was pushed after \(waited)")
   }
 
+  /// The wait each edit begins outlasts the test, which ends them itself: the first edit's comes after the last edit.
   @Test
   func anEditsSyncRestartsWithEachKeystroke() async throws {
     defer { keychain.delete() }
-    let model = try await launched(waits: Self.shortWaits)
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let id = try await noted(model, "typed")
-    try await Task.sleep(for: Self.shortWaits.syncDelay * 0.6)
-    let lastKeystroke = ContinuousClock.now
+    let first = try #require(syncWait(of: model))
     try await edit("typed more", into: id, of: model)
+    let last = try #require(syncWait(of: model))
+    let asked = await line.changesReads
 
-    let other = try await otherStore()
-    try await waitUntil("the last keystroke's push") {
-      try await other.note(id: id)?.isDirty == false
-    }
-    // The first keystroke's sync would come 0.4 of the delay after the last one. A busy machine only lengthens this:
-    // where it held the last keystroke back until that sync had run, the note is dirty again and waits a whole delay.
-    let waited = ContinuousClock.now - lastKeystroke
+    await model.syncWaitEnded(first)
     #expect(
-      waited >= Self.shortWaits.syncDelay,
+      await line.changesReads == asked,
       "the first keystroke's sync ran though a later keystroke came")
+    #expect(await api.row(id) == nil)
+    await model.syncWaitEnded(last)
+    #expect(await api.row(id) != nil, "the last keystroke's sync did not run")
+  }
+
+  private func syncWait(of model: AppModel) -> UUID? {
+    guard case .notes(let session) = model.route else { return nil }
+    return session.syncWait
   }
 
   @Test

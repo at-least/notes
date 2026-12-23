@@ -2349,11 +2349,14 @@ final class AppModel {
     let wait = waits.syncDelay
     Task { [weak self] in
       try? await Task.sleep(for: wait)
-      guard let self, self.routeGeneration == generation, self.session?.syncWait == token else {
-        return
-      }
-      await self.syncNow()
+      await self?.syncWaitEnded(token)
     }
+  }
+
+  /// Syncs where `token` is the wait of the last edit still: a session that began since holds none of an earlier one's.
+  func syncWaitEnded(_ token: UUID) async {
+    guard session?.syncWait == token else { return }
+    await syncNow()
   }
 
   /// The acts asked for until now end first, in the session they were asked for in: no other place leaves its screen.
