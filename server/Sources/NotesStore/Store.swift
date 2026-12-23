@@ -82,15 +82,16 @@ extension StoreError: CustomStringConvertible {
     case .nothingToPutBack: "a put back was given no versions, or a deleted note"
     case .noNextNumber: "no number is left for the note's next version"
     case .tablesWithoutStamp(let path):
-      "\(path) is a database from before this server, with tables and no form (its PRAGMA user_version is 0). This "
-        + "server does not read it, and nothing in it was changed: move the file aside, with its -wal and -shm where "
-        + "they are there, and start the server again, which then makes a new, empty database"
+      "\(path) has tables and no form (its PRAGMA user_version is 0), as a database from before this server has. This "
+        + "server does not read it, and no table and no row in it was changed: move the file into another folder, with "
+        + "its -wal and -shm where they are there, each under the name it has, and start the server again, which then "
+        + "makes a new, empty database"
     case .formNotRead(let stamp, let path):
       stamp > Store.form
         ? "\(path) is of form \(stamp) (its PRAGMA user_version), later than form \(Store.form), the last this server "
-          + "reads: nothing in it was changed; start the server that wrote it, or a later one"
-        : "\(path) has PRAGMA user_version \(stamp), which no server of this repository wrote: nothing in it was "
-          + "changed; look at what wrote it"
+          + "reads: no table and no row in it was changed; start the server that wrote it, or a later one"
+        : "\(path) has PRAGMA user_version \(stamp), which no server of this repository wrote: no table and no "
+          + "row in it was changed; look at what wrote it"
     }
   }
 }

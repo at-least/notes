@@ -186,10 +186,11 @@ CREATE TABLE keyring (
 );
 ```
 
-The file is stamped `PRAGMA user_version = 1`. A file with no stamp and no table, a missing one included, is made a new,
-empty database, its tables and its stamp in one transaction. Any other file is refused, with nothing in it changed, and
-the server does not start: one with tables and no stamp is a database from before this server, and the line in the journal
-says to move it aside; one with another stamp is of a form this server does not read.
+The file is stamped `PRAGMA user_version = 1`. A file so stamped is opened as it stands. One with no stamp and no
+table, a missing one included, is made a new, empty database, its tables and its stamp in one transaction. Any third is
+refused with no table and no row in it changed (OneSQLite's opening puts it in WAL mode and folds its `-wal` into it), and
+the server does not start: one with tables and no stamp is as a database from before this server, and the line in the
+journal says to move it into another folder; one with another stamp is of a form this server does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
 `versions` as `base` and `same_as_base` false, which makes it a new version. A blob written under the versions that stand
@@ -216,8 +217,8 @@ Responses carry no `seq`: the server keeps the global `seq` column internally as
 anchor, and the client's resume point comes from `next`. The client reads every answer from the server itself: its
 session keeps no response cache, no cookies and no credentials.
 
-`GET /v2/changes?since=<seq>`: `since` is required, an integer ≥ 0 in digits alone, with no sign, else 400. There is no
-`limit` parameter; every page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
+`GET /v2/changes?since=<seq>`: `since` is required, an integer ≥ 0 that 64 bits hold, in digits alone, with no sign,
+else 400. There is no `limit` parameter; every page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
 
 `PUT /v2/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.

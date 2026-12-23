@@ -300,7 +300,9 @@ public struct Server: Sendable {
       return .refused(.badRequest, "since is required")
     }
     guard let since = nonNegative(raw) else {
-      return .refused(.badRequest, "since must be a non-negative integer")
+      return .refused(
+        .badRequest,
+        "since must be a non-negative integer that 64 bits hold, in the digits 0-9 alone")
     }
     let page: ChangesPage
     do {

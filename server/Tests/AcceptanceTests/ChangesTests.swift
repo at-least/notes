@@ -52,14 +52,18 @@ private func object(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
+private let sinceRefusal =
+  "since must be a non-negative integer that 64 bits hold, in the digits 0-9 alone"
+
 @Test func changesRequiresSince() async throws {
   try await withServer { s in
     for (path, message) in [
       ("/v2/changes", "since is required"),
-      ("/v2/changes?since=-1", "since must be a non-negative integer"),
-      ("/v2/changes?since=abc", "since must be a non-negative integer"),
-      ("/v2/changes?since=1x", "since must be a non-negative integer"),
-      ("/v2/changes?since=", "since must be a non-negative integer"),
+      ("/v2/changes?since=-1", sinceRefusal),
+      ("/v2/changes?since=abc", sinceRefusal),
+      ("/v2/changes?since=1x", sinceRefusal),
+      ("/v2/changes?since=", sinceRefusal),
+      ("/v2/changes?since=9223372036854775808", sinceRefusal),
     ] {
       let answer = try await s.client.send("GET", path)
       #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
@@ -75,7 +79,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
       let answer = try await s.client.send("GET", "/v2/changes?since=\(since)")
       #expect(answer.status == 400, "\(since): \(answer.status) \(answer.text)")
       #expect(
-        answer.refusal == "since must be a non-negative integer", "\(since): \(answer.text)")
+        answer.refusal == sinceRefusal, "\(since): \(answer.text)")
     }
   }
 }

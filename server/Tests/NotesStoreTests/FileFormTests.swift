@@ -30,7 +30,8 @@ private func stamp(of path: String) async throws -> Int64? {
 }
 
 /// What came of the store's opening of the file at `path`: the words it was refused in, nil where it was opened, and
-/// whether the file is byte for byte what it was.
+/// whether the file is byte for byte what it was, as one in WAL mode that was closed is to be: any other the opening itself
+/// puts in that mode, and folds its `-wal` into it.
 private func opening(of path: String) async throws -> (refusal: String?, isFileAsItWas: Bool) {
   let file = URL(fileURLWithPath: path)
   let before = try Data(contentsOf: file)
@@ -73,14 +74,19 @@ func aDatabaseFromBeforeThisServerIsRefusedInWordsThatHoldTheWayOut(table: Strin
     let opening = try await opening(of: path)
     #expect(
       opening.refusal
-        == "\(path) is a database from before this server, with tables and no form (its PRAGMA user_version is 0). "
-        + "This server does not read it, and nothing in it was changed: move the file aside, with its -wal and -shm "
-        + "where they are there, and start the server again, which then makes a new, empty database"
+        == "\(path) has tables and no form (its PRAGMA user_version is 0), as a database from before this server has. "
+        + "This server does not read it, and no table and no row in it was changed: move the file into another folder, "
+        + "with its -wal and -shm where they are there, each under the name it has, and start the server again, which "
+        + "then makes a new, empty database"
     )
     #expect(opening.isFileAsItWas)
 
-    for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: path + suffix) {
-      try FileManager.default.moveItem(atPath: path + suffix, toPath: path + ".aside" + suffix)
+    let aside = folder.appendingPathComponent("aside")
+    try FileManager.default.createDirectory(at: aside, withIntermediateDirectories: false)
+    for name in ["notes.db", "notes.db-wal", "notes.db-shm"] {
+      let file = folder.appendingPathComponent(name)
+      guard FileManager.default.fileExists(atPath: file.path) else { continue }
+      try FileManager.default.moveItem(at: file, to: aside.appendingPathComponent(name))
     }
     try await withStore(at: path) { store async throws in
       #expect(try await store.changes(since: 0).notes.isEmpty)
@@ -103,7 +109,8 @@ func aFileOfAFormThisServerDoesNotReadIsRefused(stamp: Int64, words: String) asy
       ["CREATE TABLE notes (id TEXT PRIMARY KEY)", "PRAGMA user_version = \(literal: stamp)"])
     let opening = try await opening(of: path)
     let refusal = try #require(opening.refusal, "the store opened a file stamped \(stamp)")
-    #expect(refusal.hasPrefix("\(path) \(words): nothing in it was changed; "), "\(refusal)")
+    #expect(
+      refusal.hasPrefix("\(path) \(words): no table and no row in it was changed; "), "\(refusal)")
     #expect(opening.isFileAsItWas)
   }
 }
