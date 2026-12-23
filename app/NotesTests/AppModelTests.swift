@@ -2628,6 +2628,29 @@ struct AppModelTests {
   }
 
   @Test
+  func whatIsTypedOnOverARefusedEditOnceItsNoteWasLockedAndOpenedIsSealedIntoTheNote() async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    try await refuseWrites()
+    try await edit("Ax", into: id, of: model)
+    try #require(model.noteStoreFailure == .couldNotEdit)
+    try await allowWrites()
+    try await locked(model, id: id)
+    try #require(try await sealedText(id) == "A")
+    await model.openLockedNote(id: id)
+    try #require(model.detail == .copy(text: "Ax"), "the refused text went with the lock")
+
+    try await edit("Axy", into: id, of: model)
+    #expect(try await sealedText(id) == "Axy")
+    #expect(copiedTexts(model) == [], "what was typed into the open locked note is in a plain one")
+    #expect(model.noteStoreFailure == nil)
+    try await edit("Axyz", into: id, of: model)
+    #expect(try await sealedText(id) == "Axyz")
+  }
+
+  @Test
   func aLockPressBehindAnEditThatFindsTheRowMovedLeavesTheNoteLocked() async throws {
     defer { keychain.delete() }
     let model = try await launched()

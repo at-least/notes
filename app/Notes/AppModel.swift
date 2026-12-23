@@ -538,6 +538,17 @@ struct Session {
     typing[id] = nil
   }
 
+  /// The run a key typed into `id` goes on in, nil where it begins one.
+  ///
+  /// A refused edit of a plain note is shown over the note this session locked and opened since, and what is typed on
+  /// there is typed into the open locked note: gone on with, the plain note's run would put it into a plain copy.
+  func standingRun(of id: String, for note: EditedNote) -> EditRun? {
+    guard let run = typing[id]?.run else { return nil }
+    guard note == .openLocked, run.note == .plain, let sealed = sealedHere[id] else { return run }
+    let isOnThisLock = openCopies[id].map { $0.blob == sealed } ?? true
+    return isOnThisLock ? nil : run
+  }
+
   mutating func type(_ text: String, into id: String, in run: EditRun) {
     typing[id] = Typing(text: text, run: run, isRefused: typing[id]?.isRefused ?? false)
   }
@@ -1430,7 +1441,7 @@ final class AppModel {
         of: id, "the session the locked note was open in had ended, and its key with it")
       return
     }
-    let run = session?.typing[id]?.run ?? EditRun(in: note, typedOver: shown)
+    let run = session?.standingRun(of: id, for: note) ?? EditRun(in: note, typedOver: shown)
     run.begin()
     land(routeGeneration) { $0.type(text, into: id, in: run) }
     act { await self.saveEdit(id: id, to: text, in: run) }

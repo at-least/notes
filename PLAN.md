@@ -441,10 +441,18 @@ an edit does that meets another device's at a push (Push, the table):
 - The note was deleted or discarded on this device (`Session.deletedHere`; a tombstone here says so too): nothing is
   written, and the log says why, as for every typed text that is not written.
 
-Nothing of this is said on the screen. Whether an edit was typed into a plain note or into an open locked one is known
-as it is typed (`EditedNote`): by its turn a sync may have locked the note and the session's password opened it. What
-was typed into an open locked note goes into no plain one: where its row holds another blob than the copy was opened
-from, the edit is dropped.
+Nothing of this is said on the screen.
+
+What a person typed into a note that is open and locked, or locked with Lock on this device, is stored in no plain note.
+Whether an edit was typed into a plain note or into an open locked one is known as it is typed (`EditedNote`): by its
+turn a sync may have locked the note and the session's password opened it. One typed into an open locked note goes into
+the open copy's blob alone, and is dropped where the row holds another blob than the copy was opened from. So does what
+is typed on over a refused edit of a plain note that this session locked and opened since (`Session.standingRun`). Three
+orders are not held to this yet. A refused edit of a plain note which another device then locked is still shown over
+that lock once it opens by itself, and what is typed on goes into a plain copy, as the open copy's blob would take the
+other device's text away. An edit of an open locked note that waits while a sync closes the copy and the note opens
+again by itself is written into the new copy's blob, over the other device's text. One that waits while the note comes
+back plain finds a plain row and is written into it.
 
 The editor shows the store's text once the list is read after the last edit (Order, above): a sync that replaces a clean
 open note's text (another device's edit) is followed by the editor, which shows the new text with the caret at its end;
