@@ -103,7 +103,7 @@ enum SyncDecisions {
       ConflictCopy(
         id: newID(),
         text: conflictCopyText(
-          localTitle: Note.title(of: local.text), serverEditedAt: row.updatedAt, copied: text,
+          localTitle: Note.title(of: local.text), editedAt: row.updatedAt, copied: text,
           timeZone: timeZone),
         editedAt: row.updatedAt)
     }
@@ -149,13 +149,13 @@ enum SyncDecisions {
   }
 
   static func conflictCopyText(
-    localTitle: String, serverEditedAt: Int, copied: String, timeZone: TimeZone
+    localTitle: String, editedAt: Int, copied: String, timeZone: TimeZone
   ) -> String {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = timeZone
     formatter.dateFormat = "yyyy-MM-dd HH:mm"
-    let date = Date(timeIntervalSince1970: Double(serverEditedAt) / 1000)
+    let date = Date(timeIntervalSince1970: Double(editedAt) / 1000)
     return "Conflicted copy of “\(localTitle)”, \(formatter.string(from: date))\n\n\(copied)"
   }
 

@@ -191,39 +191,69 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// Writes the text an edit left into a living plain note; false when no living plain note has that id (locked,
-  /// deleted or gone), and then nothing is written.
+  /// Writes the text an edit left into its note, and says what else that took: a note of its own for the text the row
+  /// held, or for the typed one, where the two do not go into one row.
   ///
-  /// `typedOver` is what the store last held of the note as the editor knew it. A row that holds another text (a pull's,
-  /// which the editor did not show yet) keeps both, as two edits that meet at a push do: the note takes `text`, on the
-  /// version the row stands on, and a new note holds the row's text, its first line dated in `timeZone`.
-  public func setText(id: String, text: String, typedOver: String, now: Int, timeZone: TimeZone)
-    async throws -> Bool
-  {
-    let (written, copyID) = try await database.write { tx -> (Bool, String?) in
-      guard let note = try readNote(id, in: tx), let held = note.text else { return (false, nil) }
-      let revision = try nextRevision(tx)
-      try tx.execute(
-        """
-        UPDATE notes SET text = \(text), dirty = 1, revision = \(revision), edited_at = \(now)
-          WHERE id = \(id)
-        """)
-      guard held != typedOver, held != text else { return (true, nil) }
-      let copyID = UUID().uuidString.lowercased()
-      let copied = SyncDecisions.conflictCopyText(
-        localTitle: Note.title(of: text), serverEditedAt: note.updatedAt, copied: held,
-        timeZone: timeZone)
-      try insert(
-        tx, id: copyID, body: .text(copied), editedAt: note.updatedAt, base: 0, waiting: true,
-        revision: nextRevision(tx))
-      return (true, copyID)
+  /// `typedOver` is what the store last held of the note as the editor knew it. A living plain row that holds another
+  /// text (a pull's, which the editor did not show yet) keeps both, as two edits that meet at a push do: the note takes
+  /// `text`, on the version the row stands on, and a new note holds the row's text, its first line dated in `timeZone`.
+  /// `lost` says what becomes of the edit where no living plain row has that id.
+  public func writeEdit(
+    id: String, text: String, typedOver: String, ifRowIsLost lost: LostRow, now: Int,
+    timeZone: TimeZone
+  ) async throws -> EditAnswer {
+    let answer = try await database.write { tx -> EditAnswer in
+      guard let note = try readNote(id, in: tx) else {
+        guard case .keepsTheEdit(_, bringsBack: true) = lost else { return .notWritten(.gone) }
+        // On version 0: its push meets the deleted row on the server and moves the note onto that one's version
+        try insert(
+          tx, id: id, body: .text(text), editedAt: now, base: 0, waiting: true,
+          revision: nextRevision(tx))
+        return .broughtBack
+      }
+      switch note.body {
+      case .deleted:
+        return .notWritten(.deleted)
+      case .locked:
+        guard case .keepsTheEdit(let copy, _) = lost else { return .notWritten(.locked) }
+        return .keptInCopy(
+          try writeTypedCopy(
+            tx, of: text, after: copy, lockedAt: note.updatedAt, timeZone: timeZone))
+      case .text(let held):
+        let revision = try nextRevision(tx)
+        try tx.execute(
+          """
+          UPDATE notes SET text = \(text), dirty = 1, revision = \(revision), edited_at = \(now)
+            WHERE id = \(id)
+          """)
+        guard held != typedOver, held != text else { return .written(replacedTextIn: nil) }
+        let copyID = UUID().uuidString.lowercased()
+        let copied = SyncDecisions.conflictCopyText(
+          localTitle: Note.title(of: text), editedAt: note.updatedAt, copied: held,
+          timeZone: timeZone)
+        try insert(
+          tx, id: copyID, body: .text(copied), editedAt: note.updatedAt, base: 0, waiting: true,
+          revision: nextRevision(tx))
+        return .written(replacedTextIn: copyID)
+      }
     }
-    if let copyID {
+    switch answer {
+    case .written(replacedTextIn: let copyID?):
       storeLog.log(
         "note \(id, privacy: .public) was typed over a text its row no longer held: conflict copy \(copyID, privacy: .public) written"
       )
+    case .keptInCopy(let copy):
+      storeLog.log(
+        "note \(id, privacy: .public) was locked elsewhere before what was typed into it was written: conflict copy \(copy.id, privacy: .public) holds the typed text"
+      )
+    case .broughtBack:
+      storeLog.log(
+        "note \(id, privacy: .public) was deleted elsewhere before what was typed into it was written: the note is back with the typed text"
+      )
+    case .written(replacedTextIn: nil), .notWritten:
+      break
     }
-    return written
+    return answer
   }
 
   /// Seals a live plain note's text into a locked blob; false when no live plain note has that id. The text can be read
@@ -529,6 +559,30 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
   return true
 }
 
+/// The note that holds `text`, typed into a note whose row was locked at `lockedAt`: `copy` where an earlier edit of
+/// the same typing left it so and nobody wrote it since, or a new one.
+private func writeTypedCopy(
+  _ tx: SQLiteWriteTx, of text: String, after copy: TypedCopy?, lockedAt: Int, timeZone: TimeZone
+) throws -> TypedCopy {
+  let editedAt = copy?.lockedAt ?? lockedAt
+  let copied = SyncDecisions.conflictCopyText(
+    localTitle: Note.title(of: text), editedAt: editedAt, copied: text, timeZone: timeZone)
+  let revision = try nextRevision(tx)
+  if let copy,
+    try tx.execute(
+      """
+      UPDATE notes SET text = \(copied), dirty = 1, revision = \(revision)
+        WHERE id = \(copy.id) AND text = \(copy.text)
+      """) == 1
+  {
+    return TypedCopy(id: copy.id, text: copied, lockedAt: editedAt)
+  }
+  let id = UUID().uuidString.lowercased()
+  try insert(
+    tx, id: id, body: .text(copied), editedAt: editedAt, base: 0, waiting: true, revision: revision)
+  return TypedCopy(id: id, text: copied, lockedAt: editedAt)
+}
+
 private func keepWaiting(_ write: AcceptedOverAppWrite, id: String, in tx: SQLiteWriteTx) throws {
   switch write {
   case .moveOnto(let base):
@@ -568,6 +622,40 @@ private func setSyncValue(_ key: String, to value: String, in tx: SQLiteWriteTx)
 private func requireLocked(_ blob: Data, id: String) {
   guard NotesCrypto.isLockedNote(blob) else {
     fatalError("a locked-blob write on \(id) with a blob without the 0x02 format byte")
+  }
+}
+
+/// What becomes of an edit whose note has no living plain row by the time it is written.
+public enum LostRow: Equatable, Sendable {
+  case dropsTheEdit
+  /// As a push keeps an edit that meets another device's: a locked row stays as it is and a new note holds the typed
+  /// text, `in` the one an earlier edit of the same typing was given. A row that is gone, which another device's delete
+  /// leaves, is made again where `bringsBack`. A row deleted on this device stays so.
+  case keepsTheEdit(in: TypedCopy?, bringsBack: Bool)
+}
+
+/// The conflict copy that holds what was typed into a note another device locked.
+public struct TypedCopy: Equatable, Sendable {
+  public let id: String
+  /// The whole text written, its first line included.
+  let text: String
+  let lockedAt: Int
+}
+
+public enum EditAnswer: Equatable, Sendable {
+  /// The note holds the typed text, and the new note named, if any, the text its row held.
+  case written(replacedTextIn: String?)
+  /// The note is locked and stays as it is; a note of its own holds the typed text.
+  case keptInCopy(TypedCopy)
+  /// The note was gone and is there again, with the typed text.
+  case broughtBack
+  /// Nothing holds the typed text.
+  case notWritten(Reason)
+
+  public enum Reason: Equatable, Sendable {
+    case locked
+    case deleted
+    case gone
   }
 }
 

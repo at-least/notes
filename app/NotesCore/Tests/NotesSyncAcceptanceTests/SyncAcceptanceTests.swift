@@ -262,7 +262,9 @@ import Testing
   #expect(await fake.changeCalls().isEmpty)
 }
 
-@Test(.temporaryFolder) func setTextOnALockedNoteWritesNothingAndTheBlobStands() async throws {
+@Test(.temporaryFolder) func anEditOfAnOpenLockedNoteWhoseRowMovedWritesNothingAndTheBlobStands()
+  async throws
+{
   let store = try await openStore(at: tempStoreURL("text-on-locked"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 100)
@@ -270,8 +272,10 @@ import Testing
   try await lockNote(store, id, blob: blob, now: 200)
 
   #expect(
-    try await store.setText(
-      id: id, text: "typed over the lock", typedOver: "secret", now: 300, timeZone: .gmt) == false)
+    try await store.writeEdit(
+      id: id, text: "typed over the lock", typedOver: "secret", ifRowIsLost: .dropsTheEdit,
+      now: 300, timeZone: .gmt) == .notWritten(.locked))
+  #expect(try await store.notes().count == 1)
   let note = try #require(try await store.note(id: id))
   #expect(note.isLocked)
   #expect(note.text == nil)
@@ -731,8 +735,8 @@ func anEditTypedOverTheTextAPullHasReplacedReachesEveryDeviceWithTheTextItReplac
   let held = Task { await macSync.syncNow() }
   await arrived.wait()
   try #require(try await mac.note(id: id)?.text == "A, phone", "the first page is not written")
-  try #require(
-    try await mac.setText(id: id, text: "Ax", typedOver: "A", now: 4, timeZone: .gmt))
+  _ = try await mac.writeEdit(
+    id: id, text: "Ax", typedOver: "A", ifRowIsLost: .dropsTheEdit, now: 4, timeZone: .gmt)
   await gate.release()
   #expect(await held.value == .idle)
   #expect(await macSync.syncNow() == .idle)
@@ -745,6 +749,78 @@ func anEditTypedOverTheTextAPullHasReplacedReachesEveryDeviceWithTheTextItReplac
       others.filter { $0.hasPrefix("Conflicted copy of “Ax”, ") && $0.hasSuffix("\n\nA, phone") }
         .count == 1, "no copy holds the text the pull brought: \(others)")
     #expect(others.count == 2)
+    #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  }
+}
+
+/// Two devices that hold one note "A".
+private func twoDevicesWithANote(_ id: String) async throws -> (
+  fake: FakeNotesAPI, mac: (store: LocalStore, sync: Sync), phone: (store: LocalStore, sync: Sync)
+) {
+  let key = NotesCrypto.makeMasterKey()
+  let fake = FakeNotesAPI()
+  await fake.setKeyring(try makeKeyringData(key: key))
+  let mac = try await makeClient(fake: fake, key: key)
+  let phone = try await makeClient(fake: fake, key: key)
+  try await mac.store.createNote(id: id, text: "A", now: 1)
+  try #require(await mac.sync.syncNow() == .idle)
+  try #require(await phone.sync.syncNow() == .idle)
+  return (fake, mac, phone)
+}
+
+@Test(.temporaryFolder)
+func whatWasTypedIntoANoteAPullLockedReachesEveryDeviceInOneCopyAndTheLockStands() async throws {
+  let id = testID()
+  let (_, mac, phone) = try await twoDevicesWithANote(id)
+  let (blob, _) = try makeLockedNoteData("A, locked", id: id, password: "lock password 12")
+  try await lockNote(phone.store, id, blob: blob, now: 2)
+  #expect(await phone.sync.syncNow() == .idle)
+  #expect(await mac.sync.syncNow() == .idle)
+  let locked = try #require(try await mac.store.note(id: id))
+  try #require(locked.isLocked, "the pull did not bring the lock")
+
+  var copy: TypedCopy?
+  for text in ["Ax", "Axy"] {
+    let answer = try await mac.store.writeEdit(
+      id: id, text: text, typedOver: "A", ifRowIsLost: .keepsTheEdit(in: copy, bringsBack: true),
+      now: 4, timeZone: .gmt)
+    let written: TypedCopy = try #require(
+      answer.copy, "the edit typed into the locked note ended \(answer)")
+    copy = written
+  }
+  #expect(try await mac.store.note(id: id) == locked, "the edit touched the locked row")
+  #expect(await mac.sync.syncNow() == .idle)
+  #expect(await phone.sync.syncNow() == .idle)
+
+  for store in [mac.store, phone.store] {
+    #expect(try await store.note(id: id)?.blob == blob)
+    let others = try await store.notes().compactMap(\.text)
+    #expect(others.count == 1, "one spell of typing made \(others)")
+    #expect(others.first?.hasPrefix("Conflicted copy of “Axy”, ") == true)
+    #expect(others.first?.hasSuffix("\n\nAxy") == true)
+    #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  }
+}
+
+@Test(.temporaryFolder)
+func whatWasTypedIntoANoteAnotherDeviceDeletedBringsItBackOnEveryDevice() async throws {
+  let id = testID()
+  let (fake, mac, phone) = try await twoDevicesWithANote(id)
+  _ = try #require(try await phone.store.deleteNote(id: id, now: 2))
+  #expect(await phone.sync.syncNow() == .idle)
+  #expect(await mac.sync.syncNow() == .idle)
+  try #require(try await mac.store.note(id: id) == nil, "the pull did not bring the delete")
+  try #require(await fake.row(id: id)?.isDeleted == true)
+
+  #expect(
+    try await mac.store.writeEdit(
+      id: id, text: "Ax", typedOver: "A", ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true),
+      now: 4, timeZone: .gmt) == .broughtBack)
+  #expect(try await mac.store.note(id: id)?.isDirty == true)
+  #expect(await mac.sync.syncNow() == .idle)
+  #expect(await phone.sync.syncNow() == .idle)
+  for store in [mac.store, phone.store] {
+    #expect(try await store.notes().map(\.text) == ["Ax"])
     #expect(try await store.notes().allSatisfy { !$0.isDirty })
   }
 }
@@ -771,8 +847,10 @@ func anEditTypedOverTheTextAPullHasReplacedReachesEveryDeviceWithTheTextItReplac
     "a delete gave back no note to restore")
 
   #expect(
-    try await store.setText(id: gone, text: "typed", typedOver: "temp", now: 3, timeZone: .gmt)
-      == false)
+    try await store.writeEdit(
+      id: gone, text: "typed", typedOver: "temp",
+      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: false), now: 3, timeZone: .gmt)
+      == .notWritten(.gone))
   #expect(try await store.deleteNote(id: gone, now: 4) == nil)
   #expect(try await store.note(id: gone) == nil, "a write to a gone note made a row")
 }
@@ -794,8 +872,10 @@ func anEditTypedOverTheTextAPullHasReplacedReachesEveryDeviceWithTheTextItReplac
     try await store.deleteNote(id: id, now: 3) == nil,
     "a delete waiting to upload was deleted again")
   #expect(
-    try await store.setText(id: id, text: "typed", typedOver: "uploaded", now: 4, timeZone: .gmt)
-      == false)
+    try await store.writeEdit(
+      id: id, text: "typed", typedOver: "uploaded",
+      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true), now: 4, timeZone: .gmt)
+      == .notWritten(.deleted))
   #expect(try await store.note(id: id) == waiting, "the second delete wrote the row")
 }
 
@@ -1139,8 +1219,10 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   _ = try #require(try await store.deleteNote(id: id, now: 2))
 
   #expect(
-    try await store.setText(
-      id: id, text: "typed over the delete", typedOver: "going", now: 3, timeZone: .gmt) == false)
+    try await store.writeEdit(
+      id: id, text: "typed over the delete", typedOver: "going",
+      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true), now: 3, timeZone: .gmt)
+      == .notWritten(.deleted))
   #expect(try await store.notes().isEmpty)
   #expect(try #require(try await store.note(id: id)).updatedAt == 2)
 

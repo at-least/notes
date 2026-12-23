@@ -659,11 +659,11 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
   let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
   #expect(
     SyncDecisions.conflictCopyText(
-      localTitle: "Trip", serverEditedAt: 1_700_000_000_000, copied: "server text", timeZone: utc)
+      localTitle: "Trip", editedAt: 1_700_000_000_000, copied: "server text", timeZone: utc)
       == "Conflicted copy of “Trip”, 2023-11-14 22:13\n\nserver text")
   #expect(
     SyncDecisions.conflictCopyText(
-      localTitle: "Trip", serverEditedAt: 1_700_000_000_000, copied: "server text", timeZone: tokyo)
+      localTitle: "Trip", editedAt: 1_700_000_000_000, copied: "server text", timeZone: tokyo)
       == "Conflicted copy of “Trip”, 2023-11-15 07:13\n\nserver text")
 }
 
@@ -1102,9 +1102,9 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
   let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("typed-over-another"))
   let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
 
-  #expect(
-    try await store.setText(
-      id: pulled.id, text: "# shown, typed", typedOver: "shown", now: 9, timeZone: tokyo))
+  let answer = try await store.writeEdit(
+    id: pulled.id, text: "# shown, typed", typedOver: "shown", ifRowIsLost: .dropsTheEdit, now: 9,
+    timeZone: tokyo)
 
   let note = try #require(try await store.note(id: pulled.id))
   #expect(note.text == "# shown, typed")
@@ -1114,6 +1114,7 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
   let others = try await store.notes().filter { $0.id != pulled.id }
   let copy = try #require(others.first)
   #expect(others.count == 1)
+  #expect(answer == .written(replacedTextIn: copy.id))
   #expect(copy.text == "Conflicted copy of “shown, typed”, 2023-11-15 07:13\n\npulled")
   #expect(
     copy.updatedAt == pulled.updatedAt, "the copy is dated by another time than the row's edit")
@@ -1135,8 +1136,9 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
   }
 
   await #expect(throws: (any Error).self) {
-    try await store.setText(
-      id: pulled.id, text: "typed", typedOver: "shown", now: 9, timeZone: .gmt)
+    try await store.writeEdit(
+      id: pulled.id, text: "typed", typedOver: "shown", ifRowIsLost: .dropsTheEdit, now: 9,
+      timeZone: .gmt)
   }
   #expect(
     try await store.notes() == [pulled], "the edit landed without the copy of what it replaced")
@@ -1148,14 +1150,16 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
 {
   let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("typed-over-its-own"))
   try #require(
-    try await store.setText(
-      id: pulled.id, text: "typed", typedOver: "pulled", now: 9, timeZone: .gmt))
+    try await store.writeEdit(
+      id: pulled.id, text: "typed", typedOver: "pulled", ifRowIsLost: .dropsTheEdit, now: 9,
+      timeZone: .gmt) == .written(replacedTextIn: nil))
   let sent = try #require(try await store.note(id: pulled.id))
   try #require(try await answer(store, sent, .stand(base: 4)))
 
   #expect(
-    try await store.setText(
-      id: pulled.id, text: "typed on", typedOver: "typed", now: 10, timeZone: .gmt))
+    try await store.writeEdit(
+      id: pulled.id, text: "typed on", typedOver: "typed", ifRowIsLost: .dropsTheEdit, now: 10,
+      timeZone: .gmt) == .written(replacedTextIn: nil))
   #expect(try await store.notes().map(\.text) == ["typed on"])
   #expect(try await store.note(id: pulled.id)?.base == 4)
 }
@@ -1163,26 +1167,56 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
 @Test(.temporaryFolder) func anEditThatLeavesTheTextTheRowHoldsAlreadyMakesNoCopy() async throws {
   let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("typed-the-same"))
   #expect(
-    try await store.setText(
-      id: pulled.id, text: "pulled", typedOver: "pulle", now: 9, timeZone: .gmt))
+    try await store.writeEdit(
+      id: pulled.id, text: "pulled", typedOver: "pulle", ifRowIsLost: .dropsTheEdit, now: 9,
+      timeZone: .gmt) == .written(replacedTextIn: nil))
   #expect(try await store.notes().map(\.text) == ["pulled"])
 }
 
-@Test(.temporaryFolder) func setTextOnALockedNoteWritesNothingAndSaysSo() async throws {
-  let store = try await openStore(at: tempStoreURL("text-on-locked"))
+/// What is typed on goes into the one copy while nobody wrote that, and into another once somebody did.
+@Test(.temporaryFolder) func whatIsTypedIntoALockedNoteGoesIntoOneCopyDatedByTheLockAndWaits()
+  async throws
+{
+  let store = try await openStore(at: tempStoreURL("typed-into-locked"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
   let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
-  try await lockNote(store, id, blob: blob, now: 2)
+  try await lockNote(store, id, blob: blob, now: 1_700_000_000_000)
   let locked = try #require(try await store.note(id: id))
+  func typed(_ text: String, after copy: TypedCopy?) async throws -> TypedCopy {
+    let answer = try await store.writeEdit(
+      id: id, text: text, typedOver: "secret",
+      ifRowIsLost: .keepsTheEdit(in: copy, bringsBack: true),
+      now: 9, timeZone: .gmt)
+    return try #require(answer.copy, "the edit over the lock ended \(answer)")
+  }
 
+  let first = try await typed("# typed", after: nil)
+  let row = try #require(try await store.note(id: first.id))
+  #expect(row.text == "Conflicted copy of “typed”, 2023-11-14 22:13\n\n# typed")
+  #expect(row.updatedAt == locked.updatedAt)
+  #expect(row.base == 0)
+  #expect(row.isDirty)
+  try #require(try await answer(store, row, .stand(base: 1)))
+
+  let second = try await typed("typed on", after: first)
+  #expect(second.id == first.id)
+  let rewritten = try #require(try await store.note(id: first.id))
+  #expect(rewritten.text == "Conflicted copy of “typed on”, 2023-11-14 22:13\n\ntyped on")
+  #expect(rewritten.base == 1)
+  #expect(rewritten.isDirty)
   #expect(
-    try await store.setText(
-      id: id, text: "typed over the lock", typedOver: "secret", now: 3, timeZone: .gmt) == false)
-  #expect(try await store.note(id: id) == locked)
+    Set([rewritten.revision, row.revision, locked.revision, Note.syncInsertRevision]).count == 4,
+    "an app write took a revision that is not its own: a sync's answer could land over it")
+
+  try await editNote(store, first.id, to: "the user's own", now: 10)
+  let third = try await typed("typed further", after: second)
+  #expect(third.id != first.id, "the edit was written over what the user made of the copy")
+  #expect(try await store.note(id: first.id)?.text == "the user's own")
+  #expect(try await store.note(id: id) == locked, "the edits touched the locked row")
 }
 
-@Test(.temporaryFolder) func setTextOnATombstoneWritesNothingAndSaysSo() async throws {
+@Test(.temporaryFolder) func anEditOfATombstoneWritesNothingAndSaysSo() async throws {
   let store = try await openStore(at: tempStoreURL("text-on-tombstone"))
   let id = testID()
   try await store.createNote(id: id, text: "kept", now: 1)
@@ -1191,8 +1225,10 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
   let tombstone = try #require(try await store.note(id: id))
 
   #expect(
-    try await store.setText(
-      id: id, text: "typed after the delete", typedOver: "kept", now: 3, timeZone: .gmt) == false)
+    try await store.writeEdit(
+      id: id, text: "typed after the delete", typedOver: "kept",
+      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true), now: 3, timeZone: .gmt)
+      == .notWritten(.deleted))
   #expect(try await store.note(id: id) == tombstone)
 }
 

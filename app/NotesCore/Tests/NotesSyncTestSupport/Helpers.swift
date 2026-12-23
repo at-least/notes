@@ -55,10 +55,12 @@ struct FixtureWriteRefused: Error, CustomStringConvertible {
   let description: String
 }
 
-/// An edit typed over the text the row holds; `setText` itself is for a test of an edit typed over another.
+/// An edit typed over the text the row holds; `writeEdit` itself is for a test of an edit that meets another write.
 public func editNote(_ store: LocalStore, _ id: String, to text: String, now: Int) async throws {
   guard let held = try await store.note(id: id)?.text,
-    try await store.setText(id: id, text: text, typedOver: held, now: now, timeZone: .gmt)
+    try await store.writeEdit(
+      id: id, text: text, typedOver: held, ifRowIsLost: .dropsTheEdit, now: now, timeZone: .gmt)
+      == .written(replacedTextIn: nil)
   else {
     throw FixtureWriteRefused(description: "the fixture's edit of \(id) did not land")
   }
@@ -78,5 +80,13 @@ public func setLockedBlob(_ store: LocalStore, _ id: String, from old: Data, blo
       == [id]
   else {
     throw FixtureWriteRefused(description: "the fixture's new blob for \(id) did not land")
+  }
+}
+
+extension EditAnswer {
+  /// The note an edit typed into a locked note was kept in.
+  public var copy: TypedCopy? {
+    guard case .keptInCopy(let copy) = self else { return nil }
+    return copy
   }
 }

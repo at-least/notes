@@ -414,39 +414,52 @@ CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "resume
 CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the current resync walk has returned
 ```
 
-**Editing**: the editor writes to the store on every change (a new `revision`, `edited_at = now`, dirty), so the
-store always holds what is on screen. Every editor write, the inserts of a create, an undo and an edit's conflict copy included, takes the
-next value of one counter kept in `sync_state` (absent: one past the largest `revision`), never a value taken before:
-a note created, edited, deleted (removed, never uploaded) and undone during its first upload must not come back on
-the revision the upload read, or the answer would mark the undone edit clean. A row a sync inserts (a pulled note, a
-push's conflict copy, the first-upload tombstone) takes `revision = 0`, which no editor write takes. A text write lands only on a living plain row (`setText` says whether it did):
-a keystroke on a row that was locked or deleted meanwhile writes nothing, and the list and the detail are read again
-from the store. The editor's text is the store's once the edit is stored (Order, above): a sync that replaces a clean open note's text (another device's
-edit) is followed by the editor, which shows the new text with the caret at its end; a sync that removes the open note
-closes its editor. The editor follows once the whole sync has ended, later than the pull's write, so an edit says which
-text it was typed over and the store looks for that text in the transaction that writes. It is what the store last held
-of the note as the editor knew it: the text the editor held before the edit, then each edit after it that the store
-took, a refused one left out (`EditRun`). A note left while edits of it wait shows them to one who comes back, and goes
-on from them. The text is what tells: a pull keeps the row's `revision`, and an answered push moves
-`base_version` alone. Over a row that holds another text both stay, as for two edits that meet at a push (Push,
-"edited / edited"): the note takes the typed text on the version its row stands on, and a new note (new id, base 0, the
-row's `edited_at`) holds the row's text under the same `Conflicted copy of` line, dated by that time; both are dirty, and
-nothing is said on the screen. A row that holds the typed text already makes no copy. An empty note is
-discarded when it is left (the selection moves off it or clears) and each time the notes screen is entered, by the
-store's one rule (`discardEmptyNote`): a never-uploaded row is removed, an uploaded one becomes a tombstone, and a
-note with text or a locked one stays. A write the store refuses keeps the typed text on screen and says "Notes
-couldn't save this change. Your next change saves the note." — red, where the user is, no retry button: the next
-change writes the whole text again, and leaving the note drops it (the row too, once it is empty); an open locked
-note's refused write is the same: the copy stays open, the typing stays on screen. A read the store
-refuses keeps the list as it was and says "Notes couldn't load your notes. It will try again." The edit's stands
-under the open note; a refused create ("Notes couldn't create a note. Try again."), delete ("Notes couldn't delete
-the note. Try again.") or undo ("Notes couldn't undo the delete. Try again.") says it in the attention line instead,
-where it happened; a refused read stands under the open note, or in the attention line when none is open. Each ends
-with the next attempt of its own kind that lands (an edit's also when its note is left, an undo's also when its offer
-ends). Only the sync trigger waits 2 s. Deleting a note with `base_version = 0` removes the local row; otherwise it becomes a
-tombstone (`deleted = 1`, no content). `deleteNote` deletes a living row alone and returns it as it stood, which the
-undo restores: a delete of a row already deleted here (a tombstone waiting to upload) writes nothing, says nothing and
-offers no undo.
+**Editing**: the editor writes to the store on every change (a new `revision`, `edited_at = now`, dirty), so the store
+holds what was typed once the write of the last edit ended. Every editor write, the inserts of a create, an undo and an
+edit's conflict copy included, takes the next value of one counter kept in `sync_state` (absent: one past the largest
+`revision`), never a value taken before: a note created, edited, deleted (removed, never uploaded) and undone during its
+first upload must not come back on the revision the upload read, or the answer would mark the undone edit clean. A row a
+sync inserts (a pulled note, a push's conflict copy, the first-upload tombstone) takes `revision = 0`, which no editor
+write takes. `writeEdit` writes a typed text and answers which row took it, as one whose row changed meanwhile ends as
+an edit does that meets another device's at a push (Push, the table):
+- The row holds another text ("edited / edited"): the note takes the typed text on the version its row stands on, and a
+  new note (new id, base 0, the row's `edited_at`) holds the row's text under the same `Conflicted copy of` line, dated
+  by that time; both are dirty.
+- The row is locked ("edited (plain) / locked"): it stays as it is, and a new note, made and dated the same way, holds
+  the typed text. What is typed on goes into that one note (`EditRun.copy`). A Lock press of this device's never meets
+  it: the editor is given back once the list shows the note locked.
+- The row is gone, which another device's delete leaves ("edited / deleted"): it is made again with the typed text, on
+  base 0 and dirty, and its push meets the deleted row and brings the note back.
+- The note was deleted or discarded on this device (`Session.deletedHere`; a tombstone here says so too): nothing is
+  written, and the log says why, as for every typed text that is not written.
+
+Nothing of this is said on the screen. Whether an edit was typed into a plain note or into an open locked one is known
+as it is typed (`EditedNote`): by its turn a sync may have locked the note and the session's password opened it. What
+was typed into an open locked note goes into no plain one: where its row holds another blob than the copy was opened
+from, the edit is dropped.
+
+The editor's text is the store's once the edit is stored (Order, above): a sync that replaces a clean open note's text
+(another device's edit) is followed by the editor, which shows the new text with the caret at its end; a sync that
+removes the open note closes its editor. The editor follows once the whole sync has ended, later than the pull's write,
+so an edit says which text it was typed over and the store looks for that text in the transaction that writes. It is
+what the store last held of the note as the editor knew it: the text the editor held before the edit, then each edit
+after it that the store took, a refused one left out (`EditRun`). A note left while edits of it wait shows them to one
+who comes back, and goes on from them. The text is what tells: a pull keeps the row's `revision`, and an answered push
+moves `base_version` alone. A row that holds the typed text already makes no copy. An empty note is discarded when it is
+left (the selection moves off it or clears) and each time the notes screen is entered, by the store's one rule
+(`discardEmptyNote`): a never-uploaded row is removed, an uploaded one becomes a tombstone, and a note with text or a
+locked one stays. A write the store refuses keeps the typed text on screen and says "Notes couldn't save this change.
+Your next change saves the note." — red, where the user is, no retry button: the next change writes the whole text
+again, and leaving the note drops it (the row too, once it is empty); an open locked note's refused write is the same:
+the copy stays open, the typing stays on screen. A read the store refuses keeps the list as it was and says "Notes
+couldn't load your notes. It will try again." The edit's stands under the open note; a refused create ("Notes couldn't
+create a note. Try again."), delete ("Notes couldn't delete the note. Try again.") or undo ("Notes couldn't undo the
+delete. Try again.") says it in the attention line instead, where it happened; a refused read stands under the open
+note, or in the attention line when none is open. Each ends with the next attempt of its own kind that lands (an edit's
+also when its note is left, an undo's also when its offer ends). Only the sync trigger waits 2 s. Deleting a note with
+`base_version = 0` removes the local row; otherwise it becomes a tombstone (`deleted = 1`, no content). `deleteNote`
+deletes a living row alone and returns it as it stood, which the undo restores: a delete of a row already deleted here
+(a tombstone waiting to upload) writes nothing, says nothing and offers no undo.
 
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
@@ -750,8 +763,8 @@ What is kept, and the query that reads it:
   and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy a push wrote.
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
   did not open, a lost session. `store`: each store refusal with the store's error (a value a row holds is left
-  out), a conflict copy an edit wrote (Editing), and each call that did not take the removed texts out of the store's
-  files, with what held them.
+  out), a conflict copy an edit wrote or a note it brought back (Editing), an edit that was not written, with why, and
+  each call that did not take the removed texts out of the store's files, with what held them.
   `keychain`: a failed read or add with its OSStatus. No password, key, note text, title or blob.
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
   device connected).

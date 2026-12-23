@@ -238,6 +238,11 @@ enum Detail: Equatable {
     }
   }
 
+  /// The note a key typed into this detail's editor is typed into.
+  var editedNote: EditedNote {
+    if case .copy = self { .openLocked } else { .plain }
+  }
+
   var lockedLine: LockedLine? {
     switch self {
     case .plain, .copy:
@@ -248,17 +253,30 @@ enum Detail: Equatable {
   }
 }
 
-/// The edits typed one after another into one editor, each over the one before: the first is typed over the text the
-/// store gave the editor, and an edit whose act runs once the note was left still belongs to its run.
+/// What the editor held as a key was typed into it.
+enum EditedNote: Equatable {
+  case plain
+  case openLocked
+}
+
+/// The edits typed one after another into one note, each over the one before: the first is typed over the text the
+/// store gave the editor. An edit whose act runs once the note was left still belongs to its run, and a return to the
+/// note while one waits goes on in it, in another editor.
 @MainActor
 final class EditRun {
+  /// Known as the first edit was typed: by the time one is written, a sync may have locked a plain note, and the
+  /// session's password opened it.
+  let note: EditedNote
   /// What the store last held of the note as the editor knew it: the text the first edit was typed over, then each
   /// edit the store took. An edit the store refused is not in it, so the next one is written over what stood before.
   private(set) var held: String
   /// The edits whose write has not ended.
   private(set) var waiting = 0
+  /// The conflict copy these edits go into, once one found the note locked by another device.
+  private(set) var copy: TypedCopy?
 
-  init(typedOver shown: String) {
+  init(in note: EditedNote, typedOver shown: String) {
+    self.note = note
     held = shown
   }
 
@@ -266,11 +284,30 @@ final class EditRun {
     waiting += 1
   }
 
-  /// Ends the write of one edit, which left `text` in the store, or nothing (nil) where it was refused or dropped.
-  func end(storing text: String?) {
+  /// Ends the write of one edit, which left `text` in the note's row.
+  func end(storing text: String) {
     waiting -= 1
-    held = text ?? held
+    held = text
   }
+
+  func end(keptIn copy: TypedCopy) {
+    waiting -= 1
+    self.copy = copy
+  }
+
+  /// Ends the write of one edit that left nothing in the store: it was refused or dropped.
+  func endUnwritten() {
+    waiting -= 1
+  }
+}
+
+/// How the write of an edit ended.
+private enum EditEnd {
+  /// The note holds the text.
+  case stored
+  /// Another device locked the note, and a note of its own holds the text.
+  case kept(in: TypedCopy)
+  case dropped(why: String)
 }
 
 /// What was typed into a note's editor and no read of the store has given back: the editor shows it over the row's text
@@ -515,6 +552,14 @@ struct Session {
     typing[id]?.isRefused = false
   }
 
+  /// The edits of `run` are in a note of their own: the note they were typed into shows its row again, once none waits.
+  @MainActor
+  mutating func moveTyping(of id: String, in run: EditRun) {
+    guard typing[id]?.run === run else { return }
+    typing[id]?.isRefused = false
+    if run.waiting == 0 { typing[id] = nil }
+  }
+
   /// Leaving a note drops its typing, a refused edit's too, once no edit of it waits.
   @MainActor
   mutating func dropTypingIfLeft(of id: String) {
@@ -527,6 +572,20 @@ struct Session {
   mutating func endTyping(of id: String, heldAs text: String?) {
     guard let typed = typing[id], typed.text == text, typed.run.waiting == 0 else { return }
     dropTyping(of: id)
+  }
+
+  /// The notes deleted or discarded on this device, until one is there again: a note that is gone and is not among
+  /// them was deleted on another device.
+  private(set) var deletedHere: Set<String> = []
+
+  mutating func noteDeletedHere(_ id: String) {
+    deletedHere.insert(id)
+  }
+
+  /// Takes the list a read gave.
+  mutating func list(_ rows: [Note]) {
+    notes = rows
+    deletedHere.subtract(rows.map(\.id))
   }
 
   var sealedHere: [String: Data] = [:]
@@ -1291,7 +1350,9 @@ final class AppModel {
   /// True when an empty note was discarded.
   private func discard(_ id: String, _ generation: UInt) async -> Bool {
     do {
-      return try await store.discardEmptyNote(id: id, now: now())
+      let isDiscarded = try await store.discardEmptyNote(id: id, now: now())
+      if isDiscarded { land(generation) { $0.noteDeletedHere(id) } }
+      return isDiscarded
     } catch {
       recordRefusal(.delete, error, generation)
       return false
@@ -1324,8 +1385,8 @@ final class AppModel {
   ///
   /// `shown` is the text the editor held before the edit, which the list may have left behind already: a read lands in
   /// the model before the editor shows it.
-  func editTyped(id: String, from shown: String, to text: String) {
-    let run = session?.typing[id]?.run ?? EditRun(typedOver: shown)
+  func editTyped(id: String, in note: EditedNote, from shown: String, to text: String) {
+    let run = session?.typing[id]?.run ?? EditRun(in: note, typedOver: shown)
     run.begin()
     land(routeGeneration) { $0.type(text, into: id, in: run) }
     act { await self.saveEdit(id: id, to: text, in: run) }
@@ -1333,76 +1394,103 @@ final class AppModel {
 
   private func saveEdit(id: String, to text: String, in run: EditRun) async {
     let generation = routeGeneration
-    let written: Bool
+    let end: EditEnd
     do {
-      written = try await write(id: id, to: text, typedOver: run.held, generation)
+      end = try await write(id: id, to: text, in: run, generation)
     } catch {
-      storeLog.error("the store refused an edit: \(String(describing: error), privacy: .public)")
-      run.end(storing: nil)
+      logUnwrittenEdit(of: id, "the store refused it: \(error)")
+      run.endUnwritten()
       land(generation) { session in
         session.refuseEdit(of: id, to: text, in: run)
         session.dropTypingIfLeft(of: id)
       }
       return
     }
-    run.end(storing: written ? text : nil)
-    guard written else {
+    switch end {
+    case .stored:
+      run.end(storing: text)
       land(generation) { session in
-        session.endTyping(of: id, heldAs: text)
-        session.dropTypingIfLeft(of: id)
+        session.takeEdit(of: id, in: run)
+        session.endTyping(of: id, heldAs: session.openCopies[id]?.text)
       }
-      return
+    case .kept(let copy):
+      run.end(keptIn: copy)
+      land(generation) { $0.moveTyping(of: id, in: run) }
+    case .dropped(let why):
+      logUnwrittenEdit(of: id, why)
+      run.endUnwritten()
+      land(generation) { $0.endTyping(of: id, heldAs: text) }
     }
-    land(generation) { session in
-      session.takeEdit(of: id, in: run)
-      session.endTyping(of: id, heldAs: session.openCopies[id]?.text)
-      session.dropTypingIfLeft(of: id)
-    }
+    land(generation) { $0.dropTypingIfLeft(of: id) }
     await readList(generation)
     await setUpDetail(generation)
+    if case .dropped = end { return }
     scheduleSync(generation)
   }
 
-  /// False when the row moved meanwhile (locked, deleted, gone, or a copy's blob replaced): the keystroke is dropped.
-  private func write(id: String, to text: String, typedOver: String, _ generation: UInt)
-    async throws -> Bool
+  /// Says why nothing holds what was typed into `id`: never the text.
+  private func logUnwrittenEdit(of id: String, _ why: String) {
+    storeLog.error(
+      "an edit of note \(id, privacy: .public) was not written: \(why, privacy: .public)")
+  }
+
+  private func write(id: String, to text: String, in run: EditRun, _ generation: UInt)
+    async throws -> EditEnd
   {
-    if session?.openCopies[id] != nil {
-      // A change's commit gives an open copy its new blob: one that came while this write waited is written
-      // against once more.
-      copyWrites.insert(id)
-      defer { copyWrites.remove(id) }
-      for _ in 1...2 {
-        guard let copy = session?.openCopies[id] else { break }
-        let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
-        if try await store.replaceLockedBlobs(
-          [BlobChange(id: id, expected: copy.blob, blob: blob)], now: now()
-        ) == [id] {
-          // The copy was closed or given another blob meanwhile (a sync's end, a change's commit): the row keeps what
-          // was written.
-          land(generation) { session in
-            guard session.openCopies[id]?.blob == copy.blob else { return }
-            session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
-            Self.adopt(blob, key: nil, of: id, in: &session)
-          }
-          return true
-        }
-        if session?.openCopies[id]?.blob == copy.blob { break }
+    if run.note == .openLocked, session?.openCopies[id] != nil {
+      return try await writeOpenCopy(id: id, to: text, generation)
+    }
+    let lost: LostRow =
+      switch run.note {
+      case .plain:
+        .keepsTheEdit(in: run.copy, bringsBack: session?.deletedHere.contains(id) == false)
+      case .openLocked:
+        // What was typed into a locked note goes into no plain one
+        .dropsTheEdit
       }
-      land(generation) { $0.closeCopy(id) }
-      await readList(generation)
-      await setUpDetail(generation)
-      return false
+    let answer = try await store.writeEdit(
+      id: id, text: text, typedOver: run.held, ifRowIsLost: lost, now: now(),
+      timeZone: calendar.timeZone)
+    switch answer {
+    case .written, .broughtBack:
+      return .stored
+    case .keptInCopy(let copy):
+      return .kept(in: copy)
+    case .notWritten(.locked):
+      return .dropped(why: "the note was open, and another device locked it with another text")
+    case .notWritten(.deleted), .notWritten(.gone):
+      return .dropped(why: "the note was deleted")
     }
-    guard
-      try await store.setText(
-        id: id, text: text, typedOver: typedOver, now: now(), timeZone: calendar.timeZone)
-    else {
-      await readList(generation)
-      await setUpDetail(generation)
-      return false
+  }
+
+  /// Seals `text` into the row of an open locked note; a row that holds another blob than the copy's drops it.
+  private func writeOpenCopy(id: String, to text: String, _ generation: UInt) async throws
+    -> EditEnd
+  {
+    // A change's commit gives an open copy its new blob: one that came while this write waited is written
+    // against once more.
+    copyWrites.insert(id)
+    defer { copyWrites.remove(id) }
+    for _ in 1...2 {
+      guard let copy = session?.openCopies[id] else { break }
+      let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
+      if try await store.replaceLockedBlobs(
+        [BlobChange(id: id, expected: copy.blob, blob: blob)], now: now()
+      ) == [id] {
+        // The copy was closed or given another blob meanwhile (a sync's end, a change's commit): the row keeps what
+        // was written.
+        land(generation) { session in
+          guard session.openCopies[id]?.blob == copy.blob else { return }
+          session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
+          Self.adopt(blob, key: nil, of: id, in: &session)
+        }
+        return .stored
+      }
+      if session?.openCopies[id]?.blob == copy.blob { break }
     }
-    return true
+    land(generation) { $0.closeCopy(id) }
+    return .dropped(
+      why: "the row of the open locked note holds another blob than it was opened from")
   }
 
   // MARK: Lock
@@ -1523,18 +1611,20 @@ final class AppModel {
   private func landSeal(
     _ end: SealEnd, made blob: Data?, of id: String, with password: KeyPassword, _ generation: UInt
   ) async {
-    let outcome = Decisions.sealOutcome(end, of: id, password: password, selectedID: selectedNoteID)
+    func outcome() -> Decisions.SealOutcome {
+      Decisions.sealOutcome(end, of: id, password: password, selectedID: selectedNoteID)
+    }
     guard
       land(
-        generation, password: outcome.password,
-        { session in
-          session.seal = outcome.seal
-          session.sealedHere[id] = blob ?? session.sealedHere[id]
-        })
+        generation, password: outcome().password,
+        { $0.sealedHere[id] = blob ?? $0.sealedHere[id] })
     else { return }
+    // The press ends once the list shows the note locked: an editor given back over its plain text takes keys
     await readList(generation)
+    let landed = outcome()
+    land(generation) { $0.seal = landed.seal }
     await setUpDetail(generation)
-    trigger(outcome.sync, generation)
+    trigger(landed.sync, generation)
   }
 
   // MARK: Open a locked note
@@ -1777,6 +1867,8 @@ final class AppModel {
       recordRefusal(.delete, error, generation)
       return
     }
+    // Before the list is read, which takes a note that is there out again
+    land(generation) { $0.noteDeletedHere(row.id) }
     guard let deleted else {
       await readList(generation)
       await setUpDetail(generation)
@@ -1947,7 +2039,7 @@ final class AppModel {
       // Superseded by a read issued after it in the same session, which lands a list at least as new.
       guard read == lastListRead else { return true }
       land(generation) { session in
-        session.notes = rows
+        session.list(rows)
         let selected = session.selected?.id
         if let row = rows.first(where: { $0.id == selected }) {
           session.endTyping(of: row.id, heldAs: row.text)
