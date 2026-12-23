@@ -1227,7 +1227,7 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
   #expect(
     try await store.writeEdit(
       id: id, text: "typed after the delete", typedOver: "kept",
-      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true), now: 3, timeZone: .gmt)
+      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: false), now: 3, timeZone: .gmt)
       == .notWritten(.deleted))
   #expect(try await store.note(id: id) == tombstone)
 }

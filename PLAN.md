@@ -441,9 +441,11 @@ an edit does that meets another device's at a push (Push, the table):
   way: the press ends in the landing that shows its note locked in the list (`Session.showWritten`), whatever becomes of
   the read of the list after it.
 - The row is gone, which another device's delete leaves ("edited / deleted"): it is made again with the typed text, on
-  base 0 and dirty, and its push meets the deleted row and brings the note back.
-- The note was deleted or discarded on this device (`Session.deletedHere`; a tombstone here says so too): nothing is
-  written, and the log says why, as for every typed text that is not written.
+  base 0 and dirty, and its push meets the deleted row and brings the note back. So is a note discarded on this device as
+  empty and typed into since (left and selected again, its discard had its turn after): a tombstone of it holds the text
+  again on the version it stands on.
+- The person deleted the note on this device (`Session.deletedHere`): nothing is written, and the log says why, as for
+  every typed text that is not written.
 
 Nothing of this is said on the screen.
 

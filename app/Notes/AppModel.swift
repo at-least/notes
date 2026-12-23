@@ -596,8 +596,8 @@ struct Session {
     typing[id] = nil
   }
 
-  /// The notes deleted or discarded on this device, until one is there again: a note that is gone and is not among
-  /// them was deleted on another device.
+  /// The notes the person deleted on this device, until one is there again: what is typed into a note that is gone and is
+  /// not among them, deleted on another device or discarded here as empty, brings it back.
   private(set) var deletedHere: Set<String> = []
 
   mutating func noteDeletedHere(_ id: String) {
@@ -1408,9 +1408,7 @@ final class AppModel {
   /// True when an empty note was discarded.
   private func discard(_ id: String, _ generation: UInt) async -> Bool {
     do {
-      let isDiscarded = try await store.discardEmptyNote(id: id, now: now())
-      if isDiscarded { land(generation) { $0.noteDeletedHere(id) } }
-      return isDiscarded
+      return try await store.discardEmptyNote(id: id, now: now())
     } catch {
       recordRefusal(.delete, error, generation)
       return false

@@ -213,7 +213,15 @@ public final class LocalStore: Sendable {
       }
       switch note.body {
       case .deleted:
-        return .notWritten(.deleted)
+        guard case .keepsTheEdit(_, bringsBack: true) = lost else { return .notWritten(.deleted) }
+        // On the version the tombstone stands on, as a restore: a push of the delete under way finds another revision
+        let revision = try nextRevision(tx)
+        try tx.execute(
+          """
+          UPDATE notes SET text = \(text), deleted = 0, dirty = 1, revision = \(revision), edited_at = \(now)
+            WHERE id = \(id)
+          """)
+        return .broughtBack
       case .locked:
         guard case .keepsTheEdit(let copy, _) = lost else { return .notWritten(.locked) }
         return .keptInCopy(
@@ -248,7 +256,7 @@ public final class LocalStore: Sendable {
       )
     case .broughtBack:
       storeLog.log(
-        "note \(id, privacy: .public) was deleted elsewhere before what was typed into it was written: the note is back with the typed text"
+        "note \(id, privacy: .public) was deleted elsewhere, or discarded here as empty, before what was typed into it was written: the note is back with the typed text"
       )
     case .written(replacedTextIn: nil), .notWritten:
       break
@@ -654,8 +662,9 @@ private func requireLocked(_ blob: Data, id: String) {
 public enum LostRow: Equatable, Sendable {
   case dropsTheEdit
   /// As a push keeps an edit that meets another device's: a locked row stays as it is and a new note holds the typed
-  /// text, `in` the one an earlier edit of the same typing was given. A row that is gone, which another device's delete
-  /// leaves, is made again where `bringsBack`. A row deleted on this device stays so.
+  /// text, `in` the one an earlier edit of the same typing was given. A row that is gone or deleted is there again with
+  /// the text where `bringsBack`, which another device's delete and a discard of the empty note ask for, and the person's
+  /// own delete does not.
   case keepsTheEdit(in: TypedCopy?, bringsBack: Bool)
 }
 
@@ -672,7 +681,7 @@ public enum EditAnswer: Equatable, Sendable {
   case written(replacedTextIn: String?)
   /// The note is locked and stays as it is; a note of its own holds the typed text.
   case keptInCopy(TypedCopy)
-  /// The note was gone and is there again, with the typed text.
+  /// The note was gone or deleted and is there again, with the typed text.
   case broughtBack
   /// Nothing holds the typed text.
   case notWritten(Reason)

@@ -826,6 +826,45 @@ func whatWasTypedIntoANoteAnotherDeviceDeletedBringsItBackOnEveryDevice() async 
   }
 }
 
+/// The delete waits to upload, or its upload is under way.
+@Test(.temporaryFolder, arguments: [false, true])
+func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isPushing: Bool)
+  async throws
+{
+  let id = testID()
+  let (fake, mac, phone) = try await twoDevicesWithANote(id)
+  try await editNote(mac.store, id, to: "", now: 2)
+  #expect(await mac.sync.syncNow() == .idle)
+  try #require(try await mac.store.discardEmptyNote(id: id, now: 3))
+  @Sendable func typeOn() async throws {
+    let answer = try await mac.store.writeEdit(
+      id: id, text: "typed", typedOver: "", ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true),
+      now: 4, timeZone: .gmt)
+    try #require(answer == .broughtBack)
+  }
+  if isPushing {
+    await fake.setEditDuringPut { _ in
+      do {
+        guard try await mac.store.notes().isEmpty else { return }
+        try await typeOn()
+      } catch {
+        Issue.record("the edit during the delete's upload failed: \(error)")
+      }
+    }
+  } else {
+    try await typeOn()
+  }
+
+  #expect(await mac.sync.syncNow() == .idle)
+  #expect(try await mac.store.notes().map(\.text) == ["typed"])
+  #expect(await mac.sync.syncNow() == .idle)
+  #expect(await phone.sync.syncNow() == .idle)
+  for store in [mac.store, phone.store] {
+    #expect(try await store.notes().map(\.text) == ["typed"])
+    #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  }
+}
+
 @Test(.temporaryFolder) func anEditMovesTheNoteToTheTopOfTheList() async throws {
   let store = try await openStore(at: tempStoreURL("edit-order"))
   let a = testID()
@@ -875,7 +914,7 @@ func whatWasTypedIntoANoteAnotherDeviceDeletedBringsItBackOnEveryDevice() async 
   #expect(
     try await store.writeEdit(
       id: id, text: "typed", typedOver: "uploaded",
-      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true), now: 4, timeZone: .gmt)
+      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: false), now: 4, timeZone: .gmt)
       == .notWritten(.deleted))
   #expect(try await store.note(id: id) == waiting, "the second delete wrote the row")
 }
@@ -1222,7 +1261,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   #expect(
     try await store.writeEdit(
       id: id, text: "typed over the delete", typedOver: "going",
-      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true), now: 3, timeZone: .gmt)
+      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: false), now: 3, timeZone: .gmt)
       == .notWritten(.deleted))
   #expect(try await store.notes().isEmpty)
   #expect(try #require(try await store.note(id: id)).updatedAt == 2)

@@ -7,6 +7,7 @@ import OSLog
 import OneSQLite
 import Security
 import SwiftUI
+import Synchronization
 import Testing
 import UIKit
 import os
@@ -107,10 +108,11 @@ struct AppModelTests {
     return waits
   }()
 
-  private func launched(password: String = "pw", waits: Waits = unhurriedWaits) async throws
-    -> AppModel
-  {
-    let model = try await openModel(keychain: keychain, waits: waits)
+  private func launched(
+    password: String = "pw", waits: Waits = unhurriedWaits,
+    now: @escaping @Sendable () -> Int = millisecondsSince1970
+  ) async throws -> AppModel {
+    let model = try await openModel(keychain: keychain, waits: waits, now: now)
     await model.start()
     await model.beginSetup(password: password)
     guard screen(model) == "ready" else {
@@ -135,14 +137,14 @@ struct AppModelTests {
 
   private func openModel(
     keychain: MasterKeychain, idiom: Idiom = .phone, in folder: String? = nil,
-    waits: Waits = unhurriedWaits
+    waits: Waits = unhurriedWaits, now: @escaping @Sendable () -> Int = millisecondsSince1970
   ) async throws -> AppModel {
     let storeFolder = folder.map { directory.appendingPathComponent($0) } ?? directory
     try FileManager.default.createDirectory(at: storeFolder, withIntermediateDirectories: true)
     return AppModel(
       api: line,
       store: try await openStore(at: storeFolder.appendingPathComponent("notes.sqlite")),
-      keychain: keychain, idiom: idiom, waits: waits)
+      keychain: keychain, idiom: idiom, now: now, waits: waits)
   }
 
   private func screen(_ model: AppModel) -> String {
@@ -1025,6 +1027,66 @@ struct AppModelTests {
     await model.settled()
     #expect(try await stored(id)?.text == "typed", "the note was discarded under its editor")
     #expect(model.detail?.text == "typed")
+  }
+
+  /// An empty note, selected, that the server holds too where `isUploaded`.
+  private func emptyNote(_ model: AppModel, isUploaded: Bool) async throws -> String {
+    let id = try await noted(model, isUploaded ? "typed before" : "")
+    guard isUploaded else { return id }
+    await model.syncNow()
+    try await edit("", into: id, of: model)
+    await model.syncNow()
+    guard await api.row(id)?.isDeleted == false else { throw DidNot("the note was not uploaded") }
+    return id
+  }
+
+  /// The discard asked for as the note was left first has its turn once the note is left again, with the text in it.
+  @Test(arguments: [false, true])
+  func anEmptyNoteLeftAndSelectedAgainThatIsTypedIntoAndLeftKeepsWhatWasTyped(isUploaded: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await emptyNote(model, isUploaded: isUploaded)
+    let release = holdTheActs(of: model)
+    model.select(other)
+    model.select(id)
+    try type("typed", into: id, of: model)
+    model.select(other)
+
+    release()
+    await model.settled()
+    #expect(try await stored(id)?.text == "typed", "the text went with the discarded note")
+    #expect(model.notes.contains { $0.text == "typed" })
+    await model.syncNow()
+    #expect(await api.row(id)?.isDeleted == false)
+    #expect(try await stored(id)?.isDirty == false)
+  }
+
+  @Test(arguments: [false, true])
+  func anEmptyNoteSelectedAgainAsItsDiscardIsWrittenKeepsWhatIsTyped(isUploaded: Bool) async throws
+  {
+    defer { keychain.delete() }
+    let datesAsked = Mutex(0)
+    let model = try await launched(now: {
+      datesAsked.withLock { $0 += 1 }
+      return millisecondsSince1970()
+    })
+    let other = try await noted(model, "other")
+    let id = try await emptyNote(model, isUploaded: isUploaded)
+    let release = try await holdTheWriter()
+    let before = datesAsked.withLock { $0 }
+    model.select(other)
+    // A store's write is dated as it is asked for
+    try await waitUntil("the discard's write") { datesAsked.withLock { $0 } > before }
+    model.select(id)
+    try type("typed", into: id, of: model)
+
+    release()
+    await model.settled()
+    #expect(try await stored(id)?.text == "typed", "the text went with the discarded note")
+    #expect(model.detail == .plain(text: "typed"))
   }
 
   @Test
