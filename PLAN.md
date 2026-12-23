@@ -395,15 +395,16 @@ the editor away, a selection and the Preview toggle: it asks for the words first
 takes it away (another device's lock or delete of the open note, the close of its open copy), and no other landing, as
 asking breaks the composing off. The words are then an edit as any other. A selection lands the moment it is made; the
 note it leaves is discarded and the detail read as an act. A quit of the Mac's app has the editor finish an input
-method's composing, waits until no act is left, and asks again for the words begun meanwhile, until asking makes no act,
-for `Waits.quit` at most: AppKit would end the program over them. Where that bound ends the wait, the log names the
-notes whose typing was not written. The end of a session asks and waits the same way, with no bound. An edit's text is
-shown the moment it is typed (`editTyped`), on an open copy as on a plain note and over a refused edit's text: the
-detail shows it until a read of the list lands with no edit of the note left waiting, whatever the row holds by then; a
-refused edit's stands until the store takes one. A read of the list lands only when no later one was issued in the
-session, the store's reads running side by side. The notes screen is entered only once its list is read and its empty
-notes discarded, so no frame shows it empty or without a selection. After a sync a copy is closed only against a read of
-its own row made after the sync's read of the list.
+method's composing, waits until no act is left and no Lock press is at work, and asks again for the words begun
+meanwhile, until asking makes no act, for `Waits.quit` at most: AppKit would end the program over them. Where that bound
+ends the wait, the log names the notes whose typing was not written, and those whose lock was not. The end of a session
+asks and waits the same way, with no bound, but for no Lock press, as it seals nothing more. An edit's text is shown the
+moment it is typed (`editTyped`), on an open copy as on a plain note and over a refused edit's text: the detail shows it
+until a read of the list lands with no edit of the note left waiting, whatever the row holds by then; a refused edit's
+stands until the store takes one. A read of the list lands only when no later one was issued in the session, the store's
+reads running side by side. The notes screen is entered only once its list is read and its empty notes discarded, so no
+frame shows it empty or without a selection. After a sync a copy is closed only against a read of its own row made after
+the sync's read of the list.
 
 ```sql
 CREATE TABLE notes (

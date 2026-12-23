@@ -655,6 +655,56 @@ struct AppModelTests {
     #expect(!said.contains { $0.contains("private word") })
   }
 
+  @Test(arguments: [true, false])
+  func aQuitWaitsForALockPressThatIsAtWork(sessionHoldsPassword: Bool) async throws {
+    defer { keychain.delete() }
+    var model = try await launched()
+    let id = try await noted(model, "secret")
+    if !sessionHoldsPassword {
+      model = try await relaunched()
+      model.select(id)
+      await model.settled()
+    }
+    await line.holdNextKeyringRead()
+    model.pressLock()
+    if !sessionHoldsPassword {
+      #expect(model.finishWritingBeforeQuit() == nil, "a sheet nobody answered holds the quit")
+      let asked = model
+      Task { await asked.submitLockSheet(noteID: id, password: "pw") }
+    }
+    try await waitUntil("the press at the record") { await line.heldReadCount == 1 }
+
+    let quit = QuitWait(
+      try #require(
+        model.finishWritingBeforeQuit(), "the quit goes on over a lock that is not written"),
+      of: model)
+    await line.releaseHeldRead()
+    try await waitUntil("the quit's end") { quit.actsLeftAtItsEnd != nil }
+    #expect(try await sealedText(id) == "secret")
+  }
+
+  @Test
+  func aQuitThatGivesUpOnALockPressSaysThatTheLockWasNotWritten() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.shortWaits)
+    let id = try await noted(model, "private word")
+    await line.holdNextKeyringRead()
+    model.pressLock()
+    try await waitUntil("the press at the record") { await line.heldReadCount == 1 }
+    let start = Date.now
+
+    let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
+    try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
+    #expect(try await stored(id)?.isLocked == false)
+    let said = try storeLog(since: start)
+    #expect(
+      said.contains {
+        $0.contains("typing was not written: none") && $0.contains("lock was not written: \(id)")
+      }, "the log says \(said)")
+    #expect(!said.contains { $0.contains("private word") })
+    await line.releaseHeldRead()
+  }
+
   /// The key reaches the editor once the session has ended, before its view is gone; its turn comes in the next one.
   @Test(arguments: [false, true])
   func anEditWhoseTurnComesOnceItsSessionIsGoneIsWrittenOrTheLogSaysWhyNot(isOpenLockedNote: Bool)

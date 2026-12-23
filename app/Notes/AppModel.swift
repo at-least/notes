@@ -310,6 +310,13 @@ final class EditRun {
   }
 }
 
+private struct SealingPress {
+  let noteID: String
+  let task: Task<Void, Never>
+  /// The note is sealed, or the press says why it is not.
+  var hasEnded = false
+}
+
 /// How the turn of a seal's write ended.
 private enum SealTurn {
   case sealed
@@ -699,6 +706,10 @@ final class AppModel {
   private var lastAct: Task<Void, Never>?
   /// The acts asked for that have not ended: no view reads it.
   @ObservationIgnored private(set) var actsLeft = 0
+  /// The Lock presses that seal a note, until the store's files are rid of its text, each by its own number: no view
+  /// reads it. The close of an open note is an act, and is not among them.
+  @ObservationIgnored private var lockPresses: [UInt: SealingPress] = [:]
+  private var lastLockPress: UInt = 0
   /// The open note's editor, which gives itself as it is made: no view reads it.
   @ObservationIgnored weak var editor: (any ComposingEditor)?
   /// The write of a seal, from the look at the session's password before it to its end: no view reads it.
@@ -1471,11 +1482,14 @@ final class AppModel {
   /// `waits.quit`; nil when nothing is left to write.
   func finishWritingBeforeQuit() -> Task<Void, Never>? {
     editor?.finishComposing()
-    guard actsLeft > 0 else { return nil }
+    guard isWriting else { return nil }
     let (ends, end) = AsyncStream.makeStream(of: Bool.self)
     func waitForTheWrites() {
       Task {
-        await settled()
+        while isWriting {
+          await settled()
+          await lockPresses.values.first?.task.value
+        }
         end.yield(true)
       }
     }
@@ -1489,16 +1503,23 @@ final class AppModel {
         guard isInTime else { return logUnwrittenAtQuit() }
         // Words begun while this waited
         editor?.finishComposing()
-        guard actsLeft > 0 else { return }
+        guard isWriting else { return }
         waitForTheWrites()
       }
     }
   }
 
+  /// Whether something the person did is still to be written: an act, or the seal of a Lock press, which is no act until
+  /// the record is read and the key derived.
+  private var isWriting: Bool {
+    actsLeft > 0 || !lockPresses.isEmpty
+  }
+
   private func logUnwrittenAtQuit() {
     let unwritten = (session?.typing ?? [:]).filter { $0.value.run.waiting > 0 }.keys.sorted()
+    let unlocked = lockPresses.values.filter { !$0.hasEnded }.map(\.noteID).sorted()
     storeLog.error(
-      "the app quits with \(self.actsLeft, privacy: .public) acts left, which did not end in time: the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public)"
+      "the app quits with \(self.actsLeft, privacy: .public) acts left, which did not end in time: the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public)"
     )
   }
 
@@ -1633,10 +1654,25 @@ final class AppModel {
       land(generation) { $0.press(.sheet(LockSheet(noteID: note.id))) }
     case .sealWithVerified(let password):
       land(generation) { $0.press(.pressing(noteID: note.id)) }
-      Task {
-        await runSeal(of: note.id, with: .session(password), generation)
-      }
+      startSeal(of: note.id, with: .session(password), generation)
     }
+  }
+
+  @discardableResult
+  private func startSeal(of id: String, with password: KeyPassword, _ generation: UInt)
+    -> Task<Void, Never>
+  {
+    lastLockPress &+= 1
+    let number = lastLockPress
+    let task = Task {
+      let isSealed = await runSeal(of: id, with: password, generation)
+      lockPresses[number]?.hasEnded = true
+      // Once the lock has landed, as this can wait for a read
+      if isSealed { await store.clearRemovedTexts() }
+      lockPresses[number] = nil
+    }
+    lockPresses[number] = SealingPress(noteID: id, task: task)
+    return task
   }
 
   /// Whether an edit of `id` waits as the turn of a press's act comes: one typed after the press, before the editor was
@@ -1676,16 +1712,20 @@ final class AppModel {
     }
     let generation = routeGeneration
     land(generation) { $0.seal = .sheet(LockSheet(noteID: noteID, isWorking: true)) }
-    await runSeal(of: noteID, with: .typed(password), generation)
+    await startSeal(of: noteID, with: .typed(password), generation).value
   }
 
-  private func runSeal(of id: String, with password: KeyPassword, _ generation: UInt) async {
+  /// True when a note was sealed.
+  private func runSeal(of id: String, with password: KeyPassword, _ generation: UInt) async
+    -> Bool
+  {
     let keyring: KeyringResponse
     switch await readRecord() {
     case .present(let fetched):
       keyring = fetched
     case .missing(let answer):
-      return await landSeal(Decisions.sealEnd(answer), of: id, with: password, generation)
+      await landSeal(Decisions.sealEnd(answer), of: id, with: password, generation)
+      return false
     }
     do {
       _ = try await runCrypto {
@@ -1693,21 +1733,21 @@ final class AppModel {
       }
     } catch {
       logFailure(error)
-      return await landSeal(
+      await landSeal(
         Decisions.sealEnd(verificationFailed: error), of: id, with: password, generation)
+      return false
     }
     switch await seal(id, pressedOn: id, with: password, generation) {
     case .sealed:
-      break
+      return true
     case .typedInto(let copy):
-      guard case .sealed = await seal(copy.id, pressedOn: id, with: password, generation) else {
-        return
+      if case .sealed = await seal(copy.id, pressedOn: id, with: password, generation) {
+        return true
       }
+      return false
     case .ended:
-      return
+      return false
     }
-    // Once the lock has landed, as this can wait for a read
-    await store.clearRemovedTexts()
   }
 
   /// Seals `id` for the Lock press on `pressed`: that note itself, or the copy its typing went into.
