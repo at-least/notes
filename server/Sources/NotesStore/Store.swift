@@ -7,12 +7,10 @@ public enum NoteContent: Equatable, Sendable {
   case deleted
 }
 
-/// A note as the server keeps it. On the wire it is `id`, `version`, `deleted`, `blob` and `updated_at`; `seq` is the
-/// server's own and stays here.
+/// A note as the server answers it. On the wire it is `id`, `version`, `deleted`, `blob` and `updated_at`.
 public struct NoteRow: Encodable, Equatable, Sendable {
   public var id: String
   public var version: Int64
-  public var seq: Int64
   public var content: NoteContent
   public var updatedAt: Int64
 
@@ -36,6 +34,14 @@ public struct NoteRow: Encodable, Equatable, Sendable {
     }
     try container.encode(updatedAt, forKey: .updatedAt)
   }
+}
+
+/// One page of the notes changed after a `since`, oldest change first.
+public struct ChangesPage: Sendable {
+  public var notes: [NoteRow]
+  /// The `since` of the page after this one: the seq of the last note, or the `since` asked for where none came.
+  public var next: Int64
+  public var more: Bool
 }
 
 /// The keyring's one row.
@@ -64,11 +70,11 @@ public enum StoreError: Error, Equatable {
 /// keyring. Every write is one transaction, so the counter cannot race.
 public final class Store: Sendable {
   /// Rows in one page of changes.
-  public static let changesPageSize: Int64 = 500
+  static let changesPageSize: Int64 = 500
 
   private let database: SQLiteDatabase
 
-  private static let noteColumns: SQL = "id, version, seq, deleted, blob, updated_at"
+  private static let noteColumns: SQL = "id, version, deleted, blob, updated_at"
 
   /// Opens the database at `path`, making it and its tables when they are not there.
   public init(path: String) async throws {
@@ -121,12 +127,15 @@ public final class Store: Sendable {
     await database.close()
   }
 
-  /// The rows changed after `since`, oldest first, at most one page.
-  public func changes(since: Int64) async throws -> [NoteRow] {
+  /// The page of the notes changed after `since`.
+  public func changes(since: Int64) async throws -> ChangesPage {
     try await database.read { tx in
-      try tx.rows(
-        "SELECT \(sql: Store.noteColumns) FROM notes WHERE seq > \(since) ORDER BY seq LIMIT \(Store.changesPageSize)"
-      ).map(Store.readNote)
+      let rows = try tx.rows(
+        "SELECT \(sql: Store.noteColumns), seq FROM notes WHERE seq > \(since) ORDER BY seq LIMIT \(Store.changesPageSize)"
+      )
+      return ChangesPage(
+        notes: try rows.map(Store.readNote), next: try rows.last.map { try $0["seq"] } ?? since,
+        more: rows.count == Int(Store.changesPageSize))
     }
   }
 
@@ -198,11 +207,10 @@ public final class Store: Sendable {
   private static func readNote(_ row: SQLiteRow) throws -> NoteRow {
     let id: String = try row["id"]
     let version: Int64 = try row["version"]
-    let seq: Int64 = try row["seq"]
     let deleted: Bool = try row["deleted"]
     let updatedAt: Int64 = try row["updated_at"]
     let content: NoteContent = deleted ? .deleted : .living(try row["blob"])
-    return NoteRow(id: id, version: version, seq: seq, content: content, updatedAt: updatedAt)
+    return NoteRow(id: id, version: version, content: content, updatedAt: updatedAt)
   }
 
   private static func keyring(in tx: SQLiteReadTx) throws -> KeyringRow? {

@@ -264,17 +264,14 @@ public struct Server: Sendable {
     guard let since = nonNegative(raw) else {
       return .refused(.badRequest, "since must be a non-negative integer")
     }
-    let notes: [NoteRow]
+    let page: ChangesPage
     do {
-      notes = try await store.changes(since: since)
+      page = try await store.changes(since: since)
     } catch {
       return storeFailed("read changes", error)
     }
     return .json(
-      .ok,
-      ChangesAnswer(
-        epoch: epoch, notes: notes, next: notes.last?.seq ?? since,
-        more: notes.count == Int(Store.changesPageSize)))
+      .ok, ChangesAnswer(epoch: epoch, notes: page.notes, next: page.next, more: page.more))
   }
 
   private func putNote(_ id: String, _ request: Request) async -> Reply {

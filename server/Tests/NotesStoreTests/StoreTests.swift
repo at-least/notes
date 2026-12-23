@@ -86,7 +86,7 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
     await #expect(throws: StoreError.emptyBlob) {
       try await store.putNote(id: noteA, base: 0, content: .living(Data()), now: 0)
     }
-    #expect(try await store.changes(since: 0).isEmpty, "a refused put left a note")
+    #expect(try await store.changes(since: 0).notes.isEmpty, "a refused put left a note")
   }
 }
 
@@ -116,13 +116,13 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
       }
       let after = try await store.changes(since: last)
       try #require(
-        after.count == 1,
-        "changes(\(last)) after \(write.id) base \(write.base): \(after.count) rows"
+        after.notes.count == 1,
+        "changes(\(last)) after \(write.id) base \(write.base): \(after.notes.count) rows"
       )
-      #expect(after[0].id == write.id)
-      #expect(after[0].version == write.base + 1)
-      #expect(after[0].seq > last)
-      last = after[0].seq
+      #expect(after.notes[0].id == write.id)
+      #expect(after.notes[0].version == write.base + 1)
+      #expect(after.next > last)
+      last = after.next
     }
   }
 }
