@@ -30,7 +30,7 @@ public struct Note: Identifiable, Sendable, Equatable {
   public var isLocked: Bool { blob != nil }
   var isDeleted: Bool { body == .deleted }
 
-  /// The revision of a row the sync inserts (a pulled note, a conflict copy, the first-upload tombstone). The app's
+  /// The revision of a row the sync inserts (a pulled note, a push's conflict copy, the first-upload tombstone). The app's
   /// writes take 1 and up from the store's counter, never a value used before, so a sync's guard read before an
   /// app write never matches the row that write left; the pull's own later rows for a note it inserted match this.
   static let syncInsertRevision = 0

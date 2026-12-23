@@ -18,7 +18,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
   await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
-  try #require(try await store.setText(id: id, text: "mine v2", now: 2))
+  try await editNote(store, id, to: "mine v2", now: 2)
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
@@ -72,7 +72,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
   await fake.overwriteRow(id: id, version: 1, deleted: false, blob: theirs)
-  try #require(try await store.setText(id: id, text: "mine v2", now: 2))
+  try await editNote(store, id, to: "mine v2", now: 2)
   await fake.setPutError(id: id, error: .badRequest)
 
   #expect(
@@ -101,7 +101,7 @@ import Testing
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
   await fake.setLoseResponseAfterApply(true)
-  try #require(try await store.setText(id: id, text: "v2", now: 2))
+  try await editNote(store, id, to: "v2", now: 2)
   #expect(await sync.syncNow() == .idle)
   await fake.setLoseResponseAfterApply(false)
   #expect(await sync.syncNow() == .idle)
@@ -372,7 +372,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let (lock, _) = try makeLockedNoteData("locked elsewhere", id: id, password: "lock password 12")
   await fake.overwriteRow(id: id, version: 2, deleted: false, blob: lock)
   let lockedAt = try #require(await fake.row(id: id)).updatedAt
-  try #require(try await store.setText(id: id, text: "mine v2", now: 2))
+  try await editNote(store, id, to: "mine v2", now: 2)
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
@@ -448,7 +448,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   #expect(try #require(try await store.note(id: lostID)).isDirty == false)
 
-  try #require(try await store.setText(id: lostID, text: "edited offline", now: 3))
+  try await editNote(store, lostID, to: "edited offline", now: 3)
   #expect(await sync.syncNow() == .idle)
   #expect(try #require(try await store.note(id: lostID)).text == "edited offline")
 
@@ -537,7 +537,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let id = testID()
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
-  try #require(try await store.setText(id: id, text: "v2", now: 2))
+  try await editNote(store, id, to: "v2", now: 2)
   #expect(await sync.syncNow() == .idle)
   _ = try #require(try await store.deleteNote(id: id, now: 3))
 
@@ -560,10 +560,10 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let id = testID()
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
-  try #require(try await store.setText(id: id, text: "v2", now: 2))
+  try await editNote(store, id, to: "v2", now: 2)
   await fake.setEditDuringPut { _ in
     do {
-      try #require(try await store.setText(id: id, text: "v3", now: 3))
+      try await editNote(store, id, to: "v3", now: 3)
     } catch {
       Issue.record("the in-flight edit failed: \(error)")
     }
@@ -597,7 +597,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
 
   await fake.setChangesWait {
     do {
-      try #require(try await store.setText(id: id, text: "mine", now: 2))
+      try await editNote(store, id, to: "mine", now: 2)
     } catch {
       Issue.record("the in-flight edit failed: \(error)")
     }
@@ -653,7 +653,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   await fake.setEditDuringPut { id in
     guard id == first else { return }
     do {
-      try #require(try await store.setText(id: later, text: "v2 typed during the upload", now: 3))
+      try await editNote(store, later, to: "v2 typed during the upload", now: 3)
     } catch {
       Issue.record("the edit during the earlier upload failed: \(error)")
     }
@@ -688,7 +688,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
   await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
-  try #require(try await store.setText(id: id, text: "mine v2", now: 2))
+  try await editNote(store, id, to: "mine v2", now: 2)
   #expect(await sync.syncNow() == .idle)
 
   let formatter = DateFormatter()
@@ -713,9 +713,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   await fake.overwriteRow(
     id: id, version: 2, deleted: false,
     blob: try NotesCrypto.encryptNote("theirs", id: id, key: key))
-  try #require(
-    try await store.setText(
-      id: id, text: "## Trip **plan** with [maps](https://example.com)", now: 2))
+  try await editNote(store, id, to: "## Trip **plan** with [maps](https://example.com)", now: 2)
   #expect(await sync.syncNow() == .idle)
 
   let copy = try #require(try await store.notes().first { $0.id != id })
@@ -734,7 +732,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
   await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
   let serverEditedAt = try #require(await fake.row(id: id)).updatedAt
-  try #require(try await store.setText(id: id, text: "mine v2", now: 5_000))
+  try await editNote(store, id, to: "mine v2", now: 5_000)
   #expect(await sync.syncNow() == .idle)
 
   let copy = try #require(try await store.notes().first { $0.id != id })
@@ -944,7 +942,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
   await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
-  try #require(try await store.setText(id: id, text: "mine v2", now: 2))
+  try await editNote(store, id, to: "mine v2", now: 2)
 
   #expect(await sync.syncNow() == .idle)
   #expect(try #require(try await store.note(id: id)).isDirty)

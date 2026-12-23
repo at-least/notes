@@ -383,7 +383,7 @@ to the model's one chain, `act`, and begins once the acts before it ended, so th
 a Task started for each was seen reaching it in the other order. A selection lands the moment it is made; the note it
 leaves is discarded and the detail read as an act. An edit's text is shown the moment it is typed (`editTyped`), on
 an open copy as on a plain note and over a refused edit's text: the detail shows it until the store is read holding
-it, since a read that began before the edit's write may land the text before it. A read of the list lands only when
+it with no edit left waiting, since a read that began before the edit's write may land the text before it. A read of the list lands only when
 no later one was issued in the session, the store's reads running side by side. The notes screen is entered only
 once its list is read and its empty notes discarded, so no frame shows it empty or without a selection. After a sync
 a copy is closed only against a read of its own row made after the sync's read of the list.
@@ -410,15 +410,23 @@ CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the
 ```
 
 **Editing**: the editor writes to the store on every change (a new `revision`, `edited_at = now`, dirty), so the
-store always holds what is on screen. Every editor write, the inserts of a create and an undo included, takes the
+store always holds what is on screen. Every editor write, the inserts of a create, an undo and an edit's conflict copy included, takes the
 next value of one counter kept in `sync_state` (absent: one past the largest `revision`), never a value taken before:
 a note created, edited, deleted (removed, never uploaded) and undone during its first upload must not come back on
 the revision the upload read, or the answer would mark the undone edit clean. A row a sync inserts (a pulled note, a
-conflict copy, the first-upload tombstone) takes `revision = 0`, which no editor write takes. A text write lands only on a living plain row (`setText` says whether it did):
+push's conflict copy, the first-upload tombstone) takes `revision = 0`, which no editor write takes. A text write lands only on a living plain row (`setText` says whether it did):
 a keystroke on a row that was locked or deleted meanwhile writes nothing, and the list and the detail are read again
 from the store. The editor's text is the store's once the edit is stored (Order, above): a sync that replaces a clean open note's text (another device's
-edit) is followed by the editor, which shows the new text with the caret at its end, so the next keystroke never
-writes the old text over the pulled one; a sync that removes the open note closes its editor. An empty note is
+edit) is followed by the editor, which shows the new text with the caret at its end; a sync that removes the open note
+closes its editor. The editor follows once the whole sync has ended, later than the pull's write, so an edit says which
+text it was typed over and the store looks for that text in the transaction that writes. It is what the store last held
+of the note as the editor knew it: the text the editor held before the edit, then each edit after it that the store
+took, a refused one left out (`EditRun`). A note left while edits of it wait shows them to one who comes back, and goes
+on from them. The text is what tells: a pull keeps the row's `revision`, and an answered push moves
+`base_version` alone. Over a row that holds another text both stay, as for two edits that meet at a push (Push,
+"edited / edited"): the note takes the typed text on the version its row stands on, and a new note (new id, base 0, the
+row's `edited_at`) holds the row's text under the same `Conflicted copy of` line, dated by that time; both are dirty, and
+nothing is said on the screen. A row that holds the typed text already makes no copy. An empty note is
 discarded when it is left (the selection moves off it or clears) and each time the notes screen is entered, by the
 store's one rule (`discardEmptyNote`): a never-uploaded row is removed, an uploaded one becomes a tombstone, and a
 note with text or a locked one stays. A write the store refuses keeps the typed text on screen and says "Notes
@@ -443,7 +451,7 @@ Three writes are not guarded by `revision`, and none touches content: an accepte
 (Push, 200); the resync sweep's conditions (living, clean, `base_version > 0`) are read in the write itself.
 
 `Sync` is an actor; one sync runs at a time. The app gives it the device's locale and calendar, whose time zone
-dates the undecryptable sentence and a conflict copy's line. A sync is: keyring check (see Stale key), push, then pull. A call
+dates the undecryptable sentence and the line of a push's conflict copy. A sync is: keyring check (see Stale key), push, then pull. A call
 while a sync runs waits for it, and one more sync runs for every caller that arrived meanwhile, each getting its
 status: an edit made during a sync is pushed as soon as that sync ends, not at the next trigger. A run that leaves a note
 dirty on the server's version (the push rebased it, or the pull kept it over a restored server's older row or swept
@@ -732,10 +740,11 @@ What is kept, and the query that reads it:
   `ssh boss cat .local/state/notes/deploys.tsv`
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
   run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id
-  and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy written.
+  and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy a push wrote.
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
   did not open, a lost session. `store`: each store refusal with the store's error (a value a row holds is left
-  out), and each call that did not take the removed texts out of the store's files, with what held them.
+  out), a conflict copy an edit wrote (Editing), and each call that did not take the removed texts out of the store's
+  files, with what held them.
   `keychain`: a failed read or add with its OSStatus. No password, key, note text, title or blob.
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
   device connected).

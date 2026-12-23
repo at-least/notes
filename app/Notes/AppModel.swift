@@ -248,15 +248,45 @@ enum Detail: Equatable {
   }
 }
 
+/// The edits typed one after another into one editor, each over the one before: the first is typed over the text the
+/// store gave the editor, and an edit whose act runs once the note was left still belongs to its run.
+@MainActor
+final class EditRun {
+  /// What the store last held of the note as the editor knew it: the text the first edit was typed over, then each
+  /// edit the store took. An edit the store refused is not in it, so the next one is written over what stood before.
+  private(set) var held: String
+  /// The edits whose write has not ended.
+  private(set) var waiting = 0
+
+  init(typedOver shown: String) {
+    held = shown
+  }
+
+  func begin() {
+    waiting += 1
+  }
+
+  /// Ends the write of one edit, which left `text` in the store, or nothing (nil) where it was refused or dropped.
+  func end(storing text: String?) {
+    waiting -= 1
+    held = text ?? held
+  }
+}
+
+/// What was typed into a note's editor and no read of the store has given back: the editor shows it over the row's text
+/// or the open copy's, which a read that started before the last edit's write may still hold.
+struct Typing {
+  /// The last edit's text.
+  var text: String
+  let run: EditRun
+  /// The store refused an edit and took none since: the typing stands, with its sentence, until it takes one.
+  var isRefused = false
+}
+
 /// Leaving a note drops all of it.
 struct Selected {
   let id: String
   var locked: LockedState?
-  /// The typing of an edit the store refused.
-  var unsaved: String?
-  /// The text of the last edit handed to the store while no read of the list holds it yet: the editor shows it
-  /// over the row's text, which a read that started before the edit's write may still hold.
-  var typed: String?
   /// Each New Note press over this note is a new number, so an editor already showing it tells a press from the
   /// one before.
   var focus: UInt?
@@ -441,21 +471,56 @@ struct Session {
   var search = ""
   var selected: Selected?
   var openCopies: [String: OpenCopy] = [:]
+  /// By note: the selected one's, and that of a note left while edits of it wait, so a return to it shows them.
+  private(set) var typing: [String: Typing] = [:]
 
-  /// Opens `id` from `copy`: nothing typed on the copy before is shown over its text.
+  /// Opens `id` from `copy`: nothing typed on the copy before is shown over its text, but for a refused edit.
   mutating func show(_ copy: OpenCopy, for id: String) {
     openCopies[id] = copy
-    if selected?.id == id {
-      selected?.typed = nil
-    }
+    dropTyping(of: id)
   }
 
   mutating func closeCopy(_ id: String) {
     openCopies[id] = nil
-    if selected?.id == id {
-      selected?.typed = nil
-    }
+    dropTyping(of: id)
   }
+
+  private mutating func dropTyping(of id: String) {
+    guard typing[id]?.isRefused == false else { return }
+    typing[id] = nil
+  }
+
+  mutating func type(_ text: String, into id: String, in run: EditRun) {
+    typing[id] = Typing(text: text, run: run, isRefused: typing[id]?.isRefused ?? false)
+  }
+
+  /// The store refused the edit that left `text`: the last text typed stands, this one or a later one's.
+  mutating func refuseEdit(of id: String, to text: String, in run: EditRun) {
+    var refused = typing[id] ?? Typing(text: text, run: run)
+    guard refused.run === run else { return }
+    refused.isRefused = true
+    typing[id] = refused
+  }
+
+  mutating func takeEdit(of id: String, in run: EditRun) {
+    guard typing[id]?.run === run else { return }
+    typing[id]?.isRefused = false
+  }
+
+  /// Leaving a note drops its typing, a refused edit's too, once no edit of it waits.
+  @MainActor
+  mutating func dropTypingIfLeft(of id: String) {
+    guard selected?.id != id, typing[id]?.run.waiting == 0 else { return }
+    typing[id] = nil
+  }
+
+  /// Ends the typing on `id` once what the store holds of it is `text`, the typing's own, and no edit waits.
+  @MainActor
+  mutating func endTyping(of id: String, heldAs text: String?) {
+    guard let typed = typing[id], typed.text == text, typed.run.waiting == 0 else { return }
+    dropTyping(of: id)
+  }
+
   var sealedHere: [String: Data] = [:]
   var opening: Set<String> = []
   var seal: Seal?
@@ -508,7 +573,7 @@ final class AppModel {
   private let idiom: Idiom
   private let waits: Waits
   /// The clock, locale and calendar every date the app writes is read by: sync's sentences, the list's rows and the
-  /// left-notes sentence name a note by one date.
+  /// left-notes sentence name a note by one date, and a conflict copy's line is dated in one zone.
   private let now: @Sendable () -> Int
   private let locale: Locale
   private let calendar: Calendar
@@ -578,10 +643,10 @@ final class AppModel {
   var detail: Detail? {
     guard let session, let selected = session.selected, let note = selectedNote else { return nil }
     if let copy = session.openCopies[note.id] {
-      return .copy(text: selected.typed ?? selected.unsaved ?? copy.text)
+      return .copy(text: session.typing[note.id]?.text ?? copy.text)
     }
     if let text = note.text {
-      return .plain(text: selected.typed ?? selected.unsaved ?? text)
+      return .plain(text: session.typing[note.id]?.text ?? text)
     }
     return Decisions.lockedDetail(
       selected.locked ?? LockedState(), isSealedHere: isSealedHere(note.id),
@@ -647,7 +712,7 @@ final class AppModel {
   /// A refused edit's sentence, or a refused read's while a note is open: both stand under the note.
   var noteStoreFailure: Message? {
     guard let session, let selected = session.selected else { return nil }
-    if selected.unsaved != nil {
+    if session.typing[selected.id]?.isRefused == true {
       return .couldNotEdit
     }
     return session.storeRefusal == .read ? .couldNotRead : nil
@@ -1157,6 +1222,7 @@ final class AppModel {
     let left = session.selected?.id
     land(generation) { session in
       session.selected = id.map { Selected(id: $0) }
+      if let left { session.dropTypingIfLeft(of: left) }
       if case .refused(let refused, _) = session.seal, refused == left {
         session.seal = nil
       }
@@ -1241,43 +1307,42 @@ final class AppModel {
   }
 
   /// An edit typed: shown at once over the row's text or the open copy's, and written as an act.
-  func editTyped(id: String, to text: String) {
-    land(routeGeneration) { session in
-      guard session.selected?.id == id else { return }
-      session.selected?.typed = text
-    }
-    act { await self.saveEdit(id: id, to: text) }
+  ///
+  /// `shown` is the text the editor held before the edit, which the list may have left behind already: a read lands in
+  /// the model before the editor shows it.
+  func editTyped(id: String, from shown: String, to text: String) {
+    let run = session?.typing[id]?.run ?? EditRun(typedOver: shown)
+    run.begin()
+    land(routeGeneration) { $0.type(text, into: id, in: run) }
+    act { await self.saveEdit(id: id, to: text, in: run) }
   }
 
-  func saveEdit(id: String, to text: String) async {
+  private func saveEdit(id: String, to text: String, in run: EditRun) async {
     let generation = routeGeneration
     let written: Bool
     do {
-      written = try await write(id: id, to: text, generation)
+      written = try await write(id: id, to: text, typedOver: run.held, generation)
     } catch {
       storeLog.error("the store refused an edit: \(String(describing: error), privacy: .public)")
+      run.end(storing: nil)
       land(generation) { session in
-        if session.selected?.id == id {
-          session.selected?.unsaved = text
-          if session.selected?.typed == text {
-            session.selected?.typed = nil
-          }
-        }
+        session.refuseEdit(of: id, to: text, in: run)
+        session.dropTypingIfLeft(of: id)
       }
       return
     }
+    run.end(storing: written ? text : nil)
     guard written else {
       land(generation) { session in
-        if session.selected?.id == id, session.selected?.typed == text {
-          session.selected?.typed = nil
-        }
+        session.endTyping(of: id, heldAs: text)
+        session.dropTypingIfLeft(of: id)
       }
       return
     }
     land(generation) { session in
-      if session.selected?.id == id {
-        session.selected?.unsaved = nil
-      }
+      session.takeEdit(of: id, in: run)
+      session.endTyping(of: id, heldAs: session.openCopies[id]?.text)
+      session.dropTypingIfLeft(of: id)
     }
     await readList(generation)
     await setUpDetail(generation)
@@ -1285,7 +1350,9 @@ final class AppModel {
   }
 
   /// False when the row moved meanwhile (locked, deleted, gone, or a copy's blob replaced): the keystroke is dropped.
-  private func write(id: String, to text: String, _ generation: UInt) async throws -> Bool {
+  private func write(id: String, to text: String, typedOver: String, _ generation: UInt)
+    async throws -> Bool
+  {
     if session?.openCopies[id] != nil {
       // A change's commit gives an open copy its new blob: one that came while this write waited is written
       // against once more.
@@ -1301,9 +1368,6 @@ final class AppModel {
           land(generation) { session in
             guard session.openCopies[id]?.blob == copy.blob else { return }
             session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
-            if session.selected?.typed == text {
-              session.selected?.typed = nil
-            }
             Self.adopt(blob, key: nil, of: id, in: &session)
           }
           return true
@@ -1315,7 +1379,10 @@ final class AppModel {
       await setUpDetail(generation)
       return false
     }
-    guard try await store.setText(id: id, text: text, now: now()) else {
+    guard
+      try await store.setText(
+        id: id, text: text, typedOver: typedOver, now: now(), timeZone: calendar.timeZone)
+    else {
       await readList(generation)
       await setUpDetail(generation)
       return false
@@ -1828,10 +1895,9 @@ final class AppModel {
       guard read == lastListRead else { return true }
       land(generation) { session in
         session.notes = rows
-        if let selected = session.selected,
-          rows.contains(where: { $0.id == selected.id && $0.text == selected.typed })
-        {
-          session.selected?.typed = nil
+        let selected = session.selected?.id
+        if let row = rows.first(where: { $0.id == selected }) {
+          session.endTyping(of: row.id, heldAs: row.text)
         }
       }
     } catch {

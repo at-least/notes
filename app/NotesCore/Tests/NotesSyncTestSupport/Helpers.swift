@@ -55,6 +55,15 @@ struct FixtureWriteRefused: Error, CustomStringConvertible {
   let description: String
 }
 
+/// An edit typed over the text the row holds; `setText` itself is for a test of an edit typed over another.
+public func editNote(_ store: LocalStore, _ id: String, to text: String, now: Int) async throws {
+  guard let held = try await store.note(id: id)?.text,
+    try await store.setText(id: id, text: text, typedOver: held, now: now, timeZone: .gmt)
+  else {
+    throw FixtureWriteRefused(description: "the fixture's edit of \(id) did not land")
+  }
+}
+
 public func lockNote(_ store: LocalStore, _ id: String, blob: Data, now: Int) async throws {
   guard try await store.sealPlainNote(id: id, now: now, seal: { _ in blob }) else {
     throw FixtureWriteRefused(description: "the fixture's seal of \(id) did not land")

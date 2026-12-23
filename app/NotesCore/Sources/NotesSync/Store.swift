@@ -191,16 +191,39 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// Writes a living plain note's text; false when no living plain note has that id (locked, deleted or gone).
-  public func setText(id: String, text: String, now: Int) async throws -> Bool {
-    try await database.write { tx in
+  /// Writes the text an edit left into a living plain note; false when no living plain note has that id (locked,
+  /// deleted or gone), and then nothing is written.
+  ///
+  /// `typedOver` is what the store last held of the note as the editor knew it. A row that holds another text (a pull's,
+  /// which the editor did not show yet) keeps both, as two edits that meet at a push do: the note takes `text`, on the
+  /// version the row stands on, and a new note holds the row's text, its first line dated in `timeZone`.
+  public func setText(id: String, text: String, typedOver: String, now: Int, timeZone: TimeZone)
+    async throws -> Bool
+  {
+    let (written, copyID) = try await database.write { tx -> (Bool, String?) in
+      guard let note = try readNote(id, in: tx), let held = note.text else { return (false, nil) }
       let revision = try nextRevision(tx)
-      return try tx.execute(
+      try tx.execute(
         """
         UPDATE notes SET text = \(text), dirty = 1, revision = \(revision), edited_at = \(now)
-          WHERE id = \(id) AND blob IS NULL AND deleted = 0
-        """) == 1
+          WHERE id = \(id)
+        """)
+      guard held != typedOver, held != text else { return (true, nil) }
+      let copyID = UUID().uuidString.lowercased()
+      let copied = SyncDecisions.conflictCopyText(
+        localTitle: Note.title(of: text), serverEditedAt: note.updatedAt, copied: held,
+        timeZone: timeZone)
+      try insert(
+        tx, id: copyID, body: .text(copied), editedAt: note.updatedAt, base: 0, waiting: true,
+        revision: nextRevision(tx))
+      return (true, copyID)
     }
+    if let copyID {
+      storeLog.log(
+        "note \(id, privacy: .public) was typed over a text its row no longer held: conflict copy \(copyID, privacy: .public) written"
+      )
+    }
+    return written
   }
 
   /// Seals a live plain note's text into a locked blob; false when no live plain note has that id. The text can be read

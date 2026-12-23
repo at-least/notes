@@ -101,8 +101,8 @@ func twoDevicesSyncThroughBossServer() async throws {
   #expect(await deviceB.sync.syncNow() == .idle)
   #expect(try await deviceB.store.notes().map(\.text) == ["hello from A" as String?])
 
-  try await #require(try deviceA.store.setText(id: id, text: "A text", now: 2))
-  try await #require(try deviceB.store.setText(id: id, text: "B text", now: 3))
+  try await editNote(deviceA.store, id, to: "A text", now: 2)
+  try await editNote(deviceB.store, id, to: "B text", now: 3)
   #expect(await deviceA.sync.syncNow() == .idle)
   #expect(await deviceB.sync.syncNow() == .idle)
   #expect(await deviceB.sync.syncNow() == .idle)

@@ -1,22 +1,26 @@
 import NotesSync
 import SwiftUI
 
+/// Called for each edit with the text the editor held before it and the text it holds now.
+typealias EditHandler = (_ shown: String, _ text: String) -> Void
+
 struct NoteEditorView: View {
   let note: Note
   let showsPreview: Bool
   /// The number of the last New Note press that asked this note's editor for the focus.
   let focusRequest: UInt?
-  let text: Binding<String>
+  let text: String
+  let onEdit: EditHandler
 
   /// A clean empty note came from another device and takes no focus.
   private var isBrandNew: Bool {
-    note.isDirty && text.wrappedValue.isEmpty
+    note.isDirty && text.isEmpty
   }
 
   var body: some View {
     Group {
       if showsPreview {
-        MarkdownPreview(text: text.wrappedValue)
+        MarkdownPreview(text: text)
       } else {
         editor
       }
@@ -25,7 +29,7 @@ struct NoteEditorView: View {
 
   private var editor: some View {
     MarkdownEditor(
-      text: text, focusesOnAppear: isBrandNew,
+      text: text, onEdit: onEdit, focusesOnAppear: isBrandNew,
       focusRequest: focusRequest
     )
     #if os(macOS)
@@ -75,7 +79,8 @@ private struct MarkdownPreview: View {
   /// buttons, TextEditor's selection binding raced its text update so the caret landed in the wrong place, and its
   /// accessibility tree reported "Invalid frame dimension" (eight UI-test runs).
   private struct MarkdownEditor: UIViewRepresentable {
-    @Binding var text: String
+    var text: String
+    var onEdit: EditHandler
     /// Waits for the window: becomeFirstResponder on a view outside a window fails silently (iPhone SE: the
     /// keyboard never came up after New Note), and a FocusState write from onAppear races the window join.
     var focusesOnAppear: Bool
@@ -106,6 +111,7 @@ private struct MarkdownPreview: View {
         textView.text = text
         textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
       }
+      context.coordinator.exchangedText = text
       if focusRequest != context.coordinator.answeredRequest {
         context.coordinator.answeredRequest = focusRequest
         if focusRequest != nil {
@@ -122,6 +128,8 @@ private struct MarkdownPreview: View {
     final class Coordinator: NSObject, UITextViewDelegate {
       var parent: MarkdownEditor
       weak var textView: UITextView?
+      /// The text the view was last given, or gave: none while it is new.
+      var exchangedText = ""
       var isAutofocusPending = false
       var answeredRequest: UInt?
 
@@ -139,7 +147,13 @@ private struct MarkdownPreview: View {
       }
 
       func textViewDidChange(_ textView: UITextView) {
-        parent.text = textView.text
+        hand(textView.text)
+      }
+
+      private func hand(_ text: String) {
+        let shown = exchangedText
+        exchangedText = text
+        parent.onEdit(shown, text)
       }
 
       func makeToolbar() -> UIView {
@@ -150,7 +164,7 @@ private struct MarkdownPreview: View {
       private func apply(_ edited: Markdown.Edited) {
         guard let textView else { return }
         textView.text = edited.text
-        parent.text = edited.text
+        hand(edited.text)
         textView.selectedRange = edited.selection
       }
 
@@ -228,7 +242,8 @@ private struct MarkdownPreview: View {
   /// NSTextView, not TextEditor: SwiftUI's `disabled` leaves TextEditor's text view taking keys, and a TextEditor offers
   /// no other way to hold it (macOS 27.2, measured 2026-12-22).
   private struct MarkdownEditor: NSViewRepresentable {
-    @Binding var text: String
+    var text: String
+    var onEdit: EditHandler
     var focusesOnAppear: Bool
     /// Read in updateNSView: a press over the note already shown makes no new view.
     var focusRequest: UInt?
@@ -283,10 +298,10 @@ private struct MarkdownPreview: View {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
       var parent: MarkdownEditor
-      /// The text the view was last given, or gave. The view's own string is another while an input method composes, as
-      /// textDidChange is called for the finished characters alone: compared with it, each update would end the
-      /// composing.
-      var exchangedText: String?
+      /// The text the view was last given, or gave: none while it is new. The view's own string is another while an
+      /// input method composes, as textDidChange is called for the finished characters alone: compared with it, each
+      /// update would end the composing.
+      var exchangedText = ""
       var answeredRequest: UInt?
 
       init(_ parent: MarkdownEditor) {
@@ -295,8 +310,9 @@ private struct MarkdownPreview: View {
 
       func textDidChange(_ notification: Notification) {
         guard let textView = notification.object as? NSTextView else { return }
+        let shown = exchangedText
         exchangedText = textView.string
-        parent.text = textView.string
+        parent.onEdit(shown, textView.string)
       }
     }
   }

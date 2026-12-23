@@ -6,7 +6,7 @@ import NotesSync
 
 #if DEBUG
   actor FakeServerAPI: NotesAPI {
-    private let changesPageSize = 500
+    private var changesPageSize = 500
 
     struct Row: Codable {
       var version: Int
@@ -60,6 +60,11 @@ import NotesSync
     /// that removes the folder stops the server first.
     func stop() {
       isStopped = true
+    }
+
+    /// How many rows a page of `changes` holds: the server's 500, or a test's few.
+    func setChangesPageSize(_ size: Int) {
+      changesPageSize = size
     }
 
     private static func contents(of fileURL: URL) -> Data? {
