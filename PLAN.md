@@ -195,8 +195,9 @@ database from before this server, and the line in the journal says how it is mov
 form this server does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
-`versions` as `base` and `same_as_base` false, which makes it a new version. A blob written under the versions that stand
-there would be a second text of one name, and the devices that hold the first would see nothing new and write over it.
+`versions` as `base`, `{}` where the note has no row, and `same_as_base` false, which makes it a new version. A blob
+written under the versions that stand there would be a second text of one name, and the devices that hold the first would
+see nothing new and write over it.
 
 Through OneSQLite, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign keys
 enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
@@ -723,9 +724,16 @@ a change whose tree is recorded is merged on that record.
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
    `onegate test` on boss.
-2. **Deploy**. The server starts with no database and makes one: its first start logs `made a new, empty database`
-   (Records). At any later start that line says that no file, or one with nothing in it, was at the path it names, so that
-   the server has no notes; `/healthz` answers `ok` there too.
+2. **Deploy**. Before the server is deployed every device has the app of this repository, and one from before is deleted
+   there: an app of another form that is left meets a server it does not know.
+   At the install the folder `/srv/db/notes` is made on boss, owned by `newlix`, whom the service runs as: the store makes
+   the database and makes no folder. The server starts with no database and makes one: its first start logs `made a new,
+   empty database` (Records).
+   At any later start that line says that no file, or one with nothing in it, was at the path it names. That server has no
+   notes and no keyring, though `/healthz` answers `ok` there too. The service is stopped at once, on boss with
+   `sudo systemctl stop notes`, and the database is looked for, before a device sets a password up there: a setup makes a
+   new master key, and what is saved under it opens beside no other database. Once found it is put in place as one that
+   goes back is, below.
    `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as `~/.local/bin/notes` and restarts
    `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`); a `notes.example.com` block in
    dotfiles `debian/boss/Caddyfile`. The database's backup was the NAS's hourly zrepl pull of
@@ -735,24 +743,26 @@ a change whose tree is recorded is merged on that record.
    boss prints `active`. Since 2026-12-14 nothing is installed (the owner had it removed), so this gate applies when
    notes is installed again.
 
-   **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand:
-   1. The service is stopped. `notes.db`, `notes.db-wal` and `notes.db-shm`, those that stand in `/srv/db/notes/`, are
-      moved into a new folder, each under the name it has: SQLite finds a `-wal` by its database's name alone, and
-      leaves it out without a word where the names part. They are not deleted, as they may hold saves the snapshot does
-      not.
-   2. `notes.db` is copied there from the snapshot, with the `-wal` and the `-shm` that stand beside it: the last saves
-      may be in the `-wal` alone.
-   3. Before the service starts, the copy is held against the original in the snapshot, each read with
-      `sqlite3 -readonly <path> "select (select count(*) from revisions), (select version from keyring)"`. `revisions`
-      is counted and not `notes`, as it gains a row at each accepted put: a copy without its `-wal` can hold every note
-      and an older text of one. Where the answers differ the copy is not whole: its `notes.db`, `-wal` and `-shm` in
-      `/srv/db/notes/` are deleted, never the snapshot's, and steps 2 and 3 are done again. All three go, as a `-wal`
-      left there would be read into the next copy.
-      Without `-readonly`, `sqlite3` writes the `-wal` into the file and removes it. An original with no `-wal` beside
-      it, in a folder that cannot be written, opens only as `"file:<path>?immutable=1"`, which is for that case alone: it
-      leaves a `-wal` out without a word.
-   4. The service is started. Where the journal now has a line `made a new, empty database`, the copy was not at the
-      server's path: it is begun again at step 1, which keeps what a device has saved into the empty one since.
+   **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
+   Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
+   to the other is as the machines allow by then.
+   1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal` and `notes.db-shm`, those
+      that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has: SQLite finds a `-wal` by its
+      database's name alone, and leaves it out without a word where the names part.
+   2. On the NAS, in the snapshot's folder of the database, `sha256sum notes.db*` is run, and every file it names is
+      copied into `/srv/db/notes` on boss: the last saves may be in the `-wal` alone. The copies belong to `newlix` and
+      can be written by them, as the files of a snapshot may not be: the server refuses a database it cannot write.
+   3. On boss, before anything opens the copy, `sha256sum notes.db*` in `/srv/db/notes` gives the same names and the same
+      sums. Where it does not, every file of the copy is deleted there, and steps 2 and 3 are done again: a `-wal` left
+      from one copy would be read into the next. Nothing less than the sums will do: a file with 60 pages of zeros in it
+      can still give the counts of its rows (tried 2026-12-23). What opens the copy, `sqlite3` too, may change its files.
+   4. On boss the service is started and the lines of this start are read:
+      `now=$(date '+%F %T'); sudo systemctl start notes; sleep 5; journalctl -u notes --since "$now" -g 'made a new|listening|serve:'`.
+      `listening` with no `made a new, empty database` before it says that the copy was opened; with one, that the copy is
+      not at the server's path: it is begun again at step 1. A line `serve:` says why the server did not start.
+   5. The folder of step 1 stays until every device has synced. A save that is in it alone is in `revisions` of its
+      `notes.db`, with a `created_at` later than any the copy came with, and comes back as a revision is put back, by a
+      PUT (Schema). Then the folder may go.
 
    What the devices then find is said in the Server contract, "What a restore takes back".
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
@@ -786,8 +796,7 @@ What is kept, and the query that reads it:
   ms, the client's address (caddy's `X-Forwarded-For`), and for a 4xx or 5xx the reason the client was sent (for a
   note's 409, the epochs of the row in which `base` has a lower number or none, each with both numbers, at most four of
   them and then how many more there are, and nothing else of `base`; for the keyring's, the `base_version` sent and the
-  stored version). A store failure's cause is its own line before it, in the
-  same journal. No body, blob or key.
+  stored version). A store failure's cause is its own line before it, in the same journal. No body, blob or key.
   `ssh boss journalctl -u notes --since -7d`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
   line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.
@@ -809,8 +818,7 @@ What is kept, and the query that reads it:
   .xcresult> --output-path <folder>`.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on boss after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
-  `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed. A line before 2026-12-16
-  says `clean` whatever the files were.
+  `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed.
   `ssh boss cat .local/state/notes/deploys.tsv`
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
   run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id
