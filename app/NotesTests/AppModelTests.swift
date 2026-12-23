@@ -341,7 +341,7 @@ struct AppModelTests {
     try await allowWrites()
     let sealed = try NotesCrypto.sealLockedNote(
       "typed", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed } != nil)
 
     try await edit("typed more!", into: id, of: model)
     #expect(model.noteStoreFailure == nil, "the text is saved and the sentence says it is not")
@@ -668,7 +668,7 @@ struct AppModelTests {
     let id = try await noted(model, "secret")
     let blob = try NotesCrypto.sealLockedNote(
       "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob } != nil)
 
     try await edit("secret, typed over the lock", into: id, of: model)
     let row = try #require(try await stored(id))
@@ -691,7 +691,7 @@ struct AppModelTests {
       "sealed elsewhere",
       key: NotesCrypto.makeLockedNoteKey(id: stubborn, password: "another password 12"))
     try #require(
-      try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere })
+      try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere } != nil)
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
     let left = try #require(try await stored(stubborn))
@@ -799,7 +799,7 @@ struct AppModelTests {
       "sealed elsewhere",
       key: NotesCrypto.makeLockedNoteKey(id: stubborn, password: "another password 12"))
     try #require(
-      try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere })
+      try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere } != nil)
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
     let left = try #require(try await stored(stubborn))
@@ -956,7 +956,7 @@ struct AppModelTests {
       "sealed elsewhere",
       key: NotesCrypto.makeLockedNoteKey(id: stubborn, password: "another password 12"))
     try #require(
-      try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere })
+      try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere } != nil)
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
     let left = try #require(try await stored(stubborn))
@@ -1377,7 +1377,8 @@ struct AppModelTests {
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
       "sealed elsewhere",
       key: NotesCrypto.makeLockedNoteKey(id: id, password: "another password 12"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedElsewhere })
+    try #require(
+      try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedElsewhere } != nil)
     // Made before the open starts: each derivation here would hold the main actor past the open's.
     let stale = try NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw")
     let restored = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw")
@@ -1419,7 +1420,8 @@ struct AppModelTests {
       with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw2"))
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw2"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedElsewhere })
+    try #require(
+      try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedElsewhere } != nil)
     model.select(nil)
     await model.settled()
     await model.syncNow()
@@ -2077,7 +2079,7 @@ struct AppModelTests {
     try await otherStore().createNote(id: id, text: "secret", now: 1)
     let before = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in before })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in before } != nil)
     await model.syncNow()
     try #require(model.notes.map(\.id) == [id])
 
@@ -2100,13 +2102,25 @@ struct AppModelTests {
       "the copy was born with the blob read before the derivation")
   }
 
-  /// Holds the store's writer for `seconds` from another connection, and returns once it holds it.
-  private func holdTheWriter(_ seconds: Double) async throws -> Task<Void, any Error> {
+  /// Holds the store's writer from another connection until the answered act is called. A write of the app waits for it,
+  /// ten seconds at most.
+  private func holdTheWriter() async throws -> () -> Void {
     let holder = try SQLiteDatabase(path: storePath.path, file: .mustExist)
-    try TemporaryFolder.ofThisTest().atTheTestsEnd { await holder.close() }
-    let held = Task { try await holder.write { _ in Thread.sleep(forTimeInterval: seconds) } }
-    try await Task.sleep(for: .milliseconds(50))
-    return held
+    let (begins, begin) = AsyncStream.makeStream(of: Void.self)
+    let end = DispatchSemaphore(value: 0)
+    let held = Task {
+      try await holder.write { _ in
+        begin.yield()
+        end.wait()
+      }
+    }
+    try TemporaryFolder.ofThisTest().atTheTestsEnd {
+      end.signal()
+      _ = await held.result
+      await holder.close()
+    }
+    for await _ in begins { break }
+    return { end.signal() }
   }
 
   @Test
@@ -2120,11 +2134,11 @@ struct AppModelTests {
       "CREATE TRIGGER slow_edit BEFORE UPDATE ON notes BEGIN "
         + "INSERT INTO pad WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000000) "
         + "SELECT x FROM n; END")
-    let held = try await holdTheWriter(1)
+    let release = try await holdTheWriter()
     let reader = try await otherStore()
     try type("typed", into: id, of: model)
     try type("typed more", into: id, of: model)
-    try await held.value
+    release()
     try await waitUntil("the first edit stored") {
       (try? await reader.note(id: id))??.text == "typed"
     }
@@ -2502,24 +2516,39 @@ struct AppModelTests {
     }
   }
 
+  /// From the next write of the row of `id` on, every read of the list is refused.
+  private func refuseReadsOfTheListOnceWritten(_ id: String, spoiling other: String) async throws {
+    try await exec(
+      "CREATE TRIGGER spoil AFTER UPDATE ON notes WHEN NEW.id = '\(id)' "
+        + "BEGIN UPDATE notes SET edited_at = 'no time' WHERE id = '\(other)'; END")
+  }
+
+  private func readTheListAgain(spoiled other: String) async throws {
+    try await exec("DROP TRIGGER spoil", "UPDATE notes SET edited_at = 1 WHERE id = '\(other)'")
+  }
+
   @Test
-  func theEditorIsGivenBackAfterASealOnlyOnceTheListShowsTheNoteLocked() async throws {
+  func theEditorDoesNotComeBackOverTheTextOfANoteJustLockedThoughNoReadOfTheListLands()
+    async throws
+  {
     defer { keychain.delete() }
     let model = try await launched()
+    let other = try await noted(model, "other")
     let id = try await noted(model, "secret")
-    model.pressLock()
-    var given: [Detail?] = []
-    func look() {
-      afterTheNextChange(ofTheRouteOf: model) {
-        if model.lockPress == nil { given.append(model.detail) }
-        if given.isEmpty { look() }
-      }
-    }
-    look()
+    try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
 
-    try await waitUntil("the press's end") { !given.isEmpty }
-    #expect(given == [.lockedLook(LockedLine())], "the editor takes a key over the sealed note")
-    #expect(try await stored(id)?.isLocked == true)
+    model.pressLock()
+    try await waitUntil("the press's end") { model.lockPress == nil }
+    #expect(
+      model.detail == .lockedLook(LockedLine()), "the editor takes a key over the sealed note")
+    await model.settled()
+    try #require(model.noteStoreFailure == .couldNotRead, "a read of the list landed")
+    #expect(model.selectedNote?.isLocked == true)
+
+    try await readTheListAgain(spoiled: other)
+    await model.syncNow()
+    #expect(model.detail == .lockedLook(LockedLine()))
+    #expect(try await sealedText(id) == "secret")
   }
 
   /// The text sealed in the row of `id`.
@@ -2720,13 +2749,11 @@ struct AppModelTests {
     let other = try await noted(model, "other")
     let id = try await noted(model, "A")
     await model.syncNow()
-    try await exec(
-      "CREATE TRIGGER spoil AFTER UPDATE ON notes WHEN NEW.id = '\(id)' "
-        + "BEGIN UPDATE notes SET edited_at = 'no time' WHERE id = '\(other)'; END")
+    try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
     try await edit("Ab", into: id, of: model)
     try #require(model.noteStoreFailure == .couldNotRead, "the read of the list was not refused")
     #expect(model.detail?.text == "Ab")
-    try await exec("DROP TRIGGER spoil", "UPDATE notes SET edited_at = 1 WHERE id = '\(other)'")
+    try await readTheListAgain(spoiled: other)
 
     await line.holdChangesRead(after: 0)
     let sync = Task { await model.syncNow() }
@@ -2819,13 +2846,13 @@ struct AppModelTests {
     let other = try await noted(model, "kept")
     model.select(victim)
     await model.settled()
-    let held = try await holdTheWriter(1)
+    let release = try await holdTheWriter()
 
     let row = try #require(model.notes.first { $0.id == victim })
     model.act { await model.delete(row) }
     try await Task.sleep(for: .milliseconds(20))
     model.select(other)
-    try await held.value
+    release()
     await model.settled()
     #expect(
       model.selectedNoteID == other, "the delete moved a selection made after it was asked for")
@@ -2840,12 +2867,12 @@ struct AppModelTests {
     try await locked(model, id: id)
     await model.openLockedNote(id: id)
     #expect(model.isOpen(id))
-    let held = try await holdTheWriter(1)
+    let release = try await holdTheWriter()
 
     try type("typed", into: id, of: model)
     #expect(
       model.detail?.text == "typed", "the editor showed the copy's text over the one typed into it")
-    try await held.value
+    release()
     await model.settled()
     #expect(model.detail?.text == "typed")
     #expect(model.isOpen(id))
@@ -2859,13 +2886,13 @@ struct AppModelTests {
     try await refuseWrites()
     try await edit("refused", into: id, of: model)
     #expect(model.detail?.text == "refused")
-    let held = try await holdTheWriter(1)
+    let release = try await holdTheWriter()
 
     try type("refused, typed on", into: id, of: model)
     #expect(
       model.detail?.text == "refused, typed on",
       "the editor showed the refused edit's text over the new typing")
-    try await held.value
+    release()
     await model.settled()
     #expect(model.detail?.text == "refused, typed on")
     #expect(model.noteStoreFailure == Message.couldNotEdit)
@@ -2892,7 +2919,7 @@ struct AppModelTests {
     let id = try await noted(try await launched(), "secret")
     let before = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in before })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in before } != nil)
     let model = try await relaunched()
     model.select(id)
     await model.settled()
@@ -2923,7 +2950,7 @@ struct AppModelTests {
     let id = try await noted(model, "secret")
     let sealed = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed } != nil)
     model.select(nil)
     await model.settled()
     await model.syncNow()
@@ -2946,7 +2973,7 @@ struct AppModelTests {
     let id = try await noted(model, "secret")
     let sealed = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed } != nil)
     model.select(nil)
     await model.settled()
     await model.syncNow()
@@ -3113,7 +3140,7 @@ struct AppModelTests {
     let id = try await noted(model, "secret")
     let sealed = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed } != nil)
     model.select(nil)
     await model.settled()
     await model.syncNow()
@@ -3463,7 +3490,7 @@ struct AppModelTests {
     let id = try await noted(model, "secret")
     let blob = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob } != nil)
 
     await model.syncNow()
     try await waitUntil("the sealed note's open") { model.isOpen(id) }
@@ -4271,7 +4298,7 @@ struct AppModelTests {
     for row in arriving {
       let sealed = try NotesCrypto.sealLockedNote(
         "arrives", key: NotesCrypto.makeLockedNoteKey(id: row, password: "pw"))
-      try #require(try await otherStore().sealPlainNote(id: row, now: 1) { _ in sealed })
+      try #require(try await otherStore().sealPlainNote(id: row, now: 1) { _ in sealed } != nil)
     }
     try await api.replaceKeyring(
       with: NotesCrypto.makeKeyring(
@@ -4718,7 +4745,8 @@ struct AppModelTests {
     try await otherStore().createNote(id: id, text: "secret", now: 1)
     let sealedUnderOld = try NotesCrypto.sealLockedNote(
       "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedUnderOld })
+    try #require(
+      try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedUnderOld } != nil)
     var arriving: [String] = []
     for _ in 1...5 {
       let row = UUID().uuidString.lowercased()
@@ -4764,7 +4792,7 @@ struct AppModelTests {
     try await otherStore().createNote(id: id, text: "secret", now: 1)
     let sealed = try NotesCrypto.sealLockedNote(
       "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed })
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed } != nil)
     let arriving = UUID().uuidString.lowercased()
     try await otherStore().createNote(id: arriving, text: "arrives sealed", now: 1)
     await model.syncNow()
@@ -4870,7 +4898,7 @@ struct AppModelTests {
     let sealed = try NotesCrypto.sealLockedNote(
       text, key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
     let sealedByStore = try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }
-    guard sealedByStore else { throw DidNot("the store did not seal the row") }
+    guard sealedByStore != nil else { throw DidNot("the store did not seal the row") }
     let unreadable = sealed.prefix(60)
     try await exec(
       "UPDATE notes SET blob = X'\(unreadable.map { paddedHex(Int($0), 2) }.joined())' WHERE id = '\(id)'"

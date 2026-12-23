@@ -435,7 +435,8 @@ an edit does that meets another device's at a push (Push, the table):
   by that time; both are dirty.
 - The row is locked ("edited (plain) / locked"): it stays as it is, and a new note, made and dated the same way, holds
   the typed text. What is typed on goes into that one note (`EditRun.copy`). A Lock press of this device's never meets
-  it: the editor is given back once the list shows the note locked.
+  it: the press ends in the landing that shows its note locked in the list (`Session.showWritten`), whatever becomes of
+  the read of the list after it.
 - The row is gone, which another device's delete leaves ("edited / deleted"): it is made again with the typed text, on
   base 0 and dirty, and its push meets the deleted row and brings the note back.
 - The note was deleted or discarded on this device (`Session.deletedHere`; a tombstone here says so too): nothing is

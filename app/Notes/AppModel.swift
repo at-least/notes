@@ -4,7 +4,6 @@ import NotesAPI
 import NotesCrypto
 import NotesSync
 import Observation
-import Synchronization
 import os
 
 private let storeLog = Logger(subsystem: "com.newlix.notesapp", category: "store")
@@ -590,6 +589,13 @@ struct Session {
     notes = rows
     typing = typing.filter { $0.value.isRefused || $0.value.run.waiting > 0 }
     deletedHere.subtract(rows.map(\.id))
+  }
+
+  /// Puts each row a write of this session left in its place in the list, ahead of the read that follows the write: a
+  /// note this session locked is not shown plain until then. One the list holds no longer stays out of it.
+  mutating func showWritten(_ rows: [Note]) {
+    let written = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    notes = notes.map { written[$0.id] ?? $0 }
   }
 
   var sealedHere: [String: Data] = [:]
@@ -1605,8 +1611,7 @@ final class AppModel {
     case .present(let fetched):
       keyring = fetched
     case .missing(let answer):
-      return await landSeal(
-        Decisions.sealEnd(answer), made: nil, of: id, with: password, generation)
+      return await landSeal(Decisions.sealEnd(answer), of: id, with: password, generation)
     }
     do {
       _ = try await runCrypto {
@@ -1615,7 +1620,7 @@ final class AppModel {
     } catch {
       logFailure(error)
       return await landSeal(
-        Decisions.sealEnd(verificationFailed: error), made: nil, of: id, with: password, generation)
+        Decisions.sealEnd(verificationFailed: error), of: id, with: password, generation)
     }
     let key: LockedNoteKey
     do {
@@ -1624,7 +1629,7 @@ final class AppModel {
       }
     } catch {
       logFailure(error)
-      return await landSeal(.failed, made: nil, of: id, with: password, generation)
+      return await landSeal(.failed, of: id, with: password, generation)
     }
     guard generation == routeGeneration else { return }
     // An act of its own, asked for only now: the acts after the press do not wait for the server and the derivations
@@ -1632,8 +1637,7 @@ final class AppModel {
       await self.writeSeal(of: id, under: key, with: password, generation)
     }
     .value
-    // Once the lock has landed, as this can wait for a read: until `sealedHere` holds the note, a read of the list
-    // that finds it locked opens it again
+    // Once the lock has landed, as this can wait for a read
     if isSealed { await store.clearRemovedTexts() }
   }
 
@@ -1646,44 +1650,47 @@ final class AppModel {
       sessionLog.error(
         "the lock of note \(id, privacy: .public) ended before its seal: the session's password is another by now"
       )
-      await landSeal(.failed, made: nil, of: id, with: password, generation)
+      await landSeal(.failed, of: id, with: password, generation)
       return false
     }
     do {
-      let made = Mutex<Data?>(nil)
       let sealed = try await store.sealPlainNote(id: id, now: now()) { text in
-        let blob = try NotesCrypto.sealLockedNote(text, key: key)
-        made.withLock { $0 = blob }
-        return blob
+        try NotesCrypto.sealLockedNote(text, key: key)
       }
       await landSeal(
-        sealed ? .sealed : .gone, made: sealed ? made.withLock { $0 } : nil, of: id, with: password,
-        generation)
-      return sealed
+        sealed == nil ? .gone : .sealed, row: sealed, of: id, with: password, generation)
+      return sealed != nil
     } catch {
       logFailure(error)
-      await landSeal(.failed, made: nil, of: id, with: password, generation)
+      await landSeal(.failed, of: id, with: password, generation)
       return false
     }
   }
 
+  /// The press ends in the landing that shows its note locked: an editor given back over the note's plain text takes keys,
+  /// and a read of the list after the seal can be refused or superseded.
   private func landSeal(
-    _ end: SealEnd, made blob: Data?, of id: String, with password: KeyPassword, _ generation: UInt
+    _ end: SealEnd, row sealed: Note? = nil, of id: String, with password: KeyPassword,
+    _ generation: UInt
   ) async {
-    func outcome() -> Decisions.SealOutcome {
-      Decisions.sealOutcome(end, of: id, password: password, selectedID: selectedNoteID)
-    }
+    let outcome = Decisions.sealOutcome(
+      end, of: id, password: password, selectedID: selectedNoteID)
     guard
       land(
-        generation, password: outcome().password,
-        { $0.sealedHere[id] = blob ?? $0.sealedHere[id] })
+        generation, password: outcome.password,
+        { session in
+          if let sealed {
+            session.showWritten([sealed])
+            session.sealedHere[id] = sealed.blob
+            if session.selected?.id == id { session.selected?.locked = LockedState() }
+          }
+          session.seal = outcome.seal
+        })
     else { return }
-    // The press ends once the list shows the note locked: an editor given back over its plain text takes keys
+    // Issued in the same turn: a read issued before the seal was written, which holds the plain row, lands nothing
     await readList(generation)
-    let landed = outcome()
-    land(generation) { $0.seal = landed.seal }
     await setUpDetail(generation)
-    trigger(landed.sync, generation)
+    trigger(outcome.sync, generation)
   }
 
   // MARK: Open a locked note

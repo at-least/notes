@@ -1242,9 +1242,9 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
     sealed.withLock { $0 = text }
     return try makeLockedNoteData(text, id: id, password: lockPassword).blob
   }
-  #expect(landed)
   #expect(sealed.withLock { $0 } == "secret")
   let note = try #require(try await store.note(id: id))
+  #expect(landed == note, "the seal answered another row than the one it left")
   #expect(note.text == nil)
   #expect(note.isLocked)
   #expect(note.isDirty)
@@ -1259,7 +1259,7 @@ private func storeWithAPulledRow(at path: URL) async throws -> (store: LocalStor
   let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
   try await lockNote(store, id, blob: blob, now: 200)
 
-  #expect(try await store.sealPlainNote(id: id, now: 300) { _ in Data([2, 9, 9]) } == false)
+  #expect(try await store.sealPlainNote(id: id, now: 300) { _ in Data([2, 9, 9]) } == nil)
   #expect(try await store.note(id: id)?.blob == blob)
 }
 

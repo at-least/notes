@@ -256,15 +256,15 @@ public final class LocalStore: Sendable {
     return answer
   }
 
-  /// Seals a live plain note's text into a locked blob; false when no live plain note has that id. The text can be read
-  /// in the store's files until `clearRemovedTexts`.
+  /// Seals a live plain note's text into a locked blob and answers its row as it is then; nil when no live plain note has
+  /// that id. The text can be read in the store's files until `clearRemovedTexts`.
   ///
   /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store.
   public func sealPlainNote(id: String, now: Int, seal: @Sendable (String) throws -> Data)
-    async throws -> Bool
+    async throws -> Note?
   {
     try await database.write { tx in
-      guard let text = try readNote(id, in: tx)?.text else { return false }
+      guard let text = try readNote(id, in: tx)?.text else { return nil }
       let blob = try seal(text)
       requireLocked(blob, id: id)
       let revision = try nextRevision(tx)
@@ -273,7 +273,7 @@ public final class LocalStore: Sendable {
         UPDATE notes SET text = NULL, blob = \(blob), dirty = 1, revision = \(revision), edited_at = \(now)
           WHERE id = \(id)
         """)
-      return true
+      return try readNote(id, in: tx)
     }
   }
 
