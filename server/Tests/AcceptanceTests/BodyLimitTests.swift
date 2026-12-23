@@ -44,8 +44,8 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
 
     let limit = Data(
       putHead("/v1/notes/\(noteA)", contentLength: 4 << 20) + notePutBody(ofSize: 4 << 20))
-    try connection.send(limit)
-    let accepted = try connection.readResponse()
+    try await connection.send(limit)
+    let accepted = try await connection.readResponse()
     #expect(accepted.status == 200, "a 4,194,304-byte body: \(accepted.status) \(accepted.text)")
     #expect(try Array(accepted.versions().values) == [1])
 
@@ -53,12 +53,12 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
     let oversized = 4 << 20 + 1
     let over = Data(
       putHead("/v1/notes/\(noteB)", contentLength: oversized) + notePutBody(ofSize: oversized))
-    try connection.send(over)
-    let refused = try connection.readResponse()
+    try await connection.send(over)
+    let refused = try await connection.readResponse()
     #expect(refused.status == 413, "\(refused.status) \(refused.text)")
     #expect(refused.refusal == "body over 4 MiB", "\(refused.status) \(refused.text)")
-    try connection.send(Data("GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8))
-    let kept = try connection.readResponse()
+    try await connection.send(Data("GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8))
+    let kept = try await connection.readResponse()
     #expect(kept.status == 200, "the connection was not kept: \(kept.status)")
     #expect(kept.text == "ok\n", "the connection was not kept: \(kept.status)")
   }

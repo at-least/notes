@@ -86,7 +86,7 @@ private let wrongSinces: [(since: String, named: String)] = [
 func aWrongSinceIsRefusedWithWhatItIsToBeAndWhatWasSent(since: String, named: String) async throws {
   try await withServer { s in
     // On a connection of the test's own: URLSession sends no `5%` as it is written
-    let answer = try s.client.sendRaw("GET", "/v1/changes?since=\(since)")
+    let answer = try await s.client.sendRaw("GET", "/v1/changes?since=\(since)")
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
     #expect(
       answer.refusal

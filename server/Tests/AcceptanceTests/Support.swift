@@ -278,17 +278,17 @@ struct Client: Sendable {
   }
 
   /// Sends `target` byte for byte as it is given, on a connection of its own, and reads all that comes back.
-  func sendRaw(_ method: String, _ target: String) throws -> Answer {
-    try sendRaw(
+  func sendRaw(_ method: String, _ target: String) async throws -> Answer {
+    try await sendRaw(
       Data("\(method) \(target) HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".utf8))
   }
 
   /// Sends `request`, which is to make the server close the connection, and reads all that comes back.
-  func sendRaw(_ request: Data) throws -> Answer {
+  func sendRaw(_ request: Data) async throws -> Answer {
     let connection = try RawConnection(host: "127.0.0.1", port: try #require(baseURL.port))
     defer { connection.end() }
-    try connection.send(request)
-    return try connection.readToTheClose()
+    try await connection.send(request)
+    return try await connection.readToTheClose()
   }
 
   func putNote(id: String, base: Versions, sameAsBase: Bool = false, blob: Data) async throws
@@ -447,12 +447,22 @@ func blobOf(_ text: String) -> Data {
   import Glibc
 #endif
 
+/// Runs a call that blocks. On a thread of Swift's pool it would hold what the server under test, in this process, needs
+/// to answer it, and tests that run side by side hold them all.
+private func onAThreadOfItsOwn<Answer: Sendable>(_ call: @escaping @Sendable () -> Answer) async
+  -> Answer
+{
+  await withCheckedContinuation { continuation in
+    Thread.detachNewThread { continuation.resume(returning: call()) }
+  }
+}
+
 /// One TCP connection of the test's own, for what URLSession keeps to itself: whether the server
 /// kept it, a request no URL can say, and the bytes after a head.
 ///
 /// Each pointer is into an address, a socket option or a byte buffer that outlives the call it is given to, and
 /// never leaves it.
-final class RawConnection {
+final class RawConnection: Sendable {
   private let descriptor: Int32
 
   init(host: String, port: Int) throws {
@@ -482,36 +492,42 @@ final class RawConnection {
       descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
   }
 
-  func send(_ bytes: Data) throws {
-    // How many bytes were left unwritten, or nil once all were. errno is read after the pointer's use ends.
-    let unsent = unsafe bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Int? in
-      var sent = 0
-      while sent < buffer.count {
-        guard let base = buffer.baseAddress else { return 0 }
-        let written = unsafe write(descriptor, base + sent, buffer.count - sent)
-        guard written > 0 else { return buffer.count - sent }
-        sent += written
+  func send(_ bytes: Data) async throws {
+    let unsent = await onAThreadOfItsOwn { [descriptor] () -> Unsent? in
+      unsafe bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Unsent? in
+        var sent = 0
+        while sent < buffer.count {
+          guard let base = buffer.baseAddress else { return nil }
+          let written = unsafe write(descriptor, base + sent, buffer.count - sent)
+          guard written > 0 else { return Unsent(bytes: buffer.count - sent, error: errno) }
+          sent += written
+        }
+        return nil
       }
-      return nil
     }
     if let unsent {
-      throw DidNot("\(unsent) bytes were not written: errno \(errno)")
+      throw DidNot("\(unsent.bytes) bytes were not written: errno \(unsent.error)")
     }
+  }
+
+  private struct Unsent {
+    let bytes: Int
+    let error: Int32
   }
 
   /// Reads one response: its head, then as many body bytes as `Content-Length` names. Nothing to read for five
   /// seconds is an error (the socket's own timeout), not a wait without end.
-  func readResponse() throws -> Answer {
+  func readResponse() async throws -> Answer {
     var received = Data()
     let headEnd = Data("\r\n\r\n".utf8)
     while received.range(of: headEnd) == nil {
-      received += try readSome()
+      received += try await readSome()
     }
     let answer = try Self.answer(in: received)
     let length = Int(answer.headers["content-length"] ?? "") ?? 0
     var body = answer.body
     while body.count < length {
-      body += try readSome()
+      body += try await readSome()
     }
     return Answer(
       status: answer.status, headers: answer.headers, body: Data(body.prefix(length)))
@@ -519,9 +535,9 @@ final class RawConnection {
 
   /// Reads one response until the server closes the connection: the body is all that came after the head, whatever
   /// `Content-Length` says.
-  func readToTheClose() throws -> Answer {
+  func readToTheClose() async throws -> Answer {
     var received = Data()
-    while let some = try readSomeOrTheClose() {
+    while let some = try await readSomeOrTheClose() {
       received += some
     }
     return try Self.answer(in: received)
@@ -546,19 +562,24 @@ final class RawConnection {
       status: status, headers: headers, body: Data(received[headEndRange.upperBound...]))
   }
 
-  private func readSome() throws -> Data {
-    guard let some = try readSomeOrTheClose() else {
+  private func readSome() async throws -> Data {
+    guard let some = try await readSomeOrTheClose() else {
       throw DidNot("the server closed the connection")
     }
     return some
   }
 
   /// What there is to read, or nil once the server closed the connection.
-  private func readSomeOrTheClose() throws -> Data? {
-    var buffer = [UInt8](repeating: 0, count: 65_536)
-    let count = buffer.withUnsafeMutableBytes { unsafe read(descriptor, $0.baseAddress, $0.count) }
-    guard count >= 0 else { throw DidNot("nothing to read in 5 s: errno \(errno)") }
-    return count == 0 ? nil : Data(buffer.prefix(count))
+  private func readSomeOrTheClose() async throws -> Data? {
+    let (some, error) = await onAThreadOfItsOwn { [descriptor] in
+      var buffer = [UInt8](repeating: 0, count: 65_536)
+      let count = buffer.withUnsafeMutableBytes {
+        unsafe read(descriptor, $0.baseAddress, $0.count)
+      }
+      return count < 0 ? (Data?.none, errno) : (Data(buffer.prefix(count)), 0)
+    }
+    guard let some else { throw DidNot("nothing to read in 5 s: errno \(error)") }
+    return some.isEmpty ? nil : some
   }
 
   func end() {

@@ -53,7 +53,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
       let head =
         "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
-      try connection.send(Data(head.utf8) + body)
+      try await connection.send(Data(head.utf8) + body)
       connection.end()
     }
     for _ in 0..<200 {
@@ -215,7 +215,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       (start, start), (start + "a", "\(start)… (61 characters)"),
       (start + String(repeating: "a", count: 70_000), "\(start)… (70060 characters)"),
     ] {
-      let answer = try s.client.sendRaw("GET", path)
+      let answer = try await s.client.sendRaw("GET", path)
       #expect(answer.status == 404)
       #expect(answer.refusal == "GET \(named) was asked for, and this server has no such path")
       let lines = s.loggedLines()
@@ -255,7 +255,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
         ("the byte \(byte) in a since", Data("GET /v1/changes?since=1".utf8) + [byte, 0x61] + end))
     }
     for (what, request) in requests {
-      let answer = try s.client.sendRaw(request)
+      let answer = try await s.client.sendRaw(request)
       #expect(answer.status == 400, "\(what): \(answer.status) \(answer.text)")
       #expect(answer.body.isEmpty, "\(what): \(answer.text)")
       #expect(s.loggedLines().isEmpty, "\(what)")
@@ -269,7 +269,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     _ = s.loggedLines()
     let head =
       "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
-    let answer = try s.client.sendRaw(Data((head + "zz\r\n").utf8))
+    let answer = try await s.client.sendRaw(Data((head + "zz\r\n").utf8))
     #expect(answer.status == 400, "\(answer.text)")
     #expect(answer.refusal == "the body could not be read to its end", "\(answer.text)")
     let lines = s.loggedLines()

@@ -185,8 +185,8 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
       ("/healthz", 200), ("/v1/keyring", 200), ("/v1/changes?since=0", 200), ("/v1/changes", 400),
       ("/v1/nothing", 404),
     ] {
-      let get = try s.client.sendRaw("GET", path)
-      let head = try s.client.sendRaw("HEAD", path)
+      let get = try await s.client.sendRaw("GET", path)
+      let head = try await s.client.sendRaw("HEAD", path)
       #expect(get.status == status, "GET \(path)")
       #expect(!get.body.isEmpty, "GET \(path)")
       #expect(head.status == status, "HEAD \(path)")
