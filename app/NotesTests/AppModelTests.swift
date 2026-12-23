@@ -650,7 +650,8 @@ struct AppModelTests {
     let said = try storeLog(since: start)
     #expect(
       said.contains {
-        $0.contains("quits with 2 acts left") && $0.contains("typing was not written: \(id)")
+        $0.contains("did not end in time: acts left: 2;")
+          && $0.contains("typing was not written: \(id)")
       }, "the log says \(said)")
     #expect(!said.contains { $0.contains("private word") })
   }
@@ -699,7 +700,9 @@ struct AppModelTests {
     let said = try storeLog(since: start)
     #expect(
       said.contains {
-        $0.contains("typing was not written: none") && $0.contains("lock was not written: \(id)")
+        $0.contains("did not end in time: acts left: 0;")
+          && $0.contains("typing was not written: none")
+          && $0.contains("lock was not written: \(id)")
       }, "the log says \(said)")
     #expect(!said.contains { $0.contains("private word") })
     await line.releaseHeldRead()
@@ -2618,10 +2621,15 @@ struct AppModelTests {
 
   /// What the app wrote into its log's category `store` since `start`.
   private func storeLog(since start: Date) throws -> [String] {
+    try log(of: "store", since: start)
+  }
+
+  private func log(of category: String, since start: Date) throws -> [String] {
     let log = try OSLogStore(scope: .currentProcessIdentifier)
     return try log.getEntries(
       at: log.position(date: start),
-      matching: NSPredicate(format: "subsystem == 'com.newlix.notesapp' AND category == 'store'")
+      matching: NSPredicate(
+        format: "subsystem == 'com.newlix.notesapp' AND category == %@", category)
     ).map(\.composedMessage)
   }
 
@@ -4350,6 +4358,7 @@ struct AppModelTests {
       model.select(id)
       await model.settled()
     }
+    let start = Date.now
     let release = holdTheActs(of: model)
     model.pressLock()
     let sheet =
@@ -4361,6 +4370,12 @@ struct AppModelTests {
     await sheet?.value
     await model.settled()
     #expect(try await stored(id)?.text == "secret", "the note was sealed under the old password")
+    let why =
+      sessionHoldsPassword
+      ? "the session no longer holds the password it was pressed with"
+      : "the session holds another password than the one typed"
+    let said = try log(of: "session", since: start)
+    #expect(said.contains { $0.contains(id) && $0.contains(why) }, "the log says \(said)")
     if sessionHoldsPassword {
       #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
     } else {

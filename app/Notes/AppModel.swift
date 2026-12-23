@@ -1566,7 +1566,7 @@ final class AppModel {
     let unwritten = Set(editsToWrite).sorted()
     let unlocked = lockPresses.values.filter { !$0.hasEnded }.map(\.noteID).sorted()
     storeLog.error(
-      "the app quits with \(self.actsLeft, privacy: .public) acts left, which did not end in time: the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public)"
+      "the app quits over what did not end in time: acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public)"
     )
   }
 
@@ -1749,17 +1749,21 @@ final class AppModel {
     return task
   }
 
-  /// Whether an edit of `id` waits as the turn of a press's act comes: one typed after the press, before the editor was
-  /// held, the words an input method began in between included.
-  private func hasWordsBeforeTheHold(_ id: String) -> Bool {
+  /// Ends the composing of the words an input method began in `id` after a press, before the editor was held: an edit is
+  /// made of them, which waits behind the press's act.
+  private func finishComposing(in id: String) {
     if session?.selected?.id == id { editor?.finishComposing() }
+  }
+
+  private func hasWaitingEdit(of id: String) -> Bool {
     guard let run = session?.typing[id]?.run else { return false }
     return run.waiting > 0
   }
 
   /// The close goes behind an edit that waits. The editor is held by its next update after the press, so this ends.
   private func closeOpenNote(_ id: String, _ generation: UInt) {
-    if hasWordsBeforeTheHold(id) {
+    finishComposing(in: id)
+    if hasWaitingEdit(of: id) {
       act { self.closeOpenNote(id, generation) }
       return
     }
@@ -1863,11 +1867,16 @@ final class AppModel {
     with password: KeyPassword, _ generation: UInt
   ) async -> SealTurn? {
     guard let session, !session.isEnding else { return .ended }
-    if hasWordsBeforeTheHold(id) { return nil }
+    finishComposing(in: id)
+    if hasWaitingEdit(of: id) { return nil }
     guard Decisions.sealsUnder(password, held: session.password) else {
+      let why =
+        switch password {
+        case .session: "the session no longer holds the password it was pressed with"
+        case .typed: "the session holds another password than the one typed"
+        }
       sessionLog.error(
-        "the lock of note \(id, privacy: .public) ended before its seal: the session no longer holds the press's password"
-      )
+        "the lock of note \(id, privacy: .public) ended before its seal: \(why, privacy: .public)")
       await landSeal(
         .failed, foundLocked: [lockedElsewhere], of: pressed, with: password, generation)
       return .ended
