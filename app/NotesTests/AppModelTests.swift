@@ -541,7 +541,6 @@ struct AppModelTests {
     try type("secret, typed on", into: id, of: model)
     var isAsked = false
     let editor = Composing {
-      guard !isAsked else { return }
       isAsked = true
       model.editTyped(
         id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret, typed on",
@@ -2839,16 +2838,20 @@ struct AppModelTests {
     #expect(try await sealedText(id) == "from elsewhere")
   }
 
-  /// An editor whose input method still composes, as the Mac's: it hands the words over only when it is asked.
+  /// An editor whose input method still composes, as the Mac's: it hands the words over only when it is asked, and holds
+  /// none then until more are begun.
   private final class Composing: ComposingEditor {
-    private let finish: () -> Void
+    /// Hands over the words being composed; nil while there are none.
+    var words: (() -> Void)?
 
-    init(finish: @escaping () -> Void) {
-      self.finish = finish
+    init(words: (() -> Void)? = nil) {
+      self.words = words
     }
 
     func finishComposing() {
-      finish()
+      let handOver = words
+      words = nil
+      handOver?()
     }
   }
 
@@ -2877,6 +2880,88 @@ struct AppModelTests {
     }
     await model.settled()
     #expect(try await stored(id)?.text == "typed 注音", "the words went with the editor")
+    withExtendedLifetime(editor) {}
+  }
+
+  enum EditorTakenBySync: CaseIterable {
+    case byAnotherDevicesLock
+    case byAnotherDevicesDelete
+    case byTheCloseOfTheOpenCopy
+  }
+
+  @Test(arguments: EditorTakenBySync.allCases)
+  func aSyncThatTakesTheEditorAwayAsksForTheWordsStillBeingComposedAndNoOtherSyncDoes(
+    _ taken: EditorTakenBySync
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let isOpenLockedNote = taken == .byTheCloseOfTheOpenCopy
+    let id = isOpenLockedNote ? try await openLocked(model, "A") : try await noted(model, "A")
+    await model.syncNow()
+    let editor = Composing {
+      model.editTyped(
+        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "A", to: "A 注音")
+    }
+    model.editor = editor
+    let key = try #require(try keychain.masterKey())
+    try await api.replaceRow(
+      other, with: NotesCrypto.encryptNote("other, phone", id: other, key: key), updatedAt: 1)
+    try await api.replaceRow(
+      id,
+      with: isOpenLockedNote
+        ? try #require(try await stored(id)?.blob) : NotesCrypto.encryptNote("A", id: id, key: key),
+      updatedAt: millisecondsSince1970())
+    await model.syncNow()
+    try #require(try await stored(other)?.text == "other, phone")
+    #expect(editor.words != nil, "a sync that leaves the editor in place broke off the composing")
+
+    let start = Date.now
+    if taken == .byAnotherDevicesDelete {
+      let version = try #require(await api.row(id)?.version)
+      _ = try await api.putNote(id: id, baseVersion: version, content: .deleted)
+    } else {
+      _ = try await lockElsewhere(id, "from elsewhere")
+    }
+    await model.syncNow()
+    await model.settled()
+    #expect(editor.words == nil, "the words went with the editor")
+    switch taken {
+    case .byAnotherDevicesLock:
+      #expect(copiedTexts(model) == ["A 注音"])
+    case .byAnotherDevicesDelete:
+      #expect(try await stored(id)?.text == "A 注音")
+    case .byTheCloseOfTheOpenCopy:
+      #expect(copiedTexts(model) == [])
+      let said = try storeLog(since: start)
+      #expect(
+        said.contains { $0.contains("an edit of note \(id) was not written") },
+        "the log says \(said)")
+    }
+    withExtendedLifetime(editor) {}
+  }
+
+  /// Words begun after the press asked for them, before it held the editor.
+  @Test(arguments: [true, false])
+  func wordsComposedBetweenALockPressAndItsHoldAreInTheLockedNote(isOpenLockedNote: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id =
+      isOpenLockedNote ? try await openLocked(model, "secret") : try await noted(model, "secret")
+    let editor = Composing()
+    model.editor = editor
+
+    model.pressLock()
+    editor.words = {
+      model.editTyped(
+        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret", to: "secret 注音")
+    }
+    try await waitUntil("the press's end") { model.lockPress == nil }
+    await model.settled()
+    #expect(try await sealedText(id) == "secret 注音")
+    #expect(copiedTexts(model) == [], "the words are in a plain note")
     withExtendedLifetime(editor) {}
   }
 

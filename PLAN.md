@@ -391,7 +391,9 @@ the keyring is read and the key is derived, which hold no other act up. So what 
 note once it is locked. Words an input method still composes were typed before it too: the press first has the editor
 finish them (`ComposingEditor`), as the Mac's editor hands over finished words alone. A key that reaches the editor of
 an open note between the press and the update that holds the editor goes before the close as well. So does what takes
-the editor away, a selection and the Preview toggle: it asks for the words first. A selection lands the moment it is
+the editor away, a selection and the Preview toggle: it asks for the words first, and so does the landing of a sync that
+takes it away (another device's lock or delete of the open note, the close of its open copy), and no other landing, as
+asking breaks the composing off. The words are then an edit as any other. A selection lands the moment it is
 made; the note it leaves is discarded and the detail read as an act. A quit of the Mac's app has the editor finish an
 input method's composing and then waits until no act is left, for `Waits.quit` at most: AppKit would end the program
 over them. Where that bound ends the wait, the log names the notes whose typing was not written. An edit's text is shown

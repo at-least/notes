@@ -536,6 +536,17 @@ struct Session {
   /// By note: the selected one's, and that of a note left while edits of it wait, so a return to it shows them.
   private(set) var typing: [String: Typing] = [:]
 
+  var selectedNote: Note? {
+    guard let id = selected?.id else { return nil }
+    return notes.first { $0.id == id }
+  }
+
+  /// Whether the detail holds the selected note's text, which its editor or the preview shows.
+  var showsEditor: Bool {
+    guard let note = selectedNote else { return false }
+    return openCopies[note.id] != nil || note.text != nil
+  }
+
   /// Opens `id` from `copy`: nothing typed on the copy before is shown over its text, but for a refused edit.
   mutating func show(_ copy: OpenCopy, for id: String) {
     openCopies[id] = copy
@@ -743,8 +754,7 @@ final class AppModel {
   }
 
   var selectedNote: Note? {
-    guard let session, let id = session.selected?.id else { return nil }
-    return session.notes.first { $0.id == id }
+    session?.selectedNote
   }
 
   var searchQuery: String {
@@ -893,14 +903,30 @@ final class AppModel {
 
   /// The session's one writer, the password's included: a result that began under an earlier generation lands
   /// nothing, so every writer is handed the generation it began under and none writes after an await without it.
+  ///
+  /// Where `change` takes the editor of the selected note away (another device's lock or delete, a copy closed), the words
+  /// an input method still composes in it are asked for first, and `change` is made again on the session they left.
+  /// Any other change leaves the composing alone: asking breaks it off.
   @discardableResult
   private func land(
     _ generation: UInt, password edit: PasswordEdit = .keep,
     _ change: (inout Session) -> Void = { _ in }
   ) -> Bool {
-    guard generation == routeGeneration, case .notes(var session) = route else { return false }
+    guard generation == routeGeneration, case .notes(let standing) = route else { return false }
+    var session = standing
     session.password = edit.applied(to: session.password)
     change(&session)
+    if let editor, standing.showsEditor, !session.showsEditor,
+      standing.selected?.id == session.selected?.id
+    {
+      editor.finishComposing()
+      guard case .notes(let withTheWords) = route else {
+        fatalError("the words of an editor were typed, and the session they were typed in is gone")
+      }
+      session = withTheWords
+      session.password = edit.applied(to: session.password)
+      change(&session)
+    }
     route = .notes(session)
     return true
   }
@@ -1605,10 +1631,17 @@ final class AppModel {
     }
   }
 
-  /// An edit that waits as the close's turn comes was typed after the press, before the editor was held: the close goes
-  /// behind it. The editor is held by its next update, so this ends.
+  /// Whether an edit of `id` waits as the turn of a press's act comes: one typed after the press, before the editor was
+  /// held, the words an input method began in between included.
+  private func hasWordsBeforeTheHold(_ id: String) -> Bool {
+    if session?.selected?.id == id { editor?.finishComposing() }
+    guard let run = session?.typing[id]?.run else { return false }
+    return run.waiting > 0
+  }
+
+  /// The close goes behind an edit that waits. The editor is held by its next update after the press, so this ends.
   private func closeOpenNote(_ id: String, _ generation: UInt) {
-    if let run = session?.typing[id]?.run, run.waiting > 0 {
+    if hasWordsBeforeTheHold(id) {
       act { self.closeOpenNote(id, generation) }
       return
     }
@@ -1684,18 +1717,24 @@ final class AppModel {
       return .ended
     }
     guard generation == routeGeneration else { return .ended }
-    // An act of its own, asked for only now: the acts after the press do not wait for the server and the derivations
-    return await act {
-      await self.writeSeal(of: id, pressedOn: pressed, under: key, with: password, generation)
+    while true {
+      // An act of its own, asked for only now: the acts after the press do not wait for the server and the derivations
+      let turn = await act {
+        await self.writeSeal(of: id, pressedOn: pressed, under: key, with: password, generation)
+      }
+      .value
+      // Asked for again behind an edit that waits. The editor is held by its next update after the press, so this ends
+      if let turn { return turn }
     }
-    .value
   }
 
+  /// Nil, with nothing written, where an edit typed before the editor was held waits behind this turn.
   private func writeSeal(
     of id: String, pressedOn pressed: String, under key: LockedNoteKey, with password: KeyPassword,
     _ generation: UInt
-  ) async -> SealTurn {
+  ) async -> SealTurn? {
     guard let session, !session.isEnding else { return .ended }
+    if hasWordsBeforeTheHold(id) { return nil }
     guard Decisions.sealsUnder(password, held: session.password) else {
       sessionLog.error(
         "the lock of note \(id, privacy: .public) ended before its seal: the session no longer holds the press's password"
