@@ -3011,6 +3011,45 @@ struct AppModelTests {
     #expect(try await sealedText(id) == "Axyz")
   }
 
+  enum RowOfAnOpenNote: String, CaseIterable {
+    case holdsAnotherBlob = "its row holds another blob than the note was opened from"
+    case isGone = "its row is gone"
+    case isATombstone = "the note was deleted"
+    case isPlain = "its row is plain"
+  }
+
+  @Test(arguments: RowOfAnOpenNote.allCases)
+  func anEditOfAnOpenLockedNoteThatItsRowDoesNotTakeSaysInTheLogWhatWasFound(
+    _ row: RowOfAnOpenNote
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    switch row {
+    case .holdsAnotherBlob:
+      let elsewhere = try NotesCrypto.sealLockedNote(
+        "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      let sealed = try #require(try await stored(id)?.blob)
+      _ = try await otherStore().replaceLockedBlobs(
+        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
+    case .isGone:
+      try await exec("DELETE FROM notes WHERE id = '\(id)'")
+    case .isATombstone:
+      try await exec("UPDATE notes SET blob = NULL, deleted = 1 WHERE id = '\(id)'")
+    case .isPlain:
+      try await exec("UPDATE notes SET blob = NULL, text = 'plain' WHERE id = '\(id)'")
+    }
+    let start = Date.now
+
+    try await edit("private word", into: id, of: model)
+    #expect(!model.isOpen(id))
+    let said = try storeLog(since: start)
+    #expect(
+      said.contains { $0.contains("an edit of note \(id) was not written: \(row.rawValue)") },
+      "the log says \(said)")
+    #expect(!said.contains { $0.contains("private word") })
+  }
+
   @Test
   func aLockPressBehindAnEditThatFindsTheRowMovedLeavesTheNoteLocked() async throws {
     defer { keychain.delete() }
@@ -3129,8 +3168,10 @@ struct AppModelTests {
       #expect(copiedTexts(model) == [])
       let said = try storeLog(since: start)
       #expect(
-        said.contains { $0.contains("an edit of note \(id) was not written") },
-        "the log says \(said)")
+        said.contains {
+          $0.contains(
+            "an edit of note \(id) was not written: the open locked note was closed before")
+        }, "the log says \(said)")
     }
     withExtendedLifetime(editor) {}
   }

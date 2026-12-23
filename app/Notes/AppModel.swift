@@ -1617,7 +1617,8 @@ final class AppModel {
       let found = reason == .locked ? "locked" : "deleted"
       return .dropped(why: "it left no text, and the note was \(found) by then")
     case .notWritten(.locked):
-      return .dropped(why: "the note was open, and another device locked it with another text")
+      return .dropped(
+        why: "the open locked note was closed before the edit's turn, and no plain note takes it")
     case .notWritten(.deleted), .notWritten(.gone):
       return .dropped(why: "the note was deleted")
     }
@@ -1648,9 +1649,22 @@ final class AppModel {
       }
       if session?.openCopies[id]?.blob == copy.blob { break }
     }
+    guard session?.openCopies[id] != nil else {
+      return .dropped(why: "the open locked note was closed as the edit was written")
+    }
     land(generation) { $0.closeCopy(id) }
-    return .dropped(
-      why: "the row of the open locked note holds another blob than it was opened from")
+    return .dropped(why: await whatTheRowOfAnOpenNoteIs(id))
+  }
+
+  /// What is found of the row of an open locked note that did not take the note's edit.
+  private func whatTheRowOfAnOpenNoteIs(_ id: String) async -> String {
+    do {
+      guard let row = try await store.note(id: id) else { return "its row is gone" }
+      if row.isLocked { return "its row holds another blob than the note was opened from" }
+      return row.text == nil ? "the note was deleted" : "its row is plain"
+    } catch {
+      return "its row does not hold the blob the note was opened from, and was not read: \(error)"
+    }
   }
 
   // MARK: Lock
