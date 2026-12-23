@@ -294,9 +294,7 @@ public struct Server: Sendable {
       return .refused(.badRequest, "since is required")
     }
     guard let since = nonNegative(raw) else {
-      return .refused(
-        .badRequest,
-        "since must be a non-negative integer that 64 bits hold, in the digits 0-9 alone")
+      return .refused(.badRequest, sinceRefusal(raw))
     }
     let page: ChangesPage
     do {
@@ -422,6 +420,21 @@ public struct Server: Sendable {
     log.error("\(operation): \(String(describing: error))")
     return .refused(.internalServerError, operation)
   }
+}
+
+/// What a wrong `since` is to be and what was sent: its first 40 characters (Unicode scalars, as one of Swift's holds any
+/// number of marks), percent-encoded as in a URL, so that neither its length nor a line break in it is the log's.
+private func sinceRefusal(_ sent: Substring) -> String {
+  let length = sent.unicodeScalars.count
+  let start = String(String.UnicodeScalarView(sent.unicodeScalars.prefix(40)))
+  let shown = start.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+  let named =
+    switch length {
+    case 0: "nothing"
+    case 1...40: shown ?? "text no URL holds"
+    default: "\(shown ?? "text no URL holds")… (\(length) characters)"
+    }
+  return "since must be from 0 to \(Int64.max), in the digits 0-9 alone, and \(named) was sent"
 }
 
 /// The number `text` writes in the digits 0-9 alone: nil for anything else, a sign included, which `Int64` would take.

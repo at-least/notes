@@ -52,35 +52,53 @@ private func object(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
-private let sinceRefusal =
-  "since must be a non-negative integer that 64 bits hold, in the digits 0-9 alone"
-
 @Test func changesRequiresSince() async throws {
   try await withServer { s in
-    for (path, message) in [
-      ("/v1/changes", "since is required"),
-      ("/v1/changes?since=-1", sinceRefusal),
-      ("/v1/changes?since=abc", sinceRefusal),
-      ("/v1/changes?since=1x", sinceRefusal),
-      ("/v1/changes?since=", sinceRefusal),
-      ("/v1/changes?since=9223372036854775808", sinceRefusal),
-    ] {
-      let answer = try await s.client.send("GET", path)
-      #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
-      #expect(answer.refusal == message, "\(path): \(answer.status) \(answer.text)")
-    }
+    let answer = try await s.client.send("GET", "/v1/changes")
+    #expect(answer.status == 400, "\(answer.status) \(answer.text)")
+    #expect(answer.refusal == "since is required", "\(answer.text)")
   }
 }
 
-/// Each of the two is a number that is not below 0, and is refused for its sign.
-@Test func changesRefusesASignedSince() async throws {
+private let fortyNines = String(repeating: "9", count: 40)
+private let accent = "%CC%81"
+
+/// Each wrong `since`, and how its refusal names it: as a URL has it, and a long one by its start. `+5` and `-0` are wrong
+/// for their sign alone. The last is an e with 60 accents, which is one character to Swift.
+private let wrongSinces: [(since: String, named: String)] = [
+  ("-1", "-1"),
+  ("+5", "+5"),
+  ("-0", "-0"),
+  ("abc", "abc"),
+  ("1x", "1x"),
+  ("", "nothing"),
+  ("9223372036854775808", "9223372036854775808"),
+  ("1%0A2", "1%0A2"),
+  ("%EF%BC%95", "%EF%BC%95"),
+  (fortyNines, fortyNines),
+  ("\(fortyNines)9", "\(fortyNines)… (41 characters)"),
+  (
+    "e\(String(repeating: accent, count: 60))",
+    "e\(String(repeating: accent, count: 39))… (61 characters)"
+  ),
+]
+
+@Test(arguments: wrongSinces)
+func aWrongSinceIsRefusedWithWhatItIsToBeAndWhatWasSent(since: String, named: String) async throws {
   try await withServer { s in
-    for since in ["+5", "-0"] {
-      let answer = try await s.client.send("GET", "/v1/changes?since=\(since)")
-      #expect(answer.status == 400, "\(since): \(answer.status) \(answer.text)")
-      #expect(
-        answer.refusal == sinceRefusal, "\(since): \(answer.text)")
-    }
+    let answer = try await s.client.send("GET", "/v1/changes?since=\(since)")
+    #expect(answer.status == 400, "\(answer.status) \(answer.text)")
+    #expect(
+      answer.refusal
+        == "since must be from 0 to 9223372036854775807, in the digits 0-9 alone, and \(named) was sent",
+      "\(answer.text)")
+  }
+}
+
+@Test func theLargestSinceThereIsIsTaken() async throws {
+  try await withServer { s in
+    let page = try changePage(try await s.client.changes(since: Int64.max))
+    #expect(page.next == Int64.max)
   }
 }
 

@@ -169,6 +169,10 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
         "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":3,"blob":"\#(blob)"}"#,
         #"^PUT /v1/keyring 409 \d+ms from 203\.0\.113\.7: base_version 3, stored 1$"#
       ),
+      (
+        "\(caddy)", "GET", "/v1/changes?since=1%0A2", "",
+        #"^GET /v1/changes 400 \d+ms from 203\.0\.113\.7: since must be from 0 to 9223372036854775807, in the digits 0-9 alone, and 1%0A2 was sent$"#
+      ),
       ("\(caddy)", "GET", "/v1/nothing", "", #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7$"#),
       ("\(caddy)", "POST", "/v1/keyring", "", #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7$"#),
       ("", "GET", "/healthz", "", #"^GET /healthz 200 \d+ms from 127\.0\.0\.1:\d+$"#),
