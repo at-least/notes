@@ -43,7 +43,7 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
     defer { connection.end() }
 
     let limit = Data(
-      putHead("/v2/notes/\(noteA)", contentLength: 4 << 20) + notePutBody(ofSize: 4 << 20))
+      putHead("/v1/notes/\(noteA)", contentLength: 4 << 20) + notePutBody(ofSize: 4 << 20))
     try connection.send(limit)
     let accepted = try connection.readResponse()
     #expect(accepted.status == 200, "a 4,194,304-byte body: \(accepted.status) \(accepted.text)")
@@ -52,7 +52,7 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
     // The same connection: the cap reads the body to its end, so it stays for the client's next request.
     let oversized = 4 << 20 + 1
     let over = Data(
-      putHead("/v2/notes/\(noteB)", contentLength: oversized) + notePutBody(ofSize: oversized))
+      putHead("/v1/notes/\(noteB)", contentLength: oversized) + notePutBody(ofSize: oversized))
     try connection.send(over)
     let refused = try connection.readResponse()
     #expect(refused.status == 413, "\(refused.status) \(refused.text)")

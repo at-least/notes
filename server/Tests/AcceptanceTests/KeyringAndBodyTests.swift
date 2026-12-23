@@ -75,7 +75,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
       ("no blob", try keyringBody(base: 0, blob: nil)),
       ("an empty blob", try keyringBody(base: 0, blob: Data())),
     ] {
-      let answer = try await s.client.send("PUT", "/v2/keyring", body: body)
+      let answer = try await s.client.send("PUT", "/v1/keyring", body: body)
       #expect(answer.status == 400, "\(name): \(answer.status) \(answer.text)")
       #expect(answer.refusal == "blob is required", "\(name): \(answer.status) \(answer.text)")
     }
@@ -93,7 +93,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 @Test func keyringPutWithoutItsBaseVersionIsNoSetup() async throws {
   try await withServer { s in
     let answer = try await s.client.send(
-      "PUT", "/v2/keyring", body: Data(#"{"blob":"eA=="}"#.utf8))
+      "PUT", "/v1/keyring", body: Data(#"{"blob":"eA=="}"#.utf8))
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
     #expect(answer.refusal == "base_version is required", "\(answer.status) \(answer.text)")
     #expect(try await s.client.keyring().keyring() == nil)
@@ -137,8 +137,8 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 /// The words say each cause, as the server cannot tell which it was: a number that does not fit is no mistake of syntax.
 @Test func aBodyThatIsNotTheJSONWantedIsRefusedInWordsThatNameEachCause() async throws {
   try await withServer { s in
-    let note = "/v2/notes/\(noteA)"
-    let keyring = "/v2/keyring"
+    let note = "/v1/notes/\(noteA)"
+    let keyring = "/v1/keyring"
     for (path, body) in [
       (note, "{oops"), (keyring, "{oops"), (note, "null"), (keyring, "null"), (note, "[]"),
       (note, #"{"base":{"e1":3.5},"same_as_base":false,"deleted":true,"blob":null}"#),
@@ -161,7 +161,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 @Test func jsonContentType() async throws {
   try await withServer { s in
     for (path, status) in [
-      ("/v2/changes?since=0", 200), ("/v2/keyring", 200), ("/v2/changes", 400),
+      ("/v1/changes?since=0", 200), ("/v1/keyring", 200), ("/v1/changes", 400),
     ] {
       let answer = try await s.client.send("GET", path)
       #expect(answer.status == status, "\(path): \(answer.status)")
@@ -182,9 +182,9 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 @Test func wrongMethodAndPath() async throws {
   try await withServer { s in
     for (method, path, allow) in [
-      ("POST", "/v2/notes/\(noteA)", "PUT"), ("DELETE", "/v2/notes/\(noteA)", "PUT"),
-      ("PUT", "/v2/changes", "GET"), ("POST", "/v2/changes", "GET"),
-      ("POST", "/v2/keyring", "GET, PUT"),
+      ("POST", "/v1/notes/\(noteA)", "PUT"), ("DELETE", "/v1/notes/\(noteA)", "PUT"),
+      ("PUT", "/v1/changes", "GET"), ("POST", "/v1/changes", "GET"),
+      ("POST", "/v1/keyring", "GET, PUT"),
       ("PUT", "/healthz", "GET"),
     ] {
       let answer = try await s.client.send(
@@ -195,7 +195,10 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
         "\(method) \(path): Allow \(answer.headers["allow"] ?? "none")")
       #expect(answer.text == "Method Not Allowed\n")
     }
-    for path in ["/v2/nope", "/v2/notes/", "/v2/notes/\(noteA)/more", "/v2/changes/"] {
+    for path in [
+      "/v1/nope", "/v1/notes/", "/v1/notes/\(noteA)/more", "/v1/changes/", "/v2/changes",
+      "/v2/keyring",
+    ] {
       let answer = try await s.client.send("GET", path)
       #expect(answer.status == 404, "\(path)")
       #expect(answer.text == "404 page not found\n")
@@ -212,7 +215,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     ]
     for field in whole.keys.sorted() {
       let body = try JSONSerialization.data(withJSONObject: whole.filter { $0.key != field })
-      let answer = try await s.client.send("PUT", "/v2/notes/\(noteA)", body: body)
+      let answer = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: body)
       #expect(answer.status == 400, "without \(field): \(answer.status) \(answer.text)")
       #expect(answer.refusal == "\(field) is required", "without \(field): \(answer.text)")
     }
@@ -222,7 +225,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 
 @Test func aFieldOfAnotherTypeIsRefusedWithWhatItMustBe() async throws {
   try await withServer { s in
-    let note = "/v2/notes/\(noteA)"
+    let note = "/v1/notes/\(noteA)"
     for (path, body, words) in [
       (
         note, #"{"base":{},"same_as_base":null,"deleted":true,"blob":null}"#,
@@ -237,7 +240,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
         "blob must be standard base64, or null for a deleted note"
       ),
       (
-        "/v2/keyring", #"{"base_version":"1","blob":"eA=="}"#,
+        "/v1/keyring", #"{"base_version":"1","blob":"eA=="}"#,
         "base_version must be an integer >= 0"
       ),
     ] {
@@ -255,7 +258,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
       "4", "null",
     ] {
       let answer = try await s.client.send(
-        "PUT", "/v2/notes/\(noteA)",
+        "PUT", "/v1/notes/\(noteA)",
         body: Data(#"{"base":\#(base),"same_as_base":false,"deleted":true,"blob":null}"#.utf8))
       #expect(
         answer.refusal

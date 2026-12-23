@@ -101,7 +101,7 @@ private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws 
           blob: row.deleted ? nil : standing)
       }
       let before = try await everyRow(of: s)
-      let answer = try await s.client.send("PUT", "/v2/notes/\(noteA)", body: test.put)
+      let answer = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: test.put)
       #expect(answer.status == test.answer.status, "\(test.name): \(answer.text)")
       let page = try #require(try await s.client.changes(since: 0).decoded(ChangesAnswer.self))
       switch test.answer.status {

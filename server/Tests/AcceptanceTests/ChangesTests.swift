@@ -27,7 +27,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
       try noteBody(base: [:], deleted: false, blob: nil),
       try noteBody(base: [:], deleted: true, blob: blobOf("x")),
     ] {
-      let answer = try await s.client.send("PUT", "/v2/notes/\(noteA)", body: body)
+      let answer = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: body)
       #expect(answer.status == 400, "\(answer.status) \(answer.text)")
       #expect(
         answer.refusal == "blob must be null exactly when deleted is true",
@@ -44,7 +44,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
       "xx" + noteA, noteA + "yy",
     ] {
       let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
-      let answer = try await s.client.send("PUT", "/v2/notes/\(id)", body: body)
+      let answer = try await s.client.send("PUT", "/v1/notes/\(id)", body: body)
       #expect(answer.status == 400, "\(id): \(answer.status) \(answer.text)")
       #expect(
         answer.refusal == "id must be a lowercase UUID", "\(id): \(answer.status) \(answer.text)")
@@ -58,12 +58,12 @@ private let sinceRefusal =
 @Test func changesRequiresSince() async throws {
   try await withServer { s in
     for (path, message) in [
-      ("/v2/changes", "since is required"),
-      ("/v2/changes?since=-1", sinceRefusal),
-      ("/v2/changes?since=abc", sinceRefusal),
-      ("/v2/changes?since=1x", sinceRefusal),
-      ("/v2/changes?since=", sinceRefusal),
-      ("/v2/changes?since=9223372036854775808", sinceRefusal),
+      ("/v1/changes", "since is required"),
+      ("/v1/changes?since=-1", sinceRefusal),
+      ("/v1/changes?since=abc", sinceRefusal),
+      ("/v1/changes?since=1x", sinceRefusal),
+      ("/v1/changes?since=", sinceRefusal),
+      ("/v1/changes?since=9223372036854775808", sinceRefusal),
     ] {
       let answer = try await s.client.send("GET", path)
       #expect(answer.status == 400, "\(path): \(answer.status) \(answer.text)")
@@ -76,7 +76,7 @@ private let sinceRefusal =
 @Test func changesRefusesASignedSince() async throws {
   try await withServer { s in
     for since in ["+5", "-0"] {
-      let answer = try await s.client.send("GET", "/v2/changes?since=\(since)")
+      let answer = try await s.client.send("GET", "/v1/changes?since=\(since)")
       #expect(answer.status == 400, "\(since): \(answer.status) \(answer.text)")
       #expect(
         answer.refusal == sinceRefusal, "\(since): \(answer.text)")
@@ -103,7 +103,7 @@ private let sinceRefusal =
     }
     #expect(total == 1200)
     for path in [
-      "/v2/changes?since=0", "/v2/changes?since=0&limit=5", "/v2/changes?since=0&limit=abc",
+      "/v1/changes?since=0", "/v1/changes?since=0&limit=5", "/v1/changes?since=0&limit=abc",
     ] {
       let answer = try changePage(try await c.send("GET", path))
       #expect(

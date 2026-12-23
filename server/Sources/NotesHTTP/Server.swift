@@ -239,20 +239,14 @@ public struct Server: Sendable {
     // A HEAD is answered as the GET beside it, without the body.
     let method: HTTPRequest.Method = request.method == .head ? .get : request.method
     let path = request.uri.path
-    if path.hasPrefix("/v1/") {
-      // Not a 404: the apps that ask under /v1/ read one on the keyring as "no keyring yet" and offer to set one up
-      return .refused(
-        .gone,
-        "this app is of an earlier form than the server: install the app that goes with it")
-    }
     switch (method, path) {
     case (.get, "/healthz"):
       return .text(.ok, "ok\n")
-    case (.get, "/v2/changes"):
+    case (.get, "/v1/changes"):
       return await changes(request)
-    case (.get, "/v2/keyring"):
+    case (.get, "/v1/keyring"):
       return await keyring()
-    case (.put, "/v2/keyring"):
+    case (.put, "/v1/keyring"):
       return await putKeyring(request)
     case (.put, _):
       if let id = Server.noteID(in: path) {
@@ -267,14 +261,14 @@ public struct Server: Sendable {
   /// The paths of the API and the methods each answers: any other method on one of them is a 405.
   private static let methodsByPath: [String: [HTTPRequest.Method]] = [
     "/healthz": [.get],
-    "/v2/changes": [.get],
-    "/v2/keyring": [.get, .put],
+    "/v1/changes": [.get],
+    "/v1/keyring": [.get, .put],
   ]
 
-  /// The id in a note's path, `/v2/notes/<id>`: nil for any other path.
+  /// The id in a note's path, `/v1/notes/<id>`: nil for any other path.
   private static func noteID(in path: String) -> String? {
-    guard path.hasPrefix("/v2/notes/") else { return nil }
-    let id = path.dropFirst("/v2/notes/".count)
+    guard path.hasPrefix("/v1/notes/") else { return nil }
+    let id = path.dropFirst("/v1/notes/".count)
     return id.isEmpty || id.contains("/") ? nil : String(id)
   }
 

@@ -206,21 +206,19 @@ rolled back, so the next write succeeds.
 
 `GET /healthz` → 200 `ok`.
 
-Every method on a path under `/v1/` → 410 `{"error": "this app is of an earlier form than the server: install the app that
-goes with it"}`: it reads and writes nothing in the database, and has its log line like any request. An app that speaks
-`/v1` compares version numbers of this database with those of another. Not a 404: it reads one on the keyring as "no
-keyring yet", ends its session and offers to set a password up; any other status is a server's problem to it and changes
-nothing.
+The paths begin with `/v1`, which names the form of the wire. A later change of that form gets paths of its own, `/v2/…`,
+and those before it go: an app of the other form then reads a 404, which no path of its own form answers, and says that
+the versions differ. That is why a keyring not set up is no 404 (below).
 
 A note row in responses is `{"id","versions","deleted","blob","updated_at"}`; a deleted one has `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
 anchor, and the client's resume point comes from `next`. The client reads every answer from the server itself: its
 session keeps no response cache, no cookies and no credentials.
 
-`GET /v2/changes?since=<seq>`: `since` is required, an integer ≥ 0 that 64 bits hold, in digits alone, with no sign,
+`GET /v1/changes?since=<seq>`: `since` is required, an integer ≥ 0 that 64 bits hold, in digits alone, with no sign,
 else 400. There is no `limit` parameter; every page is a fixed 500 rows. → 200 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
 
-`PUT /v2/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
+`PUT /v1/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.
 - `base` is an object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1, `{}` for a note never
   uploaded; anything else is 400.
@@ -239,15 +237,15 @@ What a put answers is held case by case by `note-put-cases.json` at the reposito
 reads. Whoever reads JSON, as the server's tests do, runs both its lists whole, `cases` and `bodies`; whoever takes
 values, as a stand-in for the server in a test does, runs `cases` whole.
 
-`GET /v2/keyring` → 200 `{"keyring": {"version","blob"}}`, or 200 `{"keyring": null}` before the first setup. No 404, as a
+`GET /v1/keyring` → 200 `{"keyring": {"version","blob"}}`, or 200 `{"keyring": null}` before the first setup. No 404, as a
 404 is then only a server that does not know the path.
-`PUT /v2/keyring` body `{"base_version","blob"}`, `base_version` required, a missing one 400. The keyring keeps its
+`PUT /v1/keyring` body `{"base_version","blob"}`, `base_version` required, a missing one 400. The keyring keeps its
 number: the put is accepted when `base_version` equals the stored version (0 = create); 200 `{}` or 409
 `{}`: the client reads the status alone, and the next `GET` gives the version. `base_version > 0` while the keyring row is
 missing is 400, not a 409: a database restored past the keyring reaches clients as `.needsUnlock` long before a
 change-password can run. A missing or empty `blob` is 400.
 
-Every error the handlers answer (400, 410, 413, 500) has the body `{"error": "<message>"}`; a 409
+Every error the handlers answer (400, 413, 500) has the body `{"error": "<message>"}`; a 409
 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause
 and the step that failed go to the log.
 

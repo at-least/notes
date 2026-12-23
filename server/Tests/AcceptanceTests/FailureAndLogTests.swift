@@ -29,7 +29,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     try await withThrowingTaskGroup(of: Void.self) { group in
       for put in bodies {
         group.addTask {
-          let answer = try await s.client.send("PUT", "/v2/notes/\(put.id)", body: put.body)
+          let answer = try await s.client.send("PUT", "/v1/notes/\(put.id)", body: put.body)
           #expect(try Array(answer.versions().values) == [1], "\(put.id): \(answer.text)")
         }
       }
@@ -52,7 +52,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       let connection = try RawConnection(host: "127.0.0.1", port: port)
       let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
       let head =
-        "PUT /v2/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+        "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
       try connection.send(Data(head.utf8) + body)
       connection.end()
     }
@@ -86,14 +86,14 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   try await withServer { s in
     try await breakTheStore(s)
     for (operation, method, path, body, message) in [
-      ("changes", "GET", "/v2/changes?since=0", nil, "read changes"),
+      ("changes", "GET", "/v1/changes?since=0", nil, "read changes"),
       (
-        "put note", "PUT", "/v2/notes/\(noteA)",
+        "put note", "PUT", "/v1/notes/\(noteA)",
         try noteBody(base: [:], deleted: false, blob: blobOf("x")), "write note"
       ),
-      ("get keyring", "GET", "/v2/keyring", nil, "read keyring"),
+      ("get keyring", "GET", "/v1/keyring", nil, "read keyring"),
       (
-        "put keyring", "PUT", "/v2/keyring", try keyringBody(base: 0, blob: blobOf("x")),
+        "put keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x")),
         "write keyring"
       ),
     ] {
@@ -114,16 +114,16 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   try await withServer { s in
     try await breakTheStore(s)
     for (operation, method, path, body) in [
-      ("read changes", "GET", "/v2/changes?since=0", nil),
+      ("read changes", "GET", "/v1/changes?since=0", nil),
       (
-        "write note", "PUT", "/v2/notes/\(noteA)",
+        "write note", "PUT", "/v1/notes/\(noteA)",
         try noteBody(base: [:], deleted: false, blob: blobOf("x"))
       ),
       (
-        "write note", "PUT", "/v2/notes/\(noteA)", try noteBody(base: [:], deleted: true, blob: nil)
+        "write note", "PUT", "/v1/notes/\(noteA)", try noteBody(base: [:], deleted: true, blob: nil)
       ),
-      ("read keyring", "GET", "/v2/keyring", nil),
-      ("write keyring", "PUT", "/v2/keyring", try keyringBody(base: 0, blob: blobOf("x"))),
+      ("read keyring", "GET", "/v1/keyring", nil),
+      ("write keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x"))),
     ] {
       _ = s.loggedLines()
       _ = try await s.client.send(method, path, body: body)
@@ -147,30 +147,30 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
     _ = s.loggedLines()
     for (forwardedFor, method, path, body, want) in [
       (
-        "\(caddy)", "PUT", "/v2/notes/\(noteA)",
+        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
         #"{"base":{},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
-        #"^PUT /v2/notes/\#(noteA) 200 \d+ms from 203\.0\.113\.7$"#
+        #"^PUT /v1/notes/\#(noteA) 200 \d+ms from 203\.0\.113\.7$"#
       ),
       (
-        "\(caddy)", "PUT", "/v2/notes/\(noteA)",
+        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
         #"{"base":{"e1":7},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
-        #"^PUT /v2/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base is behind the row in [0-9a-f]{32} \(none, the row 1\)$"#
+        #"^PUT /v1/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base is behind the row in [0-9a-f]{32} \(none, the row 1\)$"#
       ),
       (
-        "\(caddy)", "PUT", "/v2/notes/\(noteA)",
+        "\(caddy)", "PUT", "/v1/notes/\(noteA)",
         #"{"base":{},"same_as_base":true,"deleted":false,"blob":"\#(blob)"}"#,
-        #"^PUT /v2/notes/\#(noteA) 400 \d+ms from 203\.0\.113\.7: same_as_base must be false when base is \{\} or deleted is true$"#
+        #"^PUT /v1/notes/\#(noteA) 400 \d+ms from 203\.0\.113\.7: same_as_base must be false when base is \{\} or deleted is true$"#
       ),
       (
-        "\(caddy)", "PUT", "/v2/keyring", #"{"base_version":0,"blob":"\#(blob)"}"#,
-        #"^PUT /v2/keyring 200 \d+ms from 203\.0\.113\.7$"#
+        "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":0,"blob":"\#(blob)"}"#,
+        #"^PUT /v1/keyring 200 \d+ms from 203\.0\.113\.7$"#
       ),
       (
-        "\(caddy)", "PUT", "/v2/keyring", #"{"base_version":3,"blob":"\#(blob)"}"#,
-        #"^PUT /v2/keyring 409 \d+ms from 203\.0\.113\.7: base_version 3, stored 1$"#
+        "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":3,"blob":"\#(blob)"}"#,
+        #"^PUT /v1/keyring 409 \d+ms from 203\.0\.113\.7: base_version 3, stored 1$"#
       ),
-      ("\(caddy)", "GET", "/v2/nothing", "", #"^GET /v2/nothing 404 \d+ms from 203\.0\.113\.7$"#),
-      ("\(caddy)", "POST", "/v2/keyring", "", #"^POST /v2/keyring 405 \d+ms from 203\.0\.113\.7$"#),
+      ("\(caddy)", "GET", "/v1/nothing", "", #"^GET /v1/nothing 404 \d+ms from 203\.0\.113\.7$"#),
+      ("\(caddy)", "POST", "/v1/keyring", "", #"^POST /v1/keyring 405 \d+ms from 203\.0\.113\.7$"#),
       ("", "GET", "/healthz", "", #"^GET /healthz 200 \d+ms from 127\.0\.0\.1:\d+$"#),
     ] {
       let answer = try await s.client.send(
@@ -231,7 +231,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 @Test func refusalsAreNotHTMLEscaped() async throws {
   try await withServer { s in
     let answer = try await s.client.send(
-      "PUT", "/v2/keyring", body: Data(#"{"base_version":-1,"blob":"eA=="}"#.utf8))
+      "PUT", "/v1/keyring", body: Data(#"{"base_version":-1,"blob":"eA=="}"#.utf8))
     #expect(answer.text == #"{"error":"base_version must be >= 0"}"# + "\n")
   }
 }
@@ -268,7 +268,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
           for (i, put) in bodies.enumerated() {
             group.addTask {
               let answer = try await servers[i % 2].client.send(
-                "PUT", "/v2/notes/\(put.id)", body: put.body)
+                "PUT", "/v1/notes/\(put.id)", body: put.body)
               #expect(
                 try Array(answer.versions().values) == [1],
                 "create \(put.id) on server \(i % 2): \(answer.text)")

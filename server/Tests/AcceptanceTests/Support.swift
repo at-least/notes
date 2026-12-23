@@ -280,24 +280,24 @@ struct Client: Sendable {
     -> Answer
   {
     try await send(
-      "PUT", "/v2/notes/\(id)",
+      "PUT", "/v1/notes/\(id)",
       body: noteBody(base: base, sameAsBase: sameAsBase, deleted: false, blob: blob))
   }
 
   func deleteNote(id: String, base: Versions) async throws -> Answer {
-    try await send("PUT", "/v2/notes/\(id)", body: noteBody(base: base, deleted: true, blob: nil))
+    try await send("PUT", "/v1/notes/\(id)", body: noteBody(base: base, deleted: true, blob: nil))
   }
 
   func keyring() async throws -> Answer {
-    try await send("GET", "/v2/keyring")
+    try await send("GET", "/v1/keyring")
   }
 
   func putKeyring(base: Int64, blob: Data) async throws -> Answer {
-    try await send("PUT", "/v2/keyring", body: try keyringBody(base: base, blob: blob))
+    try await send("PUT", "/v1/keyring", body: try keyringBody(base: base, blob: blob))
   }
 
   func changes(since: Int64) async throws -> Answer {
-    try await send("GET", "/v2/changes?since=\(since)")
+    try await send("GET", "/v1/changes?since=\(since)")
   }
 }
 
