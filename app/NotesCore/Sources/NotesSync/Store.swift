@@ -536,11 +536,13 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
       "UPDATE notes SET \(sql: setting), sent = '[]' WHERE id = \(read.id) AND revision = \(read.revision)"
     ) == 1
   }
-  /// The base alone, wherever the app wrote since the read, on a row that still stands on the base that was put.
+  /// The base alone, wherever the app wrote since the read, on a row that still stands on the base that was put; false
+  /// where it stands on another by now, or is gone.
   func moveBase(onto versions: SavedVersions) throws -> Bool {
+    guard try readNote(read.id, in: tx)?.base == read.base else { return false }
     try tx.execute(
-      "UPDATE notes SET base = \(versions.json), sent = '[]' WHERE id = \(read.id) AND base = \(read.base.json)"
-    ) == 1
+      "UPDATE notes SET base = \(versions.json), sent = '[]' WHERE id = \(read.id)")
+    return true
   }
   func remove() throws -> Bool {
     try tx.execute("DELETE FROM notes WHERE id = \(read.id) AND revision = \(read.revision)") == 1

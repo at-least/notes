@@ -1359,6 +1359,27 @@ func anAcceptedAnswerStandsARowEditedThenDeletedDuringTheUploadOnTheAppliedVersi
   #expect(note.sent == [])
 }
 
+/// A base is found by its versions: their order in the file is the encoder's, of whichever system wrote the row.
+@Test(.temporaryFolder) func aBaseWrittenInAnotherOrderIsTheSameBase() async throws {
+  let path = try tempStoreURL("another-order")
+  let store = try await openStore(at: path)
+  let id = testID()
+  try await store.createNote(id: id, text: "sent", now: 1)
+  for edit in [Edit.accepted(on: v(1)), .ownSave(on: v(1))] {
+    try await withFile(path, file: .mustExist) { db in
+      try await db.write { tx in
+        try tx.execute(#"UPDATE notes SET base = '{"e2":1,"e10":2}'"#)
+      }
+    }
+    let read = try #require(try await store.storedNote(id: id))
+    try #require(read.base == saved(["e2": 1, "e10": 2]))
+    try await editNote(store, id, to: "typed on, \(edit)", now: 2)
+
+    _ = try await answer(store, read, edit)
+    #expect(try await store.storedNote(id: id)?.base == v(1), "\(edit)")
+  }
+}
+
 /// How a put ended, and whether the hash of its blob is then still among what the server may hold; the hash of an
 /// earlier put that got no answer is there before each.
 @Test(

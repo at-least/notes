@@ -374,11 +374,10 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
   #expect(try NotesCrypto.decryptNote(blob, id: noteID, key: key) == "here")
 }
 
-/// The store looks for a base by this text.
+/// By their bytes, not by the numbers in them: the form of the server's file and of the logs of both.
 @Test func versionsAreWrittenWithTheirEpochsInOrder() throws {
-  let numbers = Dictionary(uniqueKeysWithValues: (1...9).map { ("e\($0)", $0) })
   #expect(
-    saved(numbers).json == "{" + (1...9).map { "\"e\($0)\":\($0)" }.joined(separator: ",") + "}")
+    saved(["e2": 1, "e10": 2, "9f": 3, "10a": 4]).json == #"{"10a":4,"9f":3,"e10":2,"e2":1}"#)
 }
 
 @Test(arguments: [

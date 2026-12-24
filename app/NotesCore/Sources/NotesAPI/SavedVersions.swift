@@ -48,8 +48,8 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     SavedVersions(numbers: numbers.merging(other.numbers, uniquingKeysWith: max))
   }
 
-  /// One line of JSON, what the device's file holds. Its keys are sorted, as the store finds a row by the base that was
-  /// put with it (`WHERE base = …`).
+  /// One line of JSON, its keys sorted: what the device's file holds and its log says. Two of them are compared as values,
+  /// as the order is the encoder's.
   public var json: String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
