@@ -418,6 +418,13 @@ private struct SealedNote {
   let key: LockedNoteKey
 }
 
+/// A press of Change Password. The next one can be pressed once the form no longer works, which is before this one's task
+/// has ended.
+private struct ChangeAttempt {
+  let token: UUID
+  let task: Task<Void, Never>
+}
+
 private struct SealingPress {
   let noteID: String
   let task: Task<Void, Never>
@@ -965,7 +972,7 @@ final class AppModel {
   /// Whether a password change is sent whose answer has not landed: no view reads it.
   @ObservationIgnored private var isChangeUnanswered = false
   /// A password change from its press to its end: no view reads it.
-  @ObservationIgnored private var changeAttempt: Task<Void, Never>?
+  @ObservationIgnored private var changeAttempt: ChangeAttempt?
 
   private let store: LocalStore
   private let sync: Sync
@@ -1441,12 +1448,13 @@ final class AppModel {
       $0.change.isWorking = true
       $0.change.failure = nil
     }
-    let attempt = Task {
+    let token = UUID()
+    let task = Task {
       await self.landKeptCommitAndChange(current: current, new: new, generation)
-      changeAttempt = nil
+      if changeAttempt?.token == token { changeAttempt = nil }
     }
-    changeAttempt = attempt
-    await attempt.value
+    changeAttempt = ChangeAttempt(token: token, task: task)
+    await task.value
   }
 
   private func landKeptCommitAndChange(current: String, new: String, _ generation: UInt) async {
@@ -3024,7 +3032,10 @@ final class AppModel {
     // Its end sets the session's password, to the one that the other server took. Another can be pressed meanwhile, in the
     // Mac's window
     while changeAttempt != nil || isMovingNotes {
-      await changeAttempt?.value
+      sessionLog.log(
+        "the server's key \(NotesCrypto.keyID(for: key), privacy: .public) waits for the end of a password change"
+      )
+      await changeAttempt?.task.value
       await waitForTheChange()
     }
     guard generation == routeGeneration else { return }

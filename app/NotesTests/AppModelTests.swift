@@ -5290,6 +5290,72 @@ struct AppModelTests {
       "the change's end put the other server's password back")
   }
 
+  /// Runs `act` in the main actor's next turn after the one in which the form of a change that runs ends its work.
+  private static func asTheChangesFormEnds(
+    _ model: AppModel, _ act: @escaping @MainActor @Sendable () async -> Void
+  ) {
+    withObservationTracking {
+      _ = model.changeForm
+    } onChange: {
+      Task { @MainActor in
+        guard model.changeForm?.isWorking == false else {
+          return asTheChangesFormEnds(model, act)
+        }
+        await act()
+      }
+    }
+  }
+
+  /// The second change is pressed in the moment that the first one's form ends, before the first has ended itself.
+  @Test
+  func theKeyIsReplacedOnceAPasswordChangePressedAsAnotherEndsHasEnded() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "secret")
+    await model.syncNow()
+    let (ends, end) = AsyncStream.makeStream(of: Void.self)
+    await line.holdNextKeyringPutAnswer()
+    let first = Task { await model.changePassword(current: "pw", new: "pw2") }
+    try await waitUntil("the first change at its PUT") { await line.heldPutCount == 1 }
+    Self.asTheChangesFormEnds(model) {
+      await model.changePassword(current: "pw2", new: "pw3")
+      end.yield()
+    }
+    await line.holdNextKeyringRead()
+    await line.releaseHeldPut()
+    await first.value
+    try await waitUntil("the second change at its first read") { await line.heldReadCount == 1 }
+    try #require(model.changeForm?.isWorking == true)
+
+    try await open(.emptied)
+    await model.syncNow()
+    model.askToUseThisServer()
+    model.continueToUseThisServer(.noKeyring)
+    let start = Date.now
+    let form = Task { await model.useThisServer(password: "new") }
+    try await waitUntil("the server's new keyring") {
+      if case .present = try await api.keyring() { true } else { false }
+    }
+    guard case .present(let keyring) = try await api.keyring() else {
+      throw DidNot("the server's new keyring is gone")
+    }
+    let newKey = try NotesCrypto.keyringKeyID(keyring.blob)
+    try await waitUntil("the key's wait for the change, or its replacement under it") {
+      try log(of: "session", since: start).contains(
+        "the server's key \(newKey) waits for the end of a password change")
+        || model.serverSwitch == nil
+    }
+    #expect(
+      model.serverSwitch == .newPassword(FormState(isWorking: true)),
+      "the key was replaced under a password change that ran")
+    await line.releaseHeldRead()
+    for await _ in ends { break }
+    await form.value
+    #expect(model.serverSwitch == nil)
+    #expect(model.changeForm?.failure == nil)
+    #expect(try await stored(id)?.text == "secret")
+  }
+
   /// The server has the new password then, and the device its old key.
   @Test
   func aNewPasswordWhoseAnswerWasLostLeavesTheOldKeyAndTheServersPasswordOpensIt() async throws {
