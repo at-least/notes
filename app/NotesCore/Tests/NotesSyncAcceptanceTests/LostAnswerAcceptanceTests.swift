@@ -177,6 +177,30 @@ struct LostAnswerAcceptanceTests {
     #expect(try await mac.texts() == ["copy: the phone's", "the Mac's"])
   }
 
+  /// The line that heads the copy, which quotes the note's title, takes it past what a body may have. It may never go up,
+  /// so its note does not wait for it: the text it holds stays here, and the sentence says so.
+  @Test func aCopyTooLargeForTheServerDoesNotHoldItsNoteBackAndStaysHere() async throws {
+    let (phone, mac) = try await devices()
+    let id = try await phone.write("first", at: 1)
+    for device in [phone, mac] { try await device.syncToIdle() }
+    let theirs = String(repeating: "x", count: 3_000_000)
+    let ours = String(repeating: "y", count: 200_000)
+    try await phone.edit(id, to: theirs, at: 2)
+    try await phone.syncToIdle()
+    try await mac.edit(id, to: ours, at: 3)
+
+    guard case .failed(let sentence) = await mac.sync.syncNow() else {
+      throw DidNot("the server took the copy, which was to be past the bound of a body")
+    }
+    #expect(sentence.hasPrefix("“Conflicted copy of “yyy"))
+    #expect(sentence.hasSuffix(" is too large to sync. Shorten it or split it."))
+    let isKept = try await mac.texts() == ["copy: \(theirs)", ours]
+    #expect(isKept, "the server's text is not in a copy here")
+    try await phone.syncToIdle()
+    let isTaken = try await phone.texts() == [ours]
+    #expect(isTaken, "the note waited for its copy")
+  }
+
   /// Under a changed password this device seals the text it holds. Another device's edit of the note is newer.
   @Test func aPasswordChangeOverALockedNoteThatAnotherDeviceEditedKeepsTheEdit() async throws {
     let (phone, mac) = try await devices()

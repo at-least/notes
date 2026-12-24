@@ -357,15 +357,24 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// Writes the hash of a blob about to be put into the note's `sent`; nil, with nothing written, where the note no longer
-  /// holds the revision it was read with.
-  func rememberSending(_ hash: SentHash, of note: StoredNote) async throws -> StoredNote? {
+  /// The note `id` as it stands, sealed for its put, with the hash of the blob written into its `sent`; nil where it is gone.
+  ///
+  /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store. Read before,
+  /// the note could be typed into since and be left to the next run, and one that is to go up after it would go first.
+  @discardableResult
+  func readToSend(_ id: String, seal: @Sendable (StoredNote) throws -> NoteContent) async throws
+    -> (note: StoredNote, content: NoteContent, hash: SentHash?)?
+  {
     try await database.write { tx in
-      guard let row = try readNote(note.id, in: tx), row.revision == note.revision else {
-        return nil
+      guard let note = try readNote(id, in: tx) else { return nil }
+      let content = try seal(note)
+      guard case .live(let blob) = content else { return (note, content, nil) }
+      let hash = SentHash(of: blob)
+      try setSent(Array((note.sent + [hash]).suffix(sentKept)), of: id, in: tx)
+      guard let remembering = try readNote(id, in: tx) else {
+        fatalError("the row of note \(id) is gone in the write that wrote it")
       }
-      try setSent(Array((row.sent + [hash]).suffix(sentKept)), of: note.id, in: tx)
-      return try readNote(note.id, in: tx)
+      return (remembering, content, hash)
     }
   }
 

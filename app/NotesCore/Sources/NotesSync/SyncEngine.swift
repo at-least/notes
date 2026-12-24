@@ -112,24 +112,16 @@ public actor Sync {
     key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals, record: inout SyncRun
   ) async throws {
     for id in try await store.waitingNoteIDs() {
-      guard let note = try await store.storedNote(id: id) else { continue }
-      let content = try SyncDecisions.wireContent(of: note, key: key)
-      var sent = note
-      var hash: SentHash?
-      if case .live(let blob) = content {
-        let blobsHash = SentHash(of: blob)
-        // Before the put, as nothing can say afterwards that the server may hold the blob. An app write made since the
-        // read leaves the note to the next run
-        guard let remembering = try await store.rememberSending(blobsHash, of: note) else {
-          continue
-        }
-        (sent, hash) = (remembering, blobsHash)
+      // The hash is in the store before the put, as nothing can say afterwards that the server may hold the blob
+      let read = try await store.readToSend(id) { note in
+        try SyncDecisions.wireContent(of: note, key: key)
       }
+      guard let (note, content, hash) = read else { continue }
       do {
         let outcome = try await api.putNote(
           id: note.id, base: note.base, sameAsBase: note.waiting == .lost, content: content)
         let write = try SyncDecisions.answerWrite(
-          sent: sent, outcome: outcome, key: key, timeZone: timeZone,
+          sent: note, outcome: outcome, key: key, timeZone: timeZone,
           newID: { UUID().uuidString.lowercased() })
         let landed = try await store.writePushAnswer(write)
         if landed { record.pushed += 1 }

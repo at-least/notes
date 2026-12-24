@@ -742,10 +742,12 @@ asked for: a 409 whose `current` names another note, and a page that names one t
 
 **Push**: the snapshot is the waiting notes' ids: those with an empty base first, then the oldest edit first (ties by
 id). So a conflict copy is on the server before the note it was made from replaces its text there, however the sync
-ends. Each row is read again right before its own request, so a note edited while earlier notes uploaded goes up with
-its latest text and guard. Encrypt (a locked note's stored bytes, under the master key as a text), write the blob's hash
-into `sent` where the note still has the `revision` read, and only then `PUT`, with `base` and, for a `lost` note,
-`same_as_base`; where that write did not land, the note is left to the next run.
+ends, but for a copy the server refuses, most often as too large with the line that heads it. Such a copy may never go
+up, so it does not hold its note back: the text is then in that copy on this device alone, which the sentence of a 413
+names, and in the server's `revisions`. Each row is read again right before its own request, in one transaction
+that encrypts it (a locked note's stored bytes, under the master key as a text) and writes the blob's hash into `sent`,
+so a note edited while earlier notes uploaded goes up with its latest text and guard, and one typed into just then is
+not left behind the notes that follow it. Only then the `PUT`, with `base` and, for a `lost` note, `same_as_base`.
 - 200: `base` becomes the answer's versions, `sent` is emptied and the note does not wait; if the note is deleted,
   remove the local row. An edit or a delete made during the note's own upload moves the base all the same and still
   waits, and so does a note whose delete went up and was undone meanwhile: left on the sent base, its next push would
