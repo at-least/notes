@@ -3424,6 +3424,30 @@ struct AppModelTests {
     #expect(copiedTexts(model) == ["Ax"])
   }
 
+  /// The edit that makes the plain copy still waits for its turn as the press comes to its end.
+  @Test
+  func aLockPressThatFailsBeforeTheEditOverAnotherDevicesLockIsWrittenSaysWhereTheTextStands()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "A")
+    let elsewhere = try NotesCrypto.sealLockedNote(
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
+    let release = holdTheActs(of: model)
+    try type("Ax", into: id, of: model)
+    try #require(
+      try await otherStore().sealPlainNote(id: id, now: 1) { _ in elsewhere }.isSealed)
+    await line.set(.keyringReadsFail)
+    model.pressLock()
+    try await waitUntil("the press's turn behind the edit") { model.actsLeft == 3 }
+
+    release()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    #expect(model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst))
+    #expect(copiedTexts(model) == ["Ax"])
+  }
+
   @Test
   func aLockSheetThatCannotReachTheServerOverAnotherDevicesLockSaysSoAndLocksTheCopyAtTheNextTry()
     async throws

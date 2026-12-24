@@ -2057,10 +2057,10 @@ final class AppModel {
       sessionLog.log(
         "the lock of note \(id, privacy: .public) ended before its seal: the server does not have this device's notes"
       )
-      await landSeal(.serverWithoutTheNotes, of: id, with: password, generation)
+      await endBeforeTheSeal(.serverWithoutTheNotes, of: id, with: password, generation)
       return false
     case .missing(let answer):
-      await landSeal(Decisions.sealEnd(answer), of: id, with: password, generation)
+      await endBeforeTheSeal(Decisions.sealEnd(answer), of: id, with: password, generation)
       return false
     }
     do {
@@ -2069,7 +2069,7 @@ final class AppModel {
       }
     } catch {
       logFailure(error)
-      await landSeal(
+      await endBeforeTheSeal(
         Decisions.sealEnd(verificationFailed: error), of: id, with: password, generation)
       return false
     }
@@ -2078,7 +2078,7 @@ final class AppModel {
       key = try await runCrypto { try NotesCrypto.makeLockedNoteKey(password: password.text) }
     } catch {
       logFailure(error)
-      await landSeal(.failed, of: id, with: password, generation)
+      await endBeforeTheSeal(.failed, of: id, with: password, generation)
       return false
     }
     while generation == routeGeneration {
@@ -2091,6 +2091,22 @@ final class AppModel {
       if let turn { return turn }
     }
     return false
+  }
+
+  /// The end of a press that comes to no seal, at a turn behind the edits typed before the editor was held: one of them can
+  /// make the plain copy that the press's sentence tells of.
+  private func endBeforeTheSeal(
+    _ end: SealEnd, of id: String, with password: KeyPassword, _ generation: UInt
+  ) async {
+    while generation == routeGeneration {
+      let isLanded = await act {
+        if self.hasWaitingEdit(of: id) { return false }
+        await self.landSeal(end, of: id, with: password, generation)
+        return true
+      }
+      .value
+      if isLanded { return }
+    }
   }
 
   /// Whether a note was sealed. Nil, with nothing written, where an edit typed before the editor was held waits behind this
