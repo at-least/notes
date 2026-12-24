@@ -5845,6 +5845,37 @@ struct AppModelTests {
     }
   }
 
+  /// The row is given another lock as the settle would write it, once.
+  @Test
+  func aNoteThatMovesOnceWhileAChangeSettlesItIsMovedToTheNewPassword() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let arriving = try await noted(model, "arrives sealed")
+    let key = try NotesCrypto.makeLockedNoteKey(password: "pw")
+    let sealed = try NotesCrypto.sealLockedNote("arrives sealed", key: key)
+    let moved = try NotesCrypto.sealLockedNote("moved elsewhere", key: key)
+    await line.beforeNextKeyringPut {
+      _ = try await otherStore().sealPlainNote(id: arriving, now: 1) { _ in sealed }
+    }
+    let movedBytes = "X'" + moved.bytes.map { paddedHex(Int($0), 2) }.joined() + "'"
+    try await exec(
+      """
+      CREATE TRIGGER move_once BEFORE UPDATE ON notes
+        WHEN OLD.id = '\(arriving)' AND OLD.blob IS NOT NULL AND OLD.blob != \(movedBytes) BEGIN
+        UPDATE notes SET blob = \(movedBytes) WHERE id = OLD.id;
+        SELECT RAISE(IGNORE);
+      END
+      """)
+
+    #expect(await change(model, current: "pw", new: "pw2"))
+    try await exec("DROP TRIGGER move_once")
+    let blob = try #require(try await stored(arriving)?.blob)
+    #expect(
+      (try? NotesCrypto.unlockLockedNote(blob, password: "pw2").text) == "moved elsewhere",
+      "the note stays on the old password")
+    #expect(model.attentionLine == nil)
+  }
+
   /// The row is given another lock each time the settle would write it.
   @Test
   func aNoteThatMovesTwiceWhileAChangeSettlesItIsNamedByWhatItsRowHolds() async throws {
