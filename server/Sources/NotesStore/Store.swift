@@ -98,6 +98,19 @@ extension StoreError: CustomStringConvertible {
   }
 }
 
+/// A row of `notes` that does not read as a note: the page it is on is read for no device until the row is mended. Its
+/// words go to the log, so they hold no value of the row but its id: the cause names a column's kind of value alone.
+struct UnreadableNote: Error, CustomStringConvertible {
+  /// Nil where the id is what cannot be read.
+  let id: String?
+  let column: String
+  let cause: any Error
+
+  var description: String {
+    "the row of \(id.map { "the note \($0)" } ?? "a note") cannot be read, for its column \(column): \(cause)"
+  }
+}
+
 /// Runs `body` over the store on the database at `path`, closed once `body` returns or throws. It is the one way to open a
 /// store, so that none is left open: its last saves would be in the `-wal` alone.
 nonisolated(nonsending) public func withStore<T: Sendable>(
@@ -290,13 +303,29 @@ public final class Store: Sendable {
     }
   }
 
-  private static func readNote(_ row: SQLiteRow) throws -> NoteRow {
-    let id: String = try row["id"]
-    let versionsJSON: String = try row["versions"]
-    let deleted: Bool = try row["deleted"]
-    let updatedAt: Int64 = try row["updated_at"]
-    let content: NoteContent = deleted ? .deleted : .living(try row["blob"])
-    let versions = try JSONDecoder().decode(SavedVersions.self, from: Data(versionsJSON.utf8))
+  private static func readNote(_ row: SQLiteRow) throws(UnreadableNote) -> NoteRow {
+    let id: String
+    do {
+      id = try row["id"]
+    } catch {
+      throw UnreadableNote(id: nil, column: "id", cause: error)
+    }
+    func column<Value>(
+      _ name: String, _ read: (_ name: String) throws -> Value
+    ) throws(UnreadableNote) -> Value {
+      do {
+        return try read(name)
+      } catch {
+        throw UnreadableNote(id: id, column: name, cause: error)
+      }
+    }
+    let versions = try column("versions") { name in
+      let json: String = try row[name]
+      return try JSONDecoder().decode(SavedVersions.self, from: Data(json.utf8))
+    }
+    let deleted: Bool = try column("deleted") { try row[$0] }
+    let content: NoteContent = deleted ? .deleted : .living(try column("blob") { try row[$0] })
+    let updatedAt: Int64 = try column("updated_at") { try row[$0] }
     return NoteRow(id: id, versions: versions, content: content, updatedAt: updatedAt)
   }
 

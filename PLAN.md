@@ -940,7 +940,8 @@ What is kept, and the query that reads it:
   number or none, each with both numbers, at most four of them and then how many more there are, and nothing else of
   `base`; for the keyring's, the `base_version` sent and the stored version; for a 404 `no such path` and for a 405 the
   methods the path takes, as the line has the method and the path already). A store failure's cause is its own line
-  before it, in the same journal. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
+  before it, in the same journal; that of a row which cannot be read names the note's id and the column, as one such row
+  makes every page it is on a 500, for every device. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
   line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.
   `ssh boss "journalctl -u notes -g 'made a new'"`

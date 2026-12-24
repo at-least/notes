@@ -148,6 +148,44 @@ func aWriteIsNotCancelledByItsRequest() async throws {
   }
 }
 
+/// One such row makes every page it is on a 500, so the log says which row it is. What its columns hold may be a blob.
+@Test(arguments: [
+  ("versions", "UPDATE notes SET versions = 'secret' WHERE id = '\(noteB)'"),
+  ("versions", #"UPDATE notes SET versions = '{"E1":1}' WHERE id = '\#(noteB)'"#),
+  ("blob", "UPDATE notes SET blob = 'secret' WHERE id = '\(noteB)'"),
+  ("updated_at", "UPDATE notes SET updated_at = 'secret' WHERE id = '\(noteB)'"),
+])
+func aRowThatCannotBeReadIsNamedInTheLogByItsNoteAndItsColumn(column: String, change: String)
+  async throws
+{
+  try await withServer { s in
+    for id in [noteA, noteB] {
+      #expect(try await s.client.putNote(id: id, base: [:], blob: blobOf("x")).status == 200)
+    }
+    try await statements(s, [change])
+    for (operation, method, path, body) in [
+      ("read changes", "GET", "/v1/changes?since=0", nil),
+      (
+        "write note", "PUT", "/v1/notes/\(noteB)",
+        try noteBody(base: [:], deleted: false, blob: blobOf("y"))
+      ),
+    ] {
+      _ = s.loggedLines()
+      let answer = try await s.client.send(method, path, body: body)
+      #expect(answer.status == 500, "\(answer.text)")
+      #expect(answer.refusal == operation, "\(answer.text)")
+      let lines = s.loggedLines()
+      #expect(lines.count == 2, "\(lines)")
+      #expect(
+        lines.first?.hasPrefix(
+          "\(operation): the row of the note \(noteB) cannot be read, for its column \(column): ")
+          == true,
+        "\(lines)")
+      #expect(!lines.joined().contains("secret"), "\(lines)")
+    }
+  }
+}
+
 @Test func eachRequestLeavesOneLogLine() async throws {
   try await withServer { s in
     let blob = "c2VjcmV0"
