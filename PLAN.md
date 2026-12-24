@@ -867,12 +867,13 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 Each stage ends with its gate passing, then a commit. Stage 2 runs on boss, 3–6 on the mini.
 
 The gate is `one-gate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
-(`.github/workflows/gate.yml`), macOS's on the mini, by its `one-gate test-main`. Beside these it is run on boss before
-a deploy (2. Deploy, step 4), also of a commit that has passed on both systems, as that run alone keeps the file that is
-installed. Nobody else runs the whole suite: a builder runs `one-gate test`, every check and the test steps whose files
-changed. A format, build or rule check that fails ends the gate at once. A test step that fails is named and the other
-test steps run, so one run shows every failure; the last line names them all and no pass of the tree is recorded. A pass
-records the working copy's tree, and a change whose tree is recorded is merged on that record.
+(`.github/workflows/gate.yml`), macOS's on the mini, by its `one-gate test-main`. By hand it is run
+once before an app release, and on boss before a deploy (2. Deploy, step 4), also of a commit that has passed on both
+systems, as that run alone keeps the file that is installed. Nobody else runs the whole suite: a builder runs
+`one-gate test`, every check and the test steps whose files changed. A format, build or rule
+check that fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows
+every failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree,
+and a change whose tree is recorded is merged on that record.
 
 1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneSQLite), `NotesHTTP` (the
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are

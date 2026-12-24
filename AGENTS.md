@@ -20,7 +20,8 @@ session and cannot read out of the code.
   before an app release, and on boss before a deploy, which installs the file that this run built and tested there.
 - `one-gate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
   a commit that has both is not gated again but for a deploy, whose file boss's own `one-gate test --all` alone keeps, and
-  an app release asks it first. A run that failed on GitHub leaves a note on its commit in `refs/notes/gate-failed`.
+  an app release asks `one-gate passed` first. A run that failed on GitHub leaves a note on its commit in
+  `refs/notes/gate-failed`.
 - A check that fails ends the gate at once; a failing test step is named and the other test steps run.
 - A rule of this repository's own is a `refuse-lines` check of the part `rules` in `one-gate.json`. A new or changed one is
   tried before its commit: a line for each thing its pattern names is written into a file it reads, and
