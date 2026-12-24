@@ -1230,6 +1230,25 @@ struct AppModelTests {
     #expect(model.detail?.text == "typed")
   }
 
+  /// With nothing typed, the note's row is as empty at the discard's turn as when it was left.
+  @Test
+  func anEmptyNoteLeftAndSelectedAgainAtOnceIsStillThereThoughNothingIsTyped() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    await model.openNewNote()
+    let id = try #require(model.selectedNoteID, "New Note selected nothing")
+    await model.settled()
+    let release = holdTheActs(of: model)
+    model.select(other)
+    model.select(id)
+
+    release()
+    await model.settled()
+    #expect(try await stored(id)?.text == "", "the note was discarded under its editor")
+    #expect(model.detail?.text == "")
+  }
+
   /// An empty note, selected, that the server holds too where `isUploaded`.
   private func emptyNote(_ model: AppModel, isUploaded: Bool) async throws -> String {
     let id = try await noted(model, isUploaded ? "typed before" : "")
@@ -3285,6 +3304,28 @@ struct AppModelTests {
   }
 
   @Test
+  func aNoteLeftWithARefusedEditShowsTheEditThatWaitsBehindItToOneWhoComesBack() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "A")
+    try await refuseWrites()
+    try await edit("Ab", into: id, of: model)
+    try #require(model.noteStoreFailure == .couldNotEdit)
+    let release = holdTheActs(of: model)
+    try type("Abc", into: id, of: model)
+    model.select(other)
+    model.select(id)
+    #expect(model.detail?.text == "Abc", "the editor shows the text from before the edits")
+
+    try await allowWrites()
+    release()
+    await model.settled()
+    #expect(model.detail?.text == "Abc")
+    #expect(Set(try await storedRows().map(\.text)) == ["Abc", "other"])
+  }
+
+  @Test
   func aRefusedEditTypedOnOverATextTheSyncReplacedMeanwhileKeepsBoth() async throws {
     defer { keychain.delete() }
     let model = try await launched()
@@ -3639,6 +3680,54 @@ struct AppModelTests {
     for copy in copies {
       #expect(try await sealedText(copy.id).hasSuffix("\n\nsecret, typed on"))
     }
+  }
+
+  enum LockThatFails: CaseIterable {
+    case aPress
+    case aSheetCancelledAfterItsTry
+  }
+
+  /// The try cannot reach the server, and the note is locked by another device by then.
+  @Test(arguments: LockThatFails.allCases)
+  func aLockThatFailsOverAnotherDevicesLockShowsTheNoteLockedThoughNoReadOfTheListLands(
+    lock: LockThatFails
+  ) async throws {
+    defer { keychain.delete() }
+    var model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "secret")
+    await model.syncNow()
+    if lock == .aSheetCancelledAfterItsTry {
+      // The session of a relaunch holds no password, so its press asks for one
+      model = try await relaunched()
+      model.select(id)
+      await model.settled()
+    }
+    let blob = try NotesCrypto.sealLockedNote(
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
+    try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob }.isSealed)
+    try await edit("secret, typed on", into: id, of: model)
+    await line.set(.keyringReadsFail)
+
+    model.pressLock()
+    if lock == .aSheetCancelledAfterItsTry {
+      await model.submitLockSheet(noteID: id, password: "pw")
+      try #require(model.lockSheet == LockSheet(noteID: id, failure: .noConnectionToLock))
+      try #require(
+        model.selectedNote?.isLocked == false, "the list shows the lock before the sheet goes")
+      model.lockSheetDismissed()
+    }
+    try await waitUntil("the lock's sentence") { model.lockPress?.failure != nil }
+    #expect(model.selectedNote?.isLocked == true, "the editor takes a key over the locked note")
+    await model.settled()
+    try #require(model.noteStoreFailure == .couldNotRead, "a read of the list landed")
+    #expect(model.selectedNote?.isLocked == true)
+    #expect(model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst))
+
+    try await readTheListAgain(spoiled: other)
+    #expect(try await stored(id)?.blob == blob)
+    #expect(try await storedRows().contains { $0.text?.hasSuffix("secret, typed on") == true })
   }
 
   /// The text sealed in the row of `id`.
