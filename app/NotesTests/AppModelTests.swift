@@ -533,8 +533,8 @@ struct AppModelTests {
     #expect(after.blob == edited.blob, "the relock wrote a blob")
   }
 
-  /// The edit lands from a second connection as the last of the lock's two derivations waits, so that a text read at any
-  /// time before the seal's own write is the old one.
+  /// The edit lands from a second connection as the last of the lock's two derivations waits. A text read before that is the
+  /// old one, and a lock that sealed it is seen; one read between that derivation's end and the seal's write is not.
   @Test
   func anotherDevicesEditThatLandsWhileTheLockIsWorkingIsTheTextThatIsSealed() async throws {
     defer { keychain.delete() }
@@ -578,7 +578,7 @@ struct AppModelTests {
     try await waitUntil("the lock's derivation") { await derivations.heldCount == 1 }
     // Gone only now: a press that finds no key ends before any derivation
     keychain.delete()
-    await model.syncNow()
+    try await waitUntilEnded("the sync that finds no key") { await model.syncNow() }
     guard screen(model) == "unlock" else {
       throw DidNot("the key that is gone did not bring the unlock screen up")
     }
@@ -867,7 +867,8 @@ struct AppModelTests {
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob }.isSealed)
 
     await derivations.close()
-    try await edit("secret, typed over the lock", into: id, of: model)
+    try type("secret, typed over the lock", into: id, of: model)
+    try await waitUntil("the end of the edit") { model.actsLeft == 0 }
     let row = try #require(try await stored(id))
     #expect(row.blob == blob)
     #expect(row.text == nil)
@@ -1474,7 +1475,7 @@ struct AppModelTests {
     await model.settled()
     await derivations.close()
     model.select(id)
-    await model.settled()
+    try await waitUntil("the end of the selection") { model.actsLeft == 0 }
     #expect(
       model.detail == .opening(LockedLine(isWorking: true)),
       "selecting it again opened nothing by itself")
@@ -1646,13 +1647,13 @@ struct AppModelTests {
     model.select(id)
     try await waitUntil("the open's derivation") { await derivations.heldCount == 1 }
     keychain.delete()
-    await model.syncNow()
+    try await waitUntilEnded("the sync that finds no key") { await model.syncNow() }
     try #require(screen(model) == "unlock")
     await keychain.save(masterKey)
-    await model.appBecameActive()
+    try await waitUntilEnded("the unlock by the key") { await model.appBecameActive() }
     try #require(screen(model) == "ready")
     model.select(id)
-    await model.settled()
+    try await waitUntil("the end of the selection") { model.actsLeft == 0 }
     try #require(
       model.detail == .prompt(LockedLine()),
       "the next session's prompt did not stand before the open ended")
@@ -3065,8 +3066,8 @@ struct AppModelTests {
     await derivations.close()
     model.pressDelete(try #require(model.selectedNote))
     try await waitUntil("the look's derivation") { await derivations.heldCount == 1 }
-    // The delete's own act ends first, so that the look alone is left to wait for
-    await model.act {}.value
+    // The look alone is left to wait for
+    try await waitUntil("the end of the delete's own act") { model.actsLeft == 0 }
 
     let quit = try #require(model.finishWritingBeforeQuit(), "a quit found nothing to wait for")
     await derivations.open()
@@ -5036,7 +5037,7 @@ struct AppModelTests {
         "secret", key: NotesCrypto.makeLockedNoteKey(password: "pw")),
       updatedAt: millisecondsSince1970() + 120_000)
     await derivations.close()
-    await model.syncNow()
+    try await waitUntilEnded("the sync") { await model.syncNow() }
 
     #expect(
       model.detail == .opening(LockedLine(isWorking: true)),
@@ -5111,7 +5112,7 @@ struct AppModelTests {
     await model.settled()
     await derivations.close()
     model.select(id)
-    await model.settled()
+    try await waitUntil("the end of the selection") { model.actsLeft == 0 }
     #expect(
       model.detail == .opening(LockedLine(isWorking: true)), "a relock sealed the note here")
     await derivations.open()
@@ -5166,8 +5167,8 @@ struct AppModelTests {
     ])
 
     await derivations.close()
-    await model.syncNow()
-    await model.settled()
+    try await waitUntilEnded("the sync") { await model.syncNow() }
+    try await waitUntil("the end of the act that a sync leaves behind it") { model.actsLeft == 0 }
     #expect(
       model.detail == .opening(LockedLine(isWorking: true)),
       "the earlier spell's sentence stands over the locked state")
@@ -6081,7 +6082,7 @@ struct AppModelTests {
       #expect(model.besideTheActsLeft == 1)
       goesOn.signal()
     }
-    await move.value
+    try await waitUntilEnded("the move") { _ = await move.value }
     try await waitUntil("the look's derivation, which outlasts the move") {
       await derivations.heldCount == 1
     }
@@ -7652,11 +7653,42 @@ struct AppModelTests {
     await derivations.close()
     let sync = Task { await model.syncNow() }
     try await waitUntil("the settle's derivation") { await derivations.heldCount == 1 }
-    await model.settled()
+    try await waitUntil("the end of the commit's act") { model.actsLeft == 0 }
 
     let quit = try #require(model.finishWritingBeforeQuit(), "a quit found nothing to wait for")
     await derivations.open()
     await quit.value
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(
+      try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret, typed on",
+      "the app quit over a note on the old password")
+    await sync.value
+  }
+
+  /// The quit is asked for between the commit's act and the settle, where neither an act nor a derivation is at work: the
+  /// list has been read, and the model asks for the wait of the next sync.
+  @Test
+  func aQuitAskedForBetweenAKeptCommitAndItsSettleWaitsForTheSettle() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    try await keptCommit(model)
+    try await edit("secret, typed on", into: id, of: model)
+    await derivations.close()
+    var actsLeftAsAsked: Int?
+    var asked: QuitWait?
+    time.asTheNextWaitIsAskedFor = {
+      actsLeftAsAsked = model.actsLeft
+      asked = model.finishWritingBeforeQuit().map { QuitWait($0, of: model) }
+    }
+    let sync = Task { await model.syncNow() }
+    try await waitUntil("the settle's derivation") { await derivations.heldCount == 1 }
+    try #require(actsLeftAsAsked == 0, "the quit was not asked for between the act and the settle")
+    let quit = try #require(asked, "the app quit between the commit and its settle")
+    #expect(quit.actsLeftAtItsEnd == nil, "the app quit as the settle derived")
+
+    await derivations.open()
+    try await waitUntil("the quit's end") { quit.actsLeftAtItsEnd != nil }
     let blob = try #require(try await stored(id)?.blob)
     #expect(
       try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret, typed on",

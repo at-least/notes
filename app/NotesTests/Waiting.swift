@@ -24,6 +24,18 @@ func waitUntil(_ what: String, _ condition: @MainActor () async throws -> Bool) 
   throw DidNot("waited \(bound) for \(what), which did not come")
 }
 
+/// Runs `work` beside the test and returns once it has ended. For what waits for the model while the test holds back a
+/// derivation: a plain `await` of it would hang, and not fail, where the app needs the derivation first.
+@MainActor
+func waitUntilEnded(_ what: String, _ work: @escaping @MainActor () async -> Void) async throws {
+  var hasEnded = false
+  Task {
+    await work()
+    hasEnded = true
+  }
+  try await waitUntil("the end of \(what)") { hasEnded }
+}
+
 /// Ends once the clock that dates the rows stands on a later millisecond, so that what is written next has a later date.
 @MainActor
 func theNextMillisecond() async {
@@ -37,10 +49,17 @@ final class TestTime {
   private var now = Duration.zero
   private var waits: [(end: Duration, work: @MainActor () async -> Void)] = []
 
+  /// Runs once, as the model next asks for a wait and before it goes on: a test stands there at a place in the model's work
+  /// that may be neither an act nor a derivation, which it can hold.
+  var asTheNextWaitIsAskedFor: (@MainActor () -> Void)?
+
   nonisolated init() {}
 
   func runAfter(_ wait: Duration, _ work: @escaping @MainActor () async -> Void) {
     waits.append((now + wait, work))
+    let standing = asTheNextWaitIsAskedFor
+    asTheNextWaitIsAskedFor = nil
+    standing?()
   }
 
   /// Ends the waits that are over once `time` more has passed, in their order, and returns once what each of them runs has
