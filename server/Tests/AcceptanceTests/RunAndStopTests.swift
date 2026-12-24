@@ -37,8 +37,11 @@ extension ServerAcceptance {
       try await withTemporaryFolder { folder in
         let path = folder.appendingPathComponent("other.db").path
         try await makeNewDatabase(at: path, log: silentLog)
-        // An address of documentation's, which no machine has, and a name that no name server knows
-        for host in ["127.0.0.1", "192.0.2.1", "a.invalid"] {
+        // A port that is taken, for what the system refuses, and a name that no name server knows, its last dot there to keep
+        // the machine's search domains from being put behind it. An address that the machine
+        // does not have is no third: the system refuses it as it does the port, or not at all where net.ipv4.ip_nonlocal_bind
+        // is 1, and the server then serves
+        for host in ["127.0.0.1", "a.invalid."] {
           let error = await #expect(throws: (any Error).self) {
             try await serveUntilStopped(
               databaseAt: path, newOneBy: newOneByCommand, host: host, port: taken, builtFrom: nil,
