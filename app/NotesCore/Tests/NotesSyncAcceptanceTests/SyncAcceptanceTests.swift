@@ -202,7 +202,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
   #expect(await fake.row(id: id)?.isDeleted == true)
-  #expect(await fake.row(id: id)?.version == 2)
+  #expect(await fake.row(id: id)?.saveNumber == 2)
 }
 
 @Test(.temporaryFolder) func changedKeyIDStopsSyncAndAsksToUnlock() async throws {
@@ -229,7 +229,7 @@ import Testing
   let (store, sync) = try await makeClient(fake: fake, key: key)
 
   let id = testID()
-  try await store.createNote(id: id, text: "stays dirty", now: 1)
+  try await store.createNote(id: id, text: "still waits", now: 1)
 
   let sentence =
     "The server's password record is damaged. "
@@ -237,7 +237,7 @@ import Testing
   #expect(await sync.syncNow() == .failed(sentence))
   #expect(await fake.putCalls().isEmpty)
   let note = try #require(try await store.note(id: id))
-  #expect(note.text == "stays dirty")
+  #expect(note.text == "still waits")
   #expect(note.isWaiting)
 }
 
@@ -374,7 +374,6 @@ import Testing
   #expect(!note.isWaiting)
   #expect(note.blob == blob)
   let row = try #require(await fake.row(id: id))
-  #expect(row.version == 2)
   #expect(row.blob == blob)
   #expect(try await store.notes().count == 1)
 }
@@ -631,7 +630,8 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.putCalls() == [id])
 }
 
-@Test(.temporaryFolder) func editAfterARebasedPushStaysDirty() async throws {
+@Test(.temporaryFolder) func anEditAfterAPushThatLeftTheNoteOnBothVersionsStillWaits() async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -649,7 +649,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   try await editNote(store, id, to: "v4", now: 3)
   #expect(await sync.syncNow() == .idle)
   let row = try #require(await fake.row(id: id))
-  #expect(row.version == 4)
+  #expect(row.saveNumber == 4)
   #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v4")
 }
 
@@ -720,6 +720,7 @@ func anEditTypedOverTheTextAPullHasReplacedReachesEveryDeviceWithTheTextItReplac
   #expect(await macSync.syncNow() == .idle)
   #expect(await phoneSync.syncNow() == .idle)
   try await editNote(phone, id, to: "A, phone", now: 2)
+  #expect(await phoneSync.syncNow() == .idle)
   try await phone.createNote(id: testID(), text: "the row behind it", now: 3)
   #expect(await phoneSync.syncNow() == .idle)
   await fake.setMaxPageSize(1)
@@ -1296,21 +1297,6 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   #expect(row.blob == nil)
 }
 
-@Test(.temporaryFolder) func aServerDeleteAtTheNotesOwnVersionStillRemovesTheNote() async throws {
-  let key = NotesCrypto.makeMasterKey()
-  let fake = FakeNotesAPI()
-  await fake.setKeyring(try makeKeyringData(key: key))
-  let (store, sync) = try await makeClient(fake: fake, key: key)
-
-  let id = testID()
-  try await store.createNote(id: id, text: "mine", now: 1)
-  #expect(await sync.syncNow() == .idle)
-  await fake.placeRow(id: id, version: 1, blob: nil)
-
-  #expect(await sync.syncNow() == .idle)
-  #expect(try await store.note(id: id) == nil)
-}
-
 @Test(.temporaryFolder) func aDeleteMadeDuringAFirstUploadKeepsTheEditsPlaceInThePushOrder()
   async throws
 {
@@ -1404,7 +1390,7 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
   #expect(await fake.changeCalls() == [0])
 }
 
-/// A server that answers every upload's first tries with a conflict naming no row: each answer leaves the note dirty.
+/// A server on which another device deletes the note before each of its first puts: each answer leaves the note waiting.
 private final class ConflictsFirst: NotesAPI {
   private let inner: FakeNotesAPI
   private let conflicts: Int
@@ -1421,13 +1407,20 @@ private final class ConflictsFirst: NotesAPI {
     try await inner.changes(since: since)
   }
 
-  func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
+  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
+    async throws -> PutNoteOutcome
+  {
     let number = puts.withLock {
       $0 += 1
       return $0
     }
-    if number <= conflicts { return .conflict(current: nil) }
-    return try await inner.putNote(id: id, baseVersion: baseVersion, content: content)
+    if number <= conflicts {
+      return .conflict(
+        current: NoteRow(
+          id: id, versions: saved(["e9": number]), content: .deleted, updatedAt: number))
+    }
+    return try await inner.putNote(
+      id: id, base: base, sameAsBase: sameAsBase, content: content)
   }
 
   func keyring() async throws -> KeyringState {
@@ -1439,7 +1432,8 @@ private final class ConflictsFirst: NotesAPI {
   }
 }
 
-@Test(.temporaryFolder) func aNoteLeftDirtyAgainByTheOnceMoreRunWaitsForTheNextSync() async throws {
+@Test(.temporaryFolder) func aNoteLeftWaitingAgainByTheOnceMoreRunWaitsForTheNextSync() async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -1498,7 +1492,7 @@ private final class ConflictsFirst: NotesAPI {
   #expect(try await store.notes().map(\.id) == [newer, older])
 }
 
-@Test(.temporaryFolder) func aLockedBlobReplacedDuringItsOwnUploadStaysDirtyAndGoesUpNext()
+@Test(.temporaryFolder) func aLockedBlobReplacedDuringItsOwnUploadStillWaitsAndGoesUpNext()
   async throws
 {
   let key = NotesCrypto.makeMasterKey()
@@ -1615,8 +1609,9 @@ private final class ConflictsFirst: NotesAPI {
   await fake.setKeyring(try makeKeyringData(key: key))
   let (store, sync) = try await makeClient(fake: fake, key: key)
   let id = "0B79EC50-1111-4FBD-8654-4566A6B1A111"
-  await fake.saveElsewhere(
-    id: id, blob: try NotesCrypto.encryptNote("x", id: id, key: key))
+  await fake.placeRow(
+    id: id, versions: saved(["e1": 1]), saveNumber: 1,
+    blob: try NotesCrypto.encryptNote("x", id: id, key: key))
 
   _ = await sync.syncNow()
   #expect(try await store.notes().isEmpty, "a row under \(id) was stored")

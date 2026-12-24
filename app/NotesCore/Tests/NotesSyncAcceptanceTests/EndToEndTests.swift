@@ -128,14 +128,18 @@ private func runCommand(_ launchPath: String, arguments: [String], label: String
   process.executableURL = URL(fileURLWithPath: launchPath)
   process.arguments = arguments
   let stdout = Pipe()
-  let stderr = Pipe()
   process.standardOutput = stdout
+  // A file and no second pipe: a command that fills the one while the other is read never ends
+  let errors = try tempStoreURL("stderr")
+  try Data().write(to: errors)
+  let stderr = try FileHandle(forWritingTo: errors)
+  defer { try? stderr.close() }
   process.standardError = stderr
   try process.run()
   let out = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-  let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
   process.waitUntilExit()
   guard process.terminationStatus == 0 else {
+    let err = String(decoding: try Data(contentsOf: errors), as: UTF8.self)
     throw CommandError(label: label, status: process.terminationStatus, output: err + out)
   }
   return out

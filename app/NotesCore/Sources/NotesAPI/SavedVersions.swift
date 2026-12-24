@@ -1,0 +1,66 @@
+import Foundation
+
+/// What a content was made from (PLAN.md, "Server contract", Versions).
+///
+/// It has no `<` and is no integer literal, and it gives its numbers to nobody, so that versions of two databases do not
+/// compile compared as numbers.
+public struct SavedVersions: Codable, Equatable, Sendable {
+  private var numbers: [String: Int]
+
+  /// What a note that was never uploaded was made from.
+  public static let none = SavedVersions(numbers: [:])
+
+  private init(numbers: [String: Int]) {
+    self.numbers = numbers
+  }
+
+  /// Of a JSON object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1; it throws for any other.
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    numbers = try container.decode([String: Int].self)
+    guard numbers.allSatisfy({ epoch, number in Self.isEpoch(epoch) && number >= 1 }) else {
+      throw DecodingError.dataCorruptedError(
+        in: container,
+        debugDescription:
+          "an epoch is not 1 to 32 characters of a-z and 0-9, or a number is below 1")
+    }
+  }
+
+  private static func isEpoch(_ epoch: String) -> Bool {
+    (1...32).contains(epoch.utf8.count)
+      && epoch.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(numbers)
+  }
+
+  public var isEmpty: Bool { numbers.isEmpty }
+
+  /// Whether whoever made this had seen `other`: for each epoch of `other` this has the same number or a higher one.
+  public func covers(_ other: SavedVersions) -> Bool {
+    other.numbers.allSatisfy { epoch, number in numbers[epoch, default: 0] >= number }
+  }
+
+  /// What one who has seen both was made from: for each epoch the higher number.
+  public func joined(with other: SavedVersions) -> SavedVersions {
+    SavedVersions(numbers: numbers.merging(other.numbers, uniquingKeysWith: max))
+  }
+
+  /// One line of JSON, what the device's file holds. Its keys are sorted, as the store finds a row by the base that was
+  /// put with it (`WHERE base = …`).
+  public var json: String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    // Strings and integers, which JSON holds
+    guard let data = try? encoder.encode(self) else {
+      fatalError("the versions \(numbers) did not encode as JSON")
+    }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  public init(json: String) throws {
+    self = try JSONDecoder().decode(Self.self, from: Data(json.utf8))
+  }
+}

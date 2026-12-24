@@ -49,7 +49,8 @@ import os
     private static func screen(_ route: Route) -> String {
       switch route {
       case .launching: "the launch's progress indicator"
-      case .noConnection(let prompt): "the no-connection screen (\(prompt.prompt.text))"
+      case .noConnection(let prompt, let sentence):
+        "the no-connection screen (\(prompt.prompt.text)), which says: \(sentence.text)"
       case .setup(let form):
         "the setup screen (\(form.failure?.text ?? "which gives no reason"))"
       case .unlock(let prompt, _, _): "the unlock screen (\(prompt.prompt.text))"

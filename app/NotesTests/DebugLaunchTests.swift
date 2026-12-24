@@ -46,9 +46,27 @@ struct DebugLaunchTests {
       NotesApp.parts(for: launch) == nil, "it opens the person's store and asks a server")
   }
 
-  @Test
-  func aPlainLaunchIsAPersons() {
-    #expect(DebugLaunch(launchArguments: ["/Applications/Notes.app/Notes"]) == .person)
+  /// Names of this app's own: the store and the key that an earlier app left on a device are not this app's.
+  @Test @MainActor
+  func aPersonsLaunchHasTheStoreAndTheKeychainItemOfThisAppsName() throws {
+    let launch = DebugLaunch(launchArguments: ["/Applications/Notes.app/Notes"])
+    #expect(launch == .person)
+    let parts = try #require(NotesApp.parts(for: launch))
+
+    #expect(
+      parts.directory
+        == URL.applicationSupportDirectory.appending(
+          path: "com.newlix.notesapp", directoryHint: .isDirectory))
+    #expect(parts.keychain.service == "com.newlix.notesapp")
+  }
+
+  @Test @MainActor
+  func aUITestsKeychainItemHasItsSuffixAfterTheAppsName() throws {
+    let hooks = try #require(
+      UITestHooks(launchArguments: ["-uitest-temp-store", "/tmp/notes-ui-test"]))
+    let parts = try #require(NotesApp.parts(for: .uiTest(hooks)))
+
+    #expect(parts.keychain.service == "com.newlix.notesapp" + hooks.keychainServiceSuffix)
   }
 
   @Test

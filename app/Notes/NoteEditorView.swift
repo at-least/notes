@@ -14,7 +14,7 @@ struct NoteEditorView: View {
   /// Called with each editor made.
   let onMake: (any ComposingEditor) -> Void
 
-  /// A clean empty note came from another device and takes no focus.
+  /// An empty note with nothing to go up came from another device and takes no focus.
   private var isBrandNew: Bool {
     note.isWaiting && text.isEmpty
   }

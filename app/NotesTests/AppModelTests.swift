@@ -46,7 +46,7 @@ struct AppModelTests {
   @Test func theFakeServerRefusesANoteIDTheServerRefuses() async throws {
     let id = "0B79EC50-1111-4FBD-8654-4566A6B1A111"
     await #expect(throws: NotesAPIError.badRequest) {
-      try await api.putNote(id: id, baseVersion: 0, content: .live(Data([1])))
+      try await api.putNote(id: id, base: .none, sameAsBase: false, content: .live(Data([1])))
     }
     #expect(await api.row(id) == nil, "the fake stored a row under \(id)")
   }
@@ -58,7 +58,8 @@ struct AppModelTests {
     await api.stop()
     await #expect(throws: NotesAPIError.network) { try await api.changes(since: 0) }
     await #expect(throws: NotesAPIError.network) {
-      try await api.putNote(id: UUID().uuidString.lowercased(), baseVersion: 0, content: .deleted)
+      try await api.putNote(
+        id: UUID().uuidString.lowercased(), base: .none, sameAsBase: false, content: .deleted)
     }
     await #expect(throws: NotesAPIError.network) { try await api.keyring() }
     await #expect(throws: NotesAPIError.network) {
@@ -74,7 +75,8 @@ struct AppModelTests {
     var notes: [String: Any] = [:]
     for (index, id) in ids.enumerated() {
       notes[id] = [
-        "version": 1, "seq": index + 1, "deleted": false, "blob": "AQ==", "updatedAt": 1,
+        "versions": ["e1": 1], "saveNumber": 1, "seq": index + 1, "deleted": false, "blob": "AQ==",
+        "updatedAt": 1,
       ]
     }
     let state: [String: Any] = [
@@ -2381,7 +2383,7 @@ struct AppModelTests {
     await phone.model.syncNow()
     _ = try await noted(phone.model, "the row behind it")
     await phone.model.syncNow()
-    try #require(await api.row(id)?.version == 2, "the phone's edit never reached the server")
+    try #require(await api.row(id)?.saveNumber == 2, "the phone's edit never reached the server")
     await api.setChangesPageSize(1)
     return (id, phone.model, phone.keychain)
   }
@@ -2473,7 +2475,7 @@ struct AppModelTests {
     await model.syncNow()
     try await edit("Ab", into: id, of: model)
     await model.syncNow()
-    try #require(await api.row(id)?.version == 2)
+    try #require(await api.row(id)?.saveNumber == 2)
 
     try await edit("Abc", into: id, of: model)
     #expect(try await storedRows().map(\.text) == ["Abc"])
@@ -4894,6 +4896,54 @@ struct AppModelTests {
   }
 
   @Test
+  func aServerOfAnotherFormSaysSoAtALaunchWithNoKeyAndNeverToConnect() async throws {
+    await line.set(.everyPathAnswers404)
+    let model = try await openModel(keychain: keychain, waits: Self.shortWaits)
+    await model.start()
+    guard case .noConnection(_, says: .otherForm) = model.route else {
+      Issue.record("the launch ended on \(screen(model))")
+      return
+    }
+    #expect(keychain.read() == .notFound)
+
+    await line.set(.none)
+    try await waitUntil("the recheck that finds the server's new form") { screen(model) == "setup" }
+    await line.set(.everyPathAnswers404)
+    await model.beginSetup(password: "pw")
+    #expect(formFailure(model) == .otherForm)
+    #expect(keychain.read() == .notFound, "a setup the server never took kept its key")
+  }
+
+  @Test
+  func aServerOfAnotherFormIsSaidByEveryFormAndTakesNoKeyAndNoNote() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "typed before")
+    await model.syncNow()
+    let key = keychain.read()
+    let before = try await stored(id)
+    await line.set(.everyPathAnswers404)
+
+    await model.syncNow()
+    #expect(
+      model.status
+        == .failed("Notes couldn't sync. The server and this app are of different versions."))
+    #expect(try await stored(id) == before)
+
+    model.openChangeForm()
+    await model.changePassword(current: "pw", new: "pw2")
+    #expect(model.changeForm?.failure == .otherForm)
+    model.closeChangeForm()
+    model.pressLock()
+    try await waitUntil("the refused press's sentence") { model.lockPress?.failure != nil }
+    #expect(model.lockPress?.failure == .otherForm)
+
+    #expect(try await stored(id) == before, "a request the server did not know changed the note")
+    #expect(keychain.read() == key)
+    #expect(screen(model) == "ready")
+  }
+
+  @Test
   func setupThatLostTheRaceUnlocksWithTheTypedPasswordOrShowsItsRefusalOnTheUnlockScreen()
     async throws
   {
@@ -5592,6 +5642,7 @@ struct AppModelTests {
   @Test(arguments: [
     (Message.noConnection, "Notes can't reach the server. Connect to your tailnet and try again."),
     (Message.noConnectionScreen, "Connect to your tailnet. Notes will keep trying."),
+    (Message.otherForm, "The server and this app are of different versions."),
     (Message.wrongPassword, "That password is incorrect. Try again."),
     (Message.couldNotSetUp, "Notes couldn't set your password. Try again."),
     (Message.couldNotChangePassword, "Notes couldn't change the password. Try again."),
@@ -5636,6 +5687,8 @@ struct AppModelTests {
     (Message.couldNotDelete, "Notes couldn't delete the note. Try again."),
     (Message.couldNotUndo, "Notes couldn't undo the delete. Try again."),
     (Message.couldNotRead, "Notes couldn't load your notes. It will try again."),
+    (Message.cantReachServer, "Can't Reach the Server"),
+    (Message.cantUseServer, "Can't Use the Server"),
     (Message.cantOpenNotes, "Can't Open Notes"),
     (
       Message.cantOpenNotesDetail,
@@ -5865,6 +5918,8 @@ private actor Line: NotesAPI {
     case keyringPutNeverArrives
     case keyringPutAnswerIsLost
     case keyringReadsAnswer500
+    /// The server has none of the paths this app asks.
+    case everyPathAnswers404
   }
 
   private let server: FakeServerAPI
@@ -5960,11 +6015,16 @@ private actor Line: NotesAPI {
         await withCheckedContinuation { changesGoOn = $0 }
       }
     }
+    if fault == .everyPathAnswers404 { throw NotesAPIError.otherForm }
     return try await server.changes(since: since)
   }
 
-  func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
-    try await server.putNote(id: id, baseVersion: baseVersion, content: content)
+  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
+    async throws -> PutNoteOutcome
+  {
+    if fault == .everyPathAnswers404 { throw NotesAPIError.otherForm }
+    return try await server.putNote(
+      id: id, base: base, sameAsBase: sameAsBase, content: content)
   }
 
   func keyring() async throws -> KeyringState {
@@ -5979,6 +6039,8 @@ private actor Line: NotesAPI {
       throw NotesAPIError.network
     case .keyringReadsAnswer500:
       throw NotesAPIError.serverError(500)
+    case .everyPathAnswers404:
+      throw NotesAPIError.otherForm
     case .none, .keyringPutNeverArrives, .keyringPutAnswerIsLost:
       break
     }
@@ -5996,6 +6058,8 @@ private actor Line: NotesAPI {
     case .keyringPutAnswerIsLost:
       _ = try await server.putKeyring(baseVersion: baseVersion, blob: blob)
       throw NotesAPIError.network
+    case .everyPathAnswers404:
+      throw NotesAPIError.otherForm
     case .none, .keyringReadsFail, .keyringReadsAnswer500:
       break
     }

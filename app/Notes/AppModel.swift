@@ -18,6 +18,8 @@ private func logFailure(_ error: any Error, in function: String = #function) {
 enum Message: Equatable {
   case noConnection
   case noConnectionScreen
+  /// Sync says it of a sync (SyncMessages.otherForm).
+  case otherForm
   case wrongPassword
   case couldNotSetUp
   case couldNotChangePassword
@@ -42,6 +44,8 @@ enum Message: Equatable {
   case couldNotDelete
   case couldNotUndo
   case couldNotRead
+  case cantReachServer
+  case cantUseServer
   case cantOpenNotes
   case cantOpenNotesDetail
   case tryAgain
@@ -56,6 +60,8 @@ enum Message: Equatable {
       return "Notes can't reach the server. Connect to your tailnet and try again."
     case .noConnectionScreen:
       return "Connect to your tailnet. Notes will keep trying."
+    case .otherForm:
+      return "The server and this app are of different versions."
     case .wrongPassword:
       return "That password is incorrect. Try again."
     case .couldNotSetUp:
@@ -105,6 +111,10 @@ enum Message: Equatable {
       return "Notes couldn't undo the delete. Try again."
     case .couldNotRead:
       return "Notes couldn't load your notes. It will try again."
+    case .cantReachServer:
+      return "Can't Reach the Server"
+    case .cantUseServer:
+      return "Can't Use the Server"
     case .cantOpenNotes:
       return "Can't Open Notes"
     case .cantOpenNotesDetail:
@@ -164,7 +174,8 @@ struct Waits {
 /// The screen, each with the state only it has: leaving a screen drops its state with it.
 enum Route {
   case launching
-  case noConnection(UnlockPrompt)
+  /// The server gave no answer that says whether there is a password; `says` is the sentence on the screen.
+  case noConnection(UnlockPrompt, says: Message)
   case setup(FormState)
   case unlock(UnlockPrompt, KeyringResponse, FormState)
   case notes(Session)
@@ -504,6 +515,7 @@ enum SealEnd: Equatable {
   case noRecord
   case refused
   case unreachable
+  case otherForm
   case damaged
   case failed
 }
@@ -1015,8 +1027,8 @@ final class AppModel {
       enter(.unlock(prompt, keyring, FormState(failure: prompt.keychainFailure)))
     case .setup:
       enter(.setup(FormState()))
-    case .noConnection(let prompt):
-      enter(.noConnection(prompt))
+    case .noConnection(let prompt, let sentence):
+      enter(.noConnection(prompt, says: sentence))
       keepRechecking(routeGeneration)
     }
   }
@@ -1035,7 +1047,7 @@ final class AppModel {
 
   /// The screen stays while the read runs: a spinner would flicker over it every recheck while the tailnet is down.
   private func recheck(_ generation: UInt) async {
-    guard generation == routeGeneration, case .noConnection(let prompt) = route else { return }
+    guard generation == routeGeneration, case .noConnection(let prompt, _) = route else { return }
     let answer = await readRecord()
     guard generation == routeGeneration else { return }
     await go(Decisions.route(after: answer, prompt: prompt))
@@ -1070,9 +1082,7 @@ final class AppModel {
     } catch {
       logFailure(error)
       guard generation == routeGeneration else { return }
-      route = .setup(
-        FormState(
-          failure: Decisions.serverOutOfReach(after: error) ? .noConnection : .couldNotSetUp))
+      route = .setup(FormState(failure: Decisions.requestFailure(error, failed: .couldNotSetUp)))
     }
   }
 
@@ -1150,9 +1160,12 @@ final class AppModel {
   }
 
   private func checkRecord(under password: String) async -> Decisions.KeyringCheck {
-    let record = await readRecord()
-    guard case .present(let keyring) = record else {
-      return record == .missing(.unreachable) ? .unreachable : .unknown
+    let keyring: KeyringResponse
+    switch await readRecord() {
+    case .present(let fetched):
+      keyring = fetched
+    case .missing(let answer):
+      return Decisions.keyringCheck(answer)
     }
     do {
       _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password) }

@@ -3,34 +3,20 @@ public import Foundation
 
 /// The stored keyring's JSON: every key is spelled in CodingKeys, so a renamed property leaves the stored names alone.
 struct KeyringBlob: Codable {
-  struct Wrap: Codable {
-    let salt: Data
-    let sealed: Data
-
-    enum CodingKeys: String, CodingKey {
-      case salt = "salt"
-      case sealed = "sealed"
-    }
-  }
-  struct Wraps: Codable {
-    let password: Wrap
-
-    enum CodingKeys: String, CodingKey {
-      case password = "password"
-    }
-  }
   let format: Int
   let keyID: String
   let kdf: String
   let iterations: Int
-  let wraps: Wraps
+  let salt: Data
+  let sealed: Data
 
   enum CodingKeys: String, CodingKey {
     case format = "format"
     case keyID = "keyID"
     case kdf = "kdf"
     case iterations = "iterations"
-    case wraps = "wraps"
+    case salt = "salt"
+    case sealed = "sealed"
   }
 }
 
@@ -44,70 +30,39 @@ extension NotesCrypto {
   static func makeKeyring(
     masterKey: SymmetricKey, password: String, iterations: Int
   ) throws -> Data {
-    try KeyringBlob(
+    let salt = freshSalt()
+    return try KeyringBlob(
       format: keyringFormatVersion,
       keyID: keyID(for: masterKey),
       kdf: KeyringBlob.kdfName,
       iterations: iterations,
-      wraps: KeyringBlob.Wraps(
-        password: try wrap(masterKey: masterKey, password: password, iterations: iterations)
-      )
+      salt: salt,
+      sealed: try seal(
+        bytes(of: masterKey), password: password, salt: salt, iterations: iterations,
+        aad: keyringAAD)
     ).encoded()
   }
 
   public static func unwrapKeyring(_ keyringBlob: Data, password: String) throws -> SymmetricKey {
     let keyring = try KeyringBlob(decoded: keyringBlob)
-    return try unwrap(keyring.wraps.password, password: password, iterations: keyring.iterations)
+    return SymmetricKey(
+      data: try open(
+        keyring.sealed, password: password, salt: keyring.salt, iterations: keyring.iterations,
+        aad: keyringAAD))
   }
 
   public static func changePassword(
     ofKeyring keyringBlob: Data, currentPassword: String, newPassword: String
   ) throws -> Data {
-    let keyring = try KeyringBlob(decoded: keyringBlob)
-    let masterKey = try unwrap(
-      keyring.wraps.password, password: currentPassword, iterations: keyring.iterations
-    )
-    let updated = KeyringBlob(
-      format: NotesCrypto.keyringFormatVersion,
-      keyID: keyring.keyID,
-      kdf: KeyringBlob.kdfName,
-      iterations: pbkdf2Iterations,
-      wraps: KeyringBlob.Wraps(
-        password: try wrap(
-          masterKey: masterKey, password: newPassword, iterations: pbkdf2Iterations)
-      )
-    )
-    return try updated.encoded()
+    let masterKey = try unwrapKeyring(keyringBlob, password: currentPassword)
+    return try makeKeyring(masterKey: masterKey, password: newPassword)
   }
 
   public static func keyringKeyID(_ keyringBlob: Data) throws -> String {
     try KeyringBlob(decoded: keyringBlob).keyID
   }
 
-  private static func wrap(masterKey: SymmetricKey, password: String, iterations: Int) throws
-    -> KeyringBlob.Wrap
-  {
-    let salt = freshSalt()
-    return KeyringBlob.Wrap(
-      salt: salt,
-      sealed: try seal(
-        bytes(of: masterKey), password: password,
-        salt: salt, iterations: iterations, aad: wrapAAD
-      )
-    )
-  }
-
-  private static func unwrap(_ wrap: KeyringBlob.Wrap, password: String, iterations: Int) throws
-    -> SymmetricKey
-  {
-    SymmetricKey(
-      data: try open(
-        wrap.sealed, password: password, salt: wrap.salt,
-        iterations: iterations, aad: wrapAAD
-      ))
-  }
-
-  private static let wrapAAD = Data("notes/v1/keyring/password".utf8)
+  private static let keyringAAD = Data("notes/v1/keyring/password".utf8)
 }
 
 extension KeyringBlob {

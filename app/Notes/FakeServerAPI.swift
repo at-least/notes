@@ -132,10 +132,12 @@ import NotesSync
       try save()
     }
 
-    func putNote(id: String, baseVersion: Int, content: NoteContent) throws -> PutNoteOutcome {
+    func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent) throws
+      -> PutNoteOutcome
+    {
       try reloadIfRewritten()
       let outcome = try state.server.putNote(
-        id: id, baseVersion: baseVersion, content: content, now: millisecondsSince1970())
+        id: id, base: base, sameAsBase: sameAsBase, content: content, now: millisecondsSince1970())
       if case .applied = outcome { try save() }
       return outcome
     }

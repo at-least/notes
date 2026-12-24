@@ -72,7 +72,7 @@ public actor Sync {
       }
       if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
       try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals, record: &record)
-      try await pull(key: key, record: &record)
+      try await pull(key: key, timeZone: calendar.timeZone, record: &record)
       end = nil
     } catch let stop as SyncEnd {
       end = stop
@@ -114,30 +114,39 @@ public actor Sync {
     for id in try await store.waitingNoteIDs() {
       guard let note = try await store.storedNote(id: id) else { continue }
       let content = try SyncDecisions.wireContent(of: note, key: key)
+      var sent = note
+      var hash: SentHash?
+      if case .live(let blob) = content {
+        let blobsHash = SentHash(of: blob)
+        // Before the put, as nothing can say afterwards that the server may hold the blob. An app write made since the
+        // read leaves the note to the next run
+        guard let remembering = try await store.rememberSending(blobsHash, of: note) else {
+          continue
+        }
+        (sent, hash) = (remembering, blobsHash)
+      }
       do {
-        let outcome = try await api.putNote(id: note.id, baseVersion: note.base, content: content)
-        let write = try SyncDecisions.pushWrite(
-          local: note, outcome: outcome, key: key, timeZone: timeZone,
+        let outcome = try await api.putNote(
+          id: note.id, base: note.base, sameAsBase: note.waiting == .lost, content: content)
+        let write = try SyncDecisions.answerWrite(
+          sent: sent, outcome: outcome, key: key, timeZone: timeZone,
           newID: { UUID().uuidString.lowercased() })
         let landed = try await store.writePushAnswer(write)
         if landed { record.pushed += 1 }
-        if landed, case .change(_, _, let copy?) = write, case .conflict(let current?) = outcome {
-          record.copies.append(
-            WrittenCopy(noteID: note.id, serverVersion: current.version, copyID: copy.id))
-        }
-        if write.leavesSomethingWaiting { record.leavesSomethingWaiting = true }
+        if landed { record.note(write) }
       } catch let error as NotesAPIError {
         guard let refused = refusals.refusing(error, note: RefusedNote(note)) else { throw error }
         logger.log(
           "note \(note.id, privacy: .public) refused by the server: \(String(describing: error), privacy: .public)"
         )
         refusals = refused
+        // The server took nothing of this put
+        if let hash { try await store.forgetSending(hash, of: note.id) }
       }
     }
   }
 
-  /// A note the pull leaves waiting (a rebase on a restored server, or the sweep at a resync's end) goes in the record.
-  private func pull(key: SymmetricKey, record: inout SyncRun) async throws {
+  private func pull(key: SymmetricKey, timeZone: TimeZone, record: inout SyncRun) async throws {
     var point = try await store.pullPoint()
     var since = point?.resume ?? 0
     while true {
@@ -153,11 +162,14 @@ public actor Sync {
         walk = walkPage
       }
       let local = try await store.storedNotes(ids: page.notes.map(\.id))
-      let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
+      let writes = try SyncDecisions.pullWrites(
+        local: local, rows: page.notes, key: key, timeZone: timeZone,
+        newID: { UUID().uuidString.lowercased() })
       let written = try await store.writePullPage(
         writes: writes, resume: page.next, epoch: page.epoch, walk: walk)
       record.pulled += page.notes.count
-      if written.leftWaiting > 0 { record.leavesSomethingWaiting = true }
+      for write in written.landed { record.note(write) }
+      if written.swept > 0 { record.leavesSomethingWaiting = true }
       point = written.point
       since = page.next
       if !page.hasMore { return }
@@ -180,9 +192,17 @@ struct SyncRun {
   /// ended early.
   var leavesSomethingWaiting = false
 
+  /// Takes in a write that landed, a push's or a pull's.
+  mutating func note(_ write: NoteWrite) {
+    if write.leavesSomethingWaiting { leavesSomethingWaiting = true }
+    if case .change(let read, _, let copy?) = write {
+      copies.append(WrittenCopy(noteID: read.id, met: copy.met, copyID: copy.id))
+    }
+  }
+
   var lines: [String] {
     let copyLines = copies.map {
-      "note \($0.noteID) met server version \($0.serverVersion): conflict copy \($0.copyID) written"
+      "note \($0.noteID) met server versions \($0.met.json): conflict copy \($0.copyID) written"
     }
     let ended = end.map { String(describing: $0) } ?? "ok"
     let cause = failure.map { " on \($0)" } ?? ""
@@ -194,6 +214,6 @@ struct SyncRun {
 
 struct WrittenCopy: Equatable {
   let noteID: String
-  let serverVersion: Int
+  let met: SavedVersions
   let copyID: String
 }

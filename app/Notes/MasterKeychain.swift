@@ -44,7 +44,7 @@ struct MasterKeychain: Sendable {
 
   /// The app's own item, on the system's Keychain calls.
   init(tempStoreSuffix: String?) {
-    self.init(service: "com.newlix.notes" + (tempStoreSuffix ?? ""), calls: .system)
+    self.init(service: "com.newlix.notesapp" + (tempStoreSuffix ?? ""), calls: .system)
   }
 
   /// A key the last save kept in memory comes first: the save's delete may have been refused, and the item it

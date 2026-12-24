@@ -3,48 +3,72 @@ import Foundation
 import NotesAPI
 import NotesCrypto
 
+/// How a row of the server stands to the version a note was made from (PLAN.md, "Server contract", Versions). It is made
+/// here alone, and nothing else compares versions.
+enum RowStanding: Equatable {
+  case same
+  /// The server has a content made from the note's, or from what the note was made from.
+  case newer
+  /// The server lost the note's version: its database went back.
+  case serverWentBack
+  /// Two contents made apart, of which neither is the newer.
+  case parted
+
+  init(of row: SavedVersions, to base: SavedVersions) {
+    self =
+      switch (row.covers(base), base.covers(row)) {
+      case (true, true): .same
+      case (true, false): .newer
+      case (false, true): .serverWentBack
+      case (false, false): .parted
+      }
+  }
+}
+
 /// One sync write to one note.
 enum NoteWrite: Equatable, Sendable {
-  /// The page brought a note the store held none of.
-  case insert(id: String, Content, base: Int, editedAt: Int)
+  /// A page brought a note the store held none of. Where the app put one there since, that one stands.
+  case insert(id: String, Content, base: SavedVersions, editedAt: Int)
   /// `read` is the note as read before deciding: the write lands only where the note still holds that revision, so a
   /// write the app made meanwhile stands, and the next sync handles the note. The copy, a new note, is inserted only if
   /// the edit lands.
   case change(read: StoredNote, Edit, copy: ConflictCopy?)
 
-  /// The note stands on the server's version and waits again, or a copy waits: the same sync pushes once more.
+  /// Whether the write, landed, leaves something that is to go up: the same sync pushes once more.
   var leavesSomethingWaiting: Bool {
     switch self {
     case .insert: false
-    case .change(_, .rebase, _): true
-    case .change(_, _, let copy): copy != nil
+    case .change(_, .keep, _), .change(_, .ownSave, _): true
+    case .change(_, .accepted, let copy), .change(_, .stand, let copy), .change(_, .take, let copy),
+      .change(_, .remove, let copy):
+      copy != nil
     }
   }
 }
 
 enum Edit: Equatable, Sendable {
-  /// The server holds what the note holds: it stands on that version and stops waiting.
-  case stand(base: Int)
-  /// The note keeps its content, moves onto the server's version and waits to go up again.
-  case rebase(base: Int)
-  /// The note takes the server's content, version and edit time, and does not wait.
-  case take(Content, base: Int, editedAt: Int)
+  /// The server took what was put: the note stands on the versions that made and stops waiting, and a delete that was
+  /// waiting is gone. Where the app wrote meanwhile, the note stands on them all the same and waits, so its next push does
+  /// not meet this one.
+  case accepted(on: SavedVersions)
+  /// The row holds a save of this device's whose answer was lost: the note stands on it, wherever the app wrote
+  /// meanwhile too, and waits as it did.
+  case ownSave(on: SavedVersions)
+  /// The server holds what the note holds: it stands on those versions and stops waiting.
+  case stand(on: SavedVersions)
+  /// The note keeps its content and goes up again.
+  case keep(on: SavedVersions, as: Waiting)
+  /// The note takes the server's content, versions and edit time, and does not wait.
+  case take(Content, on: SavedVersions, editedAt: Int)
   case remove
 }
 
 struct ConflictCopy: Equatable, Sendable {
   let id: String
-  let text: String
+  let content: Content
   let editedAt: Int
-}
-
-/// What an accepted upload leaves of a note the app wrote meanwhile, which keeps waiting.
-enum AcceptedOverAppWrite: Equatable, Sendable {
-  /// The note stands on the version its own upload made, so its next push does not meet that upload.
-  case moveOnto(base: Int)
-  /// A never-accepted note deleted meanwhile left no row: a delete waiting on the new version keeps the same sync's
-  /// pull from bringing it back.
-  case deleteWaiting(base: Int, editedAt: Int)
+  /// The versions of the row the note met, for the log.
+  let met: SavedVersions
 }
 
 /// A page of the walk from 0 that a new epoch begins: what the store remembers of it.
@@ -87,64 +111,97 @@ enum SyncDecisions {
     }
   }
 
-  /// `newID` is drawn only for a conflict copy.
-  static func pushWrite(
-    local: StoredNote, outcome: PutNoteOutcome, key: SymmetricKey, timeZone: TimeZone,
+  /// What the server's answer to the put of `sent`, a note as read before it, makes of the note.
+  static func answerWrite(
+    sent: StoredNote, outcome: PutNoteOutcome, key: SymmetricKey, timeZone: TimeZone,
     newID: () -> String
-  ) throws(SyncEnd) -> NoteWrite {
-    func write(_ edit: Edit, copy: ConflictCopy? = nil) -> NoteWrite {
-      .change(read: local, edit, copy: copy)
-    }
-    func copy(_ text: String, of title: String, datedBy row: NoteRow) -> ConflictCopy {
-      ConflictCopy(
-        id: newID(),
-        text: conflictCopyText(
-          localTitle: title, editedAt: row.updatedAt, copied: text,
-          timeZone: timeZone),
-        editedAt: row.updatedAt)
-    }
+  ) throws -> NoteWrite {
     switch outcome {
-    case .applied(let version):
-      return write(local.body == .deleted ? .remove : .stand(base: version))
-    case .conflict(nil):
-      return write(.rebase(base: 0))
-    case .conflict(let current?):
-      let version = current.version
-      if version < local.base { return write(.rebase(base: version)) }
-      switch (local.body, current.content) {
-      case (.deleted, .deleted):
-        return write(.remove)
-      case (_, .deleted):
-        return write(.rebase(base: version))
-      case (.deleted, .live(let blob)):
-        return write(
-          .take(
-            try content(of: blob, row: current, key: key), base: version,
-            editedAt: current.updatedAt))
-      case (.living(.locked(let held)), .live(let blob)):
-        return write(held == blob ? .stand(base: version) : .rebase(base: version))
-      case (.living(.text(let text)), .live(let blob)) where NotesCrypto.isLockedNote(blob):
-        return write(
-          .take(.locked(blob), base: version, editedAt: current.updatedAt),
-          copy: copy(text, of: Note.title(of: text), datedBy: current))
-      case (.living(.text(let text)), .live(let blob)):
-        let serverText = try open(blob, row: current, key: key)
-        if serverText == text { return write(.stand(base: version)) }
-        return write(
-          .rebase(base: version), copy: copy(serverText, of: Note.title(of: text), datedBy: current)
-        )
+    case .applied(let versions):
+      return .change(read: sent, .accepted(on: versions), copy: nil)
+    case .conflict(let current):
+      // The id is in the authenticated data of what the row holds, and is never the server's to say
+      guard current.id == sent.id else { throw NotesAPIError.badResponse }
+      if case .live(let blob) = current.content, sent.sent.contains(SentHash(of: blob)) {
+        return .change(read: sent, .ownSave(on: current.versions), copy: nil)
       }
+      return try write(over: sent, row: current, key: key, timeZone: timeZone, newID: newID)
     }
   }
 
-  /// `current` is the note as the store holds it now; a note no longer on the version sent is left as it is.
-  static func acceptedOverAppWrite(sent: StoredNote, current: StoredNote?, version: Int)
-    -> AcceptedOverAppWrite?
-  {
-    guard let current else {
-      return sent.base == 0 ? .deleteWaiting(base: version, editedAt: sent.updatedAt) : nil
+  /// What a row of the server makes of the note `read`: one that a page brought to a note that does not wait, and one
+  /// that a refused put brought to a note that does.
+  ///
+  /// `newID` is drawn only for a conflict copy, and a row is opened only when its content is taken or compared.
+  static func write(
+    over read: StoredNote, row: NoteRow, key: SymmetricKey, timeZone: TimeZone,
+    newID: () -> String
+  ) throws(SyncEnd) -> NoteWrite {
+    func write(_ edit: Edit) -> NoteWrite { .change(read: read, edit, copy: nil) }
+    if read.waiting != .edited {
+      switch RowStanding(of: row.versions, to: read.base) {
+      case .same where read.waiting != .rewrapped:
+        return write(.stand(on: row.versions))
+      case .same, .serverWentBack:
+        // The text sealed under another password is no saved version, so it is not put back as one
+        return write(.keep(on: read.base, as: read.waiting == .rewrapped ? .rewrapped : .lost))
+      case .newer:
+        guard case .live(let blob) = row.content else { return write(.remove) }
+        return write(
+          .take(
+            try content(of: blob, row: row, key: key), on: row.versions, editedAt: row.updatedAt))
+      case .parted:
+        break
+      }
     }
-    return current.base == sent.base ? .moveOnto(base: version) : nil
+    return try meeting(read, row, key: key, timeZone: timeZone, newID: newID)
+  }
+
+  /// Two contents made apart: the table of PLAN.md's "What a sync decides". What stands on both versions is no saved one,
+  /// so it waits as an edit.
+  private static func meeting(
+    _ read: StoredNote, _ row: NoteRow, key: SymmetricKey, timeZone: TimeZone, newID: () -> String
+  ) throws(SyncEnd) -> NoteWrite {
+    let keep = Edit.keep(on: read.base.joined(with: row.versions), as: .edited)
+    func write(_ edit: Edit, copying copied: Content? = nil) -> NoteWrite {
+      .change(
+        read: read, edit,
+        copy: copied.map {
+          ConflictCopy(id: newID(), content: $0, editedAt: row.updatedAt, met: row.versions)
+        })
+    }
+    func copyText(of text: String, titled title: String) -> Content {
+      .text(
+        conflictCopyText(
+          localTitle: title, editedAt: row.updatedAt, copied: text, timeZone: timeZone))
+    }
+    let here: Content
+    let there: Content
+    switch (read.body, row.content) {
+    case (.deleted, .deleted):
+      return write(.remove)
+    case (.living, .deleted):
+      return write(keep)
+    case (.deleted, .live(let blob)):
+      return write(
+        .take(try content(of: blob, row: row, key: key), on: row.versions, editedAt: row.updatedAt))
+    case (.living(let held), .live(let blob)):
+      here = held
+      there = try content(of: blob, row: row, key: key)
+    }
+    if here == there { return write(.stand(on: row.versions)) }
+    switch (here, there) {
+    case (.text(let text), .text(let serverText)):
+      return write(keep, copying: copyText(of: serverText, titled: Note.title(of: text)))
+    case (.text(let text), .locked):
+      return write(
+        .take(there, on: row.versions, editedAt: row.updatedAt),
+        copying: copyText(of: text, titled: Note.title(of: text)))
+    case (.locked, .text(let serverText)):
+      return write(keep, copying: copyText(of: serverText, titled: Note.title(of: serverText)))
+    case (.locked, .locked):
+      return write(keep)
+    }
   }
 
   static func conflictCopyText(
@@ -158,10 +215,10 @@ enum SyncDecisions {
     return "Conflicted copy of “\(localTitle)”, \(formatter.string(from: date))\n\n\(copied)"
   }
 
-  /// A row is opened only when its content is taken: a row the page leaves alone cannot end the run.
-  static func pullWrites(local: [String: StoredNote], rows: [NoteRow], key: SymmetricKey)
-    throws(SyncEnd) -> [NoteWrite]
-  {
+  static func pullWrites(
+    local: [String: StoredNote], rows: [NoteRow], key: SymmetricKey, timeZone: TimeZone,
+    newID: () -> String
+  ) throws(SyncEnd) -> [NoteWrite] {
     // Each row is decided against the note as it was read, which a second row of it would not find
     guard Set(rows.map(\.id)).count == rows.count else { throw .serverProblem }
     var writes: [NoteWrite] = []
@@ -170,26 +227,15 @@ enum SyncDecisions {
         guard case .live(let blob) = row.content else { continue }
         writes.append(
           .insert(
-            id: row.id, try content(of: blob, row: row, key: key), base: row.version,
+            id: row.id, try content(of: blob, row: row, key: key), base: row.versions,
             editedAt: row.updatedAt))
         continue
       }
-      if read.isWaiting { continue }
-      let edit: Edit
-      if row.version < read.base {
-        edit = .rebase(base: row.version)
-      } else {
-        switch row.content {
-        case .deleted:
-          edit = .remove
-        case .live where row.version == read.base:
-          continue
-        case .live(let blob):
-          edit = .take(
-            try content(of: blob, row: row, key: key), base: row.version, editedAt: row.updatedAt)
-        }
-      }
-      writes.append(.change(read: read, edit, copy: nil))
+      // Its push meets the row
+      if read.waiting != .no { continue }
+      let write = try write(over: read, row: row, key: key, timeZone: timeZone, newID: newID)
+      if case .change(_, .stand(on: read.base), nil) = write { continue }
+      writes.append(write)
     }
     return writes
   }
@@ -205,7 +251,7 @@ enum SyncDecisions {
     do {
       return try NotesCrypto.decryptNote(blob, id: row.id, key: key)
     } catch {
-      throw .undecryptable(id: row.id, version: row.version, editedAt: row.updatedAt)
+      throw .undecryptable(id: row.id, versions: row.versions, editedAt: row.updatedAt)
     }
   }
 

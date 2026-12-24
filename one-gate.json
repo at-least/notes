@@ -189,7 +189,7 @@
             "package": "app/NotesCore",
             "targets": ["NotesCryptoTests", "NotesSyncAcceptanceTests", "NotesSyncTests"]
           },
-          "reads": ["app/NotesCore"]
+          "reads": ["app/NotesCore", "note-put-cases.json"]
         },
         {
           "step": "release-builds",

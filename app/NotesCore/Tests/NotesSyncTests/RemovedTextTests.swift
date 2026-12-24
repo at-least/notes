@@ -105,38 +105,6 @@ func anOpenTakesOutTheTextThatAProgramEndedRightAfterALockLeftInTheLog() async t
   #expect(holding == [])
 }
 
-/// OneSQLite writes zeros over what it removes, so the store's file is written here by the system's SQLite, as the
-/// builds that used it wrote it.
-@Test(.temporaryFolder)
-func theFirstOpenOfAStoreTheSystemsSQLiteWroteVacuumsTheTextOutOfItsFreePages() async throws {
-  let url = try tempStoreURL("system-sqlite")
-  let made = try await openStore(at: url)
-  let id = testID()
-  try await made.createNote(id: id, text: longText, now: 1)
-  await made.close()
-  let program = Process()
-  program.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
-  program.arguments = [
-    url.path,
-    "UPDATE notes SET text = NULL, blob = x'02'; DELETE FROM sync_state WHERE key = 'vacuumed';",
-  ]
-  try program.run()
-  program.waitUntilExit()
-  try #require(program.terminationStatus == 0, "/usr/bin/sqlite3 did not write \(url.path)")
-  try #require(
-    try storeFiles(at: url, holding: words) == [""], "the system's SQLite left no text behind")
-
-  let store = try await openStore(at: url)
-
-  #expect(try await store.note(id: id)?.blob == Data([2]))
-  let holding = try storeFiles(at: url, holding: words)
-  #expect(holding == [])
-  let mark: String? = try await withFile(url, file: .mustExist) { db in
-    try await db.read { tx in try tx.value("SELECT value FROM sync_state WHERE key = 'vacuumed'") }
-  }
-  #expect(mark == "1", "each later call would vacuum the file again")
-}
-
 /// It takes the ten seconds that OneSQLite waits for a read.
 @Test(.temporaryFolder)
 func aTextThatAReadKeptInTheLogIsSaidInTheLogOfTheAppAndTakenOutByTheNextSync() async throws {

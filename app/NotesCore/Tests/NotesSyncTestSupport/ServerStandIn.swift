@@ -8,14 +8,16 @@
   /// This file is also compiled into both apps' Debug builds (`app/project.yml`).
   public struct ServerStandIn: Codable, Sendable {
     public struct Row: Codable, Equatable, Sendable {
-      public var version: Int
+      public var versions: SavedVersions
+      /// The number of the note's last save, which a version put back does not take over.
+      public var saveNumber: Int
       public var seq: Int
       public var isDeleted: Bool
       public var blob: Data?
       public var updatedAt: Int
 
       enum CodingKeys: String, CodingKey {
-        case version, seq, blob, updatedAt
+        case versions, saveNumber, seq, blob, updatedAt
         case isDeleted = "deleted"
       }
     }
@@ -33,7 +35,7 @@
     private var keyringVersion = 0
     private var keyringBlob: Data?
     /// The times the server was started: each start has an epoch of its own.
-    private var starts = 1
+    private var starts: Int
 
     enum CodingKeys: String, CodingKey {
       case notes, keyringVersion, keyringBlob, nextSeq, starts
@@ -42,7 +44,9 @@
     /// The seq of the last change, which the next one is past, as the server counts from the rows it holds.
     private var lastSeq: Int { notes.values.map(\.seq).max() ?? 0 }
 
-    public init() {}
+    public init(started starts: Int = 1) {
+      self.starts = starts
+    }
 
     /// A UI test writes the file it is kept in too, and leaves out what it does not set.
     public init(from decoder: any Decoder) throws {
@@ -68,7 +72,7 @@
       try container.encode(starts, forKey: .starts)
     }
 
-    public var epoch: String { "epoch\(starts)" }
+    public var epoch: String { "e\(starts)" }
 
     // MARK: Requests
 
@@ -83,20 +87,42 @@
         next: page.last?.value.seq ?? since, hasMore: page.count == pageSize)
     }
 
-    public mutating func putNote(id: String, baseVersion: Int, content: NoteContent, now: Int)
-      throws(NotesAPIError) -> PutNoteOutcome
-    {
-      guard id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil
+    /// Answers as note-put-cases.json at the repository's root says, case by case.
+    public mutating func putNote(
+      id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, now: Int
+    ) throws(NotesAPIError) -> PutNoteOutcome {
+      guard
+        id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil,
+        content != .live(Data()), !sameAsBase || (!base.isEmpty && content != .deleted)
       else { throw .badRequest }
-      let existing = notes[id]
-      if let existing, existing.version != baseVersion {
-        return .conflict(current: Self.noteRow(id, existing))
+      let standing = notes[id]
+      if let standing, !base.covers(standing.versions) {
+        return .conflict(current: Self.noteRow(id, standing))
       }
-      if existing == nil, baseVersion != 0 { return .conflict(current: nil) }
-      let version = (existing?.version ?? 0) + 1
+      var numbers = Self.numbers(of: base)
+      let (number, overflows) = max(standing?.saveNumber ?? 0, numbers[epoch, default: 0])
+        .addingReportingOverflow(1)
+      guard !overflows else { throw .badRequest }
+      if !sameAsBase { numbers[epoch] = number }
+      let versions = Self.versions(numbers)
       let blob: Data? = if case .live(let sent) = content { sent } else { nil }
-      place(id: id, version: version, blob: blob, now: now)
-      return .applied(version: version)
+      place(id: id, versions: versions, saveNumber: number, blob: blob, now: now)
+      return .applied(versions)
+    }
+
+    // `SavedVersions` gives its numbers to nobody, and what the server counts with them it counts here
+    private static func numbers(of versions: SavedVersions) -> [String: Int] {
+      guard
+        let numbers = try? JSONDecoder().decode([String: Int].self, from: Data(versions.json.utf8))
+      else { fatalError("the versions \(versions.json) are no object of numbers") }
+      return numbers
+    }
+
+    private static func versions(_ numbers: [String: Int]) -> SavedVersions {
+      guard let data = try? JSONEncoder().encode(numbers),
+        let versions = try? JSONDecoder().decode(SavedVersions.self, from: data)
+      else { fatalError("\(numbers) are no saved versions") }
+      return versions
     }
 
     public var keyring: KeyringState {
@@ -116,14 +142,24 @@
     // MARK: What a request does not do
 
     /// Writes a row whatever stands there, as no request can.
-    public mutating func place(id: String, version: Int, blob: Data?, now: Int) {
+    public mutating func place(
+      id: String, versions: SavedVersions, saveNumber: Int, blob: Data?, now: Int
+    ) {
       notes[id] = Row(
-        version: version, seq: lastSeq + 1, isDeleted: blob == nil, blob: blob, updatedAt: now)
+        versions: versions, saveNumber: saveNumber, seq: lastSeq + 1, isDeleted: blob == nil,
+        blob: blob, updatedAt: now)
     }
 
     /// Another device's save, made from the row that stands: its blob, or nil for its delete.
     public mutating func saveElsewhere(id: String, blob: Data?, now: Int) {
-      place(id: id, version: (notes[id]?.version ?? 0) + 1, blob: blob, now: now)
+      let answer = Result { () throws(NotesAPIError) in
+        try putNote(
+          id: id, base: notes[id]?.versions ?? .none, sameAsBase: false,
+          content: blob.map(NoteContent.live) ?? .deleted, now: now)
+      }
+      guard case .success(.applied) = answer else {
+        fatalError("another device's save of \(id) was answered \(answer)")
+      }
     }
 
     public mutating func setKeyring(_ blob: Data?) {
@@ -157,7 +193,7 @@
 
     private static func noteRow(_ id: String, _ row: Row) -> NoteRow {
       NoteRow(
-        id: id, version: row.version, content: row.blob.map(NoteContent.live) ?? .deleted,
+        id: id, versions: row.versions, content: row.blob.map(NoteContent.live) ?? .deleted,
         updatedAt: row.updatedAt)
     }
   }

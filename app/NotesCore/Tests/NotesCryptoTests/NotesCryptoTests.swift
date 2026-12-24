@@ -113,9 +113,9 @@ private func workFactor(ofLocked blob: Data) -> Int {
     KeyringBlob.self,
     from: NotesCrypto.makeKeyring(masterKey: masterKey, password: password, iterations: 100))
   let wrappingKey = try NotesCrypto.deriveKey(
-    password: Data(password.utf8), salt: keyring.wraps.password.salt, iterations: 100)
+    password: Data(password.utf8), salt: keyring.salt, iterations: 100)
   let opened = try openAsTheFormatDoes(
-    keyring.wraps.password.sealed, key: wrappingKey, associatedData: "notes/v1/keyring/password")
+    keyring.sealed, key: wrappingKey, associatedData: "notes/v1/keyring/password")
   #expect(opened == bytes(masterKey))
 }
 
@@ -125,7 +125,7 @@ private func workFactor(ofLocked blob: Data) -> Int {
     try JSONDecoder().decode(
       KeyringBlob.self,
       from: NotesCrypto.makeKeyring(masterKey: masterKey, password: password, iterations: 100)
-    ).wraps.password.salt
+    ).salt
   }
   #expect(salts.allSatisfy { $0.count == 16 }, "salts of \(salts.map(\.count)) bytes")
   #expect(salts[0] != salts[1])

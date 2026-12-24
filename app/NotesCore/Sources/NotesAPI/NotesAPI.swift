@@ -2,13 +2,13 @@ public import Foundation
 
 public struct NoteRow: Decodable, Sendable, Equatable {
   public let id: String
-  public let version: Int
+  public let versions: SavedVersions
   public let content: NoteContent
   public let updatedAt: Int
 
-  public init(id: String, version: Int, content: NoteContent, updatedAt: Int) {
+  public init(id: String, versions: SavedVersions, content: NoteContent, updatedAt: Int) {
     self.id = id
-    self.version = version
+    self.versions = versions
     self.content = content
     self.updatedAt = updatedAt
   }
@@ -16,7 +16,7 @@ public struct NoteRow: Decodable, Sendable, Equatable {
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decode(String.self, forKey: .id)
-    version = try container.decode(Int.self, forKey: .version)
+    versions = try container.decode(SavedVersions.self, forKey: .versions)
     let deleted = try container.decode(Bool.self, forKey: .deleted)
     guard container.contains(.blob) else {
       throw DecodingError.keyNotFound(
@@ -38,7 +38,7 @@ public struct NoteRow: Decodable, Sendable, Equatable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, version, deleted, blob
+    case id, versions, deleted, blob
     case updatedAt = "updated_at"
   }
 }
@@ -78,8 +78,10 @@ public enum NoteContent: Sendable, Equatable {
 }
 
 public enum PutNoteOutcome: Sendable, Equatable {
-  case applied(version: Int)
-  case conflict(current: NoteRow?)
+  /// The versions the note stands on now.
+  case applied(SavedVersions)
+  /// `current` is the row that stands, whose versions the base did not cover.
+  case conflict(current: NoteRow)
 }
 
 public enum KeyringState: Sendable, Equatable {
@@ -99,13 +101,17 @@ public enum NotesAPIError: Error, Sendable, Equatable {
   case network
   case serverError(Int)
   case badResponse
+  /// A path of this app's form is none of the server's: the two are of different forms (PLAN.md, Endpoints).
+  case otherForm
   /// The caller's task was cancelled before the server answered: nothing is known about the server.
   case cancelled
 }
 
 public protocol NotesAPI: Sendable {
   func changes(since: Int) async throws -> ChangesResponse
-  func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome
+  /// `sameAsBase` says that the content is the very version `base` names, put back because the server lost it.
+  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent) async throws
+    -> PutNoteOutcome
   func keyring() async throws -> KeyringState
   func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome
 }

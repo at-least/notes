@@ -37,20 +37,21 @@ public struct URLSessionNotesAPI: NotesAPI {
     return try decode(ChangesResponse.self, from: body)
   }
 
-  public func putNote(id: String, baseVersion: Int, content: NoteContent) async throws
+  public func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
+    async throws
     -> PutNoteOutcome
   {
     var request = URLRequest(url: try url(path: "v1/notes/\(id)"))
     request.httpMethod = "PUT"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = try JSONEncoder().encode(
-      PutNoteBody(baseVersion: baseVersion, content: content))
+      PutNoteBody(base: base, isSameAsBase: sameAsBase, content: content))
     let (status, body) = try await send(request)
     switch status {
     case 200:
-      return .applied(version: try decode(VersionResponse.self, from: body).version)
+      return .applied(try decode(SavedResponse.self, from: body).versions)
     case 409:
-      return .conflict(current: try decode(ConflictResponse<NoteRow>.self, from: body).current)
+      return .conflict(current: try decode(ConflictResponse.self, from: body).current)
     default:
       throw httpError(status)
     }
@@ -60,9 +61,7 @@ public struct URLSessionNotesAPI: NotesAPI {
     let (status, body) = try await send(URLRequest(url: try url(path: "v1/keyring")))
     switch status {
     case 200:
-      return .present(try decode(KeyringResponse.self, from: body))
-    case 404:
-      return .absent
+      return try decode(KeyringAnswer.self, from: body).keyring.map(KeyringState.present) ?? .absent
     default:
       throw httpError(status)
     }
@@ -123,6 +122,7 @@ public struct URLSessionNotesAPI: NotesAPI {
   private func httpError(_ status: Int) -> NotesAPIError {
     switch status {
     case 400: return .badRequest
+    case 404: return .otherForm
     case 413: return .tooLarge
     case 500...599: return .serverError(status)
     default: return .badResponse
@@ -141,12 +141,14 @@ public struct URLSessionNotesAPI: NotesAPI {
 /// A note put's body, whose hand-written encode sends `blob` as a literal null, which the server's contract
 /// requires: the synthesized one omits the key.
 private struct PutNoteBody: Encodable {
-  let baseVersion: Int
+  let base: SavedVersions
+  let isSameAsBase: Bool
   let isDeleted: Bool
   let blob: Data?
 
-  init(baseVersion: Int, content: NoteContent) {
-    self.baseVersion = baseVersion
+  init(base: SavedVersions, isSameAsBase: Bool, content: NoteContent) {
+    self.base = base
+    self.isSameAsBase = isSameAsBase
     switch content {
     case .live(let blob):
       isDeleted = false
@@ -158,14 +160,15 @@ private struct PutNoteBody: Encodable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case baseVersion = "base_version"
-    case deleted
+    case base, deleted
+    case sameAsBase = "same_as_base"
     case blob
   }
 
   func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encode(baseVersion, forKey: .baseVersion)
+    try container.encode(base, forKey: .base)
+    try container.encode(isSameAsBase, forKey: .sameAsBase)
     try container.encode(isDeleted, forKey: .deleted)
     try container.encode(blob, forKey: .blob)
   }
@@ -181,10 +184,26 @@ private struct PutKeyringBody: Encodable {
   }
 }
 
-private struct ConflictResponse<T: Decodable>: Decodable {
-  let current: T?
+private struct ConflictResponse: Decodable {
+  let current: NoteRow
 }
 
-private struct VersionResponse: Decodable {
-  let version: Int
+private struct SavedResponse: Decodable {
+  let versions: SavedVersions
+}
+
+/// The keyring, or null before the first setup. The field is always there: an answer without it says nothing of a
+/// keyring, and read as "none" it would have this device set a password up.
+private struct KeyringAnswer: Decodable {
+  let keyring: KeyringResponse?
+
+  enum CodingKeys: String, CodingKey {
+    case keyring
+  }
+
+  init(from decoder: any Decoder) throws {
+    // The synthesized one reads a field that is missing as null
+    keyring = try decoder.container(keyedBy: CodingKeys.self)
+      .decode(KeyringResponse?.self, forKey: .keyring)
+  }
 }

@@ -28,15 +28,15 @@ public actor FakeNotesAPI: NotesAPI {
     return server.changes(since: since, pageSize: maxPageSize)
   }
 
-  public func putNote(id: String, baseVersion: Int, content: NoteContent) async throws
-    -> PutNoteOutcome
+  public func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
+    async throws -> PutNoteOutcome
   {
     if networkDown { throw NotesAPIError.network }
     putNoteIDs.append(id)
     if let forced = putErrors[id] { throw forced }
     await editDuringPut?(id)
     let outcome = try server.putNote(
-      id: id, baseVersion: baseVersion, content: content, now: tick())
+      id: id, base: base, sameAsBase: sameAsBase, content: content, now: tick())
     if losesResponseAfterApply, case .applied = outcome { throw NotesAPIError.network }
     return outcome
   }
@@ -64,8 +64,9 @@ public actor FakeNotesAPI: NotesAPI {
     server.saveElsewhere(id: id, blob: blob, now: tick())
   }
 
-  public func placeRow(id: String, version: Int, blob: Data?) {
-    server.place(id: id, version: version, blob: blob, now: tick())
+  /// A row that no save makes.
+  public func placeRow(id: String, versions: SavedVersions, saveNumber: Int, blob: Data?) {
+    server.place(id: id, versions: versions, saveNumber: saveNumber, blob: blob, now: tick())
   }
 
   /// The server's database as it stands, for `restore`; `id`, where given, is a note first saved after the copy.

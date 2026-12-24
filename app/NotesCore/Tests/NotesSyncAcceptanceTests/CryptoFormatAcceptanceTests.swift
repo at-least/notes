@@ -14,7 +14,7 @@ private let fixturePassword = "fixture password 12"
 
 /// The keyring as the format writer stored it, its names written out: a change to a stored name fails here.
 private let fixtureKeyring = #"""
-  {"format":1,"iterations":600000,"kdf":"pbkdf2-sha256","keyID":"98b37657d3248e3d","wraps":{"password":{"salt":"Bg2Gwx5Q6AjhkZcTdeKyoA==","sealed":"1zbQ22ehXDjBNvy29MJWbLvPygW+PGj7uXr4nDYRBknnX+zzSbrkMNeZgmbcX2jC8VBEKhfjDrox\/WLZ"}}}
+  {"format":1,"iterations":600000,"kdf":"pbkdf2-sha256","keyID":"98b37657d3248e3d","salt":"Bg2Gwx5Q6AjhkZcTdeKyoA==","sealed":"1zbQ22ehXDjBNvy29MJWbLvPygW+PGj7uXr4nDYRBknnX+zzSbrkMNeZgmbcX2jC8VBEKhfjDrox\/WLZ"}
   """#
 
 private func fixtureBytes(_ base64: String) throws -> Data {

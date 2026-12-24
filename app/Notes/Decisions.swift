@@ -63,7 +63,8 @@ enum Decisions {
     case notes
     case unlock(UnlockPrompt, KeyringResponse)
     case setup
-    case noConnection(UnlockPrompt)
+    /// `says` is the sentence on its screen.
+    case noConnection(UnlockPrompt, says: Message)
   }
 
   /// The prompt a device asks under when the Keychain gave no key, or nil when it gave one.
@@ -85,9 +86,15 @@ enum Decisions {
       return .unlock(prompt, keyring)
     case .missing(.none):
       return .setup
-    case .missing:
-      return .noConnection(prompt)
+    case .missing(.otherForm):
+      return .noConnection(prompt, says: .otherForm)
+    case .missing(.unreachable), .missing(.sayingNothing):
+      return .noConnection(prompt, says: .noConnectionScreen)
     }
+  }
+
+  static func noConnectionTitle(over sentence: Message) -> Message {
+    sentence == .otherForm ? .cantUseServer : .cantReachServer
   }
 
   enum KeyringCheck: Equatable {
@@ -95,6 +102,7 @@ enum Decisions {
     case refuses
     case unusable
     case unreachable
+    case otherForm
     case unknown
   }
 
@@ -118,7 +126,7 @@ enum Decisions {
       return .wrongPassword
     case .unusable:
       return .keyringUnusable
-    case .opens, .unreachable, .unknown:
+    case .opens, .unreachable, .otherForm, .unknown:
       return failed
     }
   }
@@ -133,6 +141,8 @@ enum Decisions {
       return .wrongPassword
     case .unreachable:
       return .unconfirmed(.noConnection)
+    case .otherForm:
+      return .unconfirmed(.otherForm)
     case .unusable:
       return .unconfirmed(.keyringUnusable)
     case .unknown:
@@ -151,20 +161,47 @@ enum Decisions {
     }
   }
 
-  /// A request that failed for transport alone leaves the server out of reach; any other failure says nothing about it.
-  static func serverOutOfReach(after error: any Error) -> Bool {
-    error as? NotesAPIError == .network
+  /// A request that failed for transport alone leaves the server out of reach, and a path the server does not have is
+  /// one of another form; any other failure says nothing about the record.
+  static func recordAnswer(readFailed error: any Error) -> RecordAnswer {
+    switch error as? NotesAPIError {
+    case .network:
+      return .missing(.unreachable)
+    case .otherForm:
+      return .missing(.otherForm)
+    default:
+      return .missing(.sayingNothing)
+    }
   }
 
-  static func recordAnswer(readFailed error: any Error) -> RecordAnswer {
-    .missing(serverOutOfReach(after: error) ? .unreachable : .sayingNothing)
+  static func requestFailure(_ error: any Error, failed: Message) -> Message {
+    switch recordAnswer(readFailed: error) {
+    case .missing(.unreachable):
+      return .noConnection
+    case .missing(.otherForm):
+      return .otherForm
+    case .present, .missing(.none), .missing(.sayingNothing):
+      return failed
+    }
+  }
+
+  /// A read of the record that gave none, for a password that was to be checked against it.
+  static func keyringCheck(_ answer: MissingRecord) -> KeyringCheck {
+    switch answer {
+    case .unreachable:
+      return .unreachable
+    case .otherForm:
+      return .otherForm
+    case .none, .sayingNothing:
+      return .unknown
+    }
   }
 
   static func lostPutFailure(putError error: any Error, keyring: KeyringCheck) -> Message? {
     if keyring == .opens {
       return nil
     }
-    return serverOutOfReach(after: error) ? .noConnection : .couldNotChangePassword
+    return requestFailure(error, failed: .couldNotChangePassword)
   }
 
   static func sealEnd(_ answer: MissingRecord) -> SealEnd {
@@ -173,6 +210,8 @@ enum Decisions {
       return .noRecord
     case .unreachable:
       return .unreachable
+    case .otherForm:
+      return .otherForm
     case .sayingNothing:
       return .failed
     }
@@ -184,7 +223,7 @@ enum Decisions {
       return .refused
     case .unusable:
       return .damaged
-    case .opens, .unreachable, .unknown:
+    case .opens, .unreachable, .otherForm, .unknown:
       return .failed
     }
   }
@@ -201,7 +240,7 @@ enum Decisions {
       return mayHaveAPushsCopy ? .copySealed : .sealed
     case .gone:
       return canStandPlain ? .lockedElsewhere : .gone
-    case .unreachable, .damaged, .failed:
+    case .unreachable, .otherForm, .damaged, .failed:
       // The sheet asks again and goes on with the edit's copy. A press with the session's password is not made again, as
       // its note is locked.
       guard case .session = password, canStandPlain else { return found }
@@ -264,6 +303,8 @@ enum Decisions {
       return SealOutcome(password: .stale(held), seal: standing, sync: .none)
     case .unreachable:
       failure = .noConnectionToLock
+    case .otherForm:
+      failure = .otherForm
     case .damaged:
       failure = .keyringUnusable
     case .failed:
@@ -321,6 +362,8 @@ enum Decisions {
       return .noRecord
     case .unreachable:
       return .failed(.noConnection)
+    case .otherForm:
+      return .failed(.otherForm)
     case .sayingNothing:
       return .failed(.couldNotChangePassword)
     }
@@ -368,6 +411,8 @@ enum Decisions {
       return .form
     case .setup:
       return .unavailable(.changePasswordNeedsSetup)
+    case .noConnection(_, says: .otherForm):
+      return .unavailable(.otherForm)
     case .noConnection:
       return .unavailable(.changePasswordNeedsConnection)
     case .launching, .unlock, .ending:
@@ -434,5 +479,7 @@ enum RecordAnswer: Equatable {
 enum MissingRecord: Equatable {
   case none
   case unreachable
+  /// The server has no such path: it and this app are of different versions.
+  case otherForm
   case sayingNothing
 }

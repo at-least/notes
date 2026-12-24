@@ -19,7 +19,8 @@ enum SyncEnd: Error, Equatable {
   case needsUnlock(UnlockCause)
   case keychainUnreadable
   case keyringUnusable
-  case undecryptable(id: String, version: Int, editedAt: Int)
+  case undecryptable(id: String, versions: SavedVersions, editedAt: Int)
+  case otherForm
 
   init(_ error: NotesAPIError) {
     switch error {
@@ -27,6 +28,8 @@ enum SyncEnd: Error, Equatable {
       self = .offline
     case .serverError, .badResponse:
       self = .serverProblem
+    case .otherForm:
+      self = .otherForm
     case .badRequest, .tooLarge, .cancelled:
       self = .cantSync
     }
@@ -68,7 +71,7 @@ struct Refusals: Equatable {
       var refused = self
       refused.rejected = refused.rejected ?? note
       return refused
-    case .network, .serverError, .badResponse, .cancelled:
+    case .network, .serverError, .badResponse, .otherForm, .cancelled:
       return nil
     }
   }
@@ -87,6 +90,8 @@ extension SyncStatus {
       self = .failed(SyncMessages.keychainUnreadable)
     case .keyringUnusable:
       self = .failed(SyncMessages.keyringUnusable)
+    case .otherForm:
+      self = .failed(SyncMessages.otherForm)
     case .serverProblem:
       self = .retrying(SyncMessages.serverProblem)
     case .cantSync:
@@ -109,6 +114,8 @@ enum SyncMessages {
     "Notes can't read its key in the Keychain. Unlock the device. Notes will try again."
   static let keyringUnusable =
     "The server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired."
+  static let otherForm =
+    "Notes couldn't sync. The server and this app are of different versions."
 
   static let couldNotSync = "Notes couldn't sync. It will try again."
   static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."

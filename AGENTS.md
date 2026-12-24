@@ -66,8 +66,7 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
     NotesSyncAcceptanceTests`.
   - The server: `server/Tests/AcceptanceTests/`. Alone: `cd server && swift test --filter AcceptanceTests`.
   - The store's file from outside the store (an earlier build's file, a refused write): through OneSQLite, as the store
-    does; no target imports the system's `SQLite3`. A file with a removed text in its free pages, which OneSQLite never
-    leaves, is written by the program `/usr/bin/sqlite3`.
+    does; no target imports the system's `SQLite3`.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never a real server or the user's master key.
@@ -90,7 +89,7 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
 - Driving the macOS app by hand: `open -n <built Notes.app> --args -uitest-temp-store /tmp/<dir>` runs it against
   the fake server; the binary launched directly dies under the sandbox. A build on the DerivedData volume
   sometimes needs `codesign -f -s -` on `Notes.debug.dylib` and on the app again before it launches.
-- A macOS UI test that sets a password up leaves the item `com.newlix.notes.<its store's folder>` in the login Keychain,
+- A macOS UI test that sets a password up leaves the item `com.newlix.notesapp.<its store's folder>` in the login Keychain,
   as the test runner may not delete an item of the app's (errSecInvalidOwnerEdit).
   `security delete-generic-password -s <the item's name>` does.
 - The mini's one screen is shared: another agent's run may hold the front. Check `frontmost` right before every

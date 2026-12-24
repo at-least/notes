@@ -49,19 +49,19 @@ import Testing
   await fake.setLoseResponseAfterApply(true)
   #expect(await sync.syncNow() == .idle)
   await fake.setLoseResponseAfterApply(false)
-  #expect(await fake.row(id: id)?.version == 1)
+  #expect(await fake.row(id: id)?.saveNumber == 1)
   #expect(try #require(try await store.note(id: id)).isWaiting)
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "sent")
   #expect(!note.isWaiting)
-  #expect(await fake.row(id: id)?.version == 1)
   #expect(try await store.notes().count == 1)
-  #expect(await fake.putCalls() == [id, id])
+  // The answer that says whose save it was, and the save on the versions that it gave.
+  #expect(await fake.putCalls() == [id, id, id])
 }
 
-@Test(.temporaryFolder) func aDirtyNoteSurvivesThePullWhileItsPushIsRejected() async throws {
+@Test(.temporaryFolder) func aWaitingNoteSurvivesThePullWhileItsPushIsRejected() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -105,7 +105,6 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   await fake.setLoseResponseAfterApply(false)
   #expect(await sync.syncNow() == .idle)
-  #expect(await fake.row(id: id)?.version == 2)
 
   await fake.restore(old)
 
@@ -115,7 +114,6 @@ import Testing
   #expect(!note.isWaiting)
   #expect(try await store.notes().map(\.id) == [id])
   let row = try #require(await fake.row(id: id))
-  #expect(row.version == 2)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "v2")
 }
@@ -134,7 +132,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   let row = try #require(
     await fake.row(id: id), "the sync that found the restore did not send the lost note back")
-  #expect(row.version == 1)
+  #expect(row.saveNumber == 1)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "precious")
   #expect(try #require(try await store.note(id: id)).isWaiting == false)
@@ -214,7 +212,7 @@ import Testing
   #expect(await fake.putCalls().isEmpty)
   let row = try #require(await fake.row(id: id))
   #expect(row.blob == blob)
-  #expect(row.version == 1)
+  #expect(row.saveNumber == 1)
 }
 
 @Test(.temporaryFolder) func aMovedRowTakesNoLockedBlobAndTwoWritesLandTogether() async throws {
@@ -308,8 +306,11 @@ private final class ChangesDrop: NotesAPI {
     return try await inner.changes(since: since)
   }
 
-  func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
-    try await inner.putNote(id: id, baseVersion: baseVersion, content: content)
+  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
+    async throws -> PutNoteOutcome
+  {
+    try await inner.putNote(
+      id: id, base: base, sameAsBase: sameAsBase, content: content)
   }
 
   func keyring() async throws -> KeyringState {
@@ -333,7 +334,7 @@ private final class ChangesDrop: NotesAPI {
   let (seal, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
   try await lockNote(store, id, blob: seal, now: 2)
   #expect(await sync.syncNow() == .idle)
-  #expect(await fake.row(id: id)?.version == 1)
+  #expect(await fake.row(id: id)?.saveNumber == 1)
 
   let (moved, _) = try makeLockedNoteData("moved", id: id, password: "lock password 12")
   await fake.saveElsewhere(id: id, blob: moved)
@@ -345,12 +346,12 @@ private final class ChangesDrop: NotesAPI {
   #expect(note.blob == resealed)
   #expect(!note.isWaiting)
   #expect(try await store.notes().count == 1)
-  #expect(await fake.row(id: id)?.version == 3)
+  #expect(await fake.row(id: id)?.saveNumber == 3)
   #expect(await fake.row(id: id)?.blob == resealed)
 
   #expect(await sync.syncNow() == .idle)
   let row = try #require(await fake.row(id: id))
-  #expect(row.version == 3)
+  #expect(row.saveNumber == 3)
   #expect(row.blob == resealed)
   #expect(try #require(try await store.note(id: id)).isWaiting == false)
   #expect(try await store.notes().count == 1)
@@ -380,7 +381,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(note.updatedAt == lockedAt)
   let row = try #require(await fake.row(id: id))
   #expect(row.blob == lock, "the plain edit replaced the other device's lock on the server")
-  #expect(row.version == 2)
+  #expect(row.saveNumber == 2)
 
   let copy = try #require(try await store.notes().first { $0.id != id })
   let formatter = DateFormatter()
@@ -419,10 +420,10 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let pushes = await fake.putCalls()
   #expect(pushes == [id, id])
-  #expect(await fake.row(id: id)?.version == 2)
+  #expect(await fake.row(id: id)?.saveNumber == 2)
 }
 
-@Test(.temporaryFolder) func aConflictAgainstNoRowRebasesOntoZeroAndCreates() async throws {
+@Test(.temporaryFolder) func anEditOfANoteTheServerLostGoesUpAtTheFirstPut() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
@@ -449,12 +450,12 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(try #require(try await store.note(id: lostID)).text == "edited offline")
 
   let row = try #require(await fake.row(id: lostID))
-  #expect(row.version == 1)
+  #expect(row.saveNumber == 1)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "edited offline")
   #expect(try await store.notes().allSatisfy { !$0.isWaiting })
   let calls = await fake.changeCalls()
-  #expect(calls == [0, 1, 2, 2, 0, 1, 1, 2])
+  #expect(calls == [0, 1, 2, 2, 0, 1, 2], "a put of a note with no row was answered with a pull")
 }
 
 @Test(.temporaryFolder) func aFullResyncInterruptedMidWalkStillSweepsWhenItResumes() async throws {
@@ -491,7 +492,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
     "the interrupted walk did not resume where it stopped")
   let row = try #require(
     await fake.row(id: lostID), "the sweep's note did not go up in the sync that swept it")
-  #expect(row.version == 1)
+  #expect(row.saveNumber == 1)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "lost")
   #expect(try await store.notes().allSatisfy { !$0.isWaiting })
@@ -824,7 +825,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let row = try #require(
     await fake.row(id: keptID), "the swept note did not go up in the sync that swept it")
-  #expect(row.version == 1)
+  #expect(row.saveNumber == 1)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: keptID, key: key) == "kept")
   #expect(try await store.notes().allSatisfy { !$0.isWaiting })
@@ -898,15 +899,17 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let row = try #require(
     await fake.row(id: keptID), "the swept note did not go up in the sync that swept it")
-  #expect(row.version == 1)
+  #expect(row.saveNumber == 1)
   #expect(try await store.notes().allSatisfy { !$0.isWaiting })
 }
 
-@Test(.temporaryFolder) func aRebaseLeftByARunThatWentOfflineWaitsForTheNextSync() async throws {
+@Test(.temporaryFolder) func aNoteLeftOnBothVersionsByARunThatWentOfflineWaitsForTheNextSync()
+  async throws
+{
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
-  let store = try await openStore(at: tempStoreURL("offline-after-rebase"))
+  let store = try await openStore(at: tempStoreURL("offline-on-both"))
   var calendar = Calendar(identifier: .gregorian)
   calendar.timeZone = .gmt
   let sync = Sync(

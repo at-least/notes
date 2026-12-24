@@ -92,9 +92,14 @@ struct DecisionsTests {
       #expect(
         Decisions.route(after: .missing(.none), prompt: prompt) == .setup, "never set up, or wiped")
       #expect(
-        Decisions.route(after: .missing(.unreachable), prompt: prompt) == .noConnection(prompt))
+        Decisions.route(after: .missing(.unreachable), prompt: prompt)
+          == .noConnection(prompt, says: .noConnectionScreen))
       #expect(
-        Decisions.route(after: .missing(.sayingNothing), prompt: prompt) == .noConnection(prompt))
+        Decisions.route(after: .missing(.sayingNothing), prompt: prompt)
+          == .noConnection(prompt, says: .noConnectionScreen))
+      #expect(
+        Decisions.route(after: .missing(.otherForm), prompt: prompt)
+          == .noConnection(prompt, says: .otherForm))
     }
   }
 
@@ -112,12 +117,14 @@ struct DecisionsTests {
   }
 
   let endsSaying: [(SealEnd, Message)] = [
-    (.unreachable, .noConnectionToLock), (.damaged, .keyringUnusable), (.failed, .couldNotLock),
+    (.unreachable, .noConnectionToLock), (.otherForm, .otherForm), (.damaged, .keyringUnusable),
+    (.failed, .couldNotLock),
   ]
 
   @Test func aSealEndsOnAReadOfTheRecordThatHoldsNone() {
     #expect(Decisions.sealEnd(.none) == .noRecord)
     #expect(Decisions.sealEnd(.unreachable) == .unreachable)
+    #expect(Decisions.sealEnd(.otherForm) == .otherForm)
     #expect(Decisions.sealEnd(.sayingNothing) == .failed)
     #expect(
       Decisions.sealEnd(verificationFailed: NotesCrypto.Error.authenticationFailed) == .refused)
@@ -220,7 +227,7 @@ struct DecisionsTests {
       #expect(end(row, .session("pw")) == row.end)
       #expect(end(row, .typed("pw")) == row.end)
     }
-    for failure: SealEnd in [.failed, .unreachable, .damaged] {
+    for failure: SealEnd in [.failed, .unreachable, .otherForm, .damaged] {
       let row: Row = (failure, true, false, .lockedElsewhere)
       #expect(end(row, .session("pw")) == .lockedElsewhere)
       #expect(end(row, .typed("pw")) == failure, "the sheet is there to try again")
@@ -249,13 +256,19 @@ struct DecisionsTests {
   }
 
   @Test
-  func aReadThatFailedForTransportAloneLeavesTheRecordUnreachableAndAnyOtherFailureSaysNothing() {
+  func aReadThatFailedSaysTheServerIsOutOfReachOrOfAnotherFormAndAnyOtherFailureSaysNothing() {
     #expect(Decisions.recordAnswer(readFailed: NotesAPIError.network) == .missing(.unreachable))
+    #expect(Decisions.recordAnswer(readFailed: NotesAPIError.otherForm) == .missing(.otherForm))
     #expect(
       Decisions.recordAnswer(readFailed: NotesAPIError.serverError(500)) == .missing(.sayingNothing)
     )
     #expect(
       Decisions.recordAnswer(readFailed: NotesAPIError.badResponse) == .missing(.sayingNothing))
+  }
+
+  @Test func aServerOfAnotherFormIsNotSaidToBeOutOfReach() {
+    #expect(Decisions.noConnectionTitle(over: .otherForm) == .cantUseServer)
+    #expect(Decisions.noConnectionTitle(over: .noConnectionScreen) == .cantReachServer)
   }
 
   @Test func onlyARefusedKeyringSaysThePasswordIsStaleAndOnlyADamagedOneSaysItIsUnusable() {
@@ -266,16 +279,19 @@ struct DecisionsTests {
     #expect(Decisions.keyringCheck(unwrapFailed: NotesCrypto.Error.kdfFailed(-1)) == .unknown)
   }
 
-  @Test func aKeyringPutThatFailedForTransportAloneSaysToConnectOnceTheReadSaysNothingLanded() {
-    for putError in [
-      NotesAPIError.network, NotesAPIError.serverError(500), NotesAPIError.badResponse,
+  @Test func aKeyringPutThatFailedSaysWhyOnceTheReadSaysNothingLanded() {
+    for (putError, sentence) in [
+      (NotesAPIError.network, Message.noConnection), (.otherForm, .otherForm),
+      (.serverError(500), .couldNotChangePassword), (.badResponse, .couldNotChangePassword),
     ] {
       #expect(
         Decisions.lostPutFailure(putError: putError, keyring: .opens) == nil, "the PUT was taken")
-      for keyring: Decisions.KeyringCheck in [.refuses, .unusable, .unreachable, .unknown] {
+      for keyring: Decisions.KeyringCheck in [
+        .refuses, .unusable, .unreachable, .otherForm, .unknown,
+      ] {
         #expect(
           Decisions.lostPutFailure(putError: putError, keyring: keyring)
-            == (putError == .network ? .noConnection : .couldNotChangePassword))
+            == sentence)
       }
     }
   }
@@ -325,10 +341,11 @@ struct DecisionsTests {
     (KeyPassword.typed("pw"), Decisions.KeyringCheck.opens, PasswordEdit.adopt("pw")),
     (.typed("pw"), .refuses, .keep),
     (.typed("pw"), .unusable, .keep), (.typed("pw"), .unreachable, .keep),
-    (.typed("pw"), .unknown, .keep),
+    (.typed("pw"), .otherForm, .keep), (.typed("pw"), .unknown, .keep),
     (.session("pw"), .refuses, .stale("pw")), (.session("pw"), .opens, .keep),
     (.session("pw"), .unusable, .keep),
-    (.session("pw"), .unreachable, .keep), (.session("pw"), .unknown, .keep),
+    (.session("pw"), .unreachable, .keep), (.session("pw"), .otherForm, .keep),
+    (.session("pw"), .unknown, .keep),
   ])
   func aRecordCheckAdoptsATypedPasswordItOpensUnderAndDropsTheSessionsOwnItRefusesAndElseLeavesIt(
     password: KeyPassword, check: Decisions.KeyringCheck, edit: PasswordEdit
@@ -339,7 +356,7 @@ struct DecisionsTests {
   @Test(arguments: [
     (Decisions.KeyringCheck.opens, OpenEnd.refused(adopting: "typed")), (.refuses, .wrongPassword),
     (.unknown, .unconfirmed(.couldNotUnlock)), (.unusable, .unconfirmed(.keyringUnusable)),
-    (.unreachable, .unconfirmed(.noConnection)),
+    (.unreachable, .unconfirmed(.noConnection)), (.otherForm, .unconfirmed(.otherForm)),
   ])
   func aTypedPasswordTheNoteRefusesIsIncorrectOnlyWhenTheKeyringRefusesItToo(
     check: Decisions.KeyringCheck, end: OpenEnd
@@ -350,6 +367,7 @@ struct DecisionsTests {
   @Test func aChangeEndsOnAReadOfTheRecordThatHoldsNone() {
     #expect(Decisions.changeEnd(.none) == .noRecord)
     #expect(Decisions.changeEnd(.unreachable) == .failed(.noConnection))
+    #expect(Decisions.changeEnd(.otherForm) == .failed(.otherForm))
     #expect(Decisions.changeEnd(.sayingNothing) == .failed(.couldNotChangePassword))
   }
 
@@ -453,7 +471,8 @@ struct DecisionsTests {
     #expect(Message.wrongPassword.clearsTypedPassword)
     #expect(Message.lockedWithAnotherPassword.clearsTypedPassword)
     for kept: Message in [
-      .changedElsewhere, .noConnection, .noConnectionToLock, .couldNotLock, .couldNotChangePassword,
+      .changedElsewhere, .noConnection, .otherForm, .noConnectionToLock, .couldNotLock,
+      .couldNotChangePassword,
       .couldNotSetUp, .keyringUnusable, .unlockNoteUnreadable, .changeNotFinished,
       .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock,
       .changedLeftNotes(updatedAt: [1], now: 2, locale: english, calendar: utc),
@@ -536,8 +555,11 @@ struct DecisionsTests {
     #expect(
       Decisions.changePasswordPane(.setup(FormState())) == .unavailable(.changePasswordNeedsSetup))
     #expect(
-      Decisions.changePasswordPane(.noConnection(.firstDevice))
+      Decisions.changePasswordPane(.noConnection(.firstDevice, says: .noConnectionScreen))
         == .unavailable(.changePasswordNeedsConnection))
+    #expect(
+      Decisions.changePasswordPane(.noConnection(.firstDevice, says: .otherForm))
+        == .unavailable(.otherForm))
     for route: Route in [.launching, .unlock(.firstDevice, keyring, FormState()), .ending] {
       #expect(Decisions.changePasswordPane(route) == .unavailable(.changePasswordNeedsUnlock))
     }

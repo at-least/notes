@@ -291,8 +291,8 @@ final class NotesUITests: XCTestCase {
     static var anotherKey: String {
       let json =
         "{\"format\":1,\"keyID\":\"0123456789abcdef\",\"kdf\":\"pbkdf2-sha256\",\"iterations\":100,"
-        + "\"wraps\":{\"password\":{\"salt\":\"AAAAAAAAAAAAAAAAAAAAAA==\","
-        + "\"sealed\":\"\(Data(repeating: 0, count: 60).base64EncodedString())\"}}}"
+        + "\"salt\":\"AAAAAAAAAAAAAAAAAAAAAA==\","
+        + "\"sealed\":\"\(Data(repeating: 0, count: 60).base64EncodedString())\"}"
       return Data(json.utf8).base64EncodedString()
     }
   }
@@ -312,12 +312,23 @@ final class NotesUITests: XCTestCase {
     var notes = state["notes"] as? [String: [String: Any]] ?? [:]
     let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
     notes[id] = [
-      "version": 1, "seq": nextSeq, "deleted": false, "blob": blob, "updatedAt": updatedAt,
+      "versions": ["e1": 1], "saveNumber": 1, "seq": nextSeq, "deleted": false, "blob": blob,
+      "updatedAt": updatedAt,
     ]
     state["notes"] = notes
     state["nextSeq"] = nextSeq
     try writeServerState(state)
     return nextSeq
+  }
+
+  /// `row` as another device's save of it leaves it, but for what that save put in.
+  private func savedOnceMore(_ row: [String: Any], seq: Int) -> [String: Any] {
+    var row = row
+    let number = (row["saveNumber"] as? Int ?? 0) + 1
+    row["saveNumber"] = number
+    row["versions"] = ["e1": number]
+    row["seq"] = seq
+    return row
   }
 
   /// A keyring call the fake server keeps waiting until the test releases it.
@@ -426,11 +437,11 @@ final class NotesUITests: XCTestCase {
 
   /// A push later than the one that left `earlier`.
   private func waitForAPush(after earlier: [String: [String: Any]]) -> Bool {
-    func version(_ notes: [String: [String: Any]], _ id: String) -> Int {
-      notes[id]?["version"] as? Int ?? 0
+    func saves(_ notes: [String: [String: Any]], _ id: String) -> Int {
+      notes[id]?["saveNumber"] as? Int ?? 0
     }
     func isLater(_ notes: [String: [String: Any]]) -> Bool {
-      notes.keys.contains { version(notes, $0) > version(earlier, $0) }
+      notes.keys.contains { saves(notes, $0) > saves(earlier, $0) }
     }
     return pollServerNotes(until: isLater).map(isLater) == true
   }
@@ -568,7 +579,7 @@ final class NotesUITests: XCTestCase {
     editor.typeText("D")
     let pushed = try XCTUnwrap(
       waitForServerPush()?.values.first, "the typed note never reached the fake server")
-    XCTAssertEqual(pushed["version"] as? Int, 1, "the stamp read is a later push's")
+    XCTAssertEqual(pushed["saveNumber"] as? Int, 1, "the stamp read is a later push's")
     let stamp = try XCTUnwrap(pushed["updatedAt"] as? Int, "the pushed row has no stamp")
     let waited = Double(stamp) / 1_000 - beforeTheKey.timeIntervalSince1970
     XCTAssertGreaterThanOrEqual(
@@ -826,11 +837,10 @@ final class NotesUITests: XCTestCase {
     var state = try XCTUnwrap(readServerState())
     var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
     let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
-    var row = try XCTUnwrap(notes[id], "the server state lost the note row")
     let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+    var row = savedOnceMore(
+      try XCTUnwrap(notes[id], "the server state lost the note row"), seq: nextSeq)
     row["blob"] = "AAAA"
-    row["seq"] = nextSeq
-    row["version"] = (row["version"] as? Int ?? 0) + 1
     notes[id] = row
     state["notes"] = notes
     state["nextSeq"] = nextSeq
@@ -955,11 +965,12 @@ final class NotesUITests: XCTestCase {
     var state = try XCTUnwrap(readServerState(), "server state unreadable at rewrite time")
     var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
     let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
-    var liveRow = try XCTUnwrap(capturedNotes[id], "the captured state lost the note row")
-    liveRow["deleted"] = false
-    liveRow["version"] = (liveRow["version"] as? Int ?? 0) + 2
     let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
-    liveRow["seq"] = nextSeq
+    var liveRow = savedOnceMore(
+      try XCTUnwrap(notes[id], "the server state lost the note row"), seq: nextSeq)
+    let capturedRow = try XCTUnwrap(capturedNotes[id], "the captured state lost the note row")
+    liveRow["deleted"] = false
+    liveRow["blob"] = capturedRow["blob"]
     state["nextSeq"] = nextSeq
     notes[id] = liveRow
     state["notes"] = notes
@@ -1661,12 +1672,11 @@ final class NotesUITests: XCTestCase {
       var state = try XCTUnwrap(readServerState(), "server state unreadable at the rewrite")
       var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
       let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
-      var serverRow = try XCTUnwrap(notes[id], "the server state lost the note row")
       let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+      var serverRow = savedOnceMore(
+        try XCTUnwrap(notes[id], "the server state lost the note row"), seq: nextSeq)
       serverRow["deleted"] = true
       serverRow["blob"] = NSNull()
-      serverRow["seq"] = nextSeq
-      serverRow["version"] = (serverRow["version"] as? Int ?? 0) + 1
       notes[id] = serverRow
       state["notes"] = notes
       state["nextSeq"] = nextSeq
@@ -1724,12 +1734,11 @@ final class NotesUITests: XCTestCase {
       var state = try XCTUnwrap(readServerState(), "server state unreadable at the delete")
       var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
       let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
-      var serverRow = try XCTUnwrap(notes[id], "the server state lost the note row")
       let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+      var serverRow = savedOnceMore(
+        try XCTUnwrap(notes[id], "the server state lost the note row"), seq: nextSeq)
       serverRow["deleted"] = true
       serverRow["blob"] = NSNull()
-      serverRow["seq"] = nextSeq
-      serverRow["version"] = (serverRow["version"] as? Int ?? 0) + 1
       notes[id] = serverRow
       state["notes"] = notes
       state["nextSeq"] = nextSeq
@@ -2607,7 +2616,8 @@ final class NotesUITests: XCTestCase {
       var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
       let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
       notes[Self.arrivingLockedNoteID] = [
-        "version": 1, "seq": nextSeq, "deleted": false, "blob": Self.arrivingLockedNoteBlob,
+        "versions": ["e1": 1], "saveNumber": 1, "seq": nextSeq, "deleted": false,
+        "blob": Self.arrivingLockedNoteBlob,
         "updatedAt": Int(Date.now.timeIntervalSince1970 * 1000) - 3_600_000,
       ]
       state["notes"] = notes

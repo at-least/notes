@@ -1,4 +1,6 @@
+import CryptoKit
 public import Foundation
+import NotesAPI
 
 /// What a note that is there holds.
 public enum Content: Equatable, Sendable {
@@ -76,17 +78,20 @@ struct StoredNote: Equatable, Sendable {
   let id: String
   let body: Body
   let updatedAt: Int
-  let base: Int
-  let isWaiting: Bool
+  /// What this content was made from.
+  let base: SavedVersions
+  let waiting: Waiting
+  /// The blobs that were put for this note and got no answer: the server may hold any of them.
+  let sent: [SentHash]
   let revision: Int
 
   /// The note, where it is there.
   var note: Note? {
     guard case .living(let content) = body else { return nil }
-    return Note(id: id, content: content, updatedAt: updatedAt, isWaiting: isWaiting)
+    return Note(id: id, content: content, updatedAt: updatedAt, isWaiting: waiting != .no)
   }
 
-  /// The revision of a row the sync inserts (a pulled note, a push's conflict copy, the first-upload tombstone). The app's
+  /// The revision of a row the sync inserts (a pulled note, a conflict copy). The app's
   /// writes take 1 and up from the store's counter, never a value used before, so a sync's guard read before an
   /// app write never matches the row that write left.
   static let syncInsertRevision = 0
@@ -97,7 +102,40 @@ public struct DeletedNote: Equatable, Sendable {
   public let id: String
   let content: Content
   let updatedAt: Int
-  let base: Int
+  let base: SavedVersions
+  let sent: [SentHash]
+}
+
+/// What a note has to send, by the names its column holds.
+enum Waiting: String, Equatable, Sendable {
+  case no
+  /// A change of the person's that no accepted save has caught up with.
+  case edited
+  /// The same text sealed under another password. A note that is `edited` stays so.
+  case rewrapped
+  /// Nothing changed, but the server no longer has this version.
+  case lost
+}
+
+/// The SHA-256 of a blob on the wire, in hex. A note is sealed anew at each put, so it names one put and no text.
+struct SentHash: Equatable, Hashable, Codable, Sendable {
+  private let hex: String
+
+  init(of blob: Data) {
+    hex = SHA256.hash(data: blob).map { byte in
+      let digits = String(byte, radix: 16)
+      return digits.count == 1 ? "0" + digits : digits
+    }.joined()
+  }
+
+  init(from decoder: any Decoder) throws {
+    hex = try decoder.singleValueContainer().decode(String.self)
+  }
+
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(hex)
+  }
 }
 
 /// One line of Markdown as the app reads it: inline syntax (AttributedString's inline parser) and a `#`–`###` heading

@@ -24,7 +24,7 @@ private let storeDirectory: URL = {
   else {
     fatalError("the system names no Application Support folder to keep the notes in")
   }
-  return support.appendingPathComponent("Notes", isDirectory: true)
+  return support.appendingPathComponent("com.newlix.notesapp", isDirectory: true)
 }()
 
 @main
@@ -238,8 +238,8 @@ private struct AppRootView: View {
       switch model.route {
       case .launching:
         ProgressView()
-      case .noConnection:
-        noConnectionView
+      case .noConnection(_, says: let sentence):
+        noConnectionView(says: sentence)
       case .setup(let form):
         SetupView(model: model, form: form)
       case .unlock(let prompt, _, let form):
@@ -270,12 +270,13 @@ private struct AppRootView: View {
     }
   #endif
 
-  @ViewBuilder
-  private var noConnectionView: some View {
+  private func noConnectionView(says sentence: Message) -> some View {
     ContentUnavailableView {
-      Label("Can't Reach the Server", systemImage: "network.slash")
+      Label(
+        Decisions.noConnectionTitle(over: sentence).text,
+        systemImage: "network.slash")
     } description: {
-      Text(Message.noConnectionScreen.text)
+      Text(sentence.text)
     }
   }
 }
