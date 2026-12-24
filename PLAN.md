@@ -958,7 +958,8 @@ What is kept, and the query that reads it:
   and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy a push wrote.
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
   did not open, a lost session. `store`: each store refusal with the store's error (a value a row holds is left
-  out), a conflict copy an edit wrote or a note it brought back (Editing), an edit that was not written, with why, and
+  out), a conflict copy an edit wrote or a note it brought back (Editing), an edit that was not written, with why, a Lock
+  press that found its note locked by another device (the failures of a lock go to `session`), and
   each call that did not take the removed texts out of the store's files, with what held them.
   `keychain`: a failed read or add with its OSStatus. No password, key, note text, title or blob.
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the

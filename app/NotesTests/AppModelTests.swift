@@ -128,8 +128,10 @@ struct AppModelTests {
     return model
   }
 
+  /// The app's own sync two seconds after an edit does not come: it could land between two steps of a test.
   private func relaunched(idiom: Idiom = .phone) async throws -> AppModel {
-    let model = try await openModel(keychain: keychain, idiom: idiom)
+    let model = try await openModel(
+      keychain: keychain, idiom: idiom, waits: Self.waitsWithNoSyncAfterAnEdit)
     await model.start()
     guard screen(model) == "ready" else { throw DidNot("the relaunch ended on \(screen(model))") }
     return model
@@ -2979,7 +2981,7 @@ struct AppModelTests {
   private func pressLockAsAnotherDevicesLockArrives(
     _ press: LockOfTypedText = .pressedAfterTheKey
   ) async throws -> (model: AppModel, id: String, lockedElsewhere: Data, release: () -> Void) {
-    var model = try await launched()
+    var model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let id = try await noted(model, "A")
     await model.syncNow()
     if press == .pressedAfterTheKeyWithThePasswordAskedFor {
@@ -3646,8 +3648,18 @@ struct AppModelTests {
 
     let other = try await otherStore()
     let open = Task { await model.openLockedNote(id: id, password: "pw") }
-    while model.detail?.lockedLine?.isWorking != true { await Task.yield() }
-    // The open is back on the main actor, to look at the row again, only once the row has moved
+    let bound = Duration.seconds(60)
+    let began = ContinuousClock.now
+    // A yield and no sleep: the derivation could end within one
+    while model.detail?.lockedLine?.isWorking != true {
+      guard ContinuousClock.now - began < bound else {
+        throw DidNot(
+          "waited \(bound) for the typed unlock to say that it works, which did not come")
+      }
+      await Task.yield()
+    }
+    // The open comes back to the main actor twice, with its first read of the row and with its look at the row again, and
+    // the second time only once the row has moved
     holdTheMainActor {
       _ = try? await other.replaceLockedBlobs(
         [BlobChange(id: id, expected: before, blob: moved)], now: 1)

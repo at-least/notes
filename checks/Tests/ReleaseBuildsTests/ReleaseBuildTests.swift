@@ -56,6 +56,25 @@ private func inFolder(_ work: (String) throws -> Void) throws {
     }
   }
 
+  @Test func aReleaseBuildIsRemovedOnceItWasLookedAtRefusedOrNot() throws {
+    for isRefused in [false, true] {
+      try inFolder { folder in
+        let path = "\(folder)/Notes.app"
+        try app(in: path, holding: ["Notes"])
+        var looked = false
+        func look() throws {
+          try removing(app: path) { app in
+            looked = FileManager.default.fileExists(atPath: "\(app)/\(Self.program)")
+            if isRefused { throw Refused("refused") }
+          }
+        }
+        if isRefused { #expect(throws: Refused.self) { try look() } } else { try look() }
+        #expect(looked, "it was gone before the look")
+        #expect(!FileManager.default.fileExists(atPath: path), "refused: \(isRefused)")
+      }
+    }
+  }
+
   /// An app's Info.plist, as macOS or iOS keeps it, with `host` as its server's.
   private func plist(in folder: String, at path: String, host: String?) throws {
     let file = URL(filePath: "\(folder)/\(path)")

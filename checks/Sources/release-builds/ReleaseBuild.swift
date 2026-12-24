@@ -29,12 +29,27 @@ func refuseAWrongRelease(
     throw Refused(
       "\(output)\nthe Release build of \(scheme) ended with \(end): mend each error above")
   }
-  let app = try builtApp(words + ["Release"])
-  try refuseUITestCode(inReleaseApp: app)
-  try refuseAnotherServer(than: serverHost, inReleaseApp: app)
+  try removing(app: builtApp(words + ["Release"])) { app in
+    try refuseUITestCode(inReleaseApp: app)
+    try refuseAnotherServer(than: serverHost, inReleaseApp: app)
+  }
   // Given no word at all, as an empty one would hide a host that the project gives a Release build by itself
   let (endWithNone, outputWithNone) = try attempt(release + ["build"])
   try refuseABuildWithNoServer(of: scheme, ended: endWithNone, saying: outputWithNone)
+}
+
+/// Removes the app at `path` once `look` has ended, refused or not: a finished Release app that asks `serverHost` for its
+/// notes is not to lie where a person can start it.
+func removing(app path: String, after look: (String) throws -> Void) throws {
+  defer {
+    do {
+      try FileManager.default.removeItem(atPath: path)
+      print("removed the Release build \(path), which asks \(serverHost)")
+    } catch {
+      print("the Release build \(path), which asks \(serverHost), was not removed: \(error)")
+    }
+  }
+  try look(path)
 }
 
 /// Refuses an app whose Info.plist does not name `host`, which the build was given.
