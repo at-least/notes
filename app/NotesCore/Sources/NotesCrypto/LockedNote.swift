@@ -31,6 +31,10 @@ public struct LockedNote: Sendable, Equatable {
 
   public var isConflictCopy: Bool { form == .conflictCopy }
 
+  /// The salt, the iteration count and the wrapped key: an edit and a conflict copy keep it, a lock under another password
+  /// has another.
+  public var wrap: Data { Data(bytes.dropFirst().prefix(NotesCrypto.lockedHeaderLength)) }
+
   /// The same lock for a new note: it opens with the password this one was locked with.
   public func asConflictCopy() -> LockedNote {
     LockedNote(form: .conflictCopy, rest: bytes.dropFirst())
@@ -58,7 +62,7 @@ extension NotesCrypto {
   private static let noteKeyLength = 32
   private static let gcmTagLength = 16
   static let lockedWrapLength = gcmNonceLength + noteKeyLength + gcmTagLength
-  private static let lockedHeaderLength = saltLength + lockedIterationsLength + lockedWrapLength
+  static let lockedHeaderLength = saltLength + lockedIterationsLength + lockedWrapLength
   private static let lockedKeyAAD = Data("notes/v1/locked/key".utf8)
   private static let lockedTextAAD = Data("notes/v1/locked/text".utf8)
 

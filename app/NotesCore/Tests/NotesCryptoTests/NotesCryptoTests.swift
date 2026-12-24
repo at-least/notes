@@ -322,6 +322,18 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
   #expect(try NotesCrypto.sealLockedNote("secret", key: underANewPassword).isConflictCopy)
 }
 
+/// The app names a note that a password change left by its wrap.
+@Test func anEditAndAConflictCopyKeepTheWrapAndANewPasswordMakesAnother() throws {
+  let (note, _) = try locked()
+  let opened = try NotesCrypto.unlockLockedNote(note, password: password)
+  #expect(try NotesCrypto.sealLockedNote("typed on", key: opened.key).wrap == note.wrap)
+  #expect(note.asConflictCopy().wrap == note.wrap)
+  for next in ["new password 34", password] {
+    let key = try NotesCrypto.makeLockedNoteKey(password: next, toReseal: note)
+    #expect(try NotesCrypto.sealLockedNote("secret", key: key).wrap != note.wrap)
+  }
+}
+
 @Test func aLockedNoteGoesOnTheWireUnderTheMasterKeyBoundToItsID() throws {
   let key = NotesCrypto.makeMasterKey()
   let (note, _) = try locked()

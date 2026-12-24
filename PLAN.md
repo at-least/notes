@@ -401,21 +401,25 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   - A locked row that changed or arrived while the change ran, and one that did not open under the current password
     (sealed under a third one, or in a format this build does not read), is settled after the commit: opened under the
     current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. Which these are,
-    the commit's own transaction answers by their ids; the settle reads each row at its turn, and one that moved while
-    its key was derived once more. A note that is open is sealed from the text its open copy holds by the turn of the
-    write. One that opens under the new password already (locked since a commit the store refused) is left alone and not
-    named. One that opens under neither, whose row moved again under the settle, or whose write the store refuses, never
-    fails the change: it is left as it is, the log says why, and it is named, by what its row holds by then, by one
-    sentence for all three kinds: "Notes changed the password. One locked note still has the password it was locked
-    with: the one last edited {date}. To move it to the new password, open it with that password." (for several: "{n}
-    locked notes still have the password they were locked with: the ones last edited {d1}, {d2}. To move them to the new
-    password, open each with that password."); each date is the relative one its list row shows. The sentence stands in
-    the attention line (Status), red. A change that leaves notes is finished all the same, and the form closes saying
-    nothing. A finished change, whether it left notes or not, starts the short sync any write starts (Sync, When), so
-    the notes it moved upload with no further trigger.
+    the commit's own transaction answers by their ids, and once those are done the settle asks the store for locked
+    notes it has not seen (a conflict copy made meanwhile, a note whose delete was undone), until there is none; it
+    reads each row at its turn, and one that moved while its key was derived once more. A note that is open is sealed
+    from the text its open copy holds by the turn of the write. One that opens under the new password already (locked
+    since a commit the store refused) is left alone and not named. One that opens under neither, whose row moved again
+    under the settle, or whose write the store refuses, never fails the change: it is left as it is, the log says why,
+    and it is named, by what its row holds by then, by one sentence for all three kinds: "Notes changed the password.
+    One locked note still has the password it was locked with: the one last edited {date}. To move it to the new
+    password, open it with that password." (for several: "{n} locked notes still have the password they were locked
+    with: the ones last edited {d1}, {d2}. To move them to the new password, open each with that password."); each date
+    is the relative one its list row shows. The sentence stands in the attention line (Status), red. A change that
+    leaves notes is finished all the same, and the form closes saying nothing. A finished change, whether it left notes
+    or not, starts the short sync any write starts (Sync, When), so the notes it moved upload with no further trigger.
   - Each write that moves a note to another password (the commit, each note's settle, the move at an open below) is one
     act of the chain with its landing (Order), its derivations before it: a key typed meanwhile is written behind it,
     under the key it left. A change works on `notesMovedAtOnce` notes side by side.
+  - Once a change has moved the notes, a locked note that is there again (an Undo, a key typed as another device's delete
+    of it arrived) is looked at when no change runs, by one derivation, and named by the same sentence where it does not
+    open under the session's password: it was not there as the notes were moved.
   - A locked note that opens under a typed password while the session holds its own, verified one is moved at that
     open, once one keyring read confirms the session's password is still the account's (one KDF; another device may
     have changed it since): sealed under the session's password (one KDF) and written with a compare-and-swap on the
@@ -729,10 +733,10 @@ words are the first of these that stands: a sync failure's message (red where th
 stopped, secondary where the next sync heals it), the store's refusal of a create, delete or undo, or of a read
 while no note is open (red; a refused restore's sentence stands where "Note deleted." stood, the button kept), a kept
 commit's sentence (Crypto, Change Password; secondary: it lands with no action of the user's), the
-sentence naming the locked notes a password change left on the old password (red; it names the notes still in the list,
-locked and unmoved since the change (the blob it was left with: a pull that rewraps it, its date kept, moves it), so
-a delete, an undo and a pull that moves a row change it with no action of
-their own; a change that finishes remakes it, one that fails leaves it, a relaunch ends it, and it yields to every
+sentence naming the locked notes a password change left on the old password (red; it names each locked note in the list
+whose blob has the wrap of a left one: what is typed into it, a conflict copy of it and an undone delete keep the wrap,
+and a move to another password, here or on another device, makes another; so a delete, an undo and a pull change it with
+no action of their own; a change that fails leaves it, a relaunch ends it, and it yields to every
 line above), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the
 Undo button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a delete's
 five seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and
@@ -753,8 +757,8 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   that opens the notes afresh; no loop — a store does not heal by itself.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the Edit menu's Delete too, with a
-  five-second Undo offer — a locked note like any
-  other, whether the session holds a copy open or not (the delete closes the copy); the Undo brings it back
+  five-second Undo offer, which ends as Undo is pressed and stands again where the store refuses it — a locked note
+  like any other, whether the session holds a copy open or not (the delete closes the copy); the Undo brings it back
   (Editing) and selects it at once when the delete had cleared the selection: a locked one shows its locked state, the
   prompt or the automatic open, with no wait for a sync) and a
   plain-text Markdown editor with a Preview toggle that every change of the selection, and New Note, turns back to the

@@ -209,7 +209,7 @@ private struct AttentionRow: View {
       if model.undoOffer != nil {
         Spacer()
         Button {
-          model.act { await model.undoDelete() }
+          model.undoDelete()
         } label: {
           // The frame is the target.
           #if os(iOS)

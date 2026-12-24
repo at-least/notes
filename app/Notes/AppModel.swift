@@ -397,12 +397,6 @@ struct UndoOffer: Equatable {
   let token = UUID()
 }
 
-/// A note a change left on the password it was locked with, named while its row holds the blob the change left.
-struct LeftNote: Equatable {
-  let id: String
-  let blob: LockedNote
-}
-
 enum StoreRefusal: Equatable {
   case create
   case delete
@@ -722,7 +716,7 @@ struct Session {
   var change = ChangeForm()
   var keptCommit: KeptCommit?
   /// A kept commit's write and settle while they run: a change pressed meanwhile waits for them.
-  var commitLanding: Task<Bool, Never>?
+  var commitLanding: Task<Void, Never>?
   var undoOffer: UndoOffer?
   var storeRefusal: StoreRefusal?
   var status: SyncStatus = .idle
@@ -752,8 +746,12 @@ enum Idiom {
 @Observable
 final class AppModel {
   private(set) var route: Route = .launching
-  /// Outlives a stale key; a relaunch ends it.
-  private var leftNotes: [LeftNote] = []
+  /// The wraps of the locked notes that a password change left on the password they were locked with. What is typed into
+  /// such a note, an undone delete and a conflict copy of it keep its wrap, so it is named as long as the list has it; a
+  /// move to another password makes another wrap. Outlives a stale key; a relaunch ends it.
+  private var leftWraps: Set<Data> = []
+  /// Whether a password change has moved the locked notes since the launch. No view reads it.
+  @ObservationIgnored private var haveNotesMoved = false
   /// Bumped by every entry to a route: a result that began under another generation lands nothing.
   private var routeGeneration: UInt = 0
   /// The number of the last read of the list issued. The store reads side by side, so a later read may land
@@ -951,9 +949,8 @@ final class AppModel {
   }
 
   private func leftNotesStillInList(_ notes: [Note]) -> [Int] {
-    leftNotes.compactMap { left in
-      notes.first { $0.id == left.id && $0.blob == left.blob }?.updatedAt
-    }
+    guard !leftWraps.isEmpty else { return [] }
+    return notes.filter { $0.blob.map { leftWraps.contains($0.wrap) } == true }.map(\.updatedAt)
   }
 
   private func isSealedHere(_ id: String) -> Bool {
@@ -1229,14 +1226,17 @@ final class AppModel {
   private func landKeptCommit(_ generation: UInt) async {
     guard generation == routeGeneration, let session else { return }
     if let landing = session.commitLanding {
-      _ = await landing.value
+      await landing.value
       return
     }
     guard let kept = session.keptCommit else { return }
-    let landing = Task { await self.commit(kept, generation) }
+    let landing = Task {
+      _ = await self.commit(kept, generation)
+      // By the task that is waited for: whoever waits for the landing's end finds none that runs
+      land(generation) { $0.commitLanding = nil }
+    }
     land(generation) { $0.commitLanding = landing }
-    _ = await landing.value
-    land(generation) { $0.commitLanding = nil }
+    await landing.value
   }
 
   private func runChange(current: String, new: String, _ generation: UInt) async {
@@ -1333,6 +1333,7 @@ final class AppModel {
   private static let notesMovedAtOnce = 4
 
   /// What `work` makes of each of `ids`, but for the nils, in no set order.
+  @discardableResult
   private func moving<Answer: Sendable>(
     _ ids: [String], _ work: @escaping @MainActor (String) async -> Answer?
   ) async -> [Answer] {
@@ -1396,18 +1397,19 @@ final class AppModel {
     await readList(generation)
     await setUpDetail(generation)
     scheduleSync(generation)
-    let left = await settle(others, kept: kept, generation)
+    await settle(others.leftAsTheyWere, movedAlready: others.moved, kept: kept, generation)
     guard generation == routeGeneration else { return false }
-    leftNotes = left
     await readList(generation)
     await setUpDetail(generation)
     scheduleSync(generation)
     return true
   }
 
-  /// The commit's write and its landing: the ids of the locked notes it left as they were, or nil where the store refused
-  /// it and the session keeps it, or ended.
-  private func writeCommit(_ kept: KeptCommit, _ generation: UInt) async -> [String]? {
+  /// The commit's write and its landing: the ids of the locked notes it left as they were and of those it moved, or nil
+  /// where the store refused it and the session keeps it, or ended.
+  private func writeCommit(_ kept: KeptCommit, _ generation: UInt) async -> (
+    leftAsTheyWere: [String], moved: [String]
+  )? {
     guard generation == routeGeneration else { return nil }
     let written: [Note]
     let others: [String]
@@ -1420,6 +1422,7 @@ final class AppModel {
       land(generation) { $0.keptCommit = kept }
       return nil
     }
+    haveNotesMoved = true
     land(generation) { session in
       session.keptCommit = nil
       session.adopt(written, movedBy: kept.notes)
@@ -1427,25 +1430,38 @@ final class AppModel {
       let isRelocked = session.selected?.locked?.isRelocked == true
       session.selected?.locked = isRelocked ? LockedState(isRelocked: true) : nil
     }
-    return others
+    return (others, written.map(\.id))
   }
 
-  /// Moves the locked notes that the commit left as they were; the answered ones stay on the password they were locked
-  /// with.
-  private func settle(_ ids: [String], kept: KeptCommit, _ generation: UInt) async -> [LeftNote] {
-    await moving(ids) { id in await self.settle(id, kept: kept, generation) }
+  /// Moves the locked notes that the commit left as they were, and each that is there only since: a conflict copy, a note
+  /// whose delete was undone.
+  private func settle(
+    _ others: [String], movedAlready moved: [String], kept: KeptCommit, _ generation: UInt
+  ) async {
+    var seen = Set(moved)
+    var ids = others
+    repeat {
+      await moving(ids) { id in await self.settle(id, kept: kept, generation) }
+      seen.formUnion(ids)
+      do {
+        ids = try await store.lockedNoteIDs().filter { !seen.contains($0) }
+      } catch {
+        storeLog.error(
+          "a change did not look for the notes locked while it ran: \(String(describing: error), privacy: .public)"
+        )
+        break
+      }
+    } while !ids.isEmpty && generation == routeGeneration
   }
 
-  /// Nil where the note is on the new password, or is no locked note any more.
+  /// Names the note where it stays on the password it was locked with.
   ///
   /// A note that moves while its key is derived is taken once more, from what its row holds by then.
-  private func settle(_ id: String, kept: KeptCommit, _ generation: UInt) async -> LeftNote? {
+  private func settle(_ id: String, kept: KeptCommit, _ generation: UInt) async {
     var why = "its row moved twice while its key was derived"
-    var blob: LockedNote?
     do {
       for _ in 1...2 {
-        blob = try await lockedBlob(of: id)
-        guard let read = blob, generation == routeGeneration else { return nil }
+        guard let read = try await lockedBlob(of: id), generation == routeGeneration else { return }
         let text: String?
         if session?.openCopies[id]?.lock.blob == read {
           text = nil
@@ -1459,7 +1475,10 @@ final class AppModel {
               return nil
             }
           }
-          guard let current else { return nil }
+          guard let current else {
+            leftWraps.remove(read.wrap)
+            return
+          }
           text = current
         }
         let key = try await runCrypto {
@@ -1468,17 +1487,52 @@ final class AppModel {
         let isMoved = try await actOrThrow {
           try await self.writeSettled(id, from: read, text: text, under: key, generation)
         }
-        if isMoved { return nil }
+        if isMoved { return }
       }
-      blob = try await lockedBlob(of: id)
     } catch {
       why = String(describing: error)
     }
-    guard let blob else { return nil }
-    storeLog.error(
-      "a change left the locked note \(id, privacy: .public) on the password it was locked with: \(why, privacy: .public)"
-    )
-    return LeftNote(id: id, blob: blob)
+    await nameIfLeft(id, under: kept.new, why)
+  }
+
+  /// Names the locked note `id` where it does not open under `password`, by what its row holds now: the row may have moved
+  /// to that password since `why` was found.
+  private func nameIfLeft(_ id: String, under password: String, _ why: String) async {
+    let listed = session?.notes.first { $0.id == id }?.blob
+    let blob: LockedNote?
+    do {
+      blob = try await lockedBlob(of: id)
+    } catch {
+      logFailure(error)
+      blob = listed
+    }
+    guard let blob else { return }
+    do {
+      _ = try await runCrypto { try NotesCrypto.unlockLockedNote(blob, password: password) }
+      leftWraps.remove(blob.wrap)
+    } catch {
+      storeLog.error(
+        "a change left the locked note \(id, privacy: .public) on the password it was locked with: \(why, privacy: .public)"
+      )
+      leftWraps.insert(blob.wrap)
+    }
+  }
+
+  /// A locked note that is there again holds what was locked before it went: a change that moved the notes meanwhile did
+  /// not find it.
+  private func lookAtTheNoteThatIsBack(_ id: String, _ generation: UInt) {
+    guard haveNotesMoved else { return }
+    // No act: a change that is moving the notes has acts of its own to run first
+    Task {
+      await waitForTheChange()
+      guard generation == routeGeneration, let password = session?.password else {
+        storeLog.error(
+          "note \(id, privacy: .public) is back, and the session's password is gone that would tell whether a change left it"
+        )
+        return
+      }
+      await nameIfLeft(id, under: password, "it was not there as the change moved the notes")
+    }
   }
 
   /// The write of one settled note and its landing. `text` is nil for a note that was open: it is sealed from what its
@@ -1661,7 +1715,7 @@ final class AppModel {
 
   private func waitForTheChange() async {
     await changeWrite?.value
-    _ = await session?.commitLanding?.value
+    await session?.commitLanding?.value
   }
 
   private func logUnwrittenAtQuit() {
@@ -1719,6 +1773,7 @@ final class AppModel {
       return
     }
     var isWritten = true
+    if case .broughtBack = answer { lookAtTheNoteThatIsBack(id, generation) }
     switch answer {
     case .written(let row, let key, _), .broughtBack(let row, let key):
       run.end(storing: row.content, under: key)
@@ -2268,22 +2323,35 @@ final class AppModel {
     }
   }
 
-  func undoDelete() async {
+  /// The offer ends as Undo is pressed, so that a second press brings nothing back once more, and its timer, which can end
+  /// while the act waits for its turn, takes nothing from it.
+  func undoDelete() {
     guard let offer = session?.undoOffer else { return }
-    let generation = routeGeneration
-    do {
-      try await store.restore(offer.note, timeZone: calendar.timeZone)
-    } catch {
-      recordRefusal(.undo, error, generation)
-      return
-    }
-    land(generation) { session in
-      guard session.undoOffer?.token == offer.token else { return }
+    land(routeGeneration) { session in
       session.undoOffer = nil
       if session.storeRefusal == .undo {
         session.storeRefusal = nil
       }
     }
+    act { await self.undo(offer) }
+  }
+
+  private func undo(_ offer: UndoOffer) async {
+    let generation = routeGeneration
+    let answer: UndoAnswer
+    do {
+      answer = try await store.restore(offer.note, timeZone: calendar.timeZone)
+    } catch {
+      if session?.undoOffer == nil {
+        // An offer of its own: the timer of the one pressed runs still
+        offerUndo(
+          UndoOffer(note: offer.note, clearedSelection: offer.clearedSelection), generation)
+      }
+      recordRefusal(.undo, error, generation)
+      return
+    }
+    let id = if case .keptInCopy(let copy) = answer { copy } else { offer.note.id }
+    lookAtTheNoteThatIsBack(id, generation)
     await readList(generation)
     await setUpDetail(generation)
     guard generation == routeGeneration else { return }
