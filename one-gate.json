@@ -146,6 +146,7 @@
         {
           "step": "tests",
           "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests", "DeploymentTests"] },
+          "stops-after": 600,
           "reads": ["server", "note-put-cases.json", "scripts", "one-gate.json"]
         },
         {
@@ -153,6 +154,7 @@
           "why": "it builds the very file that scripts/deploy.sh installs, as Linux alone links the Swift runtime in",
           "only-on": "linux",
           "run": ["scripts/build-release.sh"],
+          "stops-after": 1800,
           "ships": { "files": ["server/.build/deployed/release/notes"], "tested-by": ["release-tests"] },
           "reads": ["server/Package.swift", "server/Package.resolved", "server/Sources", "scripts/build-release.sh"],
           "fix": "the release build of notes failed: mend each error above"
@@ -162,6 +164,7 @@
           "why": "NOTES_PROGRAM names the file that the step release built, which these tests run in place of the debug build",
           "only-on": "linux",
           "swift-test": { "package": "server", "targets": ["AcceptanceTests"], "suites": ["DeployedProgramTests"] },
+          "stops-after": 600,
           "environment": { "NOTES_PROGRAM": "server/.build/deployed/release/notes" },
           "needs": ["release"],
           "reads": ["server", "scripts/build-release.sh"]
@@ -258,6 +261,7 @@
             "package": "app/NotesCore",
             "targets": ["NotesCryptoTests", "NotesSyncAcceptanceTests", "NotesSyncTests"]
           },
+          "stops-after": 600,
           "reads": ["app/NotesCore", "note-put-cases.json"]
         },
         {
