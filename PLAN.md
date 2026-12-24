@@ -456,13 +456,21 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   unlock or change a password until it is repaired.") → a new keyring blob, its salt and its sealed box made anew →
   re-wrap every locked row the store holds that opens under the current password, in memory (nothing sent until every
   one is re-wrapped; a failed KDF or store read ends the change with nothing sent) → read the keyring once more, as the
-  server may have opened another database meanwhile (another keyring by then ends the change as a 409 does, one without
-  this device's notes as below) → `PUT /v1/keyring` with the version and the `epoch` of that read → commit the
-  re-wrapped blobs in one transaction. On 412, as the server was started between the two, that read is made again and
-  the way goes on by what it finds: the same keyring is put over once more. After a second 412 the read is made a last
-  time, and the same keyring still ends the change with "Notes couldn't change the password. Try again.". On 409: "Your
-  password was changed on another device. Enter that password to continue.", the session's password dropped, and nothing
-  of the notes changed. A Lock press that the keyring refused while the PUT was out has said that it couldn't lock, and
+  server may have opened another database meanwhile (another keyring by then ends the change as one that a refused PUT finds,
+  one without this device's notes as below) → `PUT /v1/keyring` with the version and the `epoch` of that read → commit the
+  re-wrapped blobs in one transaction. After a 412, as the server was started between the two, and after a 409 that read
+  is made again, and what stands decides:
+  - the very blob that was sent: the change is made, and goes on as after a 200. The refusal answers one transmission of
+    the PUT, and the system may have sent it before by itself, where a connection broke once the server had taken it;
+  - the keyring the change was made of: it is put over once more. Where it still stands after a second refusal, the change
+    ends with "Notes couldn't change the password. Try again.";
+  - another one of this device's key: "Your password was changed on another device. Enter that password to continue.",
+    the session's password dropped, and nothing of the notes changed;
+  - none, or one of another key: as below;
+  - a read that fails is said on the form as any read is, with the session's password kept, as nothing says yet whose
+    change came first.
+
+  A Lock press that the keyring refused while the PUT was out has said that it couldn't lock, and
   its line takes that sentence. The prompt of an open that it refused meanwhile takes it too, by the open's own look at
   the keyring, which waits for this answer; a prompt that stood before the change stands as it is, as its note has
   another password of its own. Other devices are unaffected: they hold the master key. A forgotten password has no path

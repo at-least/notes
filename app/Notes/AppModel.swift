@@ -1692,11 +1692,11 @@ final class AppModel {
       landChange(.failed(.couldNotChangePassword), generation)
       return
     }
+    let kept = KeptCommit(current: current, new: new, notes: rewrapped)
     // The server may have opened another database while the notes were sealed anew
-    guard let epoch = await epochToPutAChange(of: keyring, generation),
+    guard let epoch = await epochToPutAChange(updated, over: keyring, kept, generation),
       generation == routeGeneration
     else { return }
-    let kept = KeptCommit(current: current, new: new, notes: rewrapped)
     isChangeUnanswered = true
     let write = Task {
       await self.sendChange(updated, over: keyring, on: epoch, kept, generation)
@@ -1708,10 +1708,18 @@ final class AppModel {
 
   /// The epoch of one more read of the record, where that finds `keyring`, which the change was made of, standing. Where
   /// it finds anything else the change ends here, and this is nil.
-  private func epochToPutAChange(of keyring: KeyringResponse, _ generation: UInt) async -> String? {
+  ///
+  /// A put that was refused is asked about here too. The refusal answers one transmission, and the system may have sent
+  /// the put before by itself: `updated` standing there is this change, taken.
+  private func epochToPutAChange(
+    _ updated: Data, over keyring: KeyringResponse, _ kept: KeptCommit, _ generation: UInt
+  ) async -> String? {
     switch await readSessionRecord() {
     case .present(let standing, let epoch) where standing == keyring:
       return epoch
+    case .present(let standing, _) where standing.blob == updated:
+      sessionLog.log("a password change was taken by a put before the one that was refused")
+      await commitAndFinish(kept, generation)
     case .present:
       landChange(.beaten, generation)
     case .serverWithoutTheNotes:
@@ -1743,13 +1751,14 @@ final class AppModel {
       case .applied:
         return await commitAndFinish(kept, generation)
       case .conflict:
-        landChange(.beaten, generation)
-        return
+        sessionLog.log("a put of the record met another record, and what stands is read")
       case .otherEpoch:
         logAStartBeforeAPut(of: epoch)
-        guard let next = await epochToPutAChange(of: keyring, generation) else { return }
-        epoch = next
       }
+      guard let next = await epochToPutAChange(updated, over: keyring, kept, generation) else {
+        return
+      }
+      epoch = next
     }
     logFailure(ServerKeepsStarting())
     landChange(.failed(.couldNotChangePassword), generation)

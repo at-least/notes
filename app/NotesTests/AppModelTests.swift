@@ -5784,6 +5784,85 @@ struct AppModelTests {
     #expect(try await storedRows().allSatisfy { !$0.isWaiting })
   }
 
+  /// The refusal is told of the second transmission alone, by a 409, or by a 412 where the server was started between.
+  @Test(arguments: RecordPut.allCases, [false, true])
+  private func aPutOfARecordThatWasTakenBeforeItsSecondTransmissionWasRefusedHasSucceeded(
+    put: RecordPut, isStartedBetween: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    let (model, press, failure) = try await atThePut(of: put)
+    let puts = await line.keyringPuts
+    await line.set(.keyringPutIsHeardTwice(startsBetween: isStartedBetween))
+
+    await press()
+    #expect(failure() == nil)
+    #expect(await line.keyringPuts == puts + 1)
+    guard case .present(let standing) = try await api.keyring().keyring else {
+      throw DidNot("the server has no keyring")
+    }
+    #expect(standing.version == (put == .change ? 2 : 1))
+    let key = try NotesCrypto.unwrapKeyring(standing.blob, password: "new")
+    #expect(await keychain.read() == .key(key))
+    #expect(screen(model) == "ready")
+    #expect(model.serverSwitch == nil)
+    #expect(model.changeForm?.isShown != true)
+    #expect(model.hasVerifiedPassword)
+    guard put == .change else { return }
+    for blob in try await storedRows().compactMap(\.blob) {
+      #expect(try NotesCrypto.unlockLockedNote(blob, password: "new").text == "secret")
+    }
+  }
+
+  /// The server is started again before the put, and another device changes the password on it before the next read.
+  @Test func aChangeThatAStartAndAnotherDevicesChangeCameBeforeCommitsNothing() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    let sealed = try #require(try await stored(id)?.blob)
+    let masterKey = try #require(try await keychain.masterKey())
+    let theirs = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "another password 12")
+    let puts = await line.keyringPuts
+    await line.beforeNextKeyringPut { [api] in
+      try await api.startAgain()
+      try await api.replaceKeyring(with: theirs)
+    }
+
+    #expect(await change(model, current: "pw", new: "pw2") == false)
+    #expect(model.changeForm?.failure == .changedElsewhere)
+    #expect(!model.hasVerifiedPassword)
+    #expect(await line.keyringPuts == puts + 1)
+    #expect(
+      try await api.keyring().keyring == .present(KeyringResponse(version: 2, blob: theirs)))
+    #expect(try await stored(id)?.blob == sealed)
+    #expect(!model.hasPendingCommit)
+  }
+
+  /// Another device changed the password first, and the read that would say so finds no server: the refusal may be of this
+  /// device's own change as well, so nothing is said of another device.
+  @Test func aRefusedChangeWhoseLookAtTheRecordFindsNoServerSaysToConnectAndCommitsNothing()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    let sealed = try #require(try await stored(id)?.blob)
+    let masterKey = try #require(try await keychain.masterKey())
+    let theirs = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "another password 12")
+    await line.beforeNextKeyringPut { [api, line] in
+      try await api.replaceKeyring(with: theirs)
+      await line.set(.keyringReadsFail)
+    }
+
+    #expect(await change(model, current: "pw", new: "pw2") == false)
+    #expect(model.changeForm?.failure == .noConnection)
+    #expect(try await stored(id)?.blob == sealed)
+    await line.set(.none)
+    #expect(await change(model, current: "pw", new: "pw2") == false)
+    #expect(model.changeForm?.failure == .wrongPassword)
+  }
+
   @Test(arguments: RecordPut.allCases)
   private func aServerThatStartsAgainBeforeEachPutOfARecordIsToldOfAsOneThatFailed(
     put: RecordPut
@@ -8752,7 +8831,7 @@ extension Detail {
 }
 
 private actor Line: NotesAPI {
-  enum Fault {
+  enum Fault: Equatable {
     case none
     case keyringReadsFail
     case keyringPutNeverArrives
@@ -8762,6 +8841,9 @@ private actor Line: NotesAPI {
     case everyPathAnswers404
     /// The server is started again, on the database it had, between each read of the keyring and the put behind it.
     case startsBeforeEachKeyringPut
+    /// The connection breaks once the server took the put, and the system sends the request again by itself: the app hears
+    /// the answer to the second alone.
+    case keyringPutIsHeardTwice(startsBetween: Bool)
   }
 
   private let server: FakeServerAPI
@@ -8898,7 +8980,8 @@ private actor Line: NotesAPI {
       throw NotesAPIError.serverError(500)
     case .everyPathAnswers404:
       throw NotesAPIError.otherForm
-    case .none, .keyringPutNeverArrives, .keyringPutAnswerIsLost, .startsBeforeEachKeyringPut:
+    case .none, .keyringPutNeverArrives, .keyringPutAnswerIsLost, .startsBeforeEachKeyringPut,
+      .keyringPutIsHeardTwice:
       break
     }
     return try await server.keyring()
@@ -8922,6 +9005,9 @@ private actor Line: NotesAPI {
       throw NotesAPIError.otherForm
     case .startsBeforeEachKeyringPut:
       try await server.startAgain()
+    case .keyringPutIsHeardTwice(let startsBetween):
+      _ = try await server.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
+      if startsBetween { try await server.startAgain() }
     case .none, .keyringReadsFail, .keyringReadsAnswer500:
       break
     }
