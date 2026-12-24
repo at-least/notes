@@ -54,6 +54,14 @@ private func files(in folder: URL) throws -> [String: Data] {
     .reduce(into: [:]) { $0[$1.lastPathComponent] = try Data(contentsOf: $1) }
 }
 
+/// The path of `folder`, which is there, with no link in it. Foundation's `resolvingSymlinksInPath` is not it: it takes the
+/// `/private` off that macOS's temporary folder really lies in.
+private func pathWithNoLink(to folder: URL) throws -> String {
+  let real = unsafe realpath(folder.path, nil)
+  defer { unsafe free(real) }
+  return unsafe String(cString: try #require(real, "realpath gave no path for \(folder.path)"))
+}
+
 /// Leaves at `path` the log alone of a database whose last row is in it.
 private func leaveALogAlone(at path: String) async throws {
   let other = path + ".other"
@@ -136,10 +144,20 @@ func aStartMakesNoDatabaseAsAnEmptyOneWouldHideThatTheNotesAreElsewhere(
   }
 }
 
-@Test(arguments: ["a database of notes", "a file of no bytes", "another file", "a log alone"])
-func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(what: String) async throws {
-  try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("notes.db").path
+/// The path said is the one asked for, and the log is named where it lies, which is another place where a link leads to the
+/// folder: SQLite keeps it beside the file that the link leads to. On macOS a link leads to every temporary folder.
+@Test(
+  arguments: ["a database of notes", "a file of no bytes", "another file", "a log alone"],
+  [false, true])
+func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(
+  what: String, isTheFolderReachedByALink: Bool
+) async throws {
+  try await withTemporaryFolder { temporary in
+    let folder = temporary.appendingPathComponent("folder")
+    let link = temporary.appendingPathComponent("link")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+    let path = (isTheFolderReachedByALink ? link : folder).appendingPathComponent("notes.db").path
     switch what {
     case "a database of notes": try await makeNewDatabase(at: path, log: silentLog)
     case "a log alone": try await leaveALogAlone(at: path)
@@ -149,7 +167,9 @@ func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(what: String
     let before = try files(in: folder)
     let expected =
       what == "a log alone"
-      ? StoreError.logWithoutDatabase(path: path, log: path + "-wal") : .notNew(path: path)
+      ? StoreError.logWithoutDatabase(
+        path: path, log: try pathWithNoLink(to: folder) + "/notes.db-wal")
+      : .notNew(path: path)
     await #expect(throws: expected) { try await makeNewDatabase(at: path, log: silentLog) }
     #expect(try files(in: folder) == before)
     #expect(!"\(expected)".contains("\n"))
