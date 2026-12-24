@@ -68,6 +68,44 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
   }
 }
 
+/// A test process that is killed runs nothing of its own any more, but the system closes its end of the program's input.
+@Test(.timeLimit(.minutes(1)))
+func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await ServerProgram.run(database: path) { program async throws in
+      #expect(try await program.client.send("GET", "/healthz").status == 200)
+      #expect(try await program.endInput() == 0)
+      #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
+    }
+  }
+}
+
+private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }
+
+/// Of this suite's own harness: the test is cancelled once the program runs and before it has said its port.
+@Test func aProgramWhoseStartIsCancelledIsEnded() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let (processes, process) = AsyncStream.makeStream(of: Int32.self)
+    let start = Task {
+      try await ServerProgram.run(
+        database: path,
+        started: {
+          process.yield($0)
+          while !Task.isCancelled { await Task.yield() }
+        }
+      ) { _ in Issue.record("the test ran, though it was cancelled") }
+    }
+    for await process in processes {
+      start.cancel()
+      await #expect(throws: CancellationError.self) { try await start.value }
+      #expect(!isThere(process), "the program was left running")
+      break
+    }
+  }
+}
+
 /// Of this suite's own harness, as the two below: a test cancelled while its server starts leaves no server over the
 /// folder it removes.
 @Test func aServerWhoseStartIsCancelledIsStopped() async throws {

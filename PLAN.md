@@ -92,7 +92,8 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Sources/notes/        the deployed executable: no flags; constants for the listen address and database path
   Sources/RehearsalServer/
                         notes-rehearsal, the server at a port the system picks on a database it is given: the app's
-                        end-to-end test starts it, which no gate runs, and so do tests of AcceptanceTests
+                        end-to-end test starts it, which no gate runs, and so do tests of AcceptanceTests, on the
+                        loopback alone and until the test process is gone; `usage` in main.swift says its arguments
   Sources/CBuild/       the revision a release binary was built from, which it says when it starts
   Tests/AcceptanceTests/
                         the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures,

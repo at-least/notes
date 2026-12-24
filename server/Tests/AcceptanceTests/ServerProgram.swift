@@ -7,14 +7,21 @@ struct ServerProgram: Sendable {
   let client: Client
   private let process: Process
   private let ending: Task<Int32, Never>
+  /// The program ends once it is closed, which the system does too where this process is killed.
+  private let input: FileHandle
 
-  /// Starts the program on the database at `path`, runs `test` once it listens and stops it once `test` returned or threw.
+  /// Starts the program on the database at `path`, runs `test` once it listens, and returns or throws once it ended:
+  /// whatever happens after its start, it is stopped. `started` is given the process's id before the program is waited
+  /// for.
   static func run(
-    database path: String, _ test: (ServerProgram) async throws -> Void
+    database path: String, started: (_ process: Int32) async -> Void = { _ in },
+    _ test: (ServerProgram) async throws -> Void
   ) async throws {
     let process = Process()
     process.executableURL = try builtProgram(named: "notes-rehearsal")
-    process.arguments = [path]
+    process.arguments = [path, "127.0.0.1", "--until-input-ends"]
+    let input = Pipe()
+    process.standardInput = input
     // Its log
     let output = Pipe()
     process.standardError = output
@@ -40,23 +47,35 @@ struct ServerProgram: Sendable {
       for await status in statuses { return status }
       return Int32.min
     }
-    let port = try await port(saidIn: parts)
-    let program = ServerProgram(
-      client: Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)"))),
-      process: process, ending: ending)
     do {
+      await started(process.processIdentifier)
+      let port = try await port(saidIn: parts)
+      let program = ServerProgram(
+        client: Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)"))),
+        process: process, ending: ending, input: input.fileHandleForWriting)
       try await test(program)
     } catch {
-      _ = await program.stop()
+      _ = await stop(process, ending)
       throw error
     }
-    _ = await program.stop()
+    _ = await stop(process, ending)
   }
 
   /// Sends the program SIGTERM, as its unit's stop does, and returns once it ended: with its exit status, or the signal
   /// that ended it as a number below 0.
   func stop() async -> Int32 {
+    await Self.stop(process, ending)
+  }
+
+  private static func stop(_ process: Process, _ ending: Task<Int32, Never>) async -> Int32 {
     if process.isRunning { process.terminate() }
+    return await ending.value
+  }
+
+  /// Ends the program's standard input, as the system does where this process is killed, and returns once the program
+  /// ended, as `stop` does.
+  func endInput() async throws -> Int32 {
+    try input.close()
     return await ending.value
   }
 
@@ -75,10 +94,11 @@ struct ServerProgram: Sendable {
     var log = ""
     for await part in parts {
       log += String(decoding: part, as: UTF8.self)
-      if let said = log.firstMatch(of: /listening on 0\.0\.0\.0:(\d+)\n/) {
+      if let said = log.firstMatch(of: /listening on 127\.0\.0\.1:(\d+)\n/) {
         return try #require(Int(said.1), "the port in \(said.0)")
       }
     }
+    try Task.checkCancellation()
     throw DidNot("notes-rehearsal ended before it listened, and logged: \(log)")
   }
 
