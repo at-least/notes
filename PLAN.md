@@ -125,11 +125,14 @@ scripts/deploy.sh       run on boss: install that very file as ~/.local/bin/note
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
+  Notes-iOS.xctestplan  the test plan of the iOS scheme: which test targets it runs and how, and the unit tests' app's
+                        launch argument
   server-host.sh        both apps' first build phase: ends a build that was given no server's host
   Notes/                SwiftUI sources; FakeServerAPI (the server contract in process) and UITestHooks
                         exist for the UI tests, UITestPasswordSetUp sets a password up for
                         those not about the setup, DebugLaunch tells a test's launch from a person's
-  NotesTests/           unit tests of the app's decisions and of the model over a store of its own
+  NotesTests/           unit tests of the app's decisions and of the model over a store of its own, run beside each
+                        other in one process
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
                         target); no UI, and one dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests
@@ -1135,7 +1138,10 @@ and a change whose tree is recorded is merged on that record.
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. No test asks the real server: a UI test starts the app
    with the fake one, and the app the unit tests are loaded into opens no store and makes no API client
-   (`app/Notes/DebugLaunch.swift`). A test that reaches the store's file from outside the
+   (`app/Notes/DebugLaunch.swift`). The unit tests run beside each other in one process, and the UI tests, which share the
+   simulator's screen, one after another: `app/Notes-iOS.xctestplan` says so, and the gate's check `test-plan` holds it.
+   The model takes what runs its waits (`RunAfter`) and what stands before its derivations from its maker, so that a unit
+   test ends the one and holds the other itself, by no clock. A test that reaches the store's file from outside the
    store does so through OneSQLite too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's part `app` (`one-gate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs

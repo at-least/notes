@@ -70,6 +70,22 @@
           "fix": "the wait sleeps a second before its first look: write element.appears(within: 30), element.leaves(within: 30) or, for anything else, comesTrue(within: 30) { … } (app/UITests/Waits.swift)"
         },
         {
+          "check": "no-unit-test-alone-or-off",
+          "why": "the app's unit tests run beside each other in one process: one that runs alone holds the Mac's one simulator turn, for which every other project's gate waits",
+          "refuse-lines": { "pattern": "\\.serialized|\\.disabled\\b|\\.enabled\\(", "among": ["app/NotesTests"] },
+          "fix": "the test runs alone or not at all: take the trait out, and mend what fails beside others (AGENTS.md, Where a new test goes, says what the tests share)"
+        },
+        {
+          "check": "unit-tests-wait-by-no-clock",
+          "why": "the app's unit tests share the main actor, so a second is no second: what is to happen can come after it, and what is not to happen too. Waiting.swift holds the waits",
+          "refuse-lines": {
+            "pattern": "[Ss]leep\\(|ContinuousClock|SuspendingClock|DispatchTime|CACurrentMediaTime|systemUptime",
+            "among": ["app/NotesTests"],
+            "except": ["app/NotesTests/Waiting.swift"]
+          },
+          "fix": "the test waits or measures by a clock: write waitUntil(\"the …\") { … } for what happens, await time.pass(Waits.standard.…) for a wait of the model's, and derivations.close() and .open() for what a derivation is to outlast (app/NotesTests/Waiting.swift); what must not happen is looked for once the thing behind which it would have come has ended"
+        },
+        {
           "check": "one-kdf-work-factor",
           "refuse-lines": { "pattern": "iterations: [0-9]", "among": ["app/Notes", "app/NotesCore/Sources"] },
           "fix": "a caller of the app pins a KDF work factor: leave the argument out, so NotesCrypto's own holds"
@@ -139,13 +155,29 @@
         },
         {
           "check": "checks-test",
-          "swift-test": { "package": "checks", "targets": ["ReleaseBuildsTests"] }
+          "swift-test": { "package": "checks", "targets": ["ReleaseBuildsTests", "TestPlanTests"] }
         },
         {
           "check": "project",
           "run": ["xcodegen", "generate"],
           "in": "app",
           "fix": "mend app/project.yml"
+        },
+        {
+          "check": "test-plan",
+          "why": "a plan whose identifier of a target is stale runs none of its tests, and one with the key parallelizable for the unit tests runs them alone or without the words of a failure",
+          "run": [
+            "swift",
+            "run",
+            "--skip-build",
+            "--package-path",
+            "checks",
+            "test-plan",
+            "app/Notes-iOS.xctestplan",
+            "app/Notes.xcodeproj"
+          ],
+          "tested-by": ["checks-test"],
+          "fix": "write into app/Notes-iOS.xctestplan what the last line above says"
         },
         {
           "check": "core-build",
@@ -246,6 +278,7 @@
           "stops-when-silent": 600,
           "reads": [
             "app/project.yml",
+            "app/Notes-iOS.xctestplan",
             "app/server-host.sh",
             "app/Notes",
             "app/NotesCore/Package.swift",
@@ -270,6 +303,7 @@
           "stops-when-silent": 600,
           "reads": [
             "app/project.yml",
+            "app/Notes-iOS.xctestplan",
             "app/server-host.sh",
             "app/Notes",
             "app/NotesCore/Package.swift",

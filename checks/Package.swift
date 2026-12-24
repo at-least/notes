@@ -22,10 +22,19 @@ let package = Package(
       name: "release-builds",
       dependencies: [.product(name: "ProcessRunner", package: "ProcessRunner")],
       swiftSettings: strict),
+    .executableTarget(
+      name: "test-plan",
+      dependencies: [.product(name: "ProcessRunner", package: "ProcessRunner")],
+      swiftSettings: strict),
     .testTarget(
       name: "ReleaseBuildsTests",
       dependencies: [
         "release-builds", .product(name: "ProcessRunner", package: "ProcessRunner"),
+      ], swiftSettings: strict),
+    .testTarget(
+      name: "TestPlanTests",
+      dependencies: [
+        "test-plan", .product(name: "ProcessRunner", package: "ProcessRunner"),
       ], swiftSettings: strict),
   ]
 )

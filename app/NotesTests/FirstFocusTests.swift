@@ -33,12 +33,7 @@ struct FirstFocusTests {
     var presented = false
     window.rootViewController?.present(sheet, animated: true) { presented = true }
 
-    let bound = Duration.seconds(60)
-    let began = ContinuousClock.now
-    while !presented, ContinuousClock.now - began < bound {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(presented, "the sheet did not finish coming in within \(bound)")
+    try await waitUntil("the end of the sheet's slide") { presented }
     let animations = try #require(
       atTheFocus.animations, "the sheet came in and its form never took the focus")
     #expect(

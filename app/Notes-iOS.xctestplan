@@ -1,0 +1,47 @@
+{
+  "configurations" : [
+    {
+      "id" : "5D1B7F0E-3C57-4B0B-9B8E-2F6A4C1D7E90",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "commandLineArgumentEntries" : [
+      {
+        "argument" : "-unit-test-host"
+      }
+    ],
+    "environmentVariableEntries" : [
+      {
+        "key" : "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH",
+        "value" : "12"
+      }
+    ],
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Notes.xcodeproj",
+      "identifier" : "238EF4B0857AF22C27B682B8",
+      "name" : "Notes_iOS"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Notes.xcodeproj",
+        "identifier" : "3A87DD9A4C2F12D446F61ABE",
+        "name" : "NotesUITests_iOS"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:Notes.xcodeproj",
+        "identifier" : "7F05FCF1BEFA7CA52CCF4B76",
+        "name" : "NotesTests_iOS"
+      }
+    }
+  ],
+  "version" : 1
+}
