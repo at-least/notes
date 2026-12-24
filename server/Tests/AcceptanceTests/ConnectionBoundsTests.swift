@@ -64,8 +64,13 @@ func aStopEndsWithinItsBoundWhateverAClientLeavesUndone(what: String) async thro
           }
         }
       }
+      let asked = ContinuousClock.now
       await s.listening.stop()
       try await s.waitForTheRunsEnd()
+      let took = ContinuousClock.now - asked
+      // The log says the bound that was given, whatever the stop took
+      #expect(
+        took < ConnectionBounds.served.longestStop, "the stop took the deployed server's bound")
       sending?.cancel()
       _ = await sending?.result
       try await s.running.value
