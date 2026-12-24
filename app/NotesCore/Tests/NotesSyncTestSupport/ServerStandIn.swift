@@ -23,7 +23,7 @@
     }
 
     /// The database as it stood: a snapshot that a restore puts back.
-    public struct Copy: Sendable {
+    public struct Copy: Equatable, Sendable {
       fileprivate let notes: [String: Row]
       fileprivate let keyring: KeyringResponse?
     }
@@ -104,15 +104,19 @@
 
     /// Answers as note-put-cases.json at the repository's root says, case by case.
     public mutating func putNote(
-      id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, now: Int
+      id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent,
+      epoch actedOn: String,
+      now: Int
     ) throws(NotesAPIError) -> PutNoteOutcome {
       let sent: Data? = if case .live(let blob) = content { blob } else { nil }
       try Self.refuseTooLarge(
-        NoteBody(base: base, isSameAsBase: sameAsBase, isDeleted: sent == nil, blob: sent))
-      guard
+        NoteBody(
+          base: base, isSameAsBase: sameAsBase, isDeleted: sent == nil, blob: sent, epoch: actedOn))
+      guard Self.isEpoch(actedOn),
         id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil,
         content != .live(Data()), !sameAsBase || (!base.isEmpty && content != .deleted)
       else { throw .badRequest }
+      guard actedOn == epoch else { return .otherEpoch }
       let standing = notes[id]
       if let standing, !base.covers(standing.versions) {
         return .conflict(current: Self.noteRow(id, standing))
@@ -142,15 +146,24 @@
       return versions
     }
 
+    private static func isEpoch(_ epoch: String) -> Bool {
+      epoch.wholeMatch(of: /[a-z0-9]{1,32}/) != nil
+    }
+
     public var keyring: KeyringState {
       keyringBlob.map { .present(KeyringResponse(version: keyringVersion, blob: $0)) } ?? .absent
     }
 
-    public mutating func putKeyring(baseVersion: Int, blob: Data) throws(NotesAPIError)
-      -> PutKeyringOutcome
-    {
-      try Self.refuseTooLarge(KeyringBody(baseVersion: baseVersion, blob: blob))
-      guard !blob.isEmpty else { throw .badRequest }
+    /// The answer to a read of the keyring.
+    public var keyringRead: KeyringRead { KeyringRead(epoch: epoch, keyring: keyring) }
+
+    /// Refused in the order of the server: for what the request shows alone, for its epoch, for what stands.
+    public mutating func putKeyring(
+      baseVersion: Int, blob: Data, epoch actedOn: String
+    ) throws(NotesAPIError) -> PutKeyringOutcome {
+      try Self.refuseTooLarge(KeyringBody(baseVersion: baseVersion, blob: blob, epoch: actedOn))
+      guard Self.isEpoch(actedOn), baseVersion >= 0, !blob.isEmpty else { throw .badRequest }
+      guard actedOn == epoch else { return .otherEpoch }
       if keyringBlob != nil, keyringVersion != baseVersion { return .conflict }
       if keyringBlob == nil, baseVersion != 0 { throw .badRequest }
       keyringVersion = baseVersion + 1
@@ -164,9 +177,10 @@
       let isSameAsBase: Bool
       let isDeleted: Bool
       let blob: Data?
+      let epoch: String
 
       enum CodingKeys: String, CodingKey {
-        case base, blob
+        case base, blob, epoch
         case isSameAsBase = "same_as_base"
         case isDeleted = "deleted"
       }
@@ -174,9 +188,10 @@
     private struct KeyringBody: Encodable {
       let baseVersion: Int
       let blob: Data
+      let epoch: String
 
       enum CodingKeys: String, CodingKey {
-        case blob
+        case blob, epoch
         case baseVersion = "base_version"
       }
     }
@@ -204,7 +219,7 @@
       let answer = Result { () throws(NotesAPIError) in
         try putNote(
           id: id, base: notes[id]?.versions ?? .none, sameAsBase: false,
-          content: blob.map(NoteContent.live) ?? .deleted, now: now)
+          content: blob.map(NoteContent.live) ?? .deleted, epoch: epoch, now: now)
       }
       guard case .success(.applied) = answer else {
         fatalError("another device's save of \(id) was answered \(answer)")

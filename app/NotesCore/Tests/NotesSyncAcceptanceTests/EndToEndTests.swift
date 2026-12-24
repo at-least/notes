@@ -17,7 +17,10 @@ func twoDevicesSyncThroughBossServer() async throws {
   let api = try await server.start()
   let key = NotesCrypto.makeMasterKey()
   let keyringData = try makeKeyringData(key: key, password: "e2e password 12")
-  #expect(try await api.putKeyring(baseVersion: 0, blob: keyringData) == .applied)
+  let before = try await api.keyring()
+  #expect(before.keyring == .absent)
+  #expect(
+    try await api.putKeyring(baseVersion: 0, blob: keyringData, epoch: before.epoch) == .applied)
 
   /// The device of `store`, whose sync asks the server at the address it has since its last start.
   func device(_ store: LocalStore, asking api: URLSessionNotesAPI) -> Device {

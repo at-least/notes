@@ -1382,9 +1382,9 @@ private final class ConflictsFirst: NotesAPI {
     try await inner.changes(since: since)
   }
 
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     let number = puts.withLock {
       $0 += 1
       return $0
@@ -1395,15 +1395,17 @@ private final class ConflictsFirst: NotesAPI {
           id: id, versions: saved(["e9": number]), content: .deleted, updatedAt: number))
     }
     return try await inner.putNote(
-      id: id, base: base, sameAsBase: sameAsBase, content: content)
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
   }
 
-  func keyring() async throws -> KeyringState {
+  func keyring() async throws -> KeyringRead {
     try await inner.keyring()
   }
 
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
-    try await inner.putKeyring(baseVersion: baseVersion, blob: blob)
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
+    try await inner.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
   }
 }
 

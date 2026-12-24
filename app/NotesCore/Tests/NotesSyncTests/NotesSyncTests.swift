@@ -55,16 +55,12 @@ private func page(epoch: String, ids: [String] = ["a"], next: Int = 9, more: Boo
 private let afterFirstPage = PullPoint(resume: 1, epoch: "e1", isWalking: true)
 private let settled = PullPoint(resume: 5, epoch: "e1", isWalking: false)
 
-@Test func aNewEpochIsWalkedAgainFromZero() {
-  #expect(
-    SyncDecisions.plan(for: page(epoch: "e2", more: false), since: 5, point: settled)
-      == .refetchFromZero)
-  #expect(
-    SyncDecisions.plan(for: page(epoch: "e2", more: false), since: 1, point: settled)
-      == .refetchFromZero)
-  #expect(
-    SyncDecisions.plan(for: page(epoch: "e2", next: 5, more: true), since: 5, point: settled)
-      == .refetchFromZero)
+@Test func aPullBeginsWhereTheLastOneOfItsEpochEndedAndElseAtZero() {
+  for point in [settled, afterFirstPage] {
+    #expect(SyncDecisions.firstSince(epoch: "e1", point: point) == point.resume)
+    #expect(SyncDecisions.firstSince(epoch: "e2", point: point) == 0)
+  }
+  #expect(SyncDecisions.firstSince(epoch: "e1", point: nil) == 0)
 }
 
 @Test func aPageThatStandsStillIsRefusedOnlyWhereItSaysThatMoreFollows() {
@@ -705,13 +701,15 @@ private struct DiskFailure: Error {}
 
 private actor FailingAPI: NotesAPI {
   func changes(since: Int) async throws -> ChangesResponse { throw DiskFailure() }
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     throw DiskFailure()
   }
-  func keyring() async throws -> KeyringState { throw DiskFailure() }
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+  func keyring() async throws -> KeyringRead { throw DiskFailure() }
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
     throw DiskFailure()
   }
 }
@@ -736,7 +734,7 @@ private actor HeldKeyringAPI: NotesAPI {
     held?.resume()
   }
 
-  func keyring() async throws -> KeyringState {
+  func keyring() async throws -> KeyringRead {
     reads += 1
     if reads == 1 {
       await withCheckedContinuation {
@@ -749,14 +747,16 @@ private actor HeldKeyringAPI: NotesAPI {
   }
 
   func changes(since: Int) async throws -> ChangesResponse { try await fake.changes(since: since) }
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     try await fake.putNote(
-      id: id, base: base, sameAsBase: sameAsBase, content: content)
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
   }
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
-    try await fake.putKeyring(baseVersion: baseVersion, blob: blob)
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
+    try await fake.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
   }
 }
 
@@ -770,14 +770,16 @@ private actor EditsArrivingAPI: NotesAPI {
   }
 
   func changes(since: Int) async throws -> ChangesResponse { try await fake.changes(since: since) }
-  func keyring() async throws -> KeyringState { try await fake.keyring() }
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
-    try await fake.putKeyring(baseVersion: baseVersion, blob: blob)
+  func keyring() async throws -> KeyringRead { try await fake.keyring() }
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
+    try await fake.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
   }
 
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     if await fake.row(id: id) != nil {
       arrived += 1
       let text = arrived % 2 == 0 ? "server one" : "server two"
@@ -785,7 +787,7 @@ private actor EditsArrivingAPI: NotesAPI {
         id: id, blob: try NotesCrypto.encryptNote(text, id: id, key: key))
     }
     return try await fake.putNote(
-      id: id, base: base, sameAsBase: sameAsBase, content: content)
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
   }
 }
 
@@ -2165,17 +2167,20 @@ private struct AnswersAsGiven: NotesAPI {
     return try await server.changes(since: since)
   }
 
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     if let refusal { return .conflict(current: refusal) }
-    return try await server.putNote(id: id, base: base, sameAsBase: sameAsBase, content: content)
+    return try await server.putNote(
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
   }
 
-  func keyring() async throws -> KeyringState { try await server.keyring() }
+  func keyring() async throws -> KeyringRead { try await server.keyring() }
 
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
-    try await server.putKeyring(baseVersion: baseVersion, blob: blob)
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
+    try await server.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
   }
 }
 

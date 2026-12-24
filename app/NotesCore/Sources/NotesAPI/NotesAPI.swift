@@ -60,6 +60,14 @@ public struct ChangesResponse: Decodable, Sendable {
     self.next = next
     self.hasMore = hasMore
   }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    epoch = try container.decodeEpoch(forKey: .epoch)
+    notes = try container.decode([NoteRow].self, forKey: .notes)
+    next = try container.decode(Int.self, forKey: .next)
+    hasMore = try container.decode(Bool.self, forKey: .hasMore)
+  }
 }
 
 public struct KeyringResponse: Decodable, Sendable, Equatable {
@@ -82,6 +90,8 @@ public enum PutNoteOutcome: Sendable, Equatable {
   case applied(SavedVersions)
   /// `current` is the row that stands, whose versions the base did not cover.
   case conflict(current: NoteRow)
+  /// The put named another start's epoch, and the server wrote nothing.
+  case otherEpoch
 }
 
 public enum KeyringState: Sendable, Equatable {
@@ -89,10 +99,25 @@ public enum KeyringState: Sendable, Equatable {
   case absent
 }
 
+/// The server's answer to a read of the keyring.
+public struct KeyringRead: Sendable, Equatable {
+  /// The start of the server that answered (PLAN.md, "Server contract", Versions). A put that rests on what this read
+  /// found names it, and is refused where the server was started since, on another database it may be.
+  public let epoch: String
+  public let keyring: KeyringState
+
+  public init(epoch: String, keyring: KeyringState) {
+    self.epoch = epoch
+    self.keyring = keyring
+  }
+}
+
 /// The server's answer to a keyring put, the status alone: the next read of the keyring gives its version.
 public enum PutKeyringOutcome: Sendable, Equatable {
   case applied
   case conflict
+  /// The put named another start's epoch, and the server wrote nothing.
+  case otherEpoch
 }
 
 public enum NotesAPIError: Error, Sendable, Equatable {
@@ -107,11 +132,13 @@ public enum NotesAPIError: Error, Sendable, Equatable {
   case cancelled
 }
 
+/// The `epoch` of a put is that of the read of the keyring that its sender acted on.
 public protocol NotesAPI: Sendable {
   func changes(since: Int) async throws -> ChangesResponse
   /// `sameAsBase` says that the content is the very version `base` names, put back because the server lost it.
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent) async throws
-    -> PutNoteOutcome
-  func keyring() async throws -> KeyringState
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome
+  func keyring() async throws -> KeyringRead
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws -> PutKeyringOutcome
 }

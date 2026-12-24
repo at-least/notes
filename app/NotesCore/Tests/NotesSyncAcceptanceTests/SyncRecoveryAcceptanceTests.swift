@@ -304,19 +304,21 @@ private final class ChangesDrop: NotesAPI {
     return try await inner.changes(since: since)
   }
 
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     try await inner.putNote(
-      id: id, base: base, sameAsBase: sameAsBase, content: content)
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
   }
 
-  func keyring() async throws -> KeyringState {
+  func keyring() async throws -> KeyringRead {
     try await inner.keyring()
   }
 
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
-    try await inner.putKeyring(baseVersion: baseVersion, blob: blob)
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
+    try await inner.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
   }
 }
 
@@ -395,7 +397,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   await fake.setMaxPageSize(1)
   let (store, _) = try await makeClient(fake: fake, key: key)
   let sync = Sync(
-    store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent,
+    store: store, api: ChangesDrop(fake, drop: 5), locale: .autoupdatingCurrent,
     calendar: .autoupdatingCurrent,
     now: { testNow },
     masterKey: { key })
@@ -420,7 +422,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "edited offline")
   #expect(try await store.notes().allSatisfy { !$0.isWaiting })
   let calls = await fake.changeCalls()
-  #expect(calls == [0, 1, 2, 2, 0, 1, 2], "a put of a note with no row was answered with a pull")
+  #expect(calls == [0, 1, 2, 0, 1, 2], "a put of a note with no row was answered with a pull")
 }
 
 @Test(.temporaryFolder) func aFullResyncInterruptedMidWalkStillSweepsWhenItResumes() async throws {
@@ -430,7 +432,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   await fake.setMaxPageSize(1)
   let (store, _) = try await makeClient(fake: fake, key: key)
   let sync = Sync(
-    store: store, api: ChangesDrop(fake, drop: 7), locale: .autoupdatingCurrent,
+    store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent,
     calendar: .autoupdatingCurrent,
     now: { testNow },
     masterKey: { key })
@@ -453,7 +455,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let calls = await fake.changeCalls()
   #expect(
-    Array(calls.prefix(8)) == [0, 1, 2, 3, 3, 0, 1, 2],
+    Array(calls.prefix(7)) == [0, 1, 2, 3, 0, 1, 2],
     "the interrupted walk did not resume where it stopped")
   let row = try #require(
     await fake.row(id: lostID), "the sweep's note did not go up in the sync that swept it")
@@ -757,7 +759,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
 
   #expect(await sync.syncNow() == .idle)
   let calls = await fake.changeCalls()
-  #expect(calls == [0, 2, 3, 0, 2])
+  #expect(calls == [0, 2, 0, 2])
   #expect(try await store.notes().allSatisfy { !$0.isWaiting })
 }
 
@@ -770,7 +772,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   await fake.setMaxPageSize(1)
   let (store, _) = try await makeClient(fake: fake, key: key)
   let sync = Sync(
-    store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent,
+    store: store, api: ChangesDrop(fake, drop: 5), locale: .autoupdatingCurrent,
     calendar: .autoupdatingCurrent,
     now: { testNow },
     masterKey: { key })
@@ -840,7 +842,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   await fake.setMaxPageSize(1)
   let (store, _) = try await makeClient(fake: fake, key: key)
   let sync = Sync(
-    store: store, api: ChangesDrop(fake, drop: 6), locale: .autoupdatingCurrent,
+    store: store, api: ChangesDrop(fake, drop: 5), locale: .autoupdatingCurrent,
     calendar: .autoupdatingCurrent,
     now: { testNow },
     masterKey: { key })

@@ -31,27 +31,30 @@ public actor FakeNotesAPI: NotesAPI {
     return server.changes(since: since, pageSize: maxPageSize, pageBytes: maxPageBytes)
   }
 
-  public func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  public func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     if networkDown { throw NotesAPIError.network }
     putNoteIDs.append(id)
     if let forced = putErrors[id] { throw forced }
     await editDuringPut?(id)
     let outcome = try server.putNote(
-      id: id, base: base, sameAsBase: sameAsBase, content: content, now: tick())
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch,
+      now: tick())
     if losesResponseAfterApply, case .applied = outcome { throw NotesAPIError.network }
     return outcome
   }
 
-  public func keyring() async throws -> KeyringState {
+  public func keyring() async throws -> KeyringRead {
     if networkDown { throw NotesAPIError.network }
-    return server.keyring
+    return server.keyringRead
   }
 
-  public func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+  public func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
     if networkDown { throw NotesAPIError.network }
-    return try server.putKeyring(baseVersion: baseVersion, blob: blob)
+    return try server.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
   }
 
   public func setKeyring(_ blob: Data) {

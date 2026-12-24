@@ -14,7 +14,7 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     self.numbers = numbers
   }
 
-  /// Of a JSON object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1; it throws for any other.
+  /// Of a JSON object of epochs and numbers from 1; it throws for any other.
   public init(from decoder: any Decoder) throws {
     let container = try decoder.singleValueContainer()
     numbers = try container.decode([String: Int].self)
@@ -26,7 +26,8 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     }
   }
 
-  private static func isEpoch(_ epoch: String) -> Bool {
+  /// Whether `epoch` has the form of a start's of the server: 1 to 32 characters of a-z and 0-9.
+  static func isEpoch(_ epoch: String) -> Bool {
     (1...32).contains(epoch.utf8.count)
       && epoch.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
   }
@@ -75,5 +76,14 @@ extension KeyedDecodingContainer {
         forKey: key, in: self, debugDescription: "a saved note stands on no version")
     }
     return versions
+  }
+
+  func decodeEpoch(forKey key: Key) throws -> String {
+    let epoch = try decode(String.self, forKey: key)
+    guard SavedVersions.isEpoch(epoch) else {
+      throw DecodingError.dataCorruptedError(
+        forKey: key, in: self, debugDescription: "an epoch is 1 to 32 characters of a-z and 0-9")
+    }
+    return epoch
   }
 }

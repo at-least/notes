@@ -139,7 +139,7 @@ struct URLSessionNotesAPITests {
   @Test func putNotePutsTheNoteIDInThePath() async throws {
     stub.answer = (200, Data(#"{"versions":{"e1":1}}"#.utf8))
     _ = try await stub.api().putNote(
-      id: "abc", base: .none, sameAsBase: false, content: .live(Data()))
+      id: "abc", base: .none, sameAsBase: false, content: .live(Data()), epoch: "e1")
     #expect(try stub.onlyRequest().url?.path == "/v1/notes/abc")
   }
 
@@ -147,7 +147,7 @@ struct URLSessionNotesAPITests {
     stub.answer = (200, Data(#"{"versions":{"e1":1}}"#.utf8))
     _ = try await stub.api().putNote(
       id: "0B79EC50-1111-4FBD-8654-4566A6B1A111", base: .none, sameAsBase: false,
-      content: .live(Data()))
+      content: .live(Data()), epoch: "e1")
     #expect(
       try stub.onlyRequest().url?.path == "/v1/notes/0B79EC50-1111-4FBD-8654-4566A6B1A111",
       "the id goes out as made, so the wire matches the blob's authenticated data")
@@ -156,7 +156,7 @@ struct URLSessionNotesAPITests {
   @Test func putNoteSendsAJSONPutRequest() async throws {
     stub.answer = (200, Data(#"{"versions":{"e1":1}}"#.utf8))
     _ = try await stub.api().putNote(
-      id: "abc", base: .none, sameAsBase: false, content: .live(Data()))
+      id: "abc", base: .none, sameAsBase: false, content: .live(Data()), epoch: "e1")
     let request = try stub.onlyRequest()
     #expect(request.httpMethod == "PUT")
     #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
@@ -165,7 +165,7 @@ struct URLSessionNotesAPITests {
   @Test func putNoteEncodesADeletedNoteWithANullBlob() async throws {
     stub.answer = (200, Data(#"{"versions":{"e1":4}}"#.utf8))
     _ = try await stub.api().putNote(
-      id: "abc", base: saved(["e1": 3]), sameAsBase: false, content: .deleted)
+      id: "abc", base: saved(["e1": 3]), sameAsBase: false, content: .deleted, epoch: "e1")
     let body = try stub.onlyRequest().jsonBody()
     #expect(body["base"] as? [String: Int] == ["e1": 3])
     #expect(body["same_as_base"] as? Bool == false)
@@ -176,17 +176,33 @@ struct URLSessionNotesAPITests {
   @Test func putNoteSaysThatTheContentIsTheVersionOfItsBase() async throws {
     stub.answer = (200, Data(#"{"versions":{"e1":3,"e2":5}}"#.utf8))
     _ = try await stub.api().putNote(
-      id: "abc", base: saved(["e1": 3, "e2": 5]), sameAsBase: true, content: .live(Data([1])))
+      id: "abc", base: saved(["e1": 3, "e2": 5]), sameAsBase: true, content: .live(Data([1])),
+      epoch: "e1")
     let body = try stub.onlyRequest().jsonBody()
     #expect(body["base"] as? [String: Int] == ["e1": 3, "e2": 5])
     #expect(body["same_as_base"] as? Bool == true)
+  }
+
+  @Test func bothPutsNameTheEpochOfTheReadTheyRestOn() async throws {
+    stub.answer = (200, Data(#"{"versions":{"e1":4}}"#.utf8))
+    _ = try await stub.api().putNote(
+      id: "abc", base: saved(["e1": 3]), sameAsBase: false, content: .deleted, epoch: "9f")
+    _ = try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]), epoch: "9f")
+    #expect(try stub.requests.map { try $0.jsonBody()["epoch"] as? String } == ["9f", "9f"])
+  }
+
+  @Test func aPutThatNamedAnotherStartsEpochIsAnOutcomeOfItsOwn() async throws {
+    stub.answer = (412, Data(#"{"error":"another start's"}"#.utf8))
+    #expect(try await putAnything() == .otherEpoch)
+    #expect(
+      try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]), epoch: "e1") == .otherEpoch)
   }
 
   @Test func putNoteEncodesTheBlobAsBase64ForALivingNote() async throws {
     let blob = Data([1, 2, 3])
     stub.answer = (200, Data(#"{"versions":{"e1":1}}"#.utf8))
     _ = try await stub.api().putNote(
-      id: "abc", base: .none, sameAsBase: false, content: .live(blob))
+      id: "abc", base: .none, sameAsBase: false, content: .live(blob), epoch: "e1")
     let body = try stub.onlyRequest().jsonBody()
     #expect(body["deleted"] as? Bool == false)
     #expect(body["blob"] as? String == blob.base64EncodedString())
@@ -195,7 +211,7 @@ struct URLSessionNotesAPITests {
   @Test func putNoteReturnsTheVersionsTheNoteStandsOn() async throws {
     stub.answer = (200, Data(#"{"versions":{"e1":4}}"#.utf8))
     let outcome = try await stub.api().putNote(
-      id: "abc", base: saved(["e1": 3]), sameAsBase: false, content: .deleted)
+      id: "abc", base: saved(["e1": 3]), sameAsBase: false, content: .deleted, epoch: "e1")
     #expect(outcome == .applied(saved(["e1": 4])))
   }
 
@@ -206,7 +222,7 @@ struct URLSessionNotesAPITests {
       """
     stub.answer = (409, Data(#"{"current":\#(rowJSON)}"#.utf8))
     let outcome = try await stub.api().putNote(
-      id: "abc", base: saved(["e1": 1]), sameAsBase: false, content: .live(Data()))
+      id: "abc", base: saved(["e1": 1]), sameAsBase: false, content: .live(Data()), epoch: "e1")
     #expect(
       outcome
         == .conflict(
@@ -221,7 +237,7 @@ struct URLSessionNotesAPITests {
     stub.answer = (409, Data(body.utf8))
     await #expect(throws: NotesAPIError.badResponse) {
       try await stub.api().putNote(
-        id: "abc", base: saved(["e1": 1]), sameAsBase: false, content: .live(Data()))
+        id: "abc", base: saved(["e1": 1]), sameAsBase: false, content: .live(Data()), epoch: "e1")
     }
   }
 
@@ -242,7 +258,7 @@ struct URLSessionNotesAPITests {
   @discardableResult
   private func putAnything() async throws -> PutNoteOutcome {
     try await stub.api().putNote(
-      id: "abc", base: saved(["e1": 1]), sameAsBase: false, content: .live(Data([1])))
+      id: "abc", base: saved(["e1": 1]), sameAsBase: false, content: .live(Data([1])), epoch: "e1")
   }
 
   @Test func aPutNoteStatusOutsideItsAnswersIsItsError() async throws {
@@ -254,7 +270,7 @@ struct URLSessionNotesAPITests {
       stub.answer = (testCase.status, Data(#"{"versions":{"e1":1}}"#.utf8))
       await #expect(throws: testCase.expected, "status \(testCase.status)") {
         try await stub.api().putNote(
-          id: "abc", base: .none, sameAsBase: false, content: .live(Data()))
+          id: "abc", base: .none, sameAsBase: false, content: .live(Data()), epoch: "e1")
       }
     }
   }
@@ -265,47 +281,66 @@ struct URLSessionNotesAPITests {
       (500, .serverError(500)),
     ]
     for testCase in cases {
-      stub.answer = (testCase.status, Data(#"{"keyring":{"version":3,"blob":"AAEC"}}"#.utf8))
+      stub.answer = (
+        testCase.status, Data(#"{"epoch":"e1","keyring":{"version":3,"blob":"AAEC"}}"#.utf8)
+      )
       await #expect(throws: testCase.expected, "GET, status \(testCase.status)") {
         try await stub.api().keyring()
       }
       await #expect(throws: testCase.expected, "PUT, status \(testCase.status)") {
-        try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]))
+        try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]), epoch: "e1")
       }
     }
   }
 
   @Test func putKeyringSendsAJSONPutRequest() async throws {
     stub.answer = (200, Data("{}".utf8))
-    _ = try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]))
+    _ = try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]), epoch: "e1")
     let request = try stub.onlyRequest()
     #expect(request.httpMethod == "PUT")
     #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
   }
 
   @Test func aNullKeyringMeansNotSetUp() async throws {
-    stub.answer = (200, Data(#"{"keyring":null}"#.utf8))
-    #expect(try await stub.api().keyring() == .absent)
+    stub.answer = (200, Data(#"{"epoch":"e2","keyring":null}"#.utf8))
+    #expect(try await stub.api().keyring() == KeyringRead(epoch: "e2", keyring: .absent))
   }
 
   /// Read as "no keyring", either would have this device set a password up over the account's.
-  @Test(arguments: ["{}", #"{"version":3,"blob":"AAEC"}"#])
+  @Test(arguments: [#"{"epoch":"e1"}"#, #"{"epoch":"e1","version":3,"blob":"AAEC"}"#])
   func aKeyringsAnswerWithoutItsFieldIsABadResponse(body: String) async throws {
     stub.answer = (200, Data(body.utf8))
     await #expect(throws: NotesAPIError.badResponse) { try await stub.api().keyring() }
   }
 
-  @Test func keyringReturnsTheKeyring() async throws {
-    stub.answer = (200, Data(#"{"keyring":{"version":3,"blob":"AAEC"}}"#.utf8))
+  /// Every put with it would be a 400, and the sentence of a 400 names a note, which is not at fault.
+  @Test(arguments: ["", #""epoch":"","#, #""epoch":"E1","#, #""epoch":null,"#])
+  func aKeyringsAnswerWithNoEpochOfTheFormIsABadResponse(field: String) async throws {
+    stub.answer = (200, Data("{\(field)\"keyring\":null}".utf8))
+    await #expect(throws: NotesAPIError.badResponse) { try await stub.api().keyring() }
+  }
+
+  /// Compared with the run's alone, it would be taken for another start of the server.
+  @Test(arguments: ["", #""epoch":"","#, #""epoch":"E1","#])
+  func aPageWithNoEpochOfTheFormIsABadResponse(field: String) async throws {
+    stub.answer = (200, Data("{\(field)\"notes\":[],\"next\":0,\"more\":false}".utf8))
+    await #expect(throws: NotesAPIError.badResponse) {
+      _ = try await stub.api().changes(since: 0)
+    }
+  }
+
+  @Test func keyringReturnsTheKeyringAndTheEpochOfTheStartThatAnswered() async throws {
+    stub.answer = (200, Data(#"{"epoch":"e2","keyring":{"version":3,"blob":"AAEC"}}"#.utf8))
     #expect(
       try await stub.api().keyring()
-        == .present(KeyringResponse(version: 3, blob: Data([0, 1, 2]))))
+        == KeyringRead(
+          epoch: "e2", keyring: .present(KeyringResponse(version: 3, blob: Data([0, 1, 2])))))
     #expect(try stub.onlyRequest().url?.path == "/v1/keyring")
   }
 
   @Test func putKeyringSendsTheBaseAndTheBlob() async throws {
     stub.answer = (200, Data("{}".utf8))
-    _ = try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]))
+    _ = try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]), epoch: "e1")
     let request = try stub.onlyRequest()
     #expect(request.url?.path == "/v1/keyring")
     let body = try request.jsonBody()
@@ -320,10 +355,11 @@ struct URLSessionNotesAPITests {
     stub.answer = (200, Data(#"{"versions":{"e1":1}}"#.utf8))
     for content in [NoteContent.live(blob), .deleted] {
       for base in [SavedVersions.none, saved(["e1": 3, "9f": 5])] {
-        _ = try await stub.api().putNote(id: "abc", base: base, sameAsBase: false, content: content)
+        _ = try await stub.api().putNote(
+          id: "abc", base: base, sameAsBase: false, content: content, epoch: "e1")
       }
     }
-    _ = try await stub.api().putKeyring(baseVersion: 1, blob: blob)
+    _ = try await stub.api().putKeyring(baseVersion: 1, blob: blob, epoch: "e1")
     #expect(stub.requests.count == 5)
     for request in stub.requests {
       let body = try request.sentBody()
@@ -336,9 +372,11 @@ struct URLSessionNotesAPITests {
 
   @Test func putKeyringIsAppliedOn200AndConflictOn409() async throws {
     stub.answer = (200, Data("{}".utf8))
-    #expect(try await stub.api().putKeyring(baseVersion: 1, blob: Data([9])) == .applied)
+    #expect(
+      try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]), epoch: "e1") == .applied)
     stub.answer = (409, Data("{}".utf8))
-    #expect(try await stub.api().putKeyring(baseVersion: 1, blob: Data([9])) == .conflict)
+    #expect(
+      try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]), epoch: "e1") == .conflict)
   }
 
   @Test func connectionLostTransportCodesAreNetworkErrors() async throws {

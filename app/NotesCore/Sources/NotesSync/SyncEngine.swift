@@ -48,9 +48,15 @@ public actor Sync {
 
   private func runUntilNoRerun() async -> SyncStatus {
     var pushedAgain = false
+    var begunAgain = false
     while true {
       needsRerun = false
       let run = await run()
+      // Once in one sync: a server that gives a new epoch with each answer would keep it going for ever
+      if run.end == .serverStartedAgain, !begunAgain {
+        begunAgain = true
+        continue
+      }
       if run.leavesSomethingWaiting, !pushedAgain {
         pushedAgain = true
         continue
@@ -60,6 +66,8 @@ public actor Sync {
   }
 
   /// One run, logged by its record.
+  ///
+  /// It rests on one read of the keyring, and all it sends or writes is of the server's start that answered it.
   func run() async -> SyncRun {
     let started = ContinuousClock.now
     var refusals = Refusals()
@@ -67,12 +75,15 @@ public actor Sync {
     let end: SyncEnd?
     do {
       let key = try await readMasterKey()
-      guard case .present(let keyring) = try await api.keyring() else {
+      let read = try await api.keyring()
+      guard case .present(let keyring) = read.keyring else {
         throw SyncEnd.serverWithoutTheNotes(.noKeyring)
       }
       if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
-      try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals, record: &record)
-      try await pull(key: key, timeZone: calendar.timeZone, record: &record)
+      try await push(
+        key: key, epoch: read.epoch, timeZone: calendar.timeZone, refusals: &refusals,
+        record: &record)
+      try await pull(key: key, epoch: read.epoch, timeZone: calendar.timeZone, record: &record)
       end = nil
     } catch let stop as SyncEnd {
       end = stop
@@ -112,7 +123,8 @@ public actor Sync {
   }
 
   private func push(
-    key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals, record: inout SyncRun
+    key: SymmetricKey, epoch: String, timeZone: TimeZone, refusals: inout Refusals,
+    record: inout SyncRun
   ) async throws {
     for id in try await store.waitingNoteIDs() {
       // The hash is in the store before the put, as nothing can say afterwards that the server may hold the blob
@@ -122,7 +134,10 @@ public actor Sync {
       guard let (note, content, hash) = read else { continue }
       do {
         let outcome = try await api.putNote(
-          id: note.id, base: note.base, sameAsBase: note.waiting == .lost, content: content)
+          id: note.id, base: note.base, sameAsBase: note.waiting == .lost, content: content,
+          epoch: epoch)
+        // The server took nothing of this put
+        if outcome == .otherEpoch, let hash { try await store.forgetSending(hash, of: note.id) }
         let write = try SyncDecisions.answerWrite(
           sent: note, outcome: outcome, key: key, timeZone: timeZone,
           newID: { UUID().uuidString.lowercased() })
@@ -141,16 +156,16 @@ public actor Sync {
     }
   }
 
-  private func pull(key: SymmetricKey, timeZone: TimeZone, record: inout SyncRun) async throws {
+  private func pull(
+    key: SymmetricKey, epoch: String, timeZone: TimeZone, record: inout SyncRun
+  ) async throws {
     var point = try await store.pullPoint()
-    var since = point?.resume ?? 0
+    var since = SyncDecisions.firstSince(epoch: epoch, point: point)
     while true {
       let page = try await api.changes(since: since)
+      guard page.epoch == epoch else { throw SyncEnd.serverStartedAgain }
       let walk: WalkPage?
       switch SyncDecisions.plan(for: page, since: since, point: point) {
-      case .refetchFromZero:
-        since = 0
-        continue
       case .doesNotGoOn:
         throw RuledOutAnswer.pageThatDoesNotGoOn(
           since: since, next: page.next, hasMore: page.hasMore)

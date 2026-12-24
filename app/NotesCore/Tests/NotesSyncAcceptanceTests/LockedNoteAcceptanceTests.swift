@@ -187,18 +187,21 @@ private struct AnswersWithAnotherNote: NotesAPI {
     try await server.changes(since: since)
   }
 
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     let outcome = try await server.putNote(
-      id: id, base: base, sameAsBase: sameAsBase, content: content)
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
     guard case .conflict = outcome else { return outcome }
-    return try await server.putNote(id: other, base: .none, sameAsBase: false, content: content)
+    return try await server.putNote(
+      id: other, base: .none, sameAsBase: false, content: content, epoch: epoch)
   }
 
-  func keyring() async throws -> KeyringState { try await server.keyring() }
+  func keyring() async throws -> KeyringRead { try await server.keyring() }
 
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
-    try await server.putKeyring(baseVersion: baseVersion, blob: blob)
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
+    try await server.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
   }
 }

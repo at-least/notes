@@ -1,0 +1,199 @@
+import CryptoKit
+import Foundation
+import NotesAPI
+import NotesCrypto
+import NotesSync
+import NotesSyncTestSupport
+import Testing
+
+/// Two devices and a server that is stopped between two requests of one sync and started again, on another database or on
+/// its own. No request fails meanwhile. The keyring that the sync read says nothing of what the server has by then.
+@Suite(.temporaryFolder)
+struct ExchangedServerAcceptanceTests {
+  private let key = NotesCrypto.makeMasterKey()
+  private let otherKey = NotesCrypto.makeMasterKey()
+  private let fake = FakeNotesAPI()
+  private let password = "lock password 12"
+
+  /// Between which two requests of the sync it happens.
+  enum Moment: CaseIterable {
+    case beforeTheFirstPut, betweenTwoPuts, betweenThePushAndThePull, betweenTwoPages
+  }
+
+  enum Other: CaseIterable {
+    case empty, anotherInstalls
+  }
+
+  private func devices() async throws -> (phone: Device, mac: Device) {
+    await fake.setKeyring(try makeKeyringData(key: key))
+    return (try await Device(fake: fake, key: key), try await Device(fake: fake, key: key))
+  }
+
+  /// Has `act` run once, at `moment` of the next sync.
+  private func at(_ moment: Moment, _ act: @escaping @Sendable () async -> Void) async {
+    switch moment {
+    case .beforeTheFirstPut: await fake.beforePut(1, act)
+    case .betweenTwoPuts: await fake.beforePut(2, act)
+    case .betweenThePushAndThePull: await fake.beforePage(1, act)
+    case .betweenTwoPages:
+      await fake.setMaxPageSize(1)
+      await fake.beforePage(2, act)
+    }
+  }
+
+  /// The database the server is started on in the place of the devices': another install's holds the note "theirs", and
+  /// its keyring has the number that the devices' own has.
+  private func database(of other: Other) async throws -> ServerStandIn.Copy {
+    let server = FakeNotesAPI()
+    if other == .anotherInstalls {
+      await server.setKeyring(try makeKeyringData(key: otherKey))
+      let theirs = try await Device(fake: server, key: otherKey)
+      _ = try await theirs.write("theirs", at: 1)
+      try await theirs.syncToIdle()
+    }
+    return await server.copy()
+  }
+
+  /// What the phone has to send: an edit, an edit of a locked note, a delete and a new note. The Mac has saved two notes
+  /// that the phone has not seen, so that its pull has two pages where a page holds one row.
+  private func phoneWithSomethingOfEachKindToSend(_ phone: Device, _ mac: Device) async throws {
+    let edited = try await phone.write("edited 1", at: 1)
+    let locked = try await phone.writeLocked("secret 1", under: password, at: 2)
+    let deleted = try await phone.write("deleted", at: 3)
+    try await phone.syncToIdle()
+    try await mac.syncToIdle()
+    for number in 1...2 { _ = try await mac.write("the Mac's \(number)", at: 3 + number) }
+    try await mac.syncToIdle()
+    try await phone.edit(edited, to: "edited 2", at: 6)
+    try await phone.editLocked(locked, to: "secret 2", under: password, at: 7)
+    try await phone.delete(deleted, at: 8)
+    _ = try await phone.write("new", at: 9)
+  }
+
+  private let whatBothHaveInTheEnd = [
+    "edited 2", "locked: secret 2", "new", "the Mac's 1", "the Mac's 2",
+  ]
+
+  @Test(arguments: Moment.allCases, Other.allCases)
+  func aServerStartedOnAnotherDatabaseWithinASyncGetsNothingAndEachNoteGoesOnWaiting(
+    moment: Moment, other: Other
+  ) async throws {
+    let (phone, mac) = try await devices()
+    try await phoneWithSomethingOfEachKindToSend(phone, mac)
+    let theirs = try await database(of: other)
+    let exchange = Exchange(of: fake, for: theirs)
+    await at(moment) { await exchange.make() }
+
+    let end = await phone.sync.syncNow()
+    let own = try #require(await exchange.taken, "the sync ended before the exchange: \(end)")
+    #expect(
+      end == .serverWithoutTheNotes(other == .empty ? .noKeyring : .anotherKeyring))
+    #expect(await fake.copy() == theirs, "the sync wrote into another database")
+
+    // Each trigger finds the same, and writes no more
+    let waiting = try await phone.store.notes().filter(\.isWaiting).map(\.id)
+    #expect(await phone.sync.syncNow() == end)
+    #expect(await fake.copy() == theirs)
+    #expect(try await phone.store.notes().filter(\.isWaiting).map(\.id) == waiting)
+
+    // What the server had taken by the exchange waits no more, and all the rest does
+    let puts = await fake.putCalls()
+    await fake.restore(own)
+    for device in [phone, mac, phone] { try await device.syncToIdle() }
+    let sentAfter = await fake.putCalls().dropFirst(puts.count)
+    let takenBefore = moment == .beforeTheFirstPut ? 0 : moment == .betweenTwoPuts ? 1 : 4
+    #expect(sentAfter.count == 4 - takenBefore, "a note went up again, or one never did")
+    for device in [phone, mac] {
+      #expect(try await device.texts(lockedUnder: password) == whatBothHaveInTheEnd)
+      #expect(try await device.store.notes().filter(\.isWaiting) == [])
+    }
+  }
+
+  @Test(arguments: Moment.allCases)
+  func aRestartOnTheSameDatabaseWithinASyncIsNotSeenAndMakesNoCopy(moment: Moment) async throws {
+    let (phone, mac) = try await devices()
+    try await phoneWithSomethingOfEachKindToSend(phone, mac)
+    await at(moment) { [fake] in await fake.startAgain() }
+
+    try await phone.syncToIdle()
+    #expect(try await phone.texts(lockedUnder: password) == whatBothHaveInTheEnd)
+    #expect(try await phone.store.notes().filter(\.isWaiting) == [])
+    try await mac.syncToIdle()
+    #expect(try await mac.texts(lockedUnder: password) == whatBothHaveInTheEnd)
+  }
+
+  /// Another start before each put: no look at the server holds until the next request.
+  @Test func aServerThatStartsAgainBeforeEachPutEndsTheSyncAsAProblemOfItsOwn() async throws {
+    let (phone, mac) = try await devices()
+    try await phoneWithSomethingOfEachKindToSend(phone, mac)
+    await fake.setEditDuringPut { [fake] _ in await fake.startAgain() }
+    let before = await fake.copy()
+    let puts = await fake.putCalls().count
+
+    #expect(
+      await phone.sync.syncNow()
+        == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+    #expect(await fake.copy() == before)
+    #expect(
+      await fake.putCalls().count == puts + 2, "a run goes on past an answer of another start")
+
+    await fake.setEditDuringPut(nil)
+    try await phone.syncToIdle()
+    #expect(try await phone.texts(lockedUnder: password) == whatBothHaveInTheEnd)
+  }
+
+  @Test func aServerThatStartsAgainBeforeEachPageEndsTheSyncAsAProblemOfItsOwn() async throws {
+    let (phone, mac) = try await devices()
+    _ = try await mac.write("the Mac's", at: 1)
+    try await mac.syncToIdle()
+    let pages = await fake.changeCalls().count
+    // Not before a third page: a sync that begins again without a bound ends there too, and this test with it
+    await fake.setChangesWait { [fake] in
+      if await fake.changeCalls().count <= pages + 2 { await fake.startAgain() }
+    }
+
+    #expect(
+      await phone.sync.syncNow()
+        == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+    #expect(await fake.changeCalls().count == pages + 2)
+    #expect(try await phone.texts() == [], "a page of another start was written")
+
+    await fake.setChangesWait(nil)
+    try await phone.syncToIdle()
+    #expect(try await phone.texts() == ["the Mac's"])
+  }
+
+  /// The server took nothing of a put that it refused for its epoch, so a note that was never saved leaves no trace.
+  @Test func aNoteWhoseFirstPutMetAnotherStartIsGoneOnceDeleted() async throws {
+    let (phone, _) = try await devices()
+    let id = try await phone.write("never sent", at: 1)
+    let theirs = try await database(of: .empty)
+    let exchange = Exchange(of: fake, for: theirs)
+    await at(.beforeTheFirstPut) { await exchange.make() }
+    #expect(await phone.sync.syncNow() == .serverWithoutTheNotes(.noKeyring))
+    let own = try #require(await exchange.taken)
+
+    try await phone.delete(id, at: 2)
+    await fake.restore(own)
+    let puts = await fake.putCalls()
+    try await phone.syncToIdle()
+    #expect(await fake.putCalls() == puts, "a delete went up of a note no server was given")
+  }
+}
+
+/// A server started on another database, and the copy of its own that it had until then.
+private actor Exchange {
+  private let server: FakeNotesAPI
+  private let other: ServerStandIn.Copy
+  private(set) var taken: ServerStandIn.Copy?
+
+  init(of server: FakeNotesAPI, for other: ServerStandIn.Copy) {
+    self.server = server
+    self.other = other
+  }
+
+  func make() async {
+    taken = await server.copy()
+    await server.restore(other)
+  }
+}

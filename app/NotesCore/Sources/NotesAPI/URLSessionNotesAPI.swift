@@ -37,48 +37,53 @@ public struct URLSessionNotesAPI: NotesAPI {
     return try decode(ChangesResponse.self, from: body)
   }
 
-  public func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws
-    -> PutNoteOutcome
-  {
+  public func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     var request = URLRequest(url: try url(path: "v1/notes/\(id)"))
     request.httpMethod = "PUT"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = try JSONEncoder().encode(
-      PutNoteBody(base: base, isSameAsBase: sameAsBase, content: content))
+      PutNoteBody(base: base, isSameAsBase: sameAsBase, content: content, epoch: epoch))
     let (status, body) = try await send(request)
     switch status {
     case 200:
       return .applied(try decode(SavedResponse.self, from: body).versions)
     case 409:
       return .conflict(current: try decode(ConflictResponse.self, from: body).current)
+    case 412:
+      return .otherEpoch
     default:
       throw httpError(status)
     }
   }
 
-  public func keyring() async throws -> KeyringState {
+  public func keyring() async throws -> KeyringRead {
     let (status, body) = try await send(URLRequest(url: try url(path: "v1/keyring")))
     switch status {
     case 200:
-      return try decode(KeyringAnswer.self, from: body).keyring.map(KeyringState.present) ?? .absent
+      return try decode(KeyringAnswer.self, from: body).read
     default:
       throw httpError(status)
     }
   }
 
-  public func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+  public func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
     var request = URLRequest(url: try url(path: "v1/keyring"))
     request.httpMethod = "PUT"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = try JSONEncoder().encode(
-      PutKeyringBody(baseVersion: baseVersion, blob: blob))
+      PutKeyringBody(baseVersion: baseVersion, blob: blob, epoch: epoch))
     let (status, _) = try await send(request)
     switch status {
     case 200:
       return .applied
     case 409:
       return .conflict
+    case 412:
+      return .otherEpoch
     default:
       throw httpError(status)
     }
@@ -145,8 +150,10 @@ private struct PutNoteBody: Encodable {
   let isSameAsBase: Bool
   let isDeleted: Bool
   let blob: Data?
+  let epoch: String
 
-  init(base: SavedVersions, isSameAsBase: Bool, content: NoteContent) {
+  init(base: SavedVersions, isSameAsBase: Bool, content: NoteContent, epoch: String) {
+    self.epoch = epoch
     self.base = base
     self.isSameAsBase = isSameAsBase
     switch content {
@@ -160,7 +167,7 @@ private struct PutNoteBody: Encodable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case base, deleted
+    case base, deleted, epoch
     case sameAsBase = "same_as_base"
     case blob
   }
@@ -171,16 +178,18 @@ private struct PutNoteBody: Encodable {
     try container.encode(isSameAsBase, forKey: .sameAsBase)
     try container.encode(isDeleted, forKey: .deleted)
     try container.encode(blob, forKey: .blob)
+    try container.encode(epoch, forKey: .epoch)
   }
 }
 
 private struct PutKeyringBody: Encodable {
   let baseVersion: Int
   let blob: Data
+  let epoch: String
 
   enum CodingKeys: String, CodingKey {
     case baseVersion = "base_version"
-    case blob
+    case blob, epoch
   }
 }
 
@@ -200,18 +209,21 @@ private struct SavedResponse: Decodable {
   }
 }
 
-/// The keyring, or null before the first setup. The field is always there: an answer without it says nothing of a
-/// keyring, and read as "none" it would have this device set a password up.
+/// The start that answers, and the keyring, or null before the first setup. Both fields are always there: an answer
+/// without `keyring` says nothing of one, and read as "none" it would have this device set a password up. An epoch of
+/// another form is refused here, as every put with it would be a 400, which is said of each note.
 private struct KeyringAnswer: Decodable {
-  let keyring: KeyringResponse?
+  let read: KeyringRead
 
   enum CodingKeys: String, CodingKey {
-    case keyring
+    case epoch, keyring
   }
 
   init(from decoder: any Decoder) throws {
-    // The synthesized one reads a field that is missing as null
-    keyring = try decoder.container(keyedBy: CodingKeys.self)
-      .decode(KeyringResponse?.self, forKey: .keyring)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let epoch = try container.decodeEpoch(forKey: .epoch)
+    // The synthesized decoder reads a field that is missing as null
+    let keyring = try container.decode(KeyringResponse?.self, forKey: .keyring)
+    read = KeyringRead(epoch: epoch, keyring: keyring.map(KeyringState.present) ?? .absent)
   }
 }

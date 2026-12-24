@@ -184,8 +184,9 @@ alone removes it, a capability the service has no other use for).
 ### Versions
 
 An **epoch** is one start of the server: at process start it makes `epoch`, 16 random bytes as hex. A database that went
-back in time (a restore, an empty one) is served only after a start. So what is saved from then on is saved under an epoch
-no earlier version has, and a page of changes with a new epoch tells every client that seqs may have gone backwards.
+back in time (a restore, an empty one) is served only after a start. So what is saved from then on is saved under an
+epoch no earlier version has, and an epoch other than the one that a client stored with its last page tells it that seqs
+may have gone backwards.
 
 The epoch also says which look at the server a request rests on. The server may be stopped between two requests of one
 sender and started on another database, an empty one or another install's, as by a wrong mount, and no request fails
@@ -759,8 +760,13 @@ written into `sent` by the transaction that reads the note, and a refused blob's
 conditions (living, not waiting, uploaded) are read in the write itself.
 
 `Sync` is an actor; one sync runs at a time. The app gives it the device's locale and calendar, whose time zone dates
-the undecryptable sentence and the line of a sync's conflict copy. A sync is: keyring check (Flows, A server without
-this device's notes), push, then pull. A call while a sync runs waits for it, and one more sync runs for every caller
+the undecryptable sentence and the line of a sync's conflict copy. A run of a sync is: keyring check (Flows, A server
+without this device's notes), push, then pull, all three on one start of the server (Server contract, Versions): each
+put carries the `epoch` of the run's keyring answer, and each page has to be of it. A 412, or a page of another epoch,
+ends the run before anything more is sent or written, and the sync begins again from the keyring, once: a restart of the
+server within a sync costs that one more run and is not seen, and a server that opened another database is found by its
+keyring. A second one in the same sync ends it as a problem of the server (Push), as one that gives a new epoch with
+each answer would keep it going for ever. A call while a sync runs waits for it, and one more sync runs for every caller
 that arrived meanwhile, each getting its status: an edit made during a sync is pushed as soon as that sync ends, not at
 the next trigger. A run that leaves something to go up (a note kept over the server's row, one the server lost, a
 conflict copy, whether the push wrote it or the pull) is followed by one more run, once per sync; the last run's status
@@ -829,10 +835,12 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   waits, and so does a note whose delete went up and was undone meanwhile: left on the sent base, its next push would
   meet this device's own upload.
 - 409: the decision above. Written, it empties `sent`; one whose write the app's own beat leaves it.
-- What empties `sent` is one of these two, or a page's row decided for a note with an empty base; a 400 or a 413 takes
-  out the hash of the blob it refused and no other; any other end leaves it, as the server may hold the blob. The newest
-  `sentKept` stay: a save forgotten that way would be met as another device's text, at the cost of a conflict copy, a
-  plain one where the note was locked since that save.
+- 412: the server wrote nothing, and has been started since the keyring was read. The note goes on waiting as it did, and
+  the run ends (above).
+- What empties `sent` is one of the first two, or a page's row decided for a note with an empty base; a 400, a 412 or a
+  413 takes out the hash of the blob it refused and no other; any other end leaves it, as the server may hold the blob.
+  The newest `sentKept` stay: a save forgotten that way would be met as another device's text, at the cost of a conflict
+  copy, a plain one where the note was locked since that save.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
   continue with the next note. A sentence names a note by the beginning of its title: at most `mostShownOfATitle`
   characters and `mostScalarsShownOfATitle` Unicode scalars, read from the first `mostReadOfALine` Unicode scalars of
@@ -857,17 +865,18 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   gives it once the row is pulled, and the retry meets the same row, so no retry is promised; nothing past that row is
   written, and the resume point never passes it.
 
-**Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then
-carried as a value; the pull is their only writer. If `epoch` in the response differs from the stored one, this is
-a full resync: restart from `resume = 0`, and remember every id the pull returns (a walk of one page starts its id
-list afresh before it sweeps). `GET /v1/changes?since=resume` until `more` is false; a page whose
-`next` is behind the point it was asked from, or on it with `more`, is a bad response, as versions of `{}` in an answer
-are. The page's local rows are read in one query (`WHERE id IN (…)`), decided and written in one local transaction per page,
-which saves `resume = next` and `epoch` too. A write of the page that does not find its note as it was read there is a
-mistake of the app's own: the error names the note, and the sync ends with nothing of the page written. Per row: "What a
-sync decides" where the note is here, and else it is inserted, but for a deleted one. A row on the note's own base is
-this device's own upload come back, so the device's `edited_at` stands and a just-edited note does not move in the list
-by the clock difference. A row taken or inserted has `edited_at = row.updated_at`.
+**Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then carried
+as a value; the pull is their only writer. Where the run's epoch is the stored one, the pull begins at `resume`. Where
+it is another, this is a full resync: the pull begins at 0, and remembers every id it returns (a walk of one page starts
+its id list afresh before it sweeps). `GET /v1/changes?since=…` until `more` is false; a page of another epoch than the
+run's is not written, and ends the run (above); a page whose `next` is behind the point it was asked from, or on it with
+`more`, is a bad response, as versions of `{}` in an answer are. The page's local rows are read in one query
+(`WHERE id IN (…)`), decided and written in one local transaction per page, which saves `resume = next` and `epoch` too.
+A write of the page that does not find its note as it was read there is a mistake of the app's own: the error names the
+note, and the sync ends with nothing of the page written. Per row: "What a sync decides" where the note is here, and
+else it is inserted, but for a deleted one. A row on the note's own base is this device's own upload come back, so the
+device's `edited_at` stands and a just-edited note does not move in the list by the clock difference. A row taken or
+inserted has `edited_at = row.updated_at`.
 After a full resync, every uploaded living note that does not wait and whose id the pull did not return was lost in the
 restore: it is `lost` and keeps its base; the same sync's second run puts it back.
 
@@ -1210,16 +1219,17 @@ What is kept, and the query that reads it:
 - Deploys: `scripts/deploy.sh` appends a row to `~/.local/state/notes/deploys.tsv` on boss however it ends, but by a
   SIGKILL. The first lines of `scripts/deploy.sh` say the columns, among them the step it had reached and whether the new
   file was in place by then. `ssh boss cat .local/state/notes/deploys.tsv`
-- Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
-  run (its end with the cause: which keyring a server without this device's notes has, the API error with its HTTP
-  status, an answer that the contract rules out with the versions or the points that show it, an undecryptable row's id
-  and versions; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy a sync wrote.
-  `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
-  did not open, a lost session. `store`: each store refusal with the store's error (a value a row holds is left
-  out), a conflict copy an edit wrote or a note it brought back (Editing), an edit that was not written, with why, a
-  Lock press that found its note locked by another device and the copy it locked, if any, or that it did not lock the
-  copy (the failures of a lock themselves go to `session`), and
-  each call that did not take the removed texts out of the store's files, with what held them.
+- Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync run (its
+  end with the cause: which keyring a server without this device's notes has, the API error with its HTTP status, an
+  answer that the contract rules out with the versions or the points that show it, a server started since the run read
+  its keyring, `serverStartedAgain`, an undecryptable row's id and versions; its time in ms; notes pushed and rows
+  pulled), a note the server refused, a conflict copy a sync wrote.
+  `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, a put of the
+  keyring that wrote nothing as the server was started since its read, an open that did not open, a lost session.
+  `store`: each store refusal with the store's error (a value a row holds is left out), a conflict copy an edit wrote or
+  a note it brought back (Editing), an edit that was not written, with why, a Lock press that found its note locked by
+  another device and the copy it locked, if any, or that it did not lock the copy (the failures of a lock themselves go
+  to `session`), and each call that did not take the removed texts out of the store's files, with what held them.
   `keychain`: a failed read or write with its OSStatus. No password, key, note text, title or blob.
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
   device connected).

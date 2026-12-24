@@ -53,12 +53,34 @@ extension FakeNotesAPI {
   public func setEditDuringPut(_ hook: (@Sendable (String) async -> Void)?) {
     self.editDuringPut = hook
   }
+  /// Runs `act` once, as the server is asked the `number`th put from now on and before it answers.
+  public func beforePut(_ number: Int, _ act: @escaping @Sendable () async -> Void) {
+    let asked = Countdown(from: number)
+    editDuringPut = { _ in if await asked.isOver() { await act() } }
+  }
+  /// The same for a page of changes.
+  public func beforePage(_ number: Int, _ act: @escaping @Sendable () async -> Void) {
+    let asked = Countdown(from: number)
+    changesWait = { if await asked.isOver() { await act() } }
+  }
   /// The pushes land and the pull after them finds no server.
   public func setPullsDown(_ down: Bool) { self.pullsDown = down }
   public func setChangesWait(_ wait: (@Sendable () async -> Void)?) { self.changesWait = wait }
   public func setPutError(id: String, error: NotesAPIError?) { self.putErrors[id] = error }
   public func setMaxPageSize(_ size: Int) { self.maxPageSize = size }
   public func setMaxPageBytes(_ bytes: Int) { self.maxPageBytes = bytes }
+}
+
+/// Over at the call that ends it, and at no later one.
+private actor Countdown {
+  private var left: Int
+
+  init(from number: Int) { left = number }
+
+  func isOver() -> Bool {
+    left -= 1
+    return left == 0
+  }
 }
 
 struct FixtureWriteRefused: Error, CustomStringConvertible {

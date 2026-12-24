@@ -112,7 +112,6 @@ extension RuledOutAnswer: CustomStringConvertible {
 }
 
 enum PagePlan: Equatable {
-  case refetchFromZero
   case doesNotGoOn
   case apply(WalkPage?)
 }
@@ -158,6 +157,8 @@ enum SyncDecisions {
         throw RuledOutAnswer.rowOfAnotherNote(asked: sent.id, named: current.id)
       }
       return try write(over: sent, row: current, key: key, timeZone: timeZone, newID: newID)
+    case .otherEpoch:
+      throw SyncEnd.serverStartedAgain
     }
   }
 
@@ -306,9 +307,14 @@ enum SyncDecisions {
     }
   }
 
+  /// Where the pull of a run on `epoch` begins: a numbering is one start's, and a new one is walked from 0.
+  static func firstSince(epoch: String, point: PullPoint?) -> Int {
+    guard let point, point.epoch == epoch else { return 0 }
+    return point.resume
+  }
+
   static func plan(for page: ChangesResponse, since: Int, point: PullPoint?) -> PagePlan {
     let beginsWalk = page.epoch != point?.epoch
-    if beginsWalk && since != 0 { return .refetchFromZero }
     if page.next < since || (page.hasMore && page.next == since) { return .doesNotGoOn }
     guard beginsWalk || point?.isWalking == true else { return .apply(nil) }
     return .apply(

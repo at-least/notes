@@ -32,6 +32,9 @@ enum SyncEnd: Error, Equatable {
   case keyringUnusable
   case undecryptable(id: String, versions: SavedVersions, editedAt: Int)
   case otherForm
+  /// The server was started since this run read its keyring, on another database it may be: what the run looked at says
+  /// nothing of what the server has now.
+  case serverStartedAgain
 
   init(_ error: NotesAPIError) {
     switch error {
@@ -107,7 +110,7 @@ extension SyncStatus {
       self = .failed(SyncMessages.keyringUnusable)
     case .otherForm:
       self = .failed(SyncMessages.otherForm)
-    case .serverProblem:
+    case .serverProblem, .serverStartedAgain:
       self = .retrying(SyncMessages.serverProblem)
     case .cantSync:
       self = .retrying(SyncMessages.couldNotSync)

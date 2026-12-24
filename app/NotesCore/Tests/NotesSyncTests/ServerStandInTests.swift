@@ -40,9 +40,10 @@ private struct PutCase: Decodable, CustomTestStringConvertible {
     let base: SavedVersions
     let sameAsBase: Bool
     let blob: Data?
+    let epoch: String
 
     enum CodingKeys: String, CodingKey {
-      case base, blob
+      case base, blob, epoch
       case sameAsBase = "same_as_base"
     }
   }
@@ -88,7 +89,8 @@ private func thePutOfANoteAnswersAsTheServersTableOfCasesSays(_ test: PutCase) t
   let content = test.put.blob.map(NoteContent.live) ?? .deleted
   let answer = Result { () throws(NotesAPIError) in
     try server.putNote(
-      id: id, base: test.put.base, sameAsBase: test.put.sameAsBase, content: content, now: 2)
+      id: id, base: test.put.base, sameAsBase: test.put.sameAsBase, content: content,
+      epoch: test.put.epoch, now: 2)
   }
 
   let after = server.notes[id]
@@ -102,7 +104,7 @@ private func thePutOfANoteAnswersAsTheServersTableOfCasesSays(_ test: PutCase) t
     #expect(current.versions == test.row?.versions)
     #expect(current.content == (before?.blob.map(NoteContent.live) ?? .deleted))
     #expect(after == before, "a refused put wrote")
-  case (400, .failure(.badRequest)):
+  case (412, .success(.otherEpoch)), (400, .failure(.badRequest)):
     #expect(after == before, "a refused put wrote")
   default:
     Issue.record("the answer is \(answer), and the table's is \(test.answer.status)")
@@ -131,33 +133,62 @@ private func thePutOfANoteAnswersAsTheServersTableOfCasesSays(_ test: PutCase) t
 }
 
 /// The contract's bound is of a body, in which a blob is base64: `longest` is the longest blob that a body has room for
-/// beside the 58 bytes of its other fields.
+/// beside the 71 bytes of its other fields.
 @Test func aBodyPastFourMebibytesIsTooLargeAndOneOfThatLengthIsTaken() throws {
   let id = "aaaaaaaa-0000-4000-8000-000000000000"
-  let longest = Data(repeating: 0, count: 3 * ((1 << 20) - 15))
+  let longest = Data(repeating: 0, count: 3 * ((1 << 20) - 18))
   var server = ServerStandIn()
   #expect(throws: NotesAPIError.tooLarge) {
     try server.putNote(
       id: id, base: .none, sameAsBase: false,
       content: .live(longest + Data(repeating: 0, count: 3)),
-      now: 1)
+      epoch: "e1", now: 1)
   }
   #expect(server.notes.isEmpty, "a refused put wrote")
   #expect(
     try server.putNote(
-      id: id, base: .none, sameAsBase: false, content: .live(longest), now: 1)
+      id: id, base: .none, sameAsBase: false, content: .live(longest), epoch: "e1", now: 1)
       == .applied(saved(["e1": 1])))
   #expect(throws: NotesAPIError.tooLarge) {
-    try server.putKeyring(baseVersion: 0, blob: Data(repeating: 0, count: 3 << 20))
+    try server.putKeyring(baseVersion: 0, blob: Data(repeating: 0, count: 3 << 20), epoch: "e1")
   }
   #expect(server.keyring == .absent)
 }
 
 @Test func anEmptyKeyringIsRefusedAndTheOneThatStandsStays() throws {
   var server = ServerStandIn()
-  #expect(throws: NotesAPIError.badRequest) { try server.putKeyring(baseVersion: 0, blob: Data()) }
+  #expect(throws: NotesAPIError.badRequest) {
+    try server.putKeyring(baseVersion: 0, blob: Data(), epoch: "e1")
+  }
   #expect(server.keyring == .absent)
-  try #require(try server.putKeyring(baseVersion: 0, blob: Data([1])) == .applied)
-  #expect(throws: NotesAPIError.badRequest) { try server.putKeyring(baseVersion: 1, blob: Data()) }
+  try #require(try server.putKeyring(baseVersion: 0, blob: Data([1]), epoch: "e1") == .applied)
+  #expect(throws: NotesAPIError.badRequest) {
+    try server.putKeyring(baseVersion: 1, blob: Data(), epoch: "e1")
+  }
   #expect(server.keyring == .present(KeyringResponse(version: 1, blob: Data([1]))))
+}
+
+/// As the server's `ofAKeyringsPutTheRequestsOwnFaultsComeFirstThenTheEpochThenWhatStands` has it.
+@Test func aKeyringsPutIsRefusedForItselfThenForItsEpochThenForWhatStands() throws {
+  var server = ServerStandIn(started: 2)
+  func put(_ base: Int, on epoch: String, _ blob: Data = Data([2])) throws -> PutKeyringOutcome {
+    try server.putKeyring(baseVersion: base, blob: blob, epoch: epoch)
+  }
+  #expect(try put(0, on: "e1") == .otherEpoch, "with none standing")
+  #expect(
+    try put(7, on: "e1") == .otherEpoch, "a base with none standing is a fault only in its epoch")
+  #expect(throws: NotesAPIError.badRequest) { try put(7, on: "e2") }
+  try #require(try put(0, on: "e2") == .applied)
+  let standing = server.copy()
+
+  for epoch in ["", "E2", String(repeating: "e", count: 33)] {
+    #expect(throws: NotesAPIError.badRequest) { try put(1, on: epoch) }
+  }
+  #expect(throws: NotesAPIError.badRequest) { try put(1, on: "e1", Data()) }
+  #expect(throws: NotesAPIError.badRequest) { try put(-1, on: "e1") }
+  #expect(try put(1, on: "e1") == .otherEpoch)
+  #expect(
+    try put(0, on: "e1") == .otherEpoch, "the keyring that stands was looked at before the epoch")
+  #expect(try put(0, on: "e2") == .conflict)
+  #expect(server.copy() == standing, "a refused put wrote")
 }

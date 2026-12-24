@@ -283,21 +283,24 @@ struct PathGone: NotesAPI {
     return try await server.changes(since: since)
   }
 
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     try reach(.note)
-    return try await server.putNote(id: id, base: base, sameAsBase: sameAsBase, content: content)
+    return try await server.putNote(
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
   }
 
-  func keyring() async throws -> KeyringState {
+  func keyring() async throws -> KeyringRead {
     try reach(.keyring)
     return try await server.keyring()
   }
 
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
     try reach(.keyring)
-    return try await server.putKeyring(baseVersion: baseVersion, blob: blob)
+    return try await server.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
   }
 }
 
