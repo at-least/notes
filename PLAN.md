@@ -200,7 +200,7 @@ CREATE TABLE notes (
   blob        BLOB CHECK (length(blob) > 0),
   updated_at  INTEGER NOT NULL,         -- unix ms, server clock
   CHECK ((blob IS NULL) = (deleted = 1))
-);
+) STRICT;
 CREATE TABLE revisions (                -- append-only; write-only in v1, read by hand with sqlite3 (a revision is put
                                         -- back by a PUT, below). Kept because hourly snapshots miss edits made within
                                         -- the hour.
@@ -211,12 +211,12 @@ CREATE TABLE revisions (                -- append-only; write-only in v1, read b
   created_at  INTEGER NOT NULL,
   PRIMARY KEY (note_id, save_number),
   CHECK ((blob IS NULL) = (deleted = 1))
-);
+) STRICT;
 CREATE TABLE keyring (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
   version    INTEGER NOT NULL,
   blob       BLOB NOT NULL
-);
+) STRICT;
 ```
 
 The file is stamped `PRAGMA user_version = 1`. A file so stamped is opened as it stands. One with no stamp and
@@ -956,7 +956,9 @@ What is kept, and the query that reads it:
   `base`; for the keyring's, the `base_version` sent and the stored version; for a 404 `no such path` and for a 405 the
   methods the path takes, as the line has the method and the path already). A store failure's cause is its own line
   before it, in the same journal; that of a row which cannot be read names the note's id and the column, as one such row
-  makes every page it is on a 500, for every device. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
+  makes every page it is on a 500, for every device. Such a row was written by hand, and a text of it is no UTF-8 or
+  `versions` has another form: the database refuses a value of another type than its column's. The line may quote a name
+  or a number of `versions`. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
 - A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had

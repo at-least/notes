@@ -100,16 +100,21 @@ extension StoreError: CustomStringConvertible {
 }
 
 /// A row of `notes` that does not read as a note: the page it is on is read for no device until the row is mended. Its
-/// words go to the log, so they hold no value of the row but its id: the cause names a column's kind of value alone.
+/// words go to the log. Beside the id they may quote a name or a number of `versions`, as the decoder does; a blob is in
+/// none, as the database takes a value of its column's type alone and any blob can be read.
 struct UnreadableNote: Error, CustomStringConvertible {
-  /// Nil where the id is what cannot be read.
-  let id: String?
+  /// The note's id, or how it is told where the id is what cannot be read.
+  let note: String
   let column: String
   let cause: any Error
 
   var description: String {
-    "the row of \(id.map { "the note \($0)" } ?? "a note") cannot be read, for its column \(column): \(cause)"
+    "the row of the note \(note) cannot be read, for its column \(column): \(cause)"
   }
+}
+
+private struct NoUTF8: Error, CustomStringConvertible {
+  var description: String { "it is no UTF-8" }
 }
 
 /// Runs `body` over the store on the database at `path`, closed once `body` returns or throws. It is the one way to open a
@@ -145,7 +150,9 @@ public final class Store: Sendable {
   /// The form of the file this build reads and writes, its `PRAGMA user_version`.
   static let form: Int64 = 1
 
-  private static let noteColumns: SQL = "id, versions, deleted, blob, updated_at"
+  /// The texts as their bytes: one that is no UTF-8 is then refused where its row is read, which names the note.
+  private static let noteColumns: SQL =
+    "CAST(id AS BLOB) AS id, CAST(versions AS BLOB) AS versions, deleted, blob, updated_at"
 
   /// Opens the database at `path`. A file that is not there or has nothing in it is made a new, empty database, which
   /// one line of `log` says; one of another form is refused.
@@ -177,7 +184,7 @@ public final class Store: Sendable {
       blob        BLOB CHECK (length(blob) > 0),
       updated_at  INTEGER NOT NULL,
       CHECK ((blob IS NULL) = (deleted = 1))
-    )
+    ) STRICT
     """,
     """
     CREATE TABLE revisions (
@@ -188,14 +195,14 @@ public final class Store: Sendable {
       created_at  INTEGER NOT NULL,
       PRIMARY KEY (note_id, save_number),
       CHECK ((blob IS NULL) = (deleted = 1))
-    )
+    ) STRICT
     """,
     """
     CREATE TABLE keyring (
       id      INTEGER PRIMARY KEY CHECK (id = 1),
       version INTEGER NOT NULL,
       blob    BLOB NOT NULL
-    )
+    ) STRICT
     """,
     "PRAGMA user_version = \(literal: form)",
   ]
@@ -326,12 +333,11 @@ public final class Store: Sendable {
     }
   }
 
-  private static func readNote(_ row: SQLiteRow) throws(UnreadableNote) -> NoteRow {
-    let id: String
-    do {
-      id = try row["id"]
-    } catch {
-      throw UnreadableNote(id: nil, column: "id", cause: error)
+  private static func readNote(_ row: SQLiteRow) throws -> NoteRow {
+    let idBytes: Data = try row["id"]
+    guard let id = String(validating: idBytes, as: UTF8.self) else {
+      let hex = idBytes.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
+      throw UnreadableNote(note: "whose id has the bytes \(hex)", column: "id", cause: NoUTF8())
     }
     func column<Value>(
       _ name: String, _ read: (_ name: String) throws -> Value
@@ -339,12 +345,11 @@ public final class Store: Sendable {
       do {
         return try read(name)
       } catch {
-        throw UnreadableNote(id: id, column: name, cause: error)
+        throw UnreadableNote(note: id, column: name, cause: error)
       }
     }
     let versions = try column("versions") { name in
-      let json: String = try row[name]
-      return try JSONDecoder().decode(SavedVersions.self, from: Data(json.utf8))
+      try JSONDecoder().decode(SavedVersions.self, from: row[name])
     }
     let deleted: Bool = try column("deleted") { try row[$0] }
     let content: NoteContent = deleted ? .deleted : .living(try column("blob") { try row[$0] })

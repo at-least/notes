@@ -28,6 +28,31 @@ func aRowThatContradictsItselfIsRefusedByTheDatabase(
   }
 }
 
+/// A value of another type than its column's: SQLite puts a text above each number, so a CHECK alone would take one for a
+/// number that is high enough, and the row would be read for no device.
+@Test(arguments: [
+  "INSERT INTO notes VALUES (x'61', 1, '{}', 1, 0, x'41', 1)",
+  "INSERT INTO notes VALUES (NULL, 1, '{}', 1, 0, x'41', 1)",
+  "INSERT INTO notes VALUES ('a', 'many', '{}', 1, 0, x'41', 1)",
+  "INSERT INTO notes VALUES ('a', 1, x'7B7D', 1, 0, x'41', 1)",
+  "INSERT INTO notes VALUES ('a', 1, '{}', 'last', 0, x'41', 1)",
+  "INSERT INTO notes VALUES ('a', 1, '{}', 1.5, 0, x'41', 1)",
+  "INSERT INTO notes VALUES ('a', 1, '{}', 1, 0, 'a text', 1)",
+  "INSERT INTO notes VALUES ('a', 1, '{}', 1, 0, x'41', 'now')",
+  "INSERT INTO revisions VALUES (x'61', 1, 0, x'41', 1)",
+  "INSERT INTO revisions VALUES ('a', 'many', 0, x'41', 1)",
+  "INSERT INTO revisions VALUES ('a', 1, 0, 'a text', 1)",
+  "INSERT INTO revisions VALUES ('a', 1, 0, x'41', 'now')",
+  "INSERT INTO keyring VALUES (1, 'first', x'41')",
+  "INSERT INTO keyring VALUES (1, 1, 'a text')",
+])
+func aValueOfAnotherTypeThanItsColumnsIsRefusedByTheDatabase(insert: String) async throws {
+  guard case .constraint? = try await refusal(of: insert) else {
+    Issue.record("it was taken")
+    return
+  }
+}
+
 @Test(arguments: [("0", "x'41'"), ("1", "NULL")])
 func aLivingRowWithItsBlobAndADeletedOneWithNoneAreTaken(deleted: String, blob: String)
   async throws

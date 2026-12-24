@@ -147,21 +147,17 @@ func aWriteIsNotCancelledByItsRequest() async throws {
   }
 }
 
-/// One such row makes every page it is on a 500, so the log says which row it is. What its columns hold may be a blob.
-@Test(arguments: [
-  ("versions", "UPDATE notes SET versions = 'secret' WHERE id = '\(noteB)'"),
-  ("versions", #"UPDATE notes SET versions = '{"E1":1}' WHERE id = '\#(noteB)'"#),
-  ("blob", "UPDATE notes SET blob = 'secret' WHERE id = '\(noteB)'"),
-  ("updated_at", "UPDATE notes SET updated_at = 'secret' WHERE id = '\(noteB)'"),
-])
-func aRowThatCannotBeReadIsNamedInTheLogByItsNoteAndItsColumn(column: String, change: String)
+/// One such row makes every page it is on a 500, so the log says which row it is. The database refuses a value of another
+/// type than its column's, so what is left are texts of another form.
+@Test(arguments: ["'secret'", #"'{"E1":1}'"#, #"'{"e1":0}'"#, "CAST(x'7B22FF223A317D' AS TEXT)"])
+func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions: String)
   async throws
 {
   try await withServer { s in
     for id in [noteA, noteB] {
       #expect(try await s.client.putNote(id: id, base: [:], blob: blobOf("x")).status == 200)
     }
-    try await statements(s, [change])
+    try await statements(s, ["UPDATE notes SET versions = \(versions) WHERE id = '\(noteB)'"])
     for (operation, method, path, body) in [
       ("read changes", "GET", "/v1/changes?since=0", nil),
       (
@@ -177,11 +173,25 @@ func aRowThatCannotBeReadIsNamedInTheLogByItsNoteAndItsColumn(column: String, ch
       #expect(lines.count == 2, "\(lines)")
       #expect(
         lines.first?.hasPrefix(
-          "\(operation): the row of the note \(noteB) cannot be read, for its column \(column): ")
+          "\(operation): the row of the note \(noteB) cannot be read, for its column versions: ")
           == true,
         "\(lines)")
       #expect(!lines.joined().contains("secret"), "\(lines)")
     }
+  }
+}
+
+@Test func aRowWhoseIdIsNoUTF8IsNamedInTheLogByTheIdsBytes() async throws {
+  try await withServer { s in
+    #expect(try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x")).status == 200)
+    try await statements(s, ["UPDATE notes SET id = CAST(x'61FF' AS TEXT)"])
+    _ = s.loggedLines()
+    #expect(try await s.client.changes(since: 0).status == 500)
+    let lines = s.loggedLines()
+    #expect(
+      lines.first
+        == "read changes: the row of the note whose id has the bytes 61ff cannot be read, for its column id: it is no UTF-8",
+      "\(lines)")
   }
 }
 
