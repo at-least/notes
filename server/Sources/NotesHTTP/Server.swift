@@ -6,7 +6,6 @@ import NIOCore
 import NIOPosix
 public import NotesStore
 import ServiceLifecycle
-import Synchronization
 public import UnixSignals
 
 /// An epoch: one start of the server, 16 random bytes as hex. The rule on versions rests on no two starts having the
@@ -204,7 +203,7 @@ private func conflictReason(_ base: SavedVersions, _ row: SavedVersions) -> Stri
 /// The server's whole API over one database: the routes, their answers, and one log line per request. It never logs
 /// a body: bodies hold blobs.
 public struct Server: Sendable {
-  let store: Store
+  private let store: Store
   private let epoch: String
   private let now: @Sendable () -> Int64
   private let log: Logger
@@ -459,67 +458,23 @@ private func isLowercaseUUID(_ id: String) -> Bool {
   }
 }
 
-/// A server listening on `host:port`: `run` serves until it is stopped or sent a signal, then closes the database,
-/// which empties its log file into it.
+/// A server that listens while `run` runs. The store it answers from stays open: whoever opened it closes it, once `run`
+/// has ended.
 public struct Listening: Sendable {
   private let group: ServiceGroup
-  private let database: Store
-  private let ended = Ended()
 
-  init(group: ServiceGroup, database: Store) {
+  init(group: ServiceGroup) {
     self.group = group
-    self.database = database
   }
 
-  /// Serves until `stop` or one of `signals`, then closes the database.
+  /// Serves until `stop` or one of the signals, and returns once every request being answered is answered.
   public func run() async throws {
-    do {
-      try await group.run()
-    } catch {
-      await close()
-      throw error
-    }
-    await close()
+    try await group.run()
   }
 
-  /// Asks the server to stop and returns once `run` did: every request being answered is answered, and the
-  /// database is closed. Called before `run` began, it does not return.
+  /// Asks `run` to end and does not wait for it. Asked before `run` began, `run` ends as soon as it has.
   public func stop() async {
     await group.triggerGracefulShutdown()
-    await ended.wait()
-  }
-
-  private func close() async {
-    await database.close()
-    ended.signal()
-  }
-}
-
-/// Whether `run` ended, and whoever waits for that.
-private final class Ended: Sendable {
-  private let state = Mutex<(ended: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
-
-  func signal() {
-    let waiting = state.withLock { state in
-      state.ended = true
-      let waiting = state.waiting
-      state.waiting = []
-      return waiting
-    }
-    for continuation in waiting {
-      continuation.resume()
-    }
-  }
-
-  func wait() async {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      let ended = state.withLock { state in
-        if state.ended { return true }
-        state.waiting.append(continuation)
-        return false
-      }
-      if ended { continuation.resume() }
-    }
   }
 }
 
@@ -543,6 +498,6 @@ public func listen(
   }
   return Listening(
     group: ServiceGroup(
-      configuration: .init(services: [responder], gracefulShutdownSignals: signals, logger: logger)),
-    database: server.store)
+      configuration: .init(
+        services: [responder], gracefulShutdownSignals: signals, logger: logger)))
 }

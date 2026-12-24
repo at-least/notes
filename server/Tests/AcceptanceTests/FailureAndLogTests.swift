@@ -1,10 +1,8 @@
 import Foundation
-import Logging
 import NotesHTTP
 import NotesStore
 import ServerTestSupport
 import Testing
-import UnixSignals
 
 private func changePage(_ answer: Answer) throws -> ChangesAnswer {
   try #require(answer.decoded(ChangesAnswer.self), "changes: \(answer.text)")
@@ -438,66 +436,6 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
         let revisions = try await everyRow(of: first).filter { $0.hasPrefix("revision ") }
         #expect(revisions.count == 1, "\(revisions)")
       }
-    }
-  }
-}
-
-@Test func serveClosesItsDatabaseWhenItStops() async throws {
-  try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { served async throws in
-      #expect(
-        try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200,
-        "create")
-      #expect(
-        FileManager.default.fileExists(atPath: path + "-wal"),
-        "the served database kept no -wal file")
-      await served.stop()
-      #expect(
-        !FileManager.default.fileExists(atPath: path + "-wal"),
-        "after serve stopped the database was left open")
-    }
-  }
-}
-
-/// The deployed server is stopped by its unit's signal: `run` then ends without an error, and closes the database.
-@Test func serveEndsOnItsSignalAndClosesItsDatabase() async throws {
-  try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path, signals: [.sigusr1]) { served async throws in
-      #expect(
-        try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200,
-        "create")
-      #expect(
-        FileManager.default.fileExists(atPath: path + "-wal"),
-        "the served database kept no -wal file")
-      // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
-      // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
-      kill(getpid(), SIGUSR1)
-      do {
-        try await served.running.value
-      } catch {
-        Issue.record("run ended with \(error)")
-      }
-      #expect(
-        !FileManager.default.fileExists(atPath: path + "-wal"),
-        "run ended and left the database open")
-    }
-  }
-}
-
-/// Of this suite's own harness: a test cancelled while its server starts leaves no server over the folder it removes.
-@Test func aServerWhoseStartIsCancelledIsStoppedAndItsStoreClosed() async throws {
-  try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("notes.db").path
-    try await withStore(at: path) { store in
-      let start = Task {
-        while !Task.isCancelled { await Task.yield() }
-        _ = try await serve(store: store, databasePath: path, lines: KeptLines())
-      }
-      start.cancel()
-      await #expect(throws: CancellationError.self) { try await start.value }
-      #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "the store was left open")
     }
   }
 }

@@ -1,0 +1,121 @@
+import Foundation
+import Logging
+import NotesHTTP
+import NotesStore
+import ServerTestSupport
+import Testing
+import UnixSignals
+
+private func hasAWriteAheadLog(_ path: String) -> Bool {
+  FileManager.default.fileExists(atPath: path + "-wal")
+}
+
+/// A program that is told to stop while it starts asks for the stop before its run began. Where that stop is lost, the run
+/// has no end, and the test ends at its limit.
+@Test(.timeLimit(.minutes(1)))
+func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
+  try await withTemporaryFolder { folder in
+    let log = KeptLines().logger(from: .info)
+    try await withStore(at: folder.appendingPathComponent("notes.db").path) { store in
+      let listening = try await listen(
+        Server(store: store, now: wallClock, log: log), host: "127.0.0.1", port: 0, logger: log,
+        signals: [])
+      await listening.stop()
+      try await listening.run()
+    }
+  }
+}
+
+/// The store is given to the server, and whoever opened it may still have a use for it.
+@Test func aRunThatEndedLeavesTheStoreItWasGivenOpen() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withServer(database: path) { served in
+      #expect(
+        try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200)
+      try await served.stop()
+      #expect(hasAWriteAheadLog(path), "the store was closed by the run")
+    }
+    #expect(!hasAWriteAheadLog(path), "the store was left open by whoever opened it")
+  }
+}
+
+@Test func aRunEndsWithoutAnErrorOnItsSignal() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withServer(database: path, signals: [.sigusr1]) { served in
+      #expect(try await served.client.send("GET", "/healthz").status == 200)
+      // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
+      // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
+      kill(getpid(), SIGUSR1)
+      try await served.running.value
+    }
+  }
+}
+
+/// The deployed server is stopped by its unit's signal: all it saved is then in the database's one file.
+@Test func aProgramStoppedByItsSignalEndsWithoutAnErrorAndClosesItsDatabase() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await ServerProgram.run(database: path) { program async throws in
+      #expect(
+        try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200)
+      #expect(hasAWriteAheadLog(path), "the served database kept no -wal file")
+      #expect(await program.stop() == 0)
+      #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
+    }
+  }
+}
+
+/// Of this suite's own harness, as the two below: a test cancelled while its server starts leaves no server over the
+/// folder it removes.
+@Test func aServerWhoseStartIsCancelledIsStopped() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let lines = KeptLines()
+    try await withStore(at: path) { store in
+      let start = Task {
+        while !Task.isCancelled { await Task.yield() }
+        _ = try await serve(store: store, databasePath: path, lines: lines)
+      }
+      start.cancel()
+      await #expect(throws: CancellationError.self) { try await start.value }
+    }
+    let logged = lines.take()
+    let said = logged.compactMap { $0.firstMatch(of: /listening on 127\.0\.0\.1:(\d+)$/)?.1 }.first
+    let port = try #require(said.flatMap { Int($0) }, "the port it had: \(logged)")
+    #expect(throws: DidNot.self, "a server still listens on \(port)") {
+      try RawConnection(host: "127.0.0.1", port: port).end()
+    }
+  }
+}
+
+private struct RunEnded: Error {}
+
+/// `served`, its run one that ended in an error.
+private func withARunThatFailed(_ served: Served) -> Served {
+  Served(
+    client: served.client, databasePath: served.databasePath, lines: KeptLines(),
+    listening: served.listening, running: Task { throw RunEnded() })
+}
+
+@Test func aTestWhoseServersRunEndedInAnErrorFailsWithIt() async throws {
+  try await withServer { served in
+    await #expect(throws: RunEnded.self) {
+      try await withARunThatFailed(served).stopped { _ in }
+    }
+  }
+}
+
+@Test func aTestsOwnErrorIsThrownAndItsServersIsRecordedBesideIt() async throws {
+  struct OfTheTest: Error {}
+  try await withServer { served in
+    await withKnownIssue {
+      await #expect(throws: OfTheTest.self) {
+        try await withARunThatFailed(served).stopped { _ in throw OfTheTest() }
+      }
+    } matching: { issue in
+      issue.comments.contains { $0.rawValue.contains("RunEnded()") }
+    }
+  }
+}

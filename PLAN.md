@@ -82,16 +82,18 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
-  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite; SavedVersions.swift: what a version
-                        is, and when one covers another
+  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite, and withStore, which opens the store
+                        and closes it; SavedVersions.swift: what a version is, and when one covers another
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
                         serves until stopped
   Sources/notes/        the deployed executable: no flags; constants for the listen address and database path
   Sources/RehearsalServer/
-                        the rehearsal's server alone (the app's end-to-end test starts it; no gate runs it)
+                        notes-rehearsal, the server at a port the system picks on a database it is given: the app's
+                        end-to-end test starts it, which no gate runs, and so do tests of AcceptanceTests
   Sources/CBuild/       the revision a release binary was built from, which it says when it starts
   Tests/AcceptanceTests/
-                        the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures
+                        the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures,
+                        ServerProgram.swift runs notes-rehearsal, for what only a process of its own shows
   Tests/NotesStoreTests/
                         the store's unit tests
   Tests/ServerTestSupport/

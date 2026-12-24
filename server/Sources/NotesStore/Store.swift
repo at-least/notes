@@ -98,6 +98,23 @@ extension StoreError: CustomStringConvertible {
   }
 }
 
+/// Runs `body` over the store on the database at `path`, closed once `body` returns or throws. It is the one way to open a
+/// store, so that none is left open: its last saves would be in the `-wal` alone.
+nonisolated(nonsending) public func withStore<T: Sendable>(
+  path: String, log: Logger, _ body: (Store) async throws -> T
+) async throws -> T {
+  let store = try await Store(path: path, log: log)
+  let value: T
+  do {
+    value = try await body(store)
+  } catch {
+    await store.close()
+    throw error
+  }
+  await store.close()
+  return value
+}
+
 /// The server's database: the notes with their change counter, the revisions written beside each change, and the
 /// keyring. Every write is one transaction, so the counter cannot race.
 public final class Store: Sendable {
@@ -113,7 +130,7 @@ public final class Store: Sendable {
 
   /// Opens the database at `path`. A file that is not there or has nothing in it is made a new, empty database, which
   /// one line of `log` says; one of another form is refused.
-  public init(path: String, log: Logger) async throws {
+  fileprivate init(path: String, log: Logger) async throws {
     database = try SQLiteDatabase(path: path, file: .madeIfMissing)
     do {
       let started = ContinuousClock.now
@@ -183,7 +200,7 @@ public final class Store: Sendable {
   }
 
   /// Closes the database: returns once its file is closed and its log file gone, and every later call throws.
-  public func close() async {
+  fileprivate func close() async {
     await database.close()
   }
 

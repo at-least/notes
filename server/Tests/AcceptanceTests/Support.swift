@@ -25,8 +25,8 @@ struct Served: Sendable {
   let client: Client
   let databasePath: String
   private let lines: KeptLines
-  private let listening: Listening
-  /// Ends once `run` did: with nil, or the error `run` threw.
+  let listening: Listening
+  /// Ends once `run` did, with the error `run` threw where it threw one.
   let running: Task<Void, any Error>
 
   init(
@@ -46,9 +46,33 @@ struct Served: Sendable {
     lines.take()
   }
 
-  func stop() async {
+  /// Asks the server to stop and returns once its run has ended. Throws what the run ended with.
+  func stop() async throws {
     await listening.stop()
-    _ = try? await running.value
+    try await running.value
+  }
+
+  /// Runs `test` over this server and stops it once `test` returns or throws. An error that the run ended with fails the
+  /// test: it is thrown where `test` returned, and recorded beside `test`'s own error where that threw one.
+  func stopped<T>(after test: (Served) async throws -> T) async throws -> T {
+    let value: T
+    do {
+      value = try await test(self)
+    } catch {
+      await stopRecordingItsError()
+      throw error
+    }
+    try await stop()
+    return value
+  }
+
+  /// Stops the server where another error is thrown already.
+  fileprivate func stopRecordingItsError() async {
+    do {
+      try await stop()
+    } catch {
+      Issue.record("the server's run ended with an error, beside the test's own: \(error)")
+    }
   }
 }
 
@@ -69,7 +93,7 @@ final class Stamps: Sendable {
 }
 
 /// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens. `epoch` is the server's
-/// own where none is given. Where it throws, the store is closed.
+/// own where none is given. The store stays its caller's to close, once this threw or the server is stopped.
 func serve(
   store: Store, databasePath: String, lines: KeptLines, epoch: String? = nil,
   now: @escaping @Sendable () -> Int64 = wallClock,
@@ -82,39 +106,28 @@ func serve(
     } else {
       Server(store: store, now: now, log: log)
     }
-  let port = Mutex<Int?>(nil)
-  let listening: Listening
-  do {
-    listening = try await listen(
-      server, host: "127.0.0.1", port: 0,
-      // One logger for the server and for the framework, as the notes executable gives them
-      logger: log, signals: signals
-    ) { bound in
-      port.withLock { $0 = bound }
-    }
-  } catch {
-    await store.close()
-    throw error
+  let (ports, bound) = AsyncStream.makeStream(of: Int.self)
+  let listening = try await listen(
+    server, host: "127.0.0.1", port: 0,
+    // One logger for the server and for the framework, as the notes executable gives them
+    logger: log, signals: signals
+  ) { port in
+    bound.yield(port)
   }
-  let running = Task { try await listening.run() }
-  do {
-    try Task.checkCancellation()
-    for _ in 0..<5_000 {
-      if let bound = port.withLock({ $0 }) {
-        let base = try #require(URL(string: "http://127.0.0.1:\(bound)"))
-        return Served(
-          client: Client(baseURL: base), databasePath: databasePath, lines: lines,
-          listening: listening, running: running)
-      }
-      try await Task.sleep(for: .milliseconds(1))
-    }
-    throw DidNot("the server did not listen in 5 s")
-  } catch {
-    // Cancelled, not stopped: `stop` does not return where `run` has not begun. `run` closes the store as it ends.
-    running.cancel()
-    _ = try? await running.value
-    throw error
+  let running = Task {
+    defer { bound.finish() }
+    try await listening.run()
   }
+  // No port comes where the run ended before it listened, or where this task was cancelled
+  for await port in ports where !Task.isCancelled {
+    return Served(
+      client: Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)"))),
+      databasePath: databasePath, lines: lines, listening: listening, running: running)
+  }
+  await listening.stop()
+  try await running.value
+  try Task.checkCancellation()
+  throw DidNot("the server's run ended before it listened, with no error")
 }
 
 /// Runs `test` over a server on a new database. Once `test` returns or throws, the server is stopped and the database
@@ -130,21 +143,15 @@ func withServer(
 
 /// Runs `test` over a server on the database at `path`, started for it under `epoch` (one of the server's own where
 /// none is given) and stopped once `test` returns or throws.
-func withServer<T>(
+func withServer<T: Sendable>(
   database path: String, epoch: String? = nil, now: @escaping @Sendable () -> Int64 = wallClock,
   signals: [UnixSignal] = [], _ test: (Served) async throws -> T
 ) async throws -> T {
   let lines = KeptLines()
-  let served = try await serve(
-    store: try await Store(path: path, log: lines.logger(from: .info)), databasePath: path,
-    lines: lines, epoch: epoch, now: now, signals: signals)
-  do {
-    let value = try await test(served)
-    await served.stop()
-    return value
-  } catch {
-    await served.stop()
-    throw error
+  return try await withStore(path: path, log: lines.logger(from: .info)) { store in
+    let served = try await serve(
+      store: store, databasePath: path, lines: lines, epoch: epoch, now: now, signals: signals)
+    return try await served.stopped(after: test)
   }
 }
 
@@ -488,8 +495,12 @@ final class RawConnection: Sendable {
     }
     // A read with nothing to read ends in error after this long, never in a wait without end
     var timeout = timeval(tv_sec: 5, tv_usec: 0)
-    _ = unsafe setsockopt(
+    let limited = unsafe setsockopt(
       descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    guard limited == 0 else {
+      close(descriptor)
+      throw DidNot("setsockopt, which gives a read its limit: errno \(errno)")
+    }
   }
 
   func send(_ bytes: Data) async throws {

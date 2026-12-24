@@ -26,12 +26,5 @@ public func withStore(
   log: Logger = Logger(label: "test", factory: { _ in SwiftLogNoOpLogHandler() }),
   _ test: (Store) async throws -> Void
 ) async throws {
-  let store = try await Store(path: path, log: log)
-  do {
-    try await test(store)
-  } catch {
-    await store.close()
-    throw error
-  }
-  await store.close()
+  try await withStore(path: path, log: log, test)
 }

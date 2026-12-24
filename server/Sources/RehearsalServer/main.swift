@@ -3,8 +3,8 @@ import Logging
 import NotesHTTP
 import NotesStore
 
-/// The app's rehearsal's server: `notes-rehearsal <database>` serves on every interface, at a port the system picks,
-/// until it is killed. It says the port in its log line, which the rehearsal reads.
+/// The server of the app's rehearsal and of the server's own tests: `notes-rehearsal <database>` serves on every
+/// interface, at a port the system picks, until it is told to stop. It says the port in its log line, which both read.
 @main
 struct RehearsalServer {
   static func main() async {
@@ -15,12 +15,13 @@ struct RehearsalServer {
       exit(2)
     }
     do {
-      let store = try await Store(path: arguments[1], log: log)
-      let server = Server(store: store, now: wallClock, log: log)
-      let listening = try await listen(server, host: "0.0.0.0", port: 0, logger: log) { port in
-        log.info("listening on 0.0.0.0:\(port)")
+      try await withStore(path: arguments[1], log: log) { store in
+        let server = Server(store: store, now: wallClock, log: log)
+        let listening = try await listen(server, host: "0.0.0.0", port: 0, logger: log) { port in
+          log.info("listening on 0.0.0.0:\(port)")
+        }
+        try await listening.run()
       }
-      try await listening.run()
     } catch {
       log.critical("serve: \(String(describing: error))")
       exit(1)

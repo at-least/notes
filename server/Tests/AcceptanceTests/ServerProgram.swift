@@ -1,0 +1,91 @@
+import Foundation
+import Testing
+
+/// `notes-rehearsal`: the server as a program with a process of its own, for what only a process shows, its end at its
+/// unit's signal and its memory.
+struct ServerProgram: Sendable {
+  let client: Client
+  private let process: Process
+  private let ending: Task<Int32, Never>
+
+  /// Starts the program on the database at `path`, runs `test` once it listens and stops it once `test` returned or threw.
+  static func run(
+    database path: String, _ test: (ServerProgram) async throws -> Void
+  ) async throws {
+    let process = Process()
+    process.executableURL = try builtProgram(named: "notes-rehearsal")
+    process.arguments = [path]
+    // Its log
+    let output = Pipe()
+    process.standardError = output
+    let (parts, part) = AsyncStream.makeStream(of: Data.self)
+    output.fileHandleForReading.readabilityHandler = { handle in
+      let some = handle.availableData
+      // Of no bytes once the program has closed it
+      if some.isEmpty {
+        handle.readabilityHandler = nil
+        part.finish()
+      } else {
+        part.yield(some)
+      }
+    }
+    let (statuses, status) = AsyncStream.makeStream(of: Int32.self)
+    process.terminationHandler = { ended in
+      status.yield(
+        ended.terminationReason == .exit ? ended.terminationStatus : -ended.terminationStatus)
+      status.finish()
+    }
+    try process.run()
+    let ending = Task {
+      for await status in statuses { return status }
+      return Int32.min
+    }
+    let port = try await port(saidIn: parts)
+    let program = ServerProgram(
+      client: Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)"))),
+      process: process, ending: ending)
+    do {
+      try await test(program)
+    } catch {
+      _ = await program.stop()
+      throw error
+    }
+    _ = await program.stop()
+  }
+
+  /// Sends the program SIGTERM, as its unit's stop does, and returns once it ended: with its exit status, or the signal
+  /// that ended it as a number below 0.
+  func stop() async -> Int32 {
+    if process.isRunning { process.terminate() }
+    return await ending.value
+  }
+
+  private static func port(saidIn parts: AsyncStream<Data>) async throws -> Int {
+    var log = ""
+    for await part in parts {
+      log += String(decoding: part, as: UTF8.self)
+      if let said = log.firstMatch(of: /listening on 0\.0\.0\.0:(\d+)\n/) {
+        return try #require(Int(said.1), "the port in \(said.0)")
+      }
+    }
+    throw DidNot("notes-rehearsal ended before it listened, and logged: \(log)")
+  }
+
+  /// A program of this package, which `swift build --build-tests` puts into the folder of the built tests.
+  private static func builtProgram(named name: String) throws -> URL {
+    let starts = [Bundle.main.executableURL, Bundle(for: Anchor.self).bundleURL].compactMap { $0 }
+    for start in starts {
+      var folder = start
+      for _ in 0..<3 {
+        folder.deleteLastPathComponent()
+        let program = folder.appendingPathComponent(name)
+        if FileManager.default.isExecutableFile(atPath: program.path) { return program }
+      }
+    }
+    throw DidNot(
+      "find \(name) in the three folders above any of \(starts.map(\.path)): run swift build --build-tests"
+    )
+  }
+
+  private final class Anchor {}
+}
