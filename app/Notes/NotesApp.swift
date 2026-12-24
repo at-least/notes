@@ -242,7 +242,7 @@ private struct AppRootView: View {
         ProgressView()
       case .noConnection(_, says: let sentence):
         noConnectionView(says: sentence)
-      case .setup(_, let form):
+      case .setup(let form):
         SetupView(model: model, form: form)
       case .unlock(let prompt, _, let form):
         UnlockView(model: model, prompt: prompt.prompt, form: form)

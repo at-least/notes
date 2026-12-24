@@ -224,8 +224,7 @@ enum Route {
   case launching
   /// The server gave no answer that says whether there is a password; `says` is the sentence on the screen.
   case noConnection(UnlockPrompt, says: Message)
-  /// `epoch` is that of the read that found no record: a password made on this screen is put on it.
-  case setup(epoch: String, FormState)
+  case setup(FormState)
   case unlock(UnlockPrompt, KeyringResponse, FormState)
   case notes(Session)
   /// The session ended with its key: the notes screen stands empty until a read of the record names the next one.
@@ -1410,8 +1409,8 @@ final class AppModel {
       await enterNotes(password: nil)
     case .unlock(let prompt, let keyring):
       enter(.unlock(prompt, keyring, FormState(failure: prompt.keychainFailure)))
-    case .setup(let epoch):
-      enter(.setup(epoch: epoch, FormState()))
+    case .setup:
+      enter(.setup(FormState()))
     case .noConnection(let prompt, let sentence):
       enter(.noConnection(prompt, says: sentence))
       recheckLater(routeGeneration)
@@ -1433,11 +1432,11 @@ final class AppModel {
   }
 
   func beginSetup(password: String) async {
-    guard case .setup(let epoch, let form) = route, !form.isWorking else { return }
+    guard case .setup(let form) = route, !form.isWorking else { return }
     let generation = routeGeneration
-    route = .setup(epoch: epoch, FormState(isWorking: true))
+    route = .setup(FormState(isWorking: true))
     do {
-      let made = try await makeKey(under: password, on: epoch)
+      let made = try await makeKey(under: password)
       guard generation == routeGeneration else { return }
       if let key = made {
         await keychain.save(key)
@@ -1455,30 +1454,25 @@ final class AppModel {
     } catch {
       logFailure(error)
       guard generation == routeGeneration else { return }
-      route = .setup(
-        epoch: epoch,
-        FormState(failure: Decisions.requestFailure(error, failed: .couldNotSetUp)))
+      route = .setup(FormState(failure: Decisions.requestFailure(error, failed: .couldNotSetUp)))
     }
   }
 
-  /// A master key whose record the server, which had none in the read of `epoch`, took under `password`; nil where it
-  /// has one by now.
-  private func makeKey(under password: String, on epoch: String) async throws -> SymmetricKey? {
+  /// A master key whose record the server took under `password`; nil where the server has a record. It is asked before each
+  /// put, as the form that makes a password can stand for days.
+  private func makeKey(under password: String) async throws -> SymmetricKey? {
     let (key, keyring) = try await runCrypto {
       let masterKey = NotesCrypto.makeMasterKey()
       let blob = try NotesCrypto.makeKeyring(masterKey: masterKey, password: password)
       return (masterKey, blob)
     }
-    var epoch = epoch
     for _ in 1...Self.mostPutsOfARecord {
-      switch try await api.putKeyring(baseVersion: 0, blob: keyring, epoch: epoch) {
+      let read = try await api.keyring()
+      guard case .absent = read.keyring else { return nil }
+      switch try await api.putKeyring(baseVersion: 0, blob: keyring, epoch: read.epoch) {
       case .applied: return key
       case .conflict: return nil
-      case .otherEpoch:
-        logAStartBeforeAPut(of: epoch)
-        let read = try await api.keyring()
-        guard case .absent = read.keyring else { return nil }
-        epoch = read.epoch
+      case .otherEpoch: logAStartBeforeAPut(of: read.epoch)
       }
     }
     throw ServerKeepsStarting()
@@ -1562,7 +1556,7 @@ final class AppModel {
       case .present(let keyring):
         return .present(keyring, epoch: read.epoch)
       case .absent:
-        return .absent(epoch: read.epoch)
+        return .absent
       }
     } catch {
       logFailure(error)
@@ -3260,10 +3254,7 @@ final class AppModel {
       return await takeTheServersKey(password: password, generation)
     }
     do {
-      let read = try await api.keyring()
-      if case .absent = read.keyring,
-        let key = try await makeKey(under: password, on: read.epoch)
-      {
+      if let key = try await makeKey(under: password) {
         await replaceKey(with: key, password: password, generation)
       } else {
         await takeTheServersKey(password: password, generation)

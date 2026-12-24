@@ -172,7 +172,7 @@ struct AppModelTests {
   /// The setup or unlock form's red line.
   private func formFailure(_ model: AppModel) -> Message? {
     switch model.route {
-    case .setup(_, let form), .unlock(_, _, let form):
+    case .setup(let form), .unlock(_, _, let form):
       return form.failure
     case .launching, .noConnection, .notes, .ending:
       return nil
@@ -5905,6 +5905,55 @@ struct AppModelTests {
     #expect(failure() == nil)
   }
 
+  /// The form stood while the server was started, days ago it may be, and the server is started once more as the form is
+  /// submitted.
+  @Test(arguments: [RecordPut.setup, .move])
+  private func aStartWhileTheFormOfANewPasswordStoodCostsItsPressNothing(put: RecordPut)
+    async throws
+  {
+    defer { keychain.delete() }
+    let (model, press, failure) = try await atThePut(of: put)
+    try await api.startAgain()
+    let puts = await line.keyringPuts
+    await line.beforeNextKeyringPut { [api] in try await api.startAgain() }
+
+    await press()
+    #expect(failure() == nil)
+    #expect(screen(model) == "ready")
+    #expect(
+      await line.keyringPuts == puts + 2, "the first put was on a start from before the press")
+  }
+
+  /// Another device makes its password between this form's read of the record and its put.
+  @Test(arguments: [RecordPut.setup, .move])
+  private func aPasswordMadeElsewhereBetweenAFormsReadAndItsPutIsAskedFor(put: RecordPut)
+    async throws
+  {
+    defer { keychain.delete() }
+    let (model, press, failure) = try await atThePut(of: put)
+    let puts = await line.keyringPuts
+    let theirs = try NotesCrypto.makeKeyring(
+      masterKey: NotesCrypto.makeMasterKey(), password: "theirs")
+    await line.beforeNextKeyringPut { [api] in try await api.replaceKeyring(with: theirs) }
+
+    await press()
+    #expect(await line.keyringPuts == puts + 1)
+    guard case .present(let standing) = try await api.keyring().keyring else {
+      throw DidNot("the server has no keyring")
+    }
+    #expect(standing.blob == theirs, "the form wrote over the password that is there")
+    switch put {
+    case .setup:
+      #expect(screen(model) == "unlock")
+      #expect(formFailure(model) == .wrongPassword)
+    case .move:
+      #expect(model.serverSwitch == .serversPassword(FormState(failure: .wrongPassword)))
+    case .change:
+      throw DidNot("a change makes no first password")
+    }
+    #expect(failure() == .wrongPassword)
+  }
+
   /// The setup screen can stand for days: a password was made on another device, on a server started since.
   @Test func aSetupOnAServerStartedSinceWithAPasswordByNowAsksForThatOne() async throws {
     defer { keychain.delete() }
@@ -7119,7 +7168,8 @@ struct AppModelTests {
     await second.model.start()
     try #require(screen(second.model) == "setup")
     _ = try await launched()
-    await line.set(.keyringReadsFail)
+    // The read before the put finds the password made since, and the one behind it, which names the next screen, no server
+    await line.beforeKeyringRead(after: 1) { [line] in await line.set(.keyringReadsFail) }
 
     await second.model.beginSetup(password: "pw")
     #expect(screen(second.model) == "noConnection", "the setup ended on \(screen(second.model))")

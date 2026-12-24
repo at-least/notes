@@ -63,8 +63,7 @@ enum Decisions {
   enum LaunchRoute: Equatable {
     case notes
     case unlock(UnlockPrompt, KeyringResponse)
-    /// `epoch` is that of the read that found no record.
-    case setup(epoch: String)
+    case setup
     /// `says` is the sentence on its screen.
     case noConnection(UnlockPrompt, says: Message)
   }
@@ -86,8 +85,8 @@ enum Decisions {
     switch answer {
     case .present(let keyring, _):
       return .unlock(prompt, keyring)
-    case .absent(let epoch):
-      return .setup(epoch: epoch)
+    case .absent:
+      return .setup
     case .missing(.otherForm):
       return .noConnection(prompt, says: .otherForm)
     case .missing(.unreachable), .missing(.sayingNothing):
@@ -490,12 +489,12 @@ enum KeyPassword: Equatable {
   }
 }
 
-/// What a read of the record gave. `epoch` is that of the server's start that answered: a put that rests on the answer
-/// names it.
+/// What a read of the record gave. `epoch` is that of the server's start that answered: a change of the password puts on
+/// it.
 enum RecordAnswer: Equatable {
   case present(KeyringResponse, epoch: String)
   /// The server has none: no password was made on it yet.
-  case absent(epoch: String)
+  case absent
   case missing(MissingRecord)
 }
 

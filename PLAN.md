@@ -435,12 +435,11 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   "The server and this app are of different versions." under "Can't Use the Server", and so does each form that asked
   the server; a sync ends with "Notes couldn't sync. The server and this app are of different versions." (red). The
   Keychain's key and the notes stay as they are.
-- **First device**: password once → generate master key and the wrap → `PUT /v1/keyring` base 0, with the `epoch` of the
-  answer that brought the screen → store the master key in the Keychain. On 412 the server was started since, days ago
-  it may be, as the screen can stand that long: the keyring is read again. Where there is none still, the put goes out
-  once more with that answer's `epoch`. After a second 412 the keyring is read a last time, and none there still says
-  "Notes couldn't set your password. Try again.". Whichever of these reads finds a keyring, that is met as after a 409,
-  and one that fails is said on the form as a put that fails is. On 409 another device created the keyring first:
+- **First device**: password once → generate master key and the wrap → read the keyring, as the screen can stand for days
+  → `PUT /v1/keyring` base 0, with the `epoch` of that read → store the master key in the Keychain. On 412 the server was
+  started between the two, and both are done once more; a second 412 says "Notes couldn't set your password. Try
+  again.". A read that fails is said on the form as a put that fails is. Where one of these reads finds a keyring, or the
+  put is a 409, the server has a password by now, another device's or this one's own by a put whose answer was lost:
   re-read it — present, the typed password is tried as the unlock password against it; absent or read-failed, the server
   check routes the screen again.
 - **Another device**: password → unwrap → Keychain.
@@ -548,8 +547,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     notes whose "Cancel" goes back to them. No Lock press begins while the window or a form of it is up.
   - The form reads what the server has once more as it is submitted. A server that has this device's notes again closes
     it, and no key is replaced; one that got a password meanwhile is asked with the typed one; one that has none by then
-    turns the form into the one that makes it. A new password is put with the `epoch` of that read, and a 412 is met as
-    the setup's is.
+    turns the form into the one that makes it. A new password is made as the setup's is, with a read before each put.
   - The device's key is replaced only once the server took the new password or its own was entered rightly, in one step:
     an app that is quit before comes up with the old key and the notes. A new password that reached the server and whose
     answer was lost leaves the server with it and the device with the old key; so does a refused Keychain write, once the

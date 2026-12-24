@@ -92,7 +92,7 @@ struct DecisionsTests {
         Decisions.route(after: .present(keyring, epoch: "e1"), prompt: prompt)
           == .unlock(prompt, keyring))
       #expect(
-        Decisions.route(after: .absent(epoch: "e1"), prompt: prompt) == .setup(epoch: "e1"),
+        Decisions.route(after: .absent, prompt: prompt) == .setup,
         "never set up, or wiped")
       #expect(
         Decisions.route(after: .missing(.unreachable), prompt: prompt)
@@ -536,7 +536,7 @@ struct DecisionsTests {
   @Test func theChangePasswordPaneHoldsTheFormOnlyWhileTheNotesScreenStands() {
     #expect(Decisions.changePasswordPane(.notes(Session())) == .form)
     #expect(
-      Decisions.changePasswordPane(.setup(epoch: "e1", FormState()))
+      Decisions.changePasswordPane(.setup(FormState()))
         == .unavailable(.changePasswordNeedsSetup))
     #expect(
       Decisions.changePasswordPane(.noConnection(.firstDevice, says: .noConnectionScreen))
