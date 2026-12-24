@@ -20,6 +20,8 @@ enum LocalStoreError: Error, Equatable, CustomStringConvertible, LocalizedError 
   /// A file that is not of this build's form, by its number (`PRAGMA user_version`): an earlier app's or a later build's.
   case otherForm(path: String, version: Int)
   case noRevisionCounter
+  /// A page's write was decided on a note that its own transaction does not find: on none, or one of another revision or base.
+  case pageWriteFoundNoNote(id: String)
 
   var description: String {
     switch self {
@@ -27,6 +29,8 @@ enum LocalStoreError: Error, Equatable, CustomStringConvertible, LocalizedError 
       "the store file \(path) is of form \(version), and this build reads form \(LocalStore.fileVersion) alone: open it with the build that made it, or move it, and the files beside it named as it is with -wal and -shm after, to another folder, and the app makes a new one"
     case .noRevisionCounter:
       "sync_state holds no \"\(revisionKey)\", which is written as the store file is made"
+    case .pageWriteFoundNoNote(let id):
+      "the page's write to note \(id) found no such row, though it was decided on the note as the same transaction read it: nothing of the page is written; look at what decided it (SyncDecisions.pullWrites)"
     }
   }
 
@@ -428,7 +432,7 @@ public final class LocalStore: Sendable {
     try await database.write { tx in try apply(write, in: tx) }
   }
 
-  /// The pull point the page wrote, its writes that landed, and the number of notes swept as lost at a walk's end.
+  /// The pull point the page wrote, its writes, and the number of notes swept as lost at a walk's end.
   ///
   /// `decide` is given the notes here that the page names, by id, and runs inside the write, with the writer held until it
   /// returns: it must not touch the store. Decided before, a row could meet a note the app put there since, and be passed
@@ -437,10 +441,12 @@ public final class LocalStore: Sendable {
   func writePullPage(
     naming ids: [String], resume: Int, epoch: String, walk: WalkPage?,
     decide: @Sendable ([String: StoredNote]) throws -> [NoteWrite]
-  ) async throws -> (point: PullPoint, landed: [NoteWrite], swept: Int) {
+  ) async throws -> (point: PullPoint, writes: [NoteWrite], swept: Int) {
     try await database.write { tx in
       let writes = try decide(try readNotes(ids, in: tx))
-      let landed = try writes.filter { try apply($0, in: tx) }
+      for write in writes where try !apply(write, in: tx) {
+        throw LocalStoreError.pageWriteFoundNoNote(id: write.noteID)
+      }
       var swept = 0
       if let walk {
         if walk.isFirst { try tx.execute("DELETE FROM resync_seen") }
@@ -451,7 +457,7 @@ public final class LocalStore: Sendable {
       try setSyncValue(resumeKey, to: String(resume), in: tx)
       try setSyncValue(epochKey, to: epoch, in: tx)
       try setSyncValue(resyncKey, to: point.isWalking ? "1" : "0", in: tx)
-      return (point, landed, swept)
+      return (point, writes, swept)
     }
   }
 }

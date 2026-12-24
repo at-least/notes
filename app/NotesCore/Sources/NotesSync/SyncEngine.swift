@@ -165,7 +165,7 @@ public actor Sync {
           newID: { UUID().uuidString.lowercased() })
       }
       record.pulled += page.notes.count
-      for write in written.landed { record.note(write) }
+      for write in written.writes { record.note(write) }
       if written.swept > 0 { record.leavesSomethingWaiting = true }
       point = written.point
       since = page.next

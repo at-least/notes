@@ -1550,7 +1550,7 @@ extension LocalStore {
   /// A page whose writes were decided before.
   @discardableResult
   func writePullPage(writes: [NoteWrite], resume: Int, epoch: String, walk: WalkPage?)
-    async throws -> (point: PullPoint, landed: [NoteWrite], swept: Int)
+    async throws -> (point: PullPoint, writes: [NoteWrite], swept: Int)
   {
     try await writePullPage(naming: [], resume: resume, epoch: epoch, walk: walk) { _ in writes }
   }
@@ -1617,28 +1617,37 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   #expect(try #require(try await store.storedNote(id: other)).revision > restored.revision)
 }
 
-@Test(.temporaryFolder) func aPullWriteWithAStaleRevisionWritesNothing() async throws {
-  let store = try await openStore(at: tempStoreURL("pull-cas"))
-  let id = testID()
-  try await store.createNote(id: id, text: "v1", now: 1)
-  #expect(
-    try await answer(store, try #require(try await store.storedNote(id: id)), .accepted(on: v(3))))
+/// A page is decided in the transaction that writes it, so only a mistake of what decides it makes such a write. The answer
+/// of a put may meet a note that was typed into since, and is no error.
+@Test(.temporaryFolder)
+func aPagesWriteThatDoesNotFindItsNoteIsAnErrorThatNamesItAndNothingOfThePageLands()
+  async throws
+{
+  let store = try await openStore(at: tempStoreURL("page-write-lost"))
+  let id = try await uploadedNote(store, "v1")
   let read = try #require(try await store.storedNote(id: id))
-  try await editNote(store, id, to: "typed during the pull", now: 2)
+  try await editNote(store, id, to: "typed since the read", now: 2)
   let edited = try #require(try await store.storedNote(id: id))
+  let other = testID()
 
-  try await page(store, .change(read: read, .keep(on: v(1), as: .edited), copy: nil))
-  try await page(store, .change(read: read, .remove, copy: nil), resume: 2)
-  try await page(
-    store,
-    .change(read: read, .take(.text("server"), on: v(4), editedAt: 3), copy: nil),
-    resume: 3)
-  #expect(try await store.storedNote(id: id) == edited)
+  for edit in [
+    Edit.keep(on: v(1), as: .edited), .remove, .take(.text("server"), on: v(4), editedAt: 3),
+  ] {
+    let stale = NoteWrite.change(read: read, edit, copy: nil)
+    let refusal = try await #require(throws: LocalStoreError.self, "\(edit)") {
+      try await page(store, .insert(id: other, .text("server"), base: v(1), editedAt: 2), stale)
+    }
+    #expect(refusal == .pageWriteFoundNoNote(id: id))
+    #expect("\(refusal)".contains("note \(id) "))
+    #expect(try await store.pullPoint() == nil, "\(edit)")
+    #expect(try await store.notes().map(\.id) == [id], "\(edit)")
+    #expect(try await store.writePushAnswer(stale) == false, "\(edit)")
+    #expect(try await store.storedNote(id: id) == edited, "\(edit)")
+  }
 
-  try await page(
-    store, .change(read: edited, .keep(on: v(1), as: .edited), copy: nil), resume: 4)
+  try await page(store, .change(read: edited, .keep(on: v(1), as: .edited), copy: nil))
   #expect(try await store.storedNote(id: id)?.base == v(1))
-  try await page(store, .change(read: edited, .remove, copy: nil), resume: 5)
+  try await page(store, .change(read: edited, .remove, copy: nil), resume: 2)
   #expect(try await store.storedNote(id: id) == nil)
 }
 

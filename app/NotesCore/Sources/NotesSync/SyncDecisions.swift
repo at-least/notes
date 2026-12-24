@@ -30,9 +30,16 @@ enum NoteWrite: Equatable, Sendable {
   /// A page brought a note the store holds none of.
   case insert(id: String, Content, base: SavedVersions, editedAt: Int)
   /// `read` is the note as read before deciding: the write lands only where the note still holds that revision, so a
-  /// write the app made meanwhile stands, and the next sync handles the note. The copy, a new note, is inserted only if
+  /// write the app made during a put stands, and the next sync handles the note. The copy, a new note, is inserted only if
   /// the edit lands.
   case change(read: StoredNote, Edit, copy: ConflictCopy?)
+
+  var noteID: String {
+    switch self {
+    case .insert(let id, _, _, _): id
+    case .change(let read, _, _): read.id
+    }
+  }
 
   /// Whether the write, landed, leaves something that is to go up: the same sync pushes once more.
   var leavesSomethingWaiting: Bool {

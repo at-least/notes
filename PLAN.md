@@ -810,10 +810,11 @@ a full resync: restart from `resume = 0`, and remember every id the pull returns
 list afresh before it sweeps). `GET /v1/changes?since=resume` until `more` is false; a page whose
 `next` is behind the point it was asked from, or on it with `more`, is a bad response, as versions of `{}` in an answer
 are. The page's local rows are read in one query (`WHERE id IN (…)`), decided and written in one local transaction per page,
-which saves `resume = next` and `epoch` too. Per row: "What a sync decides" where the note is here, and else it
-is inserted, but for a deleted one. A row on the note's own base is this device's own upload come back, so the device's
-`edited_at` stands and a just-edited note does not move in the list by the clock difference. A row taken or inserted has
-`edited_at = row.updated_at`.
+which saves `resume = next` and `epoch` too. A write of the page that does not find its note as it was read there is a
+mistake of the app's own: the error names the note, and the sync ends with nothing of the page written. Per row: "What a
+sync decides" where the note is here, and else it is inserted, but for a deleted one. A row on the note's own base is
+this device's own upload come back, so the device's `edited_at` stands and a just-edited note does not move in the list
+by the clock difference. A row taken or inserted has `edited_at = row.updated_at`.
 After a full resync, every uploaded living note that does not wait and whose id the pull did not return was lost in the
 restore: it is `lost` and keeps its base; the same sync's second run puts it back.
 
