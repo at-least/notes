@@ -1295,11 +1295,14 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
           id: id, .plain("typed"), typedOver: .text("before"), bringsBack: false, now: 2,
           timeZone: .gmt)
       },
-      Task.immediate { try await store.recordSending(of: id) { _ in .live(Data([1])) } }
+      Task.immediate {
+        try await store.recordSending(of: id) { note in .live(Data((note.text ?? "").utf8)) }
+      }
     )
   }
   #expect(try await typing.value.isInPlace)
   let sent = try #require(try await sending.value, "the note was passed over")
+  #expect(sent.content == .live(Data("typed".utf8)), "sealed from the note as it was before")
   #expect(sent.note.text == "typed")
 }
 
