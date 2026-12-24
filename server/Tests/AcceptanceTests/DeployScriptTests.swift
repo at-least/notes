@@ -1,4 +1,5 @@
 #if os(Linux)
+  import Deployment
   import Foundation
   import ServerTestSupport
   import Testing
@@ -112,6 +113,7 @@
       Array(["prepare", "take", "install", "restart", "health", "commit"].prefix(steps.count))
         == steps, "\(said)")
     #expect(said.contains(end.says.replacing("COMMIT", with: commit)), "\(said)")
+    #expect(!said.contains(" was asked for "), "\(said)")
     #expect(lines.last?.hasPrefix("deploy: ") == true, "\(said)")
     #expect(lines.last?.contains(/\b\d+s\b/) == true, "\(said)")
     #expect(deploy.installed == (end.isInstalled ? "new" : "old"))
@@ -150,6 +152,27 @@
     "[ \"$1\" = shipped ] && mkdir -p \"$2/$(dirname \(path))\" && printf new >\"$2/\(path)\""
   }
 
+  /// The words that a program which asks or changes the machine's own server may be given: another unit, another port or a
+  /// start before the newest would have the deploy pass over a server that is not the one it installed.
+  private let wordsItMayBeGiven = [
+    "systemctl": ["restart notes"],
+    "curl": [
+      "-fsS --max-time 5 --retry 20 --retry-connrefused --retry-delay 1 --retry-max-time 20 http://\(listenHost):\(listenPort)/healthz"
+    ],
+    "journalctl": [
+      "--unit notes --invocation=0 --output cat --no-pager --grep epoch [0-9a-f]+ listening on",
+      "--unit notes --invocation=0 --output cat --no-pager --lines 20",
+    ],
+  ]
+
+  /// The first line of a stand-in of `program`, whatever it stands in for: it ends the program where that is given other words.
+  private func refusalOfOtherWords(_ program: String) -> String? {
+    guard let words = wordsItMayBeGiven[program] else { return nil }
+    let patterns = words.map { "'\($0)'" }.joined(separator: "|")
+    return
+      "case \"$*\" in \(patterns)) ;; *) echo \"\(program) was asked for $*\" >&2; exit 64 ;; esac"
+  }
+
   /// How a deploy with stand-ins ended, and what it left.
   private struct StandInDeploy {
     let ended: CommandEnded
@@ -184,14 +207,15 @@
       let allGoesWell = [
         "one-gate": "\(shipsTheNewFile(at: shipped)) && echo \"$2/\(shipped)\"",
         "sudo": "exec \"$@\"",
-        "systemctl": "[ \"$*\" = 'restart notes' ]",
+        "systemctl": ":",
         "curl": "echo ok",
         "journalctl": "echo 'epoch 9f listening on 127.0.0.1:8790, built from \(commit)'",
         "sleep": ":",
       ]
       for (name, body) in allGoesWell.merging(standIns, uniquingKeysWith: { $1 }) {
         let program = programs.appendingPathComponent(name)
-        try Data("#!/bin/sh\n\(body)\n".utf8).write(to: program)
+        let lines = ["#!/bin/sh", refusalOfOtherWords(name), body].compactMap { $0 }
+        try Data(lines.map { $0 + "\n" }.joined().utf8).write(to: program)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
       }
       let ended = try await ended(
