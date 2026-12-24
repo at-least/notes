@@ -1,3 +1,4 @@
+import Deployment
 import Foundation
 import Logging
 import NIOPosix
@@ -105,6 +106,24 @@ func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
       #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
     }
   }
+}
+
+/// Of this suite's own harness. It starts nothing: on the day the refusal is gone, a start would be the deployed server's.
+@Test func noTestIsGivenNotesToStartWithWordsThatComeToTheDeployedDatabaseOrPort() throws {
+  let deployed = try #require(Words([]))
+  for words in [[], ["make-new-database"]] {
+    let refusal = try #require(refusalToStart("notes", with: words), "\(words) may start notes")
+    #expect(refusal.contains(" come to \(deployed.database) and the port \(deployed.port), "))
+    #expect("the program was given to start with \(words)") {
+      try builtProgram(named: "notes", toStartWith: words)
+    } throws: { error in
+      "\(error)".contains(refusal)
+    }
+  }
+  for words in [["--trial", "/a.db"], ["make-new-database", "--trial", "/a.db"]] {
+    #expect(refusalToStart("notes", with: words) == nil)
+  }
+  #expect(refusalToStart("notes-rehearsal", with: []) == nil)
 }
 
 private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }

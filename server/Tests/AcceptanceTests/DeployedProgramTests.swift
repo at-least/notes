@@ -10,26 +10,28 @@ import Testing
     try await withTemporaryFolder { folder in
       let path = folder.appendingPathComponent("notes.db").path
       let refused = try await ServerProgram.ended("notes", ["--trial", path])
-      #expect(refused.status == 1)
+      // What decides whether the next program starts ends the test here
+      try #require(refused.status == 1)
       #expect(refused.lines.count == 1, "\(refused.log)")
-      #expect(refused.log.contains(" serve: no database is at \(path): "), "\(refused.log)")
-      #expect(!FileManager.default.fileExists(atPath: path))
+      try #require(refused.log.contains(" serve: no database is at \(path): "), "\(refused.log)")
+      try #require(!FileManager.default.fileExists(atPath: path))
       #expect(
         refused.log.contains(" `notes make-new-database --trial \(path)` makes one"),
         "\(refused.log)")
 
       let make = ["make-new-database", "--trial", path]
       let made = try await ServerProgram.ended("notes", make)
-      #expect(made.status == 0, "\(made.log)")
+      try #require(made.status == 0, "\(made.log)")
       #expect(made.lines.count == 1, "\(made.log)")
-      #expect(made.log.contains(" made a new, empty database at \(path) in "), "\(made.log)")
+      try #require(
+        made.log.contains(" made a new, empty database at \(path) in "), "\(made.log)")
       let new = try Data(contentsOf: URL(fileURLWithPath: path))
       let again = try await ServerProgram.ended("notes", make)
       #expect(again.status == 1)
       #expect(again.lines.count == 1, "\(again.log)")
       #expect(
         again.log.contains(" make-new-database: something is at \(path) already, "), "\(again.log)")
-      #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == new)
+      try #require(try Data(contentsOf: URL(fileURLWithPath: path)) == new)
 
       try await ServerProgram.run(database: path) { program async throws in
         #expect(try await program.client.send("GET", "/healthz").text == "ok\n")

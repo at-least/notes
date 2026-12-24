@@ -157,7 +157,7 @@
   private let wordsItMayBeGiven = [
     "systemctl": ["restart notes"],
     "curl": [
-      "-fsS --max-time 5 --retry 20 --retry-connrefused --retry-delay 1 --retry-max-time 20 http://\(listenHost):\(listenPort)/healthz"
+      "-fsS --max-time 5 --retry 20 --retry-connrefused --retry-delay 1 --retry-max-time 20 http://\(listenHost):\(Words([])?.port ?? 0)/healthz"
     ],
     "journalctl": [
       "--unit notes --invocation=0 --output cat --no-pager --grep epoch [0-9a-f]+ listening on",

@@ -1,7 +1,9 @@
 /// The one deployment's values, not settings: caddy is the only client, and it reaches the server on the loopback.
 public let listenHost = "127.0.0.1"
-public let listenPort = 8790
-public let databasePath = "/srv/db/notes/notes.db"
+/// These two are reached by a `Words` alone, `Words([])` where the deployed ones are meant: the program cannot take one of
+/// them where its words name a trial's.
+let listenPort = 8790
+let databasePath = "/srv/db/notes/notes.db"
 
 /// What the deployed program was asked for. It is no part of the program itself, so that the tests can ask what words come
 /// to before they start it with them.

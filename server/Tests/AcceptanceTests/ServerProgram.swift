@@ -102,19 +102,9 @@ private struct Start: Sendable {
   /// The program ends with the task that runs it: at a cancellation it is sent SIGTERM, and SIGKILL where that does not end it.
   /// Foundation's Process is no way to start it: with some 1,350 files open, as the tests side by side have, that of Swift
   /// 6.4.3 reads past the end of its list of them, and now and then the whole test process crashes.
-  ///
-  /// The deployed program is asked what its words come to first, by the code it reads them with, and is not started where
-  /// that is the deployed database or port: no test reaches those, also where that code is broken.
   init(_ name: String, _ words: [String]) throws {
     self.name = name
-    if name == "notes", let asked = Words(words),
-      asked.database == databasePath || asked.port == listenPort
-    {
-      throw DidNot(
-        "start notes with \(words), which come to \(asked.database) and the port \(asked.port): a test names a database of its own by --trial"
-      )
-    }
-    let program = try builtProgram(named: name).path
+    let program = try builtProgram(named: name, toStartWith: words).path
     let (orders, order) = AsyncStream.makeStream(of: Order.self)
     self.orders = order
     let (courses, course) = AsyncStream.makeStream(
@@ -197,9 +187,26 @@ private struct Start: Sendable {
   }
 }
 
+/// Why no test may start the program `name` with `words`, or nil where one may. What the words of `notes` come to is asked of
+/// the code it reads them with: where that is the deployed database or port none starts it, also where that code is broken.
+func refusalToStart(_ name: String, with words: [String]) -> String? {
+  // Words that it does not take have it end before it opens anything
+  guard name == "notes", let asked = Words(words) else { return nil }
+  guard let deployed = Words([]) else {
+    return
+      "notes takes no word no longer, so which database and port are the deployed ones is not known"
+  }
+  guard asked.database == deployed.database || asked.port == deployed.port else { return nil }
+  return
+    "\(words) come to \(asked.database) and the port \(asked.port), of which one or both are the deployed server's: "
+    + "a test names a database of its own by --trial"
+}
+
 /// A program of this package, which `swift build --build-tests` puts into the folder of the built tests.
-/// The release build of `notes` where the gate's step names one, which is to be there.
-private func builtProgram(named name: String) throws -> URL {
+/// The release build of `notes` where the gate's step names one, which is to be there. It is given for the words it is to be
+/// started with, and for none that `refusalToStart` refuses.
+func builtProgram(named name: String, toStartWith words: [String]) throws -> URL {
+  if let refusal = refusalToStart(name, with: words) { throw DidNot("start \(name): \(refusal)") }
   if name == "notes", let releaseBuild { return releaseBuild }
   let starts = [Bundle.main.executableURL, Bundle(for: Anchor.self).bundleURL].compactMap { $0 }
   for start in starts {

@@ -175,8 +175,9 @@ The server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/sr
 deployment's values as constants. Asked with no word, `notes` serves; `notes make-new-database` makes the database and
 ends; any other word but `--trial` is refused, so that nobody starts the deployed server by asking for something else.
 `--trial <database>` is for a test of the very file that is deployed: it takes the place of both values at once, so that no
-trial reaches the deployed database or its port by leaving one out, and as a word it is seen in the call. The tests'
-harness starts no `notes` whose words come to either (`Start`, ServerProgram.swift).
+trial reaches the deployed database or its port by leaving one out, and as a word it is seen in the call. The
+program reaches the two by its words alone, and the tests' harness starts no `notes` whose words come to either
+(`refusalToStart`, ServerProgram.swift).
 At each start under its unit the journal also holds one line from the Swift runtime, `Failed to set thread priority for
 worker thread`: its cooperative thread pool may not raise a thread's priority in a service without `CAP_SYS_NICE`.
 Nothing to act on (measured 2026-12-13 on boss: a program that only awaits prints it too, under a system unit and a
