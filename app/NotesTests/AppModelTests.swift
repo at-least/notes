@@ -787,14 +787,10 @@ struct AppModelTests {
     #expect(!said.contains { $0.contains("private word") })
   }
 
-  /// The key reaches the editor once the session has ended, before its view is gone. A plain note's edit has its turn in
-  /// the next session; an open locked note's is refused as it is typed, and has none.
+  /// The key reaches the editor once the session has ended, before its view is gone: its edit has its turn in the next
+  /// session.
   @Test(arguments: [false, true])
-  func anEditTypedOnceItsSessionIsGoneIsWrittenIntoAPlainNoteOrTheLogSaysWhyNot(
-    isOpenLockedNote: Bool
-  )
-    async throws
-  {
+  func anEditTypedOnceItsSessionIsGoneIsWrittenIntoItsNote(isOpenLockedNote: Bool) async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let id =
@@ -804,7 +800,6 @@ struct AppModelTests {
     keychain.delete()
     await model.syncNow()
     try #require(screen(model) == "unlock")
-    let start = Date.now
     let release = holdTheActs(of: model)
     model.editTyped(
       id: id, in: edited, from: "secret", to: "private word")
@@ -814,14 +809,8 @@ struct AppModelTests {
     release()
     await model.settled()
     if isOpenLockedNote {
-      #expect(try await sealedText(id) == "secret")
-      let said = try storeLog(since: start)
-      #expect(
-        said.contains {
-          $0.contains(
-            "an edit of note \(id) was not written: the session the locked note was open in had")
-        }, "the log says \(said)")
-      #expect(!said.contains { $0.contains("private word") })
+      #expect(try await sealedText(id) == "private word")
+      #expect(try await storedRows().count == 1)
     } else {
       #expect(try await stored(id)?.text == "private word")
       #expect(model.notes.first { $0.id == id }?.text == "private word")

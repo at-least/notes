@@ -1774,7 +1774,7 @@ final class AppModel {
 
   /// Runs an act once the acts asked for before it ended, so the store hears them in the order made: a Task started
   /// for each reaches it in no set order (two started one after the other were seen reversed). Every act is run: a
-  /// session ends only once no act is left (`loseSession`), and an edit typed into a plain note after that is written all
+  /// session ends only once no act is left (`loseSession`), and an edit typed after that is written all
   /// the same.
   @discardableResult
   func act<Answer: Sendable>(_ act: @escaping @MainActor () async -> Answer) -> Task<Answer, Never>
@@ -1877,13 +1877,8 @@ final class AppModel {
   /// `shown` is the text the editor held before the edit, which the list may have left behind already: a read lands in
   /// the model before the editor shows it.
   func editTyped(id: String, in note: EditedNote, from shown: String, to text: String) {
-    // A key can reach the editor of a session that has just ended, before the next update takes its view away. A plain
-    // note takes it still, by the act below, but for one deleted by then.
-    if session == nil, case .openLocked = note {
-      logUnwrittenEdit(
-        of: id, "the session the locked note was open in had ended, and its key with it")
-      return
-    }
+    // A key can reach the editor of a session that has just ended, before the next update takes its view away. The note
+    // takes it still, by the act below, but for one deleted by then: the run of a locked one holds its key.
     let run: EditRun
     var isIntoLock = false
     switch note {
