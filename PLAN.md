@@ -149,10 +149,14 @@ form to hash or compare it, which takes the square of the length of a run of com
 is refused with the rest because a decoder takes a body that has them for UTF-16, in which a mark may have no byte past
 0x7F. `\/`, which the app's encoder writes for the slash of base64, is taken.
 
-The server closes a connection that stands still: one on which nothing came for its longest idle time, a body that stopped
-half way included, or whose last answer was not taken whole within that time. So a stop ends though a client went silent.
-It serves a bounded number of connections at once; one past them is not refused, but waits until another is closed. Both
-bounds stand in `ConnectionBounds.served` (Server.swift) with their reasons.
+The server closes a connection on which nothing came for its longest idle time while no answer was owed, a body that
+stopped half way included. An answer has the same time to be taken whole, counted from where the server has it ready: past
+it the answer is cut, though its client is still reading. So the time is long enough for the largest answer, one note's,
+over the slowest line that is served. The server has a bounded number of connections at once; one past them is not
+refused, but waits until another is closed. A stop closes a connection on which no answer is owed, cuts an answer that is
+not taken whole yet, and has a longest time of its own for the requests that are still being read or answered, whose
+connections it then closes: a client that was cut asks again. The bounds stand in `ConnectionBounds.served`
+(Server.swift) with their reasons, and a test holds them to those.
 
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.
@@ -866,10 +870,7 @@ a change whose tree is recorded is merged on that record.
    goes back is, below.
    `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as
    `~/.local/bin/notes` and restarts `notes.service`, a unit in dotfiles `debian/boss/services/system/`
-   (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` in dotfiles `debian/boss/Caddyfile`, whose `reverse_proxy`
-   has `transport http { keepalive 30s }`: caddy keeps an idle connection for two minutes where it is told nothing, longer
-   than the server does (`ConnectionBounds.served`), and answers 502 to a `PUT` it sends on one that the server is just
-   closing. The database's
+   (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` in dotfiles `debian/boss/Caddyfile`. The database's
    backup was the NAS's hourly zrepl pull of the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any
    more (seen 2026-12-22): an install makes a dataset at `/srv/db` and its pull (dotfiles
    `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). Gate: from the mini,
@@ -958,6 +959,8 @@ What is kept, and the query that reads it:
   makes every page it is on a 500, for every device. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
+- A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had
+  not come whole its request's own line, a 400. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
   line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.
   `ssh boss "journalctl -u notes -g 'made a new'"`

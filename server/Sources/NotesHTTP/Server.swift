@@ -485,7 +485,9 @@ public struct Listening: Sendable {
     self.group = group
   }
 
-  /// Serves until `stop` or one of the signals, and returns once every request being answered is answered.
+  /// Serves until `stop` or one of the signals. A connection on which no answer is owed is closed then, and one of an
+  /// answer that its client has not taken whole yet, which is so cut; every other once it is answered, or at the stop's
+  /// longest time. Returns, with no error in that case too, once all are closed.
   public func run() async throws {
     try await group.run()
   }
@@ -496,26 +498,54 @@ public struct Listening: Sendable {
   }
 }
 
-/// What bounds a server's connections, so that no client, by what it leaves undone, holds the server's memory or its stop.
+/// What bounds a server's connections and its stop.
 public struct ConnectionBounds: Sendable {
-  /// How long a connection may stand still. One on which that long nothing was read, or whose last answer was not taken
-  /// whole that long after it was given, is closed. A request whose body stopped half way leaves its line in the log. One
-  /// that sends a byte now and then does not stand still, and only `most` bounds it.
+  /// How long a connection is kept on which nothing comes while no answer is owed, and how long an answer may take to be
+  /// taken whole. The second is counted from where the server has the answer ready, and what the client takes meanwhile
+  /// does not start it anew: an answer still being taken by then is cut. A request whose body stopped half way leaves its
+  /// line in the log.
   public let longestIdle: Duration
 
   /// How many connections are served at once. At that many, which the log says, no other is taken until one is closed: it
   /// waits in the system's queue. The system hands over up to four at a time, so there may be three more.
   public let most: Int
 
-  public init(longestIdle: Duration, most: Int) {
+  /// How long a stop waits for the requests that are being read or answered. The connections still open then are closed,
+  /// which the log says: nothing a client does or leaves undone holds a stop for longer.
+  public let longestStop: Duration
+
+  public init(longestIdle: Duration, most: Int, longestStop: Duration) {
     self.longestIdle = longestIdle
     self.most = most
+    self.longestStop = longestStop
   }
 
-  /// A served database's. 60 seconds: a stop waits for a request that stands still, and systemd kills a service that has
-  /// not stopped after 90; the app itself gives up sooner. 64: above the 32 that caddy keeps open while they are idle,
-  /// and each may hold a body of `maxBodyBytes` in memory, several times over while it is decoded.
-  public static let served = ConnectionBounds(longestIdle: .seconds(60), most: 64)
+  /// A served database's.
+  /// - 10 minutes: the largest answer, one note of `maxBodyBytes`, is taken whole over a line of 56 kbit/s, the slowest
+  ///   that is served. It is past the 2 minutes for which caddy keeps an idle connection too, so the server never closes
+  ///   one that caddy is sending a request on.
+  /// - 64: above the 32 idle connections that caddy keeps, and each may hold a body of `maxBodyBytes` in memory, several
+  ///   times over while it is decoded.
+  /// - 30 seconds: past the 10 for which a write waits for a lock, so that a request which came whole is answered, and
+  ///   with as long again for the store to close below the 90 after which systemd kills a service that has not stopped.
+  public static let served = ConnectionBounds(
+    longestIdle: .seconds(600), most: 64, longestStop: .seconds(30))
+}
+
+/// The framework's server, which a stop that took its longest time cancels: it then closes its connections.
+private struct BoundedByItsStop: Service {
+  let server: any Service
+  let longestStop: Duration
+  let log: Logger
+
+  func run() async throws {
+    try await server.run()
+    if Task.isCancelled {
+      log.warning(
+        "the run was cancelled with requests unanswered, as a stop does after \(longestStop): their connections were closed"
+      )
+    }
+  }
 }
 
 /// The framework asks this before it takes a connection.
@@ -574,8 +604,11 @@ public func listen(
     }
     await listening(port)
   }
-  return Listening(
-    group: ServiceGroup(
-      configuration: .init(
-        services: [responder], gracefulShutdownSignals: signals, logger: logger)))
+  var configuration = ServiceGroupConfiguration(
+    services: [
+      BoundedByItsStop(server: responder, longestStop: bounds.longestStop, log: logger)
+    ],
+    gracefulShutdownSignals: signals, logger: logger)
+  configuration.maximumGracefulShutdownDuration = bounds.longestStop
+  return Listening(group: ServiceGroup(configuration: configuration))
 }

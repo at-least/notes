@@ -664,7 +664,8 @@ final class RawConnection: Sendable {
       status: status, headers: headers, body: Data(received[headEndRange.upperBound...]))
   }
 
-  private func readSome() async throws -> Data {
+  /// What there is to read, waiting for some.
+  func readSome() async throws -> Data {
     guard let some = try await readSomeOrTheClose() else {
       throw DidNot("the server closed the connection")
     }
