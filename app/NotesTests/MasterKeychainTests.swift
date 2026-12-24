@@ -8,6 +8,15 @@ import os
 
 @testable import Notes_iOS
 
+extension MasterKeychain {
+  /// Takes the item away, as nothing in the app does. Not isolated, so that a test's `defer` can call it.
+  nonisolated func delete() {
+    SecItemDelete(
+      [kSecClass: kSecClassGenericPassword, kSecAttrService: service] as [CFString: Any]
+        as CFDictionary)
+  }
+}
+
 @Suite
 struct MasterKeychainTests {
   private let key = SymmetricKey(size: .bits256)
@@ -30,72 +39,74 @@ struct MasterKeychainTests {
   }
 
   @Test
-  func aRefusedSaveKeepsTheKeyForTheProcessAlone() {
+  func aRefusedSaveKeepsTheKeyForTheProcessAlone() async {
     let keychain = MasterKeychain(service: service, calls: refusingAdd)
-    keychain.save(key)
-    #expect(keychain.read() == .key(key))
-    #expect(MasterKeychain(service: service, calls: refusingAdd).read() == .notFound)
+    await keychain.save(key)
+    #expect(await keychain.read() == .key(key))
+    #expect(await MasterKeychain(service: service, calls: refusingAdd).read() == .notFound)
   }
 
   @Test
-  func aRefusedReadIsAFailedOneNotAnEmptyKeychain() {
+  func aRefusedReadIsAFailedOneNotAnEmptyKeychain() async {
     let keychain = MasterKeychain(service: service, calls: refusingCopy)
     #expect(
-      keychain.read() == .failed(errSecInteractionNotAllowed), "a refused read read as no key")
+      await keychain.read() == .failed(errSecInteractionNotAllowed), "a refused read read as no key"
+    )
   }
 
   @Test
-  func aRefusedReadOfTheMasterKeySaysSoInsteadOfFindingNoKey() throws {
+  func aRefusedReadOfTheMasterKeySaysSoInsteadOfFindingNoKey() async throws {
     let keychain = MasterKeychain(service: service, calls: refusingCopy)
-    #expect(throws: KeychainReadFailure.unreadable) { try keychain.masterKey() }
+    await #expect(throws: KeychainReadFailure.unreadable) { try await keychain.masterKey() }
   }
 
-  /// A locked device refuses the delete (errSecInteractionNotAllowed), so the add meets the item it left.
+  /// The refused write leaves the item as it was: an app that is quit then comes up with the key before.
   @Test
-  func aKeyWhoseAddWasRefusedIsReadOverTheItemARefusedDeleteLeft() {
-    let left = SymmetricKey(size: .bits256)
-    let leftData = NotesCrypto.bytes(of: left)
-    let deletes = OSAllocatedUnfairLock(initialState: 0)
-    let keychain = MasterKeychain(
-      service: service,
-      calls: SecItemCalls(
-        add: { _ in errSecDuplicateItem },
-        copy: { _, result in
-          result = leftData as AnyObject
-          return errSecSuccess
-        },
-        delete: { _ in
-          deletes.withLock { $0 += 1 }
-          return errSecInteractionNotAllowed
-        }))
-    keychain.save(key)
-    #expect(deletes.withLock { $0 } == 1, "the save did not delete through the keychain's calls")
+  func aKeyWhoseWriteOverAnItemWasRefusedIsReadInThisProcessAndTheItemStays() async {
+    let before = SymmetricKey(size: .bits256)
+    defer { system.delete() }
+    await system.save(before)
+    var refusingUpdate = SecItemCalls.system
+    refusingUpdate.update = { _, _ in errSecInteractionNotAllowed }
+    let keychain = MasterKeychain(service: service, calls: refusingUpdate)
+
+    await keychain.save(key)
     #expect(
-      keychain.read() == .key(key), "the read gave the key of the item the save meant to replace")
+      await keychain.read() == .key(key),
+      "the read gave the key of the item the save meant to replace")
+    #expect(await system.read() == .key(before))
   }
 
   @Test
-  func theStaleKeyTeardownTakesTheKeptCopyWithTheItem() {
-    let keychain = MasterKeychain(service: service, calls: refusingAdd)
-    keychain.save(key)
-    keychain.delete()
-    #expect(keychain.read() == .notFound)
+  func aSaveTheKeychainTookEndsTheKeyThatARefusedOneKept() async {
+    defer { system.delete() }
+    let refuses = OSAllocatedUnfairLock(initialState: true)
+    var calls = SecItemCalls.system
+    calls.add = {
+      refuses.withLock { $0 } ? errSecInteractionNotAllowed : SecItemCalls.system.add($0)
+    }
+    let keychain = MasterKeychain(service: service, calls: calls)
+    await keychain.save(SymmetricKey(size: .bits256))
+    refuses.withLock { $0 = false }
+
+    await keychain.save(key)
+    #expect(await keychain.read() == .key(key))
   }
 
   @Test
-  func aSaveTheKeychainTookIsTheNextInstanceSItem() {
+  func aSaveTheKeychainTookIsTheNextInstanceSItem() async {
     let keychain = system
     defer { keychain.delete() }
-    keychain.save(key)
-    #expect(system.read() == .key(key))
+    await keychain.save(key)
+    #expect(await system.read() == .key(key))
   }
 
   @Test
-  func aSecondSaveReplacesTheItem() {
+  func aSecondSaveReplacesTheItem() async {
     let keychain = system
     defer { keychain.delete() }
-    keychain.save(SymmetricKey(size: .bits256))
-    keychain.save(key)
-    #expect(system.read() == .key(key), "the item still holds the key the save replaced")
+    await keychain.save(SymmetricKey(size: .bits256))
+    await keychain.save(key)
+    #expect(await system.read() == .key(key), "the item still holds the key the save replaced")
   }
 }

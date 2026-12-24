@@ -152,6 +152,32 @@ struct ContentView: View {
       LockNoteSheet(model: model, noteID: sheet.noteID)
         .interactiveDismissDisabled(model.lockSheet?.isWorking == true)
     }
+    .alert(
+      Text(Message.useThisServerTitle.text),
+      isPresented: Binding(
+        get: { serverAskedAbout != nil },
+        // Continue has the form in its place by the time the alert says that it is gone, or is still to be heard
+        set: { if !$0, serverAskedAbout != nil { model.cancelServerSwitch() } }),
+      presenting: serverAskedAbout
+    ) { server in
+      Button("Cancel", role: .cancel) {}
+      Button("Continue") { model.continueToUseThisServer(server) }
+    } message: { server in
+      Text(server.whatUsingItDoes.text)
+    }
+    .sheet(
+      isPresented: Binding(
+        get: { model.serverSwitch?.form != nil },
+        set: { if !$0 { model.cancelServerSwitch() } })
+    ) {
+      UseThisServerSheet(model: model)
+        .interactiveDismissDisabled(model.serverSwitch?.form?.isWorking == true)
+    }
+  }
+
+  private var serverAskedAbout: OtherServer? {
+    guard case .asking(let server) = model.serverSwitch else { return nil }
+    return server
   }
 
   @ToolbarContentBuilder
@@ -206,8 +232,24 @@ private struct AttentionRow: View {
   var body: some View {
     HStack {
       Text(words).foregroundStyle(line.isError ? Color.red : Color.secondary)
-      if model.undoOffer != nil {
+      if line == .serverWithoutTheNotes || model.undoOffer != nil {
         Spacer()
+      }
+      if line == .serverWithoutTheNotes {
+        Button {
+          model.askToUseThisServer()
+        } label: {
+          #if os(iOS)
+            Text(Message.useThisServer.text)
+              .multilineTextAlignment(.trailing)
+              .frame(minHeight: 44)
+              .contentShape(Rectangle())
+          #else
+            Text(Message.useThisServer.text)
+          #endif
+        }
+      }
+      if model.undoOffer != nil {
         Button {
           model.undoDelete()
         } label: {
@@ -231,6 +273,8 @@ private struct AttentionRow: View {
     switch line {
     case .sync(let message, _):
       return message
+    case .serverWithoutTheNotes:
+      return Message.serverWithoutTheNotes.text
     case .storeFailure(let failure):
       return failure.text
     case .changeNotFinished:
@@ -330,6 +374,52 @@ private struct LockedNoteDetailView: View {
       .buttonStyle(.borderedProminent)
     #endif
     .disabled(line.isWorking)
+  }
+}
+
+extension OtherServer {
+  var whatUsingItDoes: Message {
+    switch self {
+    case .noKeyring: .useServerWithNoPassword
+    case .anotherKeyring: .useServerWithAnotherPassword
+    }
+  }
+}
+
+private struct UseThisServerSheet: View {
+  let model: AppModel
+  @State private var password = ""
+
+  var body: some View {
+    NavigationStack {
+      FormColumn {
+        switch model.serverSwitch {
+        case .newPassword(let form):
+          CreatePasswordForm(form: form) { password in
+            Task { await model.useThisServer(password: password) }
+          }
+        case .serversPassword(let form):
+          PasswordPrompt(
+            prompt: Message.serversPasswordPrompt.text, password: $password, error: form.failure,
+            isWorking: form.isWorking, buttonTitle: "Continue"
+          ) {
+            Task { await model.useThisServer(password: password) }
+          }
+        case .asking, nil:
+          EmptyView()
+        }
+      }
+      .navigationTitle("Use This Server")
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+      #endif
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { model.cancelServerSwitch() }
+            .disabled(model.serverSwitch?.form?.isWorking == true)
+        }
+      }
+    }
   }
 }
 

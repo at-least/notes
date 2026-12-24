@@ -49,7 +49,9 @@ struct NotesApp: App {
         let keychain = MasterKeychain(tempStoreSuffix: hooks.keychainServiceSuffix)
         let api = FakeServerAPI(
           directory: hooks.tempStoreDirectory,
-          masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() }
+          masterKey: { () async throws(KeychainReadFailure) -> SymmetricKey? in
+            try await keychain.masterKey()
+          }
         )
         var waits = Waits.standard
         waits.undoOffer = hooks.undoOffer

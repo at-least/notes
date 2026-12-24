@@ -150,8 +150,8 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
     (nil, both, tooLarge),
     (.offline, big, tooLarge),
     (.offline, bad, rejected),
-    (.needsUnlock(.noKeyOnDevice), Refusals(), .needsUnlock),
-    (.needsUnlock(.keyringOfAnotherKey), big, .needsUnlock),
+    (.noKeyOnDevice, Refusals(), .needsUnlock),
+    (.serverWithoutTheNotes(.anotherKeyring), big, .serverWithoutTheNotes(.anotherKeyring)),
     (.keychainUnreadable, Refusals(), .failed(keychain)),
     (.keychainUnreadable, big, .failed(keychain)),
     (.keyringUnusable, Refusals(), .failed(keyring)),
@@ -329,13 +329,14 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
       == "A locked note last edited 2 days ago couldn't sync. Copy its text into a new note.")
 }
 
-@Test func aKeyringOfAnotherKeyNeedsUnlockAndOneOfThisKeyPasses() throws {
+@Test func aKeyringOfAnotherKeyIsOfAServerWithoutTheNotesAndOneOfThisKeyPasses() throws {
   let other = try makeKeyringData(key: NotesCrypto.makeMasterKey())
-  #expect(SyncDecisions.keyringCheck(blob: other, key: key) == .needsUnlock(.keyringOfAnotherKey))
+  #expect(
+    SyncDecisions.keyringCheck(blob: other, key: key) == .serverWithoutTheNotes(.anotherKeyring))
   #expect(SyncDecisions.keyringCheck(blob: try makeKeyringData(key: key), key: key) == nil)
 }
 
-@Test func anUnreadableKeyringIsKeyringUnusableNotNeedsUnlock() throws {
+@Test func anUnreadableKeyringIsUnusableAndSaysNothingOfTheServersNotes() throws {
   #expect(SyncDecisions.keyringCheck(blob: Data([1, 2, 3]), key: key) == .keyringUnusable)
   var otherFormat = try #require(
     JSONSerialization.jsonObject(with: try makeKeyringData(key: key)) as? [String: Any],
@@ -634,23 +635,23 @@ private func makeUnlockedClient() async throws -> (
   #expect(await fake.putCalls() == [first, second])
 }
 
-@Test(.temporaryFolder) func aKeyringSealedForAnotherKeyEndsTheSyncAsNeedingUnlock() async throws {
+@Test(.temporaryFolder) func aKeyringOfAnotherKeyEndsTheSyncBeforeItSentAnything() async throws {
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: NotesCrypto.makeMasterKey()))
   let (store, sync) = try await NotesSyncTestSupport.makeClient(fake: fake, key: key)
   try await store.createNote(id: testID(), text: "kept", now: 1)
 
-  #expect(await sync.syncNow() == .needsUnlock)
+  #expect(await sync.syncNow() == .serverWithoutTheNotes(.anotherKeyring))
   #expect(await fake.putCalls() == [])
   #expect(await fake.changeCalls() == [])
 }
 
-@Test(.temporaryFolder) func noKeyringOnTheServerEndsTheSyncAsNeedingUnlock() async throws {
+@Test(.temporaryFolder) func noKeyringOnTheServerEndsTheSyncBeforeItSentAnything() async throws {
   let fake = FakeNotesAPI()
   let (store, sync) = try await NotesSyncTestSupport.makeClient(fake: fake, key: key)
   try await store.createNote(id: testID(), text: "kept", now: 1)
 
-  #expect(await sync.syncNow() == .needsUnlock)
+  #expect(await sync.syncNow() == .serverWithoutTheNotes(.noKeyring))
   #expect(await fake.putCalls() == [])
 }
 

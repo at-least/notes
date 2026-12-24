@@ -205,7 +205,7 @@ import Testing
   #expect(await fake.row(id: id)?.saveNumber == 2)
 }
 
-@Test(.temporaryFolder) func changedKeyIDStopsSyncAndAsksToUnlock() async throws {
+@Test(.temporaryFolder) func aKeyringOfAnotherKeyStopsTheSyncAndAsksForNoPassword() async throws {
   let keychainKey = NotesCrypto.makeMasterKey()
   let currentKey = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
@@ -215,7 +215,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "typed offline", now: 1)
 
-  #expect(await sync.syncNow() == .needsUnlock)
+  #expect(await sync.syncNow() == .serverWithoutTheNotes(.anotherKeyring))
   #expect(await fake.putCalls().isEmpty)
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "typed offline")
@@ -426,7 +426,7 @@ import Testing
     store: freshStore, api: noKeyring, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
     now: { testNow },
     masterKey: { key })
-  #expect(await fresh.syncNow() == .needsUnlock)
+  #expect(await fresh.syncNow() == .serverWithoutTheNotes(.noKeyring))
   #expect(await noKeyring.changeCalls().isEmpty)
 }
 

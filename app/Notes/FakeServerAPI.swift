@@ -55,12 +55,13 @@ import NotesSync
     private let readHeldMarkerURL: URL
     private let putHeldMarkerURL: URL
     private let servedMarkerURL: URL
-    private let masterKey: @Sendable () throws(KeychainReadFailure) -> SymmetricKey?
+    private let masterKey: @Sendable () async throws(KeychainReadFailure) -> SymmetricKey?
     private var fileData: Data?
     private var isStopped = false
 
     init(
-      directory: URL, masterKey: @escaping @Sendable () throws(KeychainReadFailure) -> SymmetricKey?
+      directory: URL,
+      masterKey: @escaping @Sendable () async throws(KeychainReadFailure) -> SymmetricKey?
     ) {
       fileURL = directory.appendingPathComponent("fake-server.json")
       readHeldMarkerURL = directory.appendingPathComponent("fake-server-keyring-read-held")
@@ -118,18 +119,18 @@ import NotesSync
       fileData = data
     }
 
-    func changes(since: Int) throws -> ChangesResponse {
+    func changes(since: Int) async throws -> ChangesResponse {
       try reloadIfRewritten()
-      try applyScriptedSaves()
+      try await applyScriptedSaves()
       let page = state.server.changes(since: since, pageSize: changesPageSize)
       // A UI test reads the served seq to know a pull carried its row to the app.
       try Data(String(page.next).utf8).write(to: servedMarkerURL, options: .atomic)
       return page
     }
 
-    private func applyScriptedSaves() throws {
+    private func applyScriptedSaves() async throws {
       guard !state.edits.isEmpty || !state.locks.isEmpty else { return }
-      guard let key = try masterKey() else { throw NotesAPIError.badResponse }
+      guard let key = try await masterKey() else { throw NotesAPIError.badResponse }
       for (id, text) in state.edits.sorted(by: { $0.key < $1.key }) {
         guard state.server.notes[id] != nil else {
           fatalError("the edit scripted for \(id) names no row the server holds")
@@ -198,6 +199,20 @@ import NotesSync
       try save()
     }
 
+    func copy() -> ServerStandIn.Copy {
+      state.server.copy()
+    }
+
+    func restore(_ copy: ServerStandIn.Copy) throws {
+      state.server.restore(copy)
+      try save()
+    }
+
+    func empty() throws {
+      state.server.empty()
+      try save()
+    }
+
     func removeKeyring() throws {
       state.server.setKeyring(nil)
       try save()
@@ -216,8 +231,8 @@ import NotesSync
     /// master key.
     func saveElsewhere(
       _ id: String, lock: LockedNote, updatedAt: Int = millisecondsSince1970()
-    ) throws {
-      guard let key = try masterKey() else { throw NotesAPIError.badResponse }
+    ) async throws {
+      guard let key = try await masterKey() else { throw NotesAPIError.badResponse }
       try saveElsewhere(
         id, blob: try NotesCrypto.encryptLockedNote(lock, id: id, key: key), updatedAt: updatedAt)
     }

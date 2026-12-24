@@ -286,14 +286,14 @@ final class NotesUITests: XCTestCase {
   private enum ServerKeyring {
     static let unreadable = "AAAA"
 
-    /// A readable keyring of another key, the only way to the stale-key route: an unreadable one stops the sync and
-    /// keeps the Keychain item.
-    static var anotherKey: String {
-      let json =
-        "{\"format\":1,\"keyID\":\"0123456789abcdef\",\"kdf\":\"pbkdf2-sha256\",\"iterations\":100,"
-        + "\"salt\":\"AAAAAAAAAAAAAAAAAAAAAA==\","
-        + "\"sealed\":\"\(Data(repeating: 0, count: 60).base64EncodedString())\"}"
-      return Data(json.utf8).base64EncodedString()
+    /// The keyring that `blob` is, once another device changed its password to one that no test knows: of the same key,
+    /// as a keyring of another key is another account's.
+    static func withAnotherPassword(_ blob: Any?) throws -> String {
+      let data = try XCTUnwrap(
+        (blob as? String).flatMap { Data(base64Encoded: $0) }, "the server holds no keyring")
+      var keyring = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      keyring["sealed"] = Data(repeating: 0, count: 60).base64EncodedString()
+      return try JSONSerialization.data(withJSONObject: keyring).base64EncodedString()
     }
   }
 
@@ -1464,30 +1464,6 @@ final class NotesUITests: XCTestCase {
     )
   }
 
-  func testWipedServerKeyringReturnsToSetup() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-    app.terminate()
-
-    var state = try XCTUnwrap(readServerState(), "server state unreadable at wipe time")
-    state["keyringBlob"] = nil
-    state["keyringVersion"] = 0
-    try writeServerState(state)
-
-    let relaunched = try launchApp()
-    XCTAssertTrue(relaunched.exists, "spawned app did not appear")
-    let setupField = relaunched.secureTextFields["Password"]
-    XCTAssertTrue(
-      setupField.appears(within: 30),
-      "the app did not return to setup after the server lost its keyring\n\(relaunched.debugDescription)"
-    )
-    XCTAssertTrue(
-      relaunched.buttons["Create Password"].exists,
-      "the screen is not setup (no Create Password button)\n\(relaunched.debugDescription)"
-    )
-  }
-
   func testUnlockScreenRefusesAWrongPassword() throws {
     let refused = try unlockScreenRefusingAWrongPassword()
     XCTAssertEqual(
@@ -1511,6 +1487,17 @@ final class NotesUITests: XCTestCase {
     }
   #endif
 
+  /// The folder of a device with no key, whose server has what this test's has by now.
+  private func secondDevice() throws -> URL {
+    // The UUID in the directory's name keeps the second device's Keychain item this test's alone.
+    let directory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
+      .appendingPathComponent("second-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(
+      at: try serverStateFileURL, to: directory.appendingPathComponent("fake-server.json"))
+    return directory
+  }
+
   private func unlockScreenRefusingAWrongPassword(contentSize: String? = nil) throws
     -> (
       field: XCUIElement, fieldTop: CGFloat, prompt: XCUIElement, promptHeight: CGFloat,
@@ -1521,19 +1508,13 @@ final class NotesUITests: XCTestCase {
     let app = try launchWithPasswordSetUp()
     app.terminate()
 
-    var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
-    state["keyringBlob"] = ServerKeyring.anotherKey
-    try writeServerState(state)
-
-    let relaunched = try launchApp(
-      storeDirectory: try XCTUnwrap(tempDirectory), contentSize: contentSize)
+    let relaunched = try launchApp(storeDirectory: try secondDevice(), contentSize: contentSize)
     XCTAssertTrue(relaunched.exists, "spawned app did not appear")
     let passwordField = relaunched.secureTextFields["Password"]
     XCTAssertTrue(
       passwordField.appears(within: 30),
       "the app did not reach the unlock screen\(relaunched.debugDescription)")
-    let prompt = relaunched.staticTexts[
-      "Your password was changed on another device. Enter that password to continue."]
+    let prompt = relaunched.staticTexts["Enter the password you created on your other device."]
     let promptHeight = prompt.frame.height
     click(passwordField)
     passwordField.typeText("wrong password")
@@ -1559,13 +1540,7 @@ final class NotesUITests: XCTestCase {
     XCTAssertFalse(pushedNotes.isEmpty, "the fake server holds no notes after the push")
     first.terminate()
 
-    // The UUID in the directory's name keeps the second device's Keychain item this test's alone.
-    let secondDirectory = try XCTUnwrap(tempDirectory, "the test has no temp directory")
-      .appendingPathComponent("second-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: true)
-    try FileManager.default.copyItem(
-      at: try serverStateFileURL, to: secondDirectory.appendingPathComponent("fake-server.json"))
-
+    let secondDirectory = try secondDevice()
     let second = try launchApp(storeDirectory: secondDirectory)
     XCTAssertTrue(second.exists, "the second device did not appear")
     XCTAssertTrue(
@@ -1601,54 +1576,51 @@ final class NotesUITests: XCTestCase {
       "the relaunch is on the unlock screen\n\(relaunched.debugDescription)")
   }
 
-  func testStaleKeyDeletesTheKeychainItem() throws {
-    let (app, setupScreenShown) = try setUpThroughSetupFlow()
-    XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
-    XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
+  func testTheNotesGoToAnEmptyServerOnceItsNewPasswordIsMade() throws {
+    let app = try launchWithPasswordSetUp()
+    createNote(app, text: "On this device")
+    XCTAssertFalse(
+      try XCTUnwrap(waitForServerPush(), "the note never reached the fake server").isEmpty)
     app.terminate()
 
-    var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
-    state["keyringBlob"] = ServerKeyring.anotherKey
+    var state = try XCTUnwrap(readServerState(), "server state unreadable at the emptying")
+    state["notes"] = [String: Any]()
+    state["keyringBlob"] = nil
+    state["keyringVersion"] = 0
+    state["starts"] = 2
     try writeServerState(state)
 
-    let stale = try launchApp()
-    XCTAssertTrue(stale.exists, "spawned app did not appear")
-    let stalePrompt = stale.staticTexts[
-      "Your password was changed on another device. Enter that password to continue."]
-    XCTAssertTrue(
-      stalePrompt.appears(within: 30),
-      "the stale key never reached the unlock screen\n\(stale.debugDescription)")
-    stale.terminate()
-
-    // Without the deletion the list lives only until the sync tears it down, less than the ~3 s the automation
-    // session takes to its first snapshot (measured 2026-12-02): the stale-key prompt tells the two launches apart.
     let relaunched = try launchApp()
     XCTAssertTrue(relaunched.exists, "spawned app did not appear")
-    let passwordField = relaunched.secureTextFields["Password"]
-    let newNote = relaunched.buttons["New Note"]
-    let promptAgain = relaunched.staticTexts[
-      "Your password was changed on another device. Enter that password to continue."
-    ]
-    var listShown = false
-    var promptShown = false
-    let unlockShown = comesTrue(within: 30) {
-      if newNote.exists { listShown = true }
-      // the field first: the screen comes with its prompt, which a look before the screen misses
-      let fieldShown = passwordField.exists
-      if promptAgain.exists { promptShown = true }
-      return fieldShown
-    }
+    let sentence = shownTextElement(relaunched, containing: "This server doesn't have your notes.")
     XCTAssertTrue(
-      unlockShown,
-      "the relaunch never reached the unlock screen\n\(relaunched.debugDescription)")
-    XCTAssertFalse(
-      listShown,
-      "the relaunch showed the list before unlock: the stale-key flow left the old key in the Keychain"
-    )
-    XCTAssertFalse(
-      promptShown,
-      "the relaunch tore its own session down again with the stale-key prompt: the old key was still in the Keychain"
-    )
+      sentence.appears(within: 30),
+      "the sync said nothing of the empty server\n\(relaunched.debugDescription)")
+    XCTAssertTrue(
+      relaunched.staticTexts["On this device"].exists,
+      "the notes are not on the screen\n\(relaunched.debugDescription)")
+    click(relaunched.buttons["Use This Server…"])
+    let text = shownTextElement(relaunched, containing: "You'll create a new password, and")
+    XCTAssertTrue(
+      text.appears(within: 30),
+      "the window does not say what using the server does\n\(relaunched.debugDescription)")
+    click(relaunched.buttons["Continue"])
+    let field = relaunched.secureTextFields["Password"]
+    XCTAssertTrue(
+      field.appears(within: 30),
+      "Continue did not bring the form up\n\(relaunched.debugDescription)")
+    click(field)
+    field.typeText("a new password 12")
+    click(relaunched.buttons["Create Password"])
+
+    let sent = try XCTUnwrap(waitForServerPush(), "the note never reached the new server")
+    XCTAssertEqual(sent.count, 1)
+    XCTAssertTrue(
+      sentence.leaves(within: 30),
+      "the sentence stands over a server that has the notes\n\(relaunched.debugDescription)")
+    XCTAssertTrue(
+      isListShown(relaunched, timeout: 30),
+      "the form did not go back to the notes\n\(relaunched.debugDescription)")
   }
 
   #if os(iOS)
@@ -2100,10 +2072,8 @@ final class NotesUITests: XCTestCase {
       line.appears(within: 30),
       "the sync's sentence for an unreadable keyring never showed\n\(stopped.debugDescription)")
     XCTAssertFalse(
-      stopped.staticTexts[
-        "Your password was changed on another device. Enter that password to continue."
-      ].exists,
-      "an unreadable keyring was reported as a stale key\n\(stopped.debugDescription)")
+      stopped.buttons["Use This Server…"].exists,
+      "an unreadable keyring was reported as another account's\n\(stopped.debugDescription)")
     stopped.terminate()
 
     let relaunched = try launchApp()
@@ -2510,17 +2480,15 @@ final class NotesUITests: XCTestCase {
     }
   #endif
 
-  /// The session keeps its setup password here: a press with it is what the swap refuses, and a sync would take the
-  /// screen to unlock before the press (a note not yet edited schedules none).
+  /// The session keeps its setup password here: a press with it is what the swap refuses.
   func testARefusedLockPressOpensTheSheetAndSaysThePasswordChangedOnAnotherDevice() throws {
     let (app, setupScreenShown) = try setUpThroughSetupFlow()
     XCTAssertTrue(setupScreenShown, "setup screen did not appear\(app.debugDescription)")
     XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
 
-    // The setup's own sync reads the keyring too, and would go to the unlock screen over the one swapped in.
     XCTAssertTrue(waitUntilServed(through: 0, timeout: 30), "the setup's sync never ran")
     var state = try XCTUnwrap(readServerState(), "server state unreadable at the keyring swap")
-    state["keyringBlob"] = ServerKeyring.anotherKey
+    state["keyringBlob"] = try ServerKeyring.withAnotherPassword(state["keyringBlob"])
     try writeServerState(state)
 
     XCTAssertTrue(tapNewNote(app), "New Note is nowhere: neither the toolbar nor its overflow")

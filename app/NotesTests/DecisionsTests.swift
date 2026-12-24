@@ -87,10 +87,10 @@ struct DecisionsTests {
 
   @Test func theRecordRoutesADeviceWithNoKeyAndTheNoConnectionScreenCarriesThePromptAndItsSentence()
   {
-    for prompt: UnlockPrompt in [.firstDevice, .keychainUnreadable, .changedElsewhere] {
+    for prompt: UnlockPrompt in [.firstDevice, .keychainUnreadable] {
       #expect(Decisions.route(after: .present(keyring), prompt: prompt) == .unlock(prompt, keyring))
       #expect(
-        Decisions.route(after: .missing(.none), prompt: prompt) == .setup, "never set up, or wiped")
+        Decisions.route(after: .absent, prompt: prompt) == .setup, "never set up, or wiped")
       #expect(
         Decisions.route(after: .missing(.unreachable), prompt: prompt)
           == .noConnection(prompt, says: .noConnectionScreen))
@@ -121,8 +121,7 @@ struct DecisionsTests {
     (.failed, .couldNotLock),
   ]
 
-  @Test func aSealEndsOnAReadOfTheRecordThatHoldsNone() {
-    #expect(Decisions.sealEnd(.none) == .noRecord)
+  @Test func aSealEndsOnAReadOfTheRecordThatFailed() {
     #expect(Decisions.sealEnd(.unreachable) == .unreachable)
     #expect(Decisions.sealEnd(.otherForm) == .otherForm)
     #expect(Decisions.sealEnd(.sayingNothing) == .failed)
@@ -175,7 +174,7 @@ struct DecisionsTests {
   }
 
   @Test
-  func aSealThatSealedAdoptsATypedPasswordAndSyncsSoonAndOneThatFoundNothingOrNoRecordEndsSilent() {
+  func aSealThatSealedAdoptsATypedPasswordAndSyncsSoonAndOneThatFoundNothingEndsSilent() {
     let edits: [(KeyPassword, PasswordEdit)] = [
       (.typed("pw"), .adopt("pw")), (.session("pw"), .keep),
     ]
@@ -187,9 +186,6 @@ struct DecisionsTests {
       #expect(
         Decisions.sealOutcome(.gone, of: "a", password: password, selectedID: "a")
           == .init(password: .keep, seal: nil, sync: .none))
-      #expect(
-        Decisions.sealOutcome(.noRecord, of: "a", password: password, selectedID: "a")
-          == .init(password: .keep, seal: nil, sync: .atOnce), "the sync routes to setup")
     }
   }
 
@@ -216,13 +212,13 @@ struct DecisionsTests {
 
   @Test
   func aReadThatFailedSaysTheServerIsOutOfReachOrOfAnotherFormAndAnyOtherFailureSaysNothing() {
-    #expect(Decisions.recordAnswer(readFailed: NotesAPIError.network) == .missing(.unreachable))
-    #expect(Decisions.recordAnswer(readFailed: NotesAPIError.otherForm) == .missing(.otherForm))
+    #expect(Decisions.missingRecord(readFailed: NotesAPIError.network) == .unreachable)
+    #expect(Decisions.missingRecord(readFailed: NotesAPIError.otherForm) == .otherForm)
     #expect(
-      Decisions.recordAnswer(readFailed: NotesAPIError.serverError(500)) == .missing(.sayingNothing)
+      Decisions.missingRecord(readFailed: NotesAPIError.serverError(500)) == .sayingNothing
     )
     #expect(
-      Decisions.recordAnswer(readFailed: NotesAPIError.badResponse) == .missing(.sayingNothing))
+      Decisions.missingRecord(readFailed: NotesAPIError.badResponse) == .sayingNothing)
   }
 
   @Test func aServerOfAnotherFormIsNotSaidToBeOutOfReach() {
@@ -323,8 +319,7 @@ struct DecisionsTests {
     #expect(Decisions.typedOpenRefusal(keyring: check, typed: "typed") == end)
   }
 
-  @Test func aChangeEndsOnAReadOfTheRecordThatHoldsNone() {
-    #expect(Decisions.changeEnd(.none) == .noRecord)
+  @Test func aChangeEndsOnAReadOfTheRecordThatFailed() {
     #expect(Decisions.changeEnd(.unreachable) == .failed(.noConnection))
     #expect(Decisions.changeEnd(.otherForm) == .failed(.otherForm))
     #expect(Decisions.changeEnd(.sayingNothing) == .failed(.couldNotChangePassword))
@@ -341,8 +336,10 @@ struct DecisionsTests {
       .init(password: .keep, isWorking: false, closesForm: true, failure: nil, sync: .soon)
     ),
     (
-      .noRecord,
-      .init(password: .keep, isWorking: false, closesForm: true, failure: nil, sync: .atOnce)
+      .serverWithoutTheNotes,
+      .init(
+        password: .keep, isWorking: false, closesForm: false, failure: .serverWithoutTheNotes,
+        sync: .atOnce)
     ),
     (
       .failed(.wrongPassword),
@@ -476,6 +473,7 @@ struct DecisionsTests {
   @Test(arguments: [
     (SyncStatus.idle, nil as Message?, false, [] as [Int], false, nil as AttentionLine?),
     (.needsUnlock, nil, false, [], false, nil),
+    (.serverWithoutTheNotes(.noKeyring), .couldNotDelete, true, [7], true, .serverWithoutTheNotes),
     (.failed("stopped"), .couldNotDelete, true, [], true, .sync("stopped", needsAction: true)),
     (.retrying("later"), .couldNotDelete, true, [], true, .sync("later", needsAction: false)),
     (.idle, .couldNotUndo, true, [], true, .storeFailure(.couldNotUndo)),
@@ -501,6 +499,7 @@ struct DecisionsTests {
 
   @Test func theErrorVoiceIsForASyncThatNeedsActionARefusalAndALeftNotesSentence() {
     #expect(AttentionLine.sync("stopped", needsAction: true).isError)
+    #expect(AttentionLine.serverWithoutTheNotes.isError)
     #expect(AttentionLine.storeFailure(.couldNotRead).isError)
     #expect(AttentionLine.leftNotes(updatedAt: [7]).isError)
     #expect(!AttentionLine.sync("later", needsAction: false).isError)

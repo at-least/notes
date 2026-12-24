@@ -52,6 +52,13 @@ enum Message: Equatable {
   case changePasswordNeedsSetup
   case changePasswordNeedsUnlock
   case changePasswordNeedsConnection
+  case serverWithoutTheNotes
+  case useThisServer
+  case useThisServerTitle
+  case useServerWithNoPassword
+  case useServerWithAnotherPassword
+  case serversPasswordPrompt
+  case couldNotUseThisServer
 
   var text: String {
     switch self {
@@ -128,6 +135,25 @@ enum Message: Equatable {
       return "Unlock Notes in its window to change the password."
     case .changePasswordNeedsConnection:
       return "Notes can't reach the server. Connect to your tailnet to change the password."
+    case .serverWithoutTheNotes:
+      return "This server doesn't have your notes. Check that it opened the right database. "
+        + "The notes on this device are safe, and Notes will keep trying."
+    case .useThisServer:
+      return "Use This Server…"
+    case .useThisServerTitle:
+      return "Use This Server?"
+    case .useServerWithNoPassword:
+      return
+        "You'll create a new password, and the notes on this device will be sent to this server. "
+        + "Notes that are only on your other server won't be."
+    case .useServerWithAnotherPassword:
+      return
+        "You'll enter this server's password, and the notes on this device will be added to the notes there. "
+        + "Notes that are only on your other server won't be."
+    case .serversPasswordPrompt:
+      return "Enter this server's password."
+    case .couldNotUseThisServer:
+      return "Notes couldn't use this server. Try again."
     }
   }
 
@@ -177,7 +203,7 @@ enum Route {
   case setup(FormState)
   case unlock(UnlockPrompt, KeyringResponse, FormState)
   case notes(Session)
-  /// A stale key ended the session: the notes screen stands empty until a read of the record names the next one.
+  /// The session ended with its key: the notes screen stands empty until a read of the record names the next one.
   case ending
 }
 
@@ -190,12 +216,35 @@ struct UnlockPrompt: Equatable {
   static let firstDevice = UnlockPrompt(prompt: .unlockFirstDevicePrompt, keychainFailure: nil)
   static let keychainUnreadable = UnlockPrompt(
     prompt: .unlockPasswordPrompt, keychainFailure: .unlockKeychainUnreadable)
-  static let changedElsewhere = UnlockPrompt(prompt: .changedElsewhere, keychainFailure: nil)
 }
 
 struct FormState: Equatable {
   var isWorking = false
   var failure: Message?
+}
+
+/// What "Use This Server…" has over the notes. The session stands under it, with its key and its notes, until the new key
+/// takes the old one's place.
+enum ServerSwitch: Equatable {
+  case asking(OtherServer)
+  case newPassword(FormState)
+  case serversPassword(FormState)
+
+  var form: FormState? {
+    switch self {
+    case .asking: nil
+    case .newPassword(let form), .serversPassword(let form): form
+    }
+  }
+
+  /// The form, where one stands, as `form`.
+  func with(_ form: FormState) -> ServerSwitch {
+    switch self {
+    case .asking: self
+    case .newPassword: .newPassword(form)
+    case .serversPassword: .serversPassword(form)
+    }
+  }
 }
 
 /// A locked note that is open in the session.
@@ -419,6 +468,8 @@ enum StoreRefusal: Equatable {
 
 enum AttentionLine: Equatable {
   case sync(String, needsAction: Bool)
+  /// With the button "Use This Server…".
+  case serverWithoutTheNotes
   case storeFailure(Message)
   case changeNotFinished
   case leftNotes(updatedAt: [Int])
@@ -435,6 +486,9 @@ enum AttentionLine: Equatable {
       return
     case .retrying(let message):
       self = .sync(message, needsAction: false)
+      return
+    case .serverWithoutTheNotes:
+      self = .serverWithoutTheNotes
       return
     case .idle, .needsUnlock:
       break
@@ -456,7 +510,7 @@ enum AttentionLine: Equatable {
     switch self {
     case .sync(_, let needsAction):
       return needsAction
-    case .storeFailure, .leftNotes:
+    case .serverWithoutTheNotes, .storeFailure, .leftNotes:
       return true
     case .changeNotFinished, .undoOffer:
       return false
@@ -478,6 +532,9 @@ struct KeptCommit: Equatable {
   let current: String
   let new: String
   let notes: [RewrappedNote]
+  /// The device uses another server by now: the locked notes beside its own ones may be of that server, whose password
+  /// this change is not about.
+  var movesItsOwnNotesAlone = false
 }
 
 struct ChangeForm: Equatable {
@@ -495,7 +552,7 @@ enum ChangeEnd: Equatable {
   /// The record took the new password; the commit and its settle are still to run.
   case recordTook(new: String)
   case finished
-  case noRecord
+  case serverWithoutTheNotes
   case failed(Message)
   /// Another device changed the record first.
   case beaten
@@ -505,7 +562,7 @@ enum SealEnd: Equatable {
   case sealed
   /// Nothing is left to lock: the note is gone, or another device locked it and nothing typed into it here stands plain.
   case gone
-  case noRecord
+  case serverWithoutTheNotes
   case refused
   case unreachable
   case otherForm
@@ -681,6 +738,20 @@ struct Session {
     }
   }
 
+  /// The sentence of a server without the notes ends with the sync that no longer finds it so.
+  mutating func endTheSentenceOfAServerWithoutTheNotes() {
+    switch seal {
+    case .refused(_, .serverWithoutTheNotes):
+      seal = nil
+    case .sheet(var sheet) where sheet.failure == .serverWithoutTheNotes:
+      sheet.failure = nil
+      seal = .sheet(sheet)
+    case .pressing, .refused, .sheet, nil:
+      break
+    }
+    if change.failure == .serverWithoutTheNotes { change.failure = nil }
+  }
+
   /// The run of what is typed into `id`, and that of its open copy: most often one.
   @MainActor
   private func moveRuns(of id: String, from content: Content, to lock: OpenLock) {
@@ -722,9 +793,7 @@ struct Session {
   var status: SyncStatus = .idle
   /// The last edit's wait: an edit after it restarts the wait.
   var syncWait: UUID?
-  /// The sync found the key stale: the session stands until what was typed is written, and seals nothing more, as its
-  /// password may be stale with the key.
-  var isEnding = false
+  var serverSwitch: ServerSwitch?
 }
 
 /// The two platforms select differently: macOS keeps a selection, iPhone leaves the list bare, since a selection
@@ -748,7 +817,7 @@ final class AppModel {
   private(set) var route: Route = .launching
   /// The wraps of the locked notes that a password change left on the password they were locked with. What is typed into
   /// such a note, an undone delete and a conflict copy of it keep its wrap, so it is named as long as the list has it; a
-  /// move to another password makes another wrap. Outlives a stale key; a relaunch ends it.
+  /// move to another password makes another wrap. Outlives the session; a relaunch ends it.
   private var leftWraps: Set<Data> = []
   /// Whether a password change has moved the locked notes since the launch. No view reads it.
   @ObservationIgnored private var haveNotesMoved = false
@@ -773,6 +842,8 @@ final class AppModel {
   /// A password change from the moment its record is sent, which the server can have taken from then on, until each locked
   /// note is moved or named: no view reads it.
   @ObservationIgnored private var changeWrite: Task<Void, Never>?
+  /// A password change from its press to its end: no view reads it.
+  @ObservationIgnored private var changeAttempt: Task<Void, Never>?
 
   private let store: LocalStore
   private let sync: Sync
@@ -803,7 +874,9 @@ final class AppModel {
     self.waits = waits
     sync = Sync(
       store: store, api: api, locale: locale, calendar: calendar, now: now,
-      masterKey: { () throws(KeychainReadFailure) -> SymmetricKey? in try keychain.masterKey() })
+      masterKey: { () async throws(KeychainReadFailure) -> SymmetricKey? in
+        try await keychain.masterKey()
+      })
   }
 
   // MARK: What the screens read
@@ -928,6 +1001,10 @@ final class AppModel {
     session?.status ?? .idle
   }
 
+  var serverSwitch: ServerSwitch? {
+    session?.serverSwitch
+  }
+
   /// A refused edit's sentence, or a refused read's while a note is open: both stand under the note.
   var noteStoreFailure: Message? {
     guard let session, let selected = session.selected else { return nil }
@@ -966,7 +1043,9 @@ final class AppModel {
     case .lockedLook, .opening, .prompt, nil:
       canLock = false
     }
-    return Decisions.takesLockPress(canLock: canLock, seal: session?.seal)
+    // The menu's Lock Note is there under the server's window or form, over which its sheet would open
+    return session?.serverSwitch == nil
+      && Decisions.takesLockPress(canLock: canLock, seal: session?.seal)
   }
 
   /// A note is written only inside a session: one written before it begins is discarded by the session's start.
@@ -1029,7 +1108,7 @@ final class AppModel {
   }
 
   private func launchRoute() async -> Decisions.LaunchRoute {
-    guard let prompt = Decisions.unlockPrompt(after: keychain.read()) else { return .notes }
+    guard let prompt = Decisions.unlockPrompt(after: await keychain.read()) else { return .notes }
     return Decisions.route(after: await readRecord(), prompt: prompt)
   }
 
@@ -1072,19 +1151,13 @@ final class AppModel {
     let generation = routeGeneration
     route = .setup(FormState(isWorking: true))
     do {
-      let (key, keyring) = try await runCrypto {
-        let masterKey = NotesCrypto.makeMasterKey()
-        let blob = try NotesCrypto.makeKeyring(masterKey: masterKey, password: password)
-        return (masterKey, blob)
-      }
-      let outcome = try await api.putKeyring(baseVersion: 0, blob: keyring)
+      let made = try await makeKey(under: password)
       guard generation == routeGeneration else { return }
-      switch outcome {
-      case .applied:
-        keychain.save(key)
+      if let key = made {
+        await keychain.save(key)
         await enterNotes(password: password)
         await syncNow()
-      case .conflict:
+      } else {
         let answer = await readRecord()
         guard generation == routeGeneration else { return }
         let destination = Decisions.route(after: answer, prompt: .firstDevice)
@@ -1100,6 +1173,19 @@ final class AppModel {
     }
   }
 
+  /// A master key whose record the server, which had none, took under `password`; nil where it has one by now.
+  private func makeKey(under password: String) async throws -> SymmetricKey? {
+    let (key, keyring) = try await runCrypto {
+      let masterKey = NotesCrypto.makeMasterKey()
+      let blob = try NotesCrypto.makeKeyring(masterKey: masterKey, password: password)
+      return (masterKey, blob)
+    }
+    switch try await api.putKeyring(baseVersion: 0, blob: keyring) {
+    case .applied: return key
+    case .conflict: return nil
+    }
+  }
+
   func unlock(with password: String) async {
     guard case .unlock(let prompt, let keyring, let form) = route, !form.isWorking else { return }
     let generation = routeGeneration
@@ -1109,7 +1195,7 @@ final class AppModel {
         try NotesCrypto.unwrapKeyring(keyring.blob, password: password)
       }
       guard generation == routeGeneration else { return }
-      keychain.save(masterKey)
+      await keychain.save(masterKey)
       await enterNotes(password: password)
       await syncNow()
     } catch {
@@ -1165,19 +1251,25 @@ final class AppModel {
       case .present(let keyring):
         return .present(keyring)
       case .absent:
-        return .missing(.none)
+        return .absent
       }
     } catch {
       logFailure(error)
-      return Decisions.recordAnswer(readFailed: error)
+      return .missing(Decisions.missingRecord(readFailed: error))
     }
+  }
+
+  private func readSessionRecord() async -> SessionRecord {
+    Decisions.sessionRecord(await readRecord(), heldKey: await keychain.read())
   }
 
   private func checkRecord(under password: String) async -> Decisions.KeyringCheck {
     let keyring: KeyringResponse
-    switch await readRecord() {
+    switch await readSessionRecord() {
     case .present(let fetched):
       keyring = fetched
+    case .serverWithoutTheNotes:
+      return .unknown
     case .missing(let answer):
       return Decisions.keyringCheck(answer)
     }
@@ -1212,6 +1304,15 @@ final class AppModel {
       $0.change.isWorking = true
       $0.change.failure = nil
     }
+    let attempt = Task {
+      await self.landKeptCommitAndChange(current: current, new: new, generation)
+      changeAttempt = nil
+    }
+    changeAttempt = attempt
+    await attempt.value
+  }
+
+  private func landKeptCommitAndChange(current: String, new: String, _ generation: UInt) async {
     await landKeptCommit(generation)
     guard generation == routeGeneration else { return }
     if hasPendingCommit {
@@ -1241,9 +1342,12 @@ final class AppModel {
 
   private func runChange(current: String, new: String, _ generation: UInt) async {
     let keyring: KeyringResponse
-    switch await readRecord() {
+    switch await readSessionRecord() {
     case .present(let fetched):
       keyring = fetched
+    case .serverWithoutTheNotes:
+      endChangeOnAServerWithoutTheNotes(generation)
+      return
     case .missing(let answer):
       landChange(Decisions.changeEnd(answer), generation)
       return
@@ -1270,6 +1374,21 @@ final class AppModel {
       landChange(.failed(.couldNotChangePassword), generation)
       return
     }
+    // The put names a version and no database, and each of two can be at that version: the server may have opened another
+    // while the notes were sealed anew
+    switch await readSessionRecord() {
+    case .present(let standing) where standing == keyring:
+      break
+    case .present:
+      landChange(.beaten, generation)
+      return
+    case .serverWithoutTheNotes:
+      endChangeOnAServerWithoutTheNotes(generation)
+      return
+    case .missing(let answer):
+      landChange(Decisions.changeEnd(answer), generation)
+      return
+    }
     guard generation == routeGeneration else { return }
     let kept = KeptCommit(current: current, new: new, notes: rewrapped)
     let write = Task {
@@ -1278,6 +1397,11 @@ final class AppModel {
     }
     changeWrite = write
     await write.value
+  }
+
+  private func endChangeOnAServerWithoutTheNotes(_ generation: UInt) {
+    sessionLog.log("a password change ended: the server does not have this device's notes")
+    landChange(.serverWithoutTheNotes, generation)
   }
 
   private func sendChange(
@@ -1397,7 +1521,9 @@ final class AppModel {
     await readList(generation)
     await setUpDetail(generation)
     scheduleSync(generation)
-    await settle(others.leftAsTheyWere, movedAlready: others.moved, kept: kept, generation)
+    if !kept.movesItsOwnNotesAlone {
+      await settle(others.leftAsTheyWere, movedAlready: others.moved, kept: kept, generation)
+    }
     guard generation == routeGeneration else { return false }
     await readList(generation)
     await setUpDetail(generation)
@@ -1422,7 +1548,7 @@ final class AppModel {
       land(generation) { $0.keptCommit = kept }
       return nil
     }
-    haveNotesMoved = true
+    if !kept.movesItsOwnNotesAlone { haveNotesMoved = true }
     land(generation) { session in
       session.keptCommit = nil
       session.adopt(written, movedBy: kept.notes)
@@ -1909,9 +2035,15 @@ final class AppModel {
     -> Bool
   {
     let keyring: KeyringResponse
-    switch await readRecord() {
+    switch await readSessionRecord() {
     case .present(let fetched):
       keyring = fetched
+    case .serverWithoutTheNotes:
+      sessionLog.log(
+        "the lock of note \(id, privacy: .public) ended before its seal: the server does not have this device's notes"
+      )
+      await landSeal(.serverWithoutTheNotes, of: id, with: password, generation)
+      return false
     case .missing(let answer):
       await landSeal(Decisions.sealEnd(answer), of: id, with: password, generation)
       return false
@@ -1951,7 +2083,7 @@ final class AppModel {
   private func writeSeal(
     of id: String, under key: LockedNoteKey, with password: KeyPassword, _ generation: UInt
   ) async -> Bool? {
-    guard let session, !session.isEnding else { return false }
+    guard let session else { return false }
     finishComposing(in: id)
     if hasWaitingEdit(of: id) { return nil }
     guard Decisions.sealsUnder(password, held: session.password) else {
@@ -2361,7 +2493,7 @@ final class AppModel {
     scheduleSync(generation)
   }
 
-  // MARK: Becoming active, sync, a stale key
+  // MARK: Becoming active, sync, the session's end
 
   func appBecameActive() async {
     switch route {
@@ -2382,13 +2514,16 @@ final class AppModel {
   /// A device unlocked since the launch's read gives the key up now. Only a launch whose read failed reaches the
   /// unlock screen with the item in place, so any other unlock screen reads nothing here.
   private func unlockFromKeychain() async {
-    guard Decisions.unlockPrompt(after: keychain.read()) == nil else { return }
+    let generation = routeGeneration
+    guard Decisions.unlockPrompt(after: await keychain.read()) == nil,
+      generation == routeGeneration
+    else { return }
     await enterNotes(password: nil)
     trigger(.atOnce, routeGeneration)
   }
 
-  /// Only a session syncs: on the unlock and setup screens a sync reads "no key here" as a stale key and turns the
-  /// screen's prompt into the stale-key one.
+  /// Only a session syncs: on the unlock and setup screens the device has no key, and a sync's answer that it has none
+  /// would begin those screens anew.
   func syncNow() async {
     guard session != nil else { return }
     let generation = routeGeneration
@@ -2399,7 +2534,11 @@ final class AppModel {
     if case .needsUnlock = answer {
       return await loseSession(generation)
     }
-    land(generation) { $0.status = answer }
+    land(generation) { session in
+      session.status = answer
+      if case .serverWithoutTheNotes = answer { return }
+      session.endTheSentenceOfAServerWithoutTheNotes()
+    }
     await readList(generation)
     await setUpDetail(generation)
     // Behind the edits typed so far, which are written over what the sync brought: a close before them would show the
@@ -2454,10 +2593,10 @@ final class AppModel {
     await syncNow()
   }
 
-  /// The acts asked for until now end first, in the session they were asked for in: no other place leaves its screen.
+  /// The device's key is gone from the Keychain. The acts asked for until now end first, in the session they were asked
+  /// for in: no other place leaves its screen.
   private func loseSession(_ generation: UInt) async {
-    sessionLog.log("the session ends once its acts did: the sync answered needsUnlock")
-    land(generation) { $0.isEnding = true }
+    sessionLog.log("the session ends once its acts did: the Keychain holds no key any more")
     editor?.finishComposing()
     while actsLeft > 0 || isMovingNotes {
       await waitForTheChange()
@@ -2467,12 +2606,111 @@ final class AppModel {
     }
     // The session stood meanwhile, and another sync may have ended it
     guard generation == routeGeneration else { return }
-    keychain.delete()
     enter(.ending)
     let generation = routeGeneration
     let answer = await readRecord()
     guard generation == routeGeneration else { return }
-    await go(Decisions.route(after: answer, prompt: .changedElsewhere))
+    await go(Decisions.route(after: answer, prompt: .firstDevice))
+  }
+
+  // MARK: A server that does not have this device's notes
+
+  func askToUseThisServer() {
+    guard case .serverWithoutTheNotes(let server) = session?.status else { return }
+    land(routeGeneration) { $0.serverSwitch = .asking(server) }
+  }
+
+  /// `server` is what the window that was continued said the server has.
+  func continueToUseThisServer(_ server: OtherServer) {
+    land(routeGeneration) {
+      switch server {
+      case .noKeyring: $0.serverSwitch = .newPassword(FormState())
+      case .anotherKeyring: $0.serverSwitch = .serversPassword(FormState())
+      }
+    }
+  }
+
+  /// Back to the notes, with nothing changed. A form that works stays: the server may have taken the password by then.
+  func cancelServerSwitch() {
+    land(routeGeneration) { session in
+      if session.serverSwitch?.form?.isWorking != true { session.serverSwitch = nil }
+    }
+  }
+
+  /// The form's submit. What the server has is read again here, as it may have got its database back, or a password made
+  /// on another device, since the window was opened.
+  func useThisServer(password: String) async {
+    guard let form = session?.serverSwitch, form.form?.isWorking == false else { return }
+    let generation = routeGeneration
+    land(generation) { $0.serverSwitch = form.with(FormState(isWorking: true)) }
+    guard case .newPassword = form else {
+      return await takeTheServersKey(password: password, generation)
+    }
+    do {
+      if let key = try await makeKey(under: password) {
+        await replaceKey(with: key, password: password, generation)
+      } else {
+        await takeTheServersKey(password: password, generation)
+      }
+    } catch {
+      logFailure(error)
+      let failure = Decisions.requestFailure(error, failed: .couldNotSetUp)
+      land(generation) { $0.serverSwitch = .newPassword(FormState(failure: failure)) }
+    }
+  }
+
+  private func takeTheServersKey(password: String, _ generation: UInt) async {
+    let keyring: KeyringResponse
+    switch await readRecord() {
+    case .present(let fetched):
+      keyring = fetched
+    case .absent:
+      sessionLog.log("the server has no password any more: the form is the one that makes it")
+      land(generation) { $0.serverSwitch = .newPassword(FormState()) }
+      return
+    case .missing(let missing):
+      let failure = Decisions.requestFailure(missing, failed: .couldNotUseThisServer)
+      land(generation) { $0.serverSwitch = .serversPassword(FormState(failure: failure)) }
+      return
+    }
+    if case .key(let held) = await keychain.read(), Decisions.isRecord(keyring, of: held) == true {
+      sessionLog.log("the server has this device's notes again: its key stays")
+      land(generation) { $0.serverSwitch = nil }
+      return await syncNow()
+    }
+    do {
+      let key = try await runCrypto {
+        try NotesCrypto.unwrapKeyring(keyring.blob, password: password)
+      }
+      await replaceKey(with: key, password: password, generation)
+    } catch {
+      logFailure(error)
+      let failure = Decisions.keyringFailure(error, failed: .couldNotUseThisServer)
+      land(generation) { $0.serverSwitch = .serversPassword(FormState(failure: failure)) }
+    }
+  }
+
+  /// From here on the notes are this server's: each is sent to it, sealed under its key, by the sync's own rules, a locked
+  /// one with the password it was locked with. The session goes on, with its open notes and what is typed.
+  private func replaceKey(with key: SymmetricKey, password: String, _ generation: UInt) async {
+    // Its end sets the session's password, to the one that the other server took. Another can be pressed meanwhile, in the
+    // Mac's window
+    while changeAttempt != nil || isMovingNotes {
+      await changeAttempt?.value
+      await waitForTheChange()
+    }
+    guard generation == routeGeneration else { return }
+    await keychain.save(key)
+    sessionLog.log("the key of this device is the server's now: every note goes up to it")
+    // Every locked note keeps the password it was locked with from here on, and none is one that a change left
+    haveNotesMoved = false
+    land(generation, password: .set(password)) { session in
+      session.serverSwitch = nil
+      session.status = .idle
+      session.endTheSentenceOfAServerWithoutTheNotes()
+      session.keptCommit?.movesItsOwnNotesAlone = true
+    }
+    await syncNow()
   }
 
   // MARK: Reads

@@ -3,7 +3,6 @@ import Foundation
 import NotesCrypto
 import NotesSync
 import Security
-import Synchronization
 import os
 
 private let keychainLog = Logger(subsystem: "com.newlix.notesapp", category: "keychain")
@@ -21,21 +20,23 @@ enum KeychainRead: Equatable {
 /// The Security framework's item calls the keychain makes, given so a test can refuse one.
 struct SecItemCalls: Sendable {
   var add: @Sendable ([String: Any]) -> OSStatus
+  /// The item of the first dictionary takes the attributes of the second.
+  var update: @Sendable ([String: Any], [String: Any]) -> OSStatus
   var copy: @Sendable ([String: Any], inout AnyObject?) -> OSStatus
-  var delete: @Sendable ([String: Any]) -> OSStatus
 
   static let system = SecItemCalls(
     add: { SecItemAdd($0 as CFDictionary, nil) },
+    update: { SecItemUpdate($0 as CFDictionary, $1 as CFDictionary) },
     // The pointer the inout parameter lends is used by the call alone
-    copy: { unsafe SecItemCopyMatching($0 as CFDictionary, &$1) },
-    delete: { SecItemDelete($0 as CFDictionary) })
+    copy: { unsafe SecItemCopyMatching($0 as CFDictionary, &$1) })
 }
 
-struct MasterKeychain: Sendable {
-  let service: String
+actor MasterKeychain {
+  nonisolated let service: String
   private let account = "master-key"
   private let calls: SecItemCalls
-  private let memory = MemoryKey()
+  /// The key whose write the Keychain refused, for this process alone.
+  private var keptKey: SymmetricKey?
 
   init(service: String, calls: SecItemCalls) {
     self.service = service
@@ -47,11 +48,10 @@ struct MasterKeychain: Sendable {
     self.init(service: "com.newlix.notesapp" + (tempStoreSuffix ?? ""), calls: .system)
   }
 
-  /// A key the last save kept in memory comes first: the save's delete may have been refused, and the item it
-  /// left holds the key that save replaced.
+  /// The kept key comes first: the item, where there is one, holds the key that the refused write was to replace.
   func read() -> KeychainRead {
-    if let key = memory.key {
-      return .key(key)
+    if let keptKey {
+      return .key(keptKey)
     }
     var query = baseQuery
     query[kSecReturnData as String] = true
@@ -72,27 +72,25 @@ struct MasterKeychain: Sendable {
     }
   }
 
+  /// The item takes `key` in one step, so a write that is refused, or that the app does not live to make, leaves the
+  /// key before it.
   func save(_ key: SymmetricKey) {
-    delete()
-    var attributes = baseQuery
-    attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    attributes[kSecValueData as String] = NotesCrypto.bytes(of: key)
-    let status = calls.add(attributes)
-    if status != errSecSuccess {
+    let attributes: [String: Any] = [
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+      kSecValueData as String: NotesCrypto.bytes(of: key),
+    ]
+    var status = calls.update(baseQuery, attributes)
+    if status == errSecItemNotFound {
+      status = calls.add(baseQuery.merging(attributes) { _, new in new })
+    }
+    guard status == errSecSuccess else {
       keychainLog.error(
-        "the Keychain item was not added, the key is kept in memory: status \(status, privacy: .public)"
+        "the Keychain item was not written, the key is kept in memory: status \(status, privacy: .public)"
       )
-      memory.key = key
+      keptKey = key
+      return
     }
-  }
-
-  func delete() {
-    let status = calls.delete(baseQuery)
-    if status != errSecSuccess, status != errSecItemNotFound {
-      // A locked device refuses the delete (errSecInteractionNotAllowed).
-      keychainLog.error("the Keychain item was not deleted: status \(status, privacy: .public)")
-    }
-    memory.key = nil
+    keptKey = nil
   }
 
   func masterKey() throws(KeychainReadFailure) -> SymmetricKey? {
@@ -113,16 +111,5 @@ struct MasterKeychain: Sendable {
       kSecAttrAccount as String: account,
       kSecAttrSynchronizable as String: false,
     ]
-  }
-}
-
-/// The key a refused Keychain add keeps for this run: read on the sync's actor and written on the main actor, hence
-/// the mutex.
-private final class MemoryKey: Sendable {
-  private let stored = Mutex<SymmetricKey?>(nil)
-
-  var key: SymmetricKey? {
-    get { stored.withLock { $0 } }
-    set { stored.withLock { $0 = newValue } }
   }
 }

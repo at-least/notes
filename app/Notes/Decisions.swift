@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
@@ -84,7 +85,7 @@ enum Decisions {
     switch answer {
     case .present(let keyring):
       return .unlock(prompt, keyring)
-    case .missing(.none):
+    case .absent:
       return .setup
     case .missing(.otherForm):
       return .noConnection(prompt, says: .otherForm)
@@ -163,25 +164,51 @@ enum Decisions {
 
   /// A request that failed for transport alone leaves the server out of reach, and a path the server does not have is
   /// one of another form; any other failure says nothing about the record.
-  static func recordAnswer(readFailed error: any Error) -> RecordAnswer {
+  static func missingRecord(readFailed error: any Error) -> MissingRecord {
     switch error as? NotesAPIError {
     case .network:
-      return .missing(.unreachable)
+      return .unreachable
     case .otherForm:
-      return .missing(.otherForm)
+      return .otherForm
     default:
-      return .missing(.sayingNothing)
+      return .sayingNothing
     }
   }
 
   static func requestFailure(_ error: any Error, failed: Message) -> Message {
-    switch recordAnswer(readFailed: error) {
-    case .missing(.unreachable):
+    requestFailure(missingRecord(readFailed: error), failed: failed)
+  }
+
+  static func requestFailure(_ missing: MissingRecord, failed: Message) -> Message {
+    switch missing {
+    case .unreachable:
       return .noConnection
-    case .missing(.otherForm):
+    case .otherForm:
       return .otherForm
-    case .present, .missing(.none), .missing(.sayingNothing):
+    case .sayingNothing:
       return failed
+    }
+  }
+
+  /// Whether the record is of `key`; nil where it does not parse, which each use of it says in its own words.
+  static func isRecord(_ keyring: KeyringResponse, of key: SymmetricKey) -> Bool? {
+    guard let keyID = try? NotesCrypto.keyringKeyID(keyring.blob) else { return nil }
+    return keyID == NotesCrypto.keyID(for: key)
+  }
+
+  /// A record made for another key is of a server that does not have this device's notes. Any password is tried only
+  /// after this look: one that another account's record refuses may be this account's still, and one that opens it is not
+  /// this account's all the same. A key that cannot be read leaves it unsaid whose record it is, and no password is
+  /// tried.
+  static func sessionRecord(_ answer: RecordAnswer, heldKey: KeychainRead) -> SessionRecord {
+    switch answer {
+    case .absent:
+      return .serverWithoutTheNotes
+    case .missing(let missing):
+      return .missing(missing)
+    case .present(let keyring):
+      guard case .key(let key) = heldKey else { return .missing(.sayingNothing) }
+      return isRecord(keyring, of: key) == false ? .serverWithoutTheNotes : .present(keyring)
     }
   }
 
@@ -192,7 +219,7 @@ enum Decisions {
       return .unreachable
     case .otherForm:
       return .otherForm
-    case .none, .sayingNothing:
+    case .sayingNothing:
       return .unknown
     }
   }
@@ -206,8 +233,6 @@ enum Decisions {
 
   static func sealEnd(_ answer: MissingRecord) -> SealEnd {
     switch answer {
-    case .none:
-      return .noRecord
     case .unreachable:
       return .unreachable
     case .otherForm:
@@ -249,6 +274,7 @@ enum Decisions {
     _ end: SealEnd, of noteID: String, password: KeyPassword, selectedID: String?
   ) -> SealOutcome {
     let failure: Message
+    var sync = SyncTrigger.none
     switch end {
     case .sealed:
       let edit: PasswordEdit =
@@ -259,8 +285,9 @@ enum Decisions {
       return SealOutcome(password: edit, seal: nil, sync: .soon)
     case .gone:
       return SealOutcome(password: .keep, seal: nil, sync: .none)
-    case .noRecord:
-      return SealOutcome(password: .keep, seal: nil, sync: .atOnce)
+    case .serverWithoutTheNotes:
+      // The attention line says so too from this sync on, with its button
+      (failure, sync) = (.serverWithoutTheNotes, .atOnce)
     case .refused:
       guard case .session(let held) = password else {
         return SealOutcome(
@@ -284,10 +311,10 @@ enum Decisions {
     switch password {
     case .typed:
       return SealOutcome(
-        password: .keep, seal: .sheet(LockSheet(noteID: noteID, failure: failure)), sync: .none)
+        password: .keep, seal: .sheet(LockSheet(noteID: noteID, failure: failure)), sync: sync)
     case .session:
       return SealOutcome(
-        password: .keep, seal: .refused(noteID: noteID, failure: failure), sync: .none)
+        password: .keep, seal: .refused(noteID: noteID, failure: failure), sync: sync)
     }
   }
 
@@ -329,8 +356,6 @@ enum Decisions {
 
   static func changeEnd(_ answer: MissingRecord) -> ChangeEnd {
     switch answer {
-    case .none:
-      return .noRecord
     case .unreachable:
       return .failed(.noConnection)
     case .otherForm:
@@ -358,9 +383,10 @@ enum Decisions {
     case .finished:
       return ChangeOutcome(
         password: .keep, isWorking: false, closesForm: true, failure: nil, sync: .soon)
-    case .noRecord:
+    case .serverWithoutTheNotes:
       return ChangeOutcome(
-        password: .keep, isWorking: false, closesForm: true, failure: nil, sync: .atOnce)
+        password: .keep, isWorking: false, closesForm: false, failure: .serverWithoutTheNotes,
+        sync: .atOnce)
     case .failed(let message):
       return ChangeOutcome(
         password: .keep, isWorking: false, closesForm: false, failure: message, sync: .none)
@@ -453,11 +479,19 @@ enum KeyPassword: Equatable {
 
 enum RecordAnswer: Equatable {
   case present(KeyringResponse)
+  /// The server has none: no password was made on it yet.
+  case absent
+  case missing(MissingRecord)
+}
+
+/// The record as a session asks for it, whose key it is to be of.
+enum SessionRecord: Equatable {
+  case present(KeyringResponse)
+  case serverWithoutTheNotes
   case missing(MissingRecord)
 }
 
 enum MissingRecord: Equatable {
-  case none
   case unreachable
   /// The server has no such path: it and this app are of different versions.
   case otherForm

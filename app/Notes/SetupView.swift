@@ -32,11 +32,6 @@ struct FormColumn<Content: View>: View {
 struct SetupView: View {
   let model: AppModel
   let form: FormState
-  @State private var password = ""
-
-  private var inputIsValid: Bool {
-    !password.isEmpty
-  }
 
   var body: some View {
     FormColumn {
@@ -46,23 +41,34 @@ struct SetupView: View {
         Text("Set Up Notes")
           .font(.title2.weight(.semibold))
       #endif
-      Text("Create a password to encrypt your notes and unlock them on your other devices.")
-      NewPasswordFields(
-        password: $password,
-        passwordLabel: "Password",
-        onSubmit: beginSetup
-      )
-      SubmitButton(
-        title: "Create Password", isWorking: form.isWorking, isEnabled: inputIsValid,
-        action: beginSetup)
-      ActionStatus(error: form.failure)
+      CreatePasswordForm(form: form) { password in
+        Task { await model.beginSetup(password: password) }
+      }
     }
     .navigationTitle("Set Up Notes")
   }
+}
 
-  private func beginSetup() {
+struct CreatePasswordForm: View {
+  let form: FormState
+  let create: (String) -> Void
+  @State private var password = ""
+
+  private var inputIsValid: Bool {
+    !password.isEmpty
+  }
+
+  var body: some View {
+    Text("Create a password to encrypt your notes and unlock them on your other devices.")
+    NewPasswordFields(password: $password, passwordLabel: "Password", onSubmit: submit)
+    SubmitButton(
+      title: "Create Password", isWorking: form.isWorking, isEnabled: inputIsValid, action: submit)
+    ActionStatus(error: form.failure)
+  }
+
+  private func submit() {
     guard inputIsValid, !form.isWorking else { return }
-    Task { await model.beginSetup(password: password) }
+    create(password)
   }
 }
 

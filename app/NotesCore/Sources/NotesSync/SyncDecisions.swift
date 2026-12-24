@@ -96,7 +96,7 @@ enum SyncDecisions {
   static func keyringCheck(blob: Data, key: SymmetricKey) -> SyncEnd? {
     do {
       let matches = try NotesCrypto.keyringKeyID(blob) == NotesCrypto.keyID(for: key)
-      return matches ? nil : .needsUnlock(.keyringOfAnotherKey)
+      return matches ? nil : .serverWithoutTheNotes(.anotherKeyring)
     } catch {
       return .keyringUnusable
     }

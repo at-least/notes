@@ -3,9 +3,19 @@ import NotesAPI
 
 public enum SyncStatus: Equatable, Sendable {
   case idle
+  /// The device holds no key.
   case needsUnlock
+  /// The server is not the one this device's notes were synced with: the run ended before it wrote or sent anything.
+  case serverWithoutTheNotes(OtherServer)
   case failed(String)
   case retrying(String)
+}
+
+/// What a server that does not have this device's notes has in the place of their keyring.
+public enum OtherServer: Equatable, Sendable {
+  case noKeyring
+  /// One of another key: another account's, or one made anew on a database that was emptied.
+  case anotherKeyring
 }
 
 public enum KeychainReadFailure: Error {
@@ -16,7 +26,8 @@ enum SyncEnd: Error, Equatable {
   case offline
   case serverProblem
   case cantSync
-  case needsUnlock(UnlockCause)
+  case noKeyOnDevice
+  case serverWithoutTheNotes(OtherServer)
   case keychainUnreadable
   case keyringUnusable
   case undecryptable(id: String, versions: SavedVersions, editedAt: Int)
@@ -34,12 +45,6 @@ enum SyncEnd: Error, Equatable {
       self = .cantSync
     }
   }
-}
-
-enum UnlockCause: Equatable {
-  case noKeyOnDevice
-  case noKeyringOnServer
-  case keyringOfAnotherKey
 }
 
 /// How a refusal's sentence names its note: a locked note's title is unreadable, so it is named by its edit time, the
@@ -84,8 +89,10 @@ extension SyncStatus {
       self = .failed(
         SyncMessages.undecryptable(editedAt: editedAt, now: now, locale: locale, calendar: calendar)
       )
-    case .needsUnlock:
+    case .noKeyOnDevice:
       self = .needsUnlock
+    case .serverWithoutTheNotes(let server):
+      self = .serverWithoutTheNotes(server)
     case .keychainUnreadable:
       self = .failed(SyncMessages.keychainUnreadable)
     case .keyringUnusable:

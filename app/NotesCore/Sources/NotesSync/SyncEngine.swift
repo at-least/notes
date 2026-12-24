@@ -68,7 +68,7 @@ public actor Sync {
     do {
       let key = try await readMasterKey()
       guard case .present(let keyring) = try await api.keyring() else {
-        throw SyncEnd.needsUnlock(.noKeyringOnServer)
+        throw SyncEnd.serverWithoutTheNotes(.noKeyring)
       }
       if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
       try await push(key: key, timeZone: calendar.timeZone, refusals: &refusals, record: &record)
@@ -104,7 +104,7 @@ public actor Sync {
     } catch {
       throw .keychainUnreadable
     }
-    guard let key else { throw .needsUnlock(.noKeyOnDevice) }
+    guard let key else { throw .noKeyOnDevice }
     return key
   }
 
