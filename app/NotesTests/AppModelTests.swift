@@ -6061,6 +6061,51 @@ struct AppModelTests {
     #expect(model.attentionLine == nil, "the note that is back is named as a change's")
   }
 
+  /// The note that a change left is back as the device moves to another server, and the look at it ends once it has moved:
+  /// the key's write is held until that look has begun. That it ends before the look's derivation is a matter of
+  /// milliseconds against tenths of a second, and nothing holds the derivation: were it otherwise, the move would end what
+  /// the look has named, and this test would pass and show nothing.
+  @Test
+  func aLookAtANoteThatIsBackNamesNoneOnceTheDeviceHasMovedToAnotherServer() async throws {
+    defer { keychain.delete() }
+    let isHeld = OSAllocatedUnfairLock(initialState: false)
+    let isWriting = OSAllocatedUnfairLock(initialState: false)
+    let goesOn = DispatchSemaphore(value: 0)
+    var held = SecItemCalls.system
+    held.update = { query, attributes in
+      if isHeld.withLock({ $0 }) {
+        isWriting.withLock { $0 = true }
+        goesOn.wait()
+      }
+      return SecItemCalls.system.update(query, attributes)
+    }
+    let model = try await openModel(
+      keychain: MasterKeychain(service: keychain.service, calls: held),
+      waits: Self.waitsWithNoSyncAfterAnEdit)
+    await model.start()
+    await model.beginSetup(password: "pw")
+    let left = try await leftByAChange(model)
+    try await open(.emptied)
+    await model.syncNow()
+    await delete(try #require(model.notes.first { $0.id == left.id }), of: model)
+    model.askToUseThisServer()
+    model.continueToUseThisServer(.noKeyring)
+    isHeld.withLock { $0 = true }
+    let move = Task { await model.useThisServer(password: "new") }
+    try await waitUntil("the write of the new key") { isWriting.withLock { $0 } }
+
+    model.undoDelete()
+    model.act {
+      #expect(model.looksLeft == 1)
+      goesOn.signal()
+    }
+    await move.value
+    try await waitUntil("the end of the look at the note that is back") { model.looksLeft == 0 }
+    #expect(model.serverSwitch == nil)
+    #expect(try await stored(left.id)?.isLocked == true)
+    #expect(model.attentionLine == nil, "the note that is back is named as a change's")
+  }
+
   @Test
   func aPasswordChangeWhoseCommitIsKeptLandsOnceTheDeviceUsesAnotherServer() async throws {
     defer { keychain.delete() }
