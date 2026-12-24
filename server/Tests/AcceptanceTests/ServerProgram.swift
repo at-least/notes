@@ -57,21 +57,42 @@ struct ServerProgram: Sendable {
         process: process, ending: ending, input: input.fileHandleForWriting)
       try await test(program)
     } catch {
-      _ = await stop(process, ending)
+      await end(process, input.fileHandleForWriting, ending)
       throw error
     }
-    _ = await stop(process, ending)
+    await end(process, input.fileHandleForWriting, ending)
   }
 
-  /// Sends the program SIGTERM, as its unit's stop does, and returns once it ended: with its exit status, or the signal
-  /// that ended it as a number below 0.
+  /// Sends the program SIGTERM alone, as its unit's stop does, and returns once it ended: with its exit status, or the
+  /// signal that ended it as a number below 0. Where the signal does not end it, a test's time limit does: the program's
+  /// input is closed once the test is cancelled.
   func stop() async -> Int32 {
-    await Self.stop(process, ending)
+    process.terminate()
+    return await withTaskCancellationHandler {
+      await ending.value
+    } onCancel: {
+      Self.close(input)
+    }
   }
 
-  private static func stop(_ process: Process, _ ending: Task<Int32, Never>) async -> Int32 {
-    if process.isRunning { process.terminate() }
-    return await ending.value
+  /// Ends the program, wherever its start or its test came to, and returns once it ended. Its input is closed beside the
+  /// signal, as a signal that comes while the program begins to take signals may be lost, and the end of the input is not.
+  private static func end(
+    _ process: Process, _ input: FileHandle, _ ending: Task<Int32, Never>
+  ) async {
+    if process.isRunning {
+      process.terminate()
+      close(input)
+    }
+    _ = await ending.value
+  }
+
+  private static func close(_ input: FileHandle) {
+    do {
+      try input.close()
+    } catch {
+      Issue.record("the program's input was not closed: \(error)")
+    }
   }
 
   /// Ends the program's standard input, as the system does where this process is killed, and returns once the program

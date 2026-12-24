@@ -582,6 +582,17 @@ final class RawConnection: Sendable {
       close(descriptor)
       throw DidNot("connect: errno \(errno)")
     }
+    #if canImport(Darwin)
+      // A write to a connection that the server closed is then an error of the write. Without it the signal ends the
+      // process on macOS; on Linux NIO has the whole process ignore it.
+      var on: Int32 = 1
+      let silent = unsafe setsockopt(
+        descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+      guard silent == 0 else {
+        close(descriptor)
+        throw DidNot("setsockopt, which has a write to a closed connection fail: errno \(errno)")
+      }
+    #endif
     // A read with nothing to read ends in error after this long, never in a wait without end
     var timeout = timeval(tv_sec: 5, tv_usec: 0)
     let limited = unsafe setsockopt(
@@ -667,8 +678,7 @@ final class RawConnection: Sendable {
       status: status, headers: headers, body: Data(received[headEndRange.upperBound...]))
   }
 
-  /// What there is to read, waiting for some.
-  func readSome() async throws -> Data {
+  private func readSome() async throws -> Data {
     guard let some = try await readSomeOrTheClose() else {
       throw DidNot("the server closed the connection")
     }
@@ -676,7 +686,7 @@ final class RawConnection: Sendable {
   }
 
   /// What there is to read, or nil once the server closed the connection.
-  private func readSomeOrTheClose() async throws -> Data? {
+  func readSomeOrTheClose() async throws -> Data? {
     let (some, error) = await onAThreadOfItsOwn { [descriptor] in
       var buffer = [UInt8](repeating: 0, count: 65_536)
       let count = buffer.withUnsafeMutableBytes {

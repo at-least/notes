@@ -168,21 +168,22 @@ func aStopCutsAnAnswerThatItsClientHasNotTakenWhole() async throws {
   }
 }
 
-/// The client reads on and on, and is cut: the bound is one of the whole answer, not of a pause in it.
-@Test func anAnswerStillBeingTakenAfterTheLongestIdleTimeIsCut() async throws {
+/// The client reads on and on, and is cut: the bound is one of the whole answer, not of a pause in it. It reads so slowly
+/// that the whole would take it over ten times the idle time, from where the answer is ready to the close.
+@Test(.timeLimit(.minutes(1)))
+func anAnswerStillBeingTakenAfterTheLongestIdleTimeIsCut() async throws {
   let bounds = ConnectionBounds(longestIdle: .seconds(1), most: 64, longestStop: .seconds(30))
   try await withServer(bounds: bounds) { s in
     try await placeNotes(s, ofBytes: [2 * moreThanTheBuffers])
     let client = try connection(to: s)
     defer { client.end() }
     try await client.send(changes)
+    _ = try await lines(of: s) { answeredChanges($0) == 1 }
     var received = Data()
-    let began = ContinuousClock.now
-    while ContinuousClock.now - began < .seconds(2) {
-      received += try await client.readSome()
+    while let some = try await client.readSomeOrTheClose() {
+      received += some
       try await Task.sleep(for: .milliseconds(20))
     }
-    received += try await client.waitForTheClose()
     let taken = try takenOfAnswer(received)
     #expect(taken.bytes < taken.of)
   }
@@ -217,9 +218,9 @@ func aStopCutsAnAnswerThatItsClientHasNotTakenWhole() async throws {
   )
 }
 
-/// Sends `sent` on the one connection there may be, waits until `isThere` holds for the lines logged since, and returns the
-/// status of the next connection's answer, which comes once the first was closed. The next begins once the first was
-/// taken, as the system may hand over both at once.
+/// Sends `sent` on the one connection there may be, waits until `isThere` holds for the lines logged since, and
+/// returns the status of the next connection's answer, which comes once the first was closed. The next begins once the
+/// first was taken, as the system may hand over both at once.
 private func statusOfTheNext(
   _ s: Served, after sent: Data, once isThere: ([String]) -> Bool = { _ in true }
 ) async throws -> Int {
@@ -251,6 +252,15 @@ func aConnectionOnWhichNothingComesIsClosedAfterTheLongestIdleTime(what: String,
   try await withServer(bounds: aSecondIdleAndOneConnection) { s in
     let status = try await statusOfTheNext(s, after: sent)
     #expect(status == 200, "\(what)")
+    if sent == halfAPut {
+      // It comes from the connection that was closed, so it may be later than the next one's answer
+      _ = try await lines(of: s) {
+        $0.contains {
+          $0.hasPrefix("PUT /v1/notes/\(noteA) 400 ")
+            && $0.hasSuffix(": the body could not be read to its end")
+        }
+      }
+    }
   }
 }
 

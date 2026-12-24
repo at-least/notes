@@ -55,7 +55,8 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
 }
 
 /// The deployed server is stopped by its unit's signal: all it saved is then in the database's one file.
-@Test func aProgramStoppedByItsSignalEndsWithoutAnErrorAndClosesItsDatabase() async throws {
+@Test(.timeLimit(.minutes(1)))
+func aProgramStoppedByItsSignalEndsWithoutAnErrorAndClosesItsDatabase() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     try await ServerProgram.run(database: path) { program async throws in
@@ -84,7 +85,8 @@ func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
 private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }
 
 /// Of this suite's own harness: the test is cancelled once the program runs, whether that has said its port by then or not.
-@Test func aProgramWhoseStartIsCancelledIsEnded() async throws {
+@Test(.timeLimit(.minutes(1)))
+func aProgramWhoseStartIsCancelledIsEnded() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let (processes, process) = AsyncStream.makeStream(of: Int32.self)
