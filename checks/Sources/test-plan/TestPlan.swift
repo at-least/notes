@@ -110,10 +110,26 @@ func refuseAWrongPlan(_ path: String, project: String, scheme: String) throws ->
   if let app = plan.defaultOptions?.targetForVariableExpansion {
     _ = try refuseAStaleIdentifier(app, in: path, targets, of: project)
   }
+  try refuseMoreThanOneConfiguration(of: plan, at: path)
   try refuseASecondTry(in: plan, at: path)
   try refuseATestTargetLeftOut(of: plan, at: path, targets, of: project)
   try refuseAnotherRun(than: path, by: scheme)
   return plan.testTargets.map(\.target.name)
+}
+
+/// Each test runs once for each configuration of the plan.
+private func refuseMoreThanOneConfiguration(of plan: Plan, at path: String) throws {
+  guard plan.configurations.count != 1 else { return }
+  let names = plan.configurations.map { "\"\($0.name)\"" }.joined(separator: " and ")
+  guard !names.isEmpty else {
+    throw Refused(
+      "\(path) has no configuration, where one was looked for: write into \"configurations\" "
+        + "{ \"id\" : \"\(UUID().uuidString)\", \"name\" : \"Test Scheme Action\", \"options\" : { } }"
+    )
+  }
+  throw Refused(
+    "\(path) has \(plan.configurations.count) configurations, \(names), and each test runs once for each: leave one of "
+      + "them in \"configurations\"")
 }
 
 private func refuseASecondTry(in plan: Plan, at path: String) throws {
@@ -174,19 +190,25 @@ private func refuseAnotherRun(than path: String, by scheme: String) throws {
   }
   let plan = URL(filePath: path).lastPathComponent
   let plans = try values("/TestPlans/TestPlanReference/@reference")
-  guard plans == ["container:\(plan)"] else {
-    throw Refused(
-      "\(scheme) runs \(plans.isEmpty ? "no test plan" : plans.joined(separator: " and ")), where \(plan) alone was "
-        + "looked for: write under schemes: \(name): test: in the project.yml that it is made from "
-        + "testPlans: [{ path: \(plan), defaultPlan: true }], and no other plan")
+  let beside = try read.nodes(forXPath: "/Scheme/TestAction/Testables/*").map {
+    try $0.nodes(forXPath: "BuildableReference/@BlueprintName").first?.stringValue
+      ?? "one with no name"
   }
-  let beside = try values("/Testables/TestableReference/BuildableReference/@BlueprintName")
-  guard try read.nodes(forXPath: "/Scheme/TestAction/Testables/*").isEmpty else {
-    throw Refused(
-      "\(scheme) names test targets beside \(plan): \(beside.joined(separator: " ")). Take targets: out from under "
-        + "schemes: \(name): test: in the project.yml that it is made from, and name each in \(plan)"
-    )
+  let runsThePlan = plans == ["container:\(plan)"]
+  guard !runsThePlan || !beside.isEmpty else { return }
+  let found =
+    (plans.isEmpty ? ["no test plan"] : plans)
+    + (beside.isEmpty ? [] : ["the test targets \(beside.joined(separator: " "))"])
+  var toWrite: [String] = []
+  if !runsThePlan {
+    toWrite.append("write testPlans: [{ path: \(plan), defaultPlan: true }], and no other plan")
   }
+  if !beside.isEmpty {
+    toWrite.append("take targets: out, and name in \(plan) each of those targets that is of iOS")
+  }
+  throw Refused(
+    "\(scheme) runs \(found.joined(separator: " and ")), where \(plan) alone was looked for: under schemes: \(name): test: "
+      + "in the project.yml that it is made from, \(toWrite.joined(separator: "; and "))")
 }
 
 private struct NativeTarget {

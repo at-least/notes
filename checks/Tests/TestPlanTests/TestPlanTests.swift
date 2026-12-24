@@ -53,11 +53,16 @@ import Testing
     #"{ \#(keys) "target" : { "identifier" : "\#(identifier)", "name" : "\#(name)" } }"#
   }
 
-  /// What the check says of a plan with `entries`, nil where it takes the plan.
+  private static func configuration(_ name: String, _ options: String = "") -> String {
+    #"{ "id" : "\#(name)", "name" : "\#(name)", "options" : { \#(options) } }"#
+  }
+
+  /// What the check says of a plan with `entries`, nil where it takes the plan. With no `scheme` there is no such file.
   private func refusal(
     of entries: [String] = [screens, units], app: String = "A1", options: String = "",
-    configured: String = "", project made: String = project(more: []),
-    scheme: String = scheme(plans: ["Notes.xctestplan"])
+    configured: String = "", configurations: String? = nil,
+    project made: String = project(more: []),
+    scheme: String? = scheme(plans: ["Notes.xctestplan"])
   ) throws -> String? {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let project = folder.appending(path: "Notes.xcodeproj")
@@ -65,11 +70,11 @@ import Testing
     defer { try? FileManager.default.removeItem(at: folder) }
     try Data(made.utf8).write(to: project.appending(path: "project.pbxproj"))
     let schemeFile = folder.appending(path: "Notes-iOS.xcscheme")
-    try Data(scheme.utf8).write(to: schemeFile)
+    try scheme.map { try Data($0.utf8).write(to: schemeFile) }
     let plan = folder.appending(path: "Notes.xctestplan")
     let text = """
       {
-        "configurations" : [ { "id" : "1", "name" : "Only", "options" : { \(configured) } } ],
+        "configurations" : [ \(configurations ?? Self.configuration("Only", configured)) ],
         "defaultOptions" : { \(options) "targetForVariableExpansion" : { "identifier" : "\(app)", "name" : "App" } },
         "testTargets" : [ \(entries.joined(separator: ", ")) ]
       }
@@ -160,25 +165,47 @@ import Testing
     #expect(configured.contains(#"the options of the configuration "Only""#), "\(configured)")
   }
 
+  @Test func aPlanWithAnotherNumberOfConfigurationsThanOneIsRefused() throws {
+    let two = "\(Self.configuration("Once")), \(Self.configuration("Again"))"
+    let said = try #require(try refusal(configurations: two))
+    #expect(said.contains(#"has 2 configurations, "Once" and "Again","#), "\(said)")
+    #expect(said.contains("leave one of them"), "\(said)")
+    let ofNone = try #require(try refusal(configurations: ""))
+    #expect(ofNone.contains("has no configuration, where one was looked for"), "\(ofNone)")
+  }
+
   @Test(arguments: [[], ["Other.xctestplan"], ["Notes.xctestplan", "Other.xctestplan"]])
   func aSchemeThatRunsAnythingButThePlanIsRefused(plans: [String]) throws {
     let said = try #require(try refusal(scheme: Self.scheme(plans: plans)))
     #expect(said.contains("where Notes.xctestplan alone was looked for"), "\(said)")
     #expect(said.contains("testPlans: [{ path: Notes.xctestplan, defaultPlan: true }]"), "\(said)")
+    #expect(!said.contains("targets:"), "\(said)")
   }
+
+  private static let testable = """
+    <TestableReference skipped = "NO"><BuildableReference BlueprintName = "Units"></BuildableReference></TestableReference>
+    """
 
   @Test func aSchemeWithATestTargetBesideThePlanIsRefused() throws {
-    let testable = """
-      <TestableReference skipped = "NO"><BuildableReference BlueprintName = "Units"></BuildableReference></TestableReference>
-      """
-    let made = Self.scheme(plans: ["Notes.xctestplan"], testables: testable)
+    let made = Self.scheme(plans: ["Notes.xctestplan"], testables: Self.testable)
     let said = try #require(try refusal(scheme: made))
-    #expect(said.contains("names test targets beside Notes.xctestplan: Units"), "\(said)")
-    #expect(said.contains("Take targets: out"), "\(said)")
+    #expect(said.contains("Notes.xctestplan and the test targets Units,"), "\(said)")
+    #expect(said.contains("take targets: out"), "\(said)")
+    #expect(!said.contains("write testPlans:"), "\(said)")
   }
 
-  @Test func aSchemeThatIsNotThereOrIsNoneIsRefused() throws {
-    let said = try #require(try refusal(scheme: "no scheme"))
+  @Test func aSchemeWithTestTargetsInThePlansPlaceIsToldToTakeThemOutAndToWriteThePlan() throws {
+    let said = try #require(try refusal(scheme: Self.scheme(plans: [], testables: Self.testable)))
+    #expect(said.contains("runs no test plan and the test targets Units,"), "\(said)")
+    #expect(
+      said.contains("write testPlans: [{ path: Notes.xctestplan, defaultPlan: true }]"), "\(said)")
+    #expect(said.contains("take targets: out"), "\(said)")
+  }
+
+  @Test(arguments: [nil, "no scheme"])
+  func aSchemeThatIsNotThereOrIsNoneIsRefused(scheme: String?) throws {
+    let said = try #require(try refusal(scheme: scheme))
     #expect(said.contains("cannot be read as a scheme"), "\(said)")
+    #expect(said.contains("Run `cd app && xcodegen generate`"), "\(said)")
   }
 }

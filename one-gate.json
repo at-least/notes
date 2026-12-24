@@ -82,7 +82,7 @@
           "check": "unit-tests-wait-by-no-clock",
           "why": "the app's unit tests share the main actor, so a second is no second: what is to happen can come after it, and what is not to happen too. Waiting.swift holds the waits, and a look at Date.now by itself measures nothing",
           "refuse-lines": {
-            "pattern": "[Ss]leep\\(|ContinuousClock|SuspendingClock|DispatchTime|CACurrentMediaTime|systemUptime|asyncAfter|timeout:|\\bTimer\\b|run\\(until:|timeIntervalSince(\\(|Now)|distance\\(to:",
+            "pattern": "[Ss]leep\\(|ContinuousClock|SuspendingClock|DispatchTime|CACurrentMediaTime|systemUptime|asyncAfter|timeout:|\\bTimer\\b|run\\(until:|timeIntervalSince(\\(|Now)|distance\\(to:|\\.timeLimit\\(|makeTimerSource|afterDelay:",
             "among": ["app/NotesTests"],
             "except": ["app/NotesTests/Waiting.swift"]
           },
@@ -168,7 +168,7 @@
         },
         {
           "check": "test-plan",
-          "why": "a plan whose identifier of a target is stale runs none of its tests, one with the key parallelizable for the unit tests runs them alone or without the words of a failure, and one that repeats a test makes a failure a pass; a test target that the plan does not name is run by nothing, and the plan is run at all only where the scheme names it",
+          "why": "a plan whose identifier of a target is stale runs none of its tests, one with the key parallelizable for the unit tests runs them alone or without the words of a failure, one that repeats a test makes a failure a pass, and one with two configurations runs each test twice; a test target that the plan does not name is run by nothing, and the plan is run at all only where the scheme names it",
           "run": [
             "swift",
             "run",
