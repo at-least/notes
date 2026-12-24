@@ -293,18 +293,20 @@ public final class LocalStore: Sendable {
     try await writeLockedBlobs(changes, editedAt: nil)
   }
 
-  /// The same, and answers the locked notes it left as they were too, read in the same transaction: a note is either among
-  /// the ones rewrapped, among the others, or was not locked as the write ended.
+  /// The same, and answers the ids of the locked notes it left as they were too, read in the same transaction: a note is
+  /// either among the ones rewrapped, among the others, or was not locked as the write ended.
   public func rewrapLockedBlobsAnsweringTheOthers(_ changes: [BlobChange]) async throws -> (
-    rewrapped: [Note], others: [Note]
+    rewrapped: [Note], others: [String]
   ) {
     try await database.write { tx in
       let rewrapped = try writeBlobs(changes, editedAt: nil, in: tx)
       let ids = Set(rewrapped.map(\.id))
-      let locked = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE blob IS NOT NULL").map(
-        readLiving)
-      return (rewrapped, locked.filter { !ids.contains($0.id) })
+      return (rewrapped, try readLockedIDs(tx).filter { !ids.contains($0) })
     }
+  }
+
+  public func lockedNoteIDs() async throws -> [String] {
+    try await database.read { tx in try readLockedIDs(tx) }
   }
 
   private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) async throws -> [Note] {
@@ -478,6 +480,10 @@ private func readLiving(_ row: SQLiteRow) throws -> Note {
 
 private func readNote(_ id: String, in tx: SQLiteReadTx) throws -> StoredNote? {
   try tx.row("SELECT \(sql: noteColumns) FROM notes WHERE id = \(id)").map(readNote)
+}
+
+private func readLockedIDs(_ tx: SQLiteReadTx) throws -> [String] {
+  try tx.values("SELECT id FROM notes WHERE blob IS NOT NULL ORDER BY edited_at DESC, id")
 }
 
 private func delete(_ tx: SQLiteWriteTx, _ note: StoredNote, now: Int) throws {

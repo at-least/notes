@@ -1018,12 +1018,12 @@ func aRewrapAnswersTheLockedNotesItLeftAsTheyWereAndNoPlainOne() async throws {
     BlobChange(id: moved, expected: held, blob: next)
   ])
   #expect(answer.rewrapped.map(\.blob) == [next])
-  #expect(answer.others.map(\.blob) == [other])
+  #expect(answer.others == [kept])
   let stale = try await store.rewrapLockedBlobsAnsweringTheOthers([
     BlobChange(id: moved, expected: held, blob: next)
   ])
   #expect(stale.rewrapped == [])
-  #expect(Set(stale.others.map(\.id)) == [moved, kept])
+  #expect(Set(stale.others) == [moved, kept])
 }
 
 @Test(.temporaryFolder) func aRewrapLandsOnlyAgainstTheBlobTheRowHoldsAndKeepsTheRowsEditDate()

@@ -4437,7 +4437,7 @@ struct AppModelTests {
         == "edited after the change")
   }
 
-  /// The press has the keyring's word for the password before the change; its write waits until the change finished.
+  /// The press has the keyring's word for the password before the change; its write waits until the record has the new one.
   @Test(arguments: [true, false])
   func aLockPressAPasswordChangeOvertookSealsNothingAndKeepsTheNewPassword(
     sessionHoldsPassword: Bool
@@ -4456,9 +4456,11 @@ struct AppModelTests {
     let sheet =
       sessionHoldsPassword ? nil : Task { await model.submitLockSheet(noteID: id, password: "pw") }
     try await waitUntil("the seal's turn asked for") { model.actsLeft == 2 }
-    #expect(await change(model, current: "pw", new: "pw2"))
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the commit's turn asked for") { model.actsLeft == 3 }
 
     release()
+    #expect(await attempt.value)
     await sheet?.value
     await model.settled()
     #expect(try await stored(id)?.text == "secret", "the note was sealed under the old password")
@@ -5108,26 +5110,6 @@ struct AppModelTests {
   }
 
   @Test
-  func aChangeOfASessionThatEndedWhileItsKeyringWasSentLandsNothingInTheNextOne() async throws {
-    defer { keychain.delete() }
-    let model = try await launched()
-    let id = try await noted(model, "secret")
-    try await locked(model, id: id)
-    await line.holdNextKeyringPutAnswer()
-    let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
-    try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
-    try await endSession(of: model, unlockedBy: "another password 12")
-
-    await line.releaseHeldPut()
-    await attempt.value
-    #expect(model.attentionLine == nil, "a change of the ended session named a note in the new one")
-    let blob = try #require(try await stored(id)?.blob)
-    #expect(
-      try NotesCrypto.unlockLockedNote(blob, password: "pw").text == "secret",
-      "a change of the ended session re-wrapped the note")
-  }
-
-  @Test
   func aLockedRowThisBuildCannotReadIsLeftAndNamedAndTheChangeGoesThrough() async throws {
     defer { keychain.delete() }
     let model = try await launched()
@@ -5256,7 +5238,7 @@ struct AppModelTests {
   }
 
   @Test
-  func aSettleWriteStopsOnceTheSessionEnded() async throws {
+  func aSessionEndsOnceAPasswordChangeHasMovedEachLockedNote() async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let id = try await noted(model, "secret")
@@ -5280,15 +5262,110 @@ struct AppModelTests {
     await line.releaseHeldPut()
     await model.syncNow()
     await attempt.value
-    var underOld = 0
-    for row in arriving {
+    try #require(screen(model) == "unlock", "the session did not end")
+    for row in [id] + arriving {
       let blob = try #require(try await stored(row)?.blob)
-      do {
-        _ = try NotesCrypto.unlockLockedNote(blob, password: "pw")
-        underOld += 1
-      } catch NotesCrypto.Error.authenticationFailed {}
+      #expect(
+        (try? NotesCrypto.unlockLockedNote(blob, password: "pw2")) != nil,
+        "the session's end left a note on the old password, and nothing says so")
     }
-    #expect(underOld > 0, "the settle re-wrapped every arriving row after its session ended")
+  }
+
+  /// The row is given another lock each time the settle would write it.
+  @Test
+  func aNoteThatMovesTwiceWhileAChangeSettlesItIsNamedByWhatItsRowHolds() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let arriving = try await noted(model, "arrives sealed")
+    let key = try NotesCrypto.makeLockedNoteKey(password: "pw")
+    let sealed = try NotesCrypto.sealLockedNote("arrives sealed", key: key)
+    let moved = try NotesCrypto.sealLockedNote("moved elsewhere", key: key)
+    await line.beforeNextKeyringPut {
+      _ = try await otherStore().sealPlainNote(id: arriving, now: 1) { _ in sealed }
+    }
+    try await exec(
+      """
+      CREATE TRIGGER move_meanwhile BEFORE UPDATE ON notes WHEN OLD.id = '\(arriving)' AND OLD.text IS NULL BEGIN
+        UPDATE notes SET blob = X'\(moved.bytes.map { paddedHex(Int($0), 2) }.joined())' WHERE id = OLD.id;
+        SELECT RAISE(IGNORE);
+      END
+      """)
+    let start = Date.now
+
+    #expect(await change(model, current: "pw", new: "pw2"))
+    #expect(try await stored(arriving)?.blob == moved)
+    #expect(model.attentionLine == .leftNotes(updatedAt: [1]), "the note is left and not named")
+    let said = try storeLog(since: start)
+    #expect(
+      said.contains { $0.contains("a change left the locked note \(arriving)") },
+      "the log says \(said)")
+    try await exec("DROP TRIGGER move_meanwhile")
+  }
+
+  @Test
+  func aQuitWaitsForAPasswordChangeThatTheServerMayHaveTaken() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
+    try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
+
+    let quit = QuitWait(
+      try #require(
+        model.finishWritingBeforeQuit(), "the quit goes on over a change that is not written"),
+      of: model)
+    await line.releaseHeldPut()
+    try await waitUntil("the quit's end") { quit.actsLeftAtItsEnd != nil }
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
+    await attempt.value
+  }
+
+  @Test
+  func aQuitThatGivesUpOnAPasswordChangeSaysSoInTheLog() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.shortWaits)
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
+    try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
+    let start = Date.now
+
+    let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
+    try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
+    let said = try storeLog(since: start)
+    #expect(
+      said.contains { $0.contains("a password change was still moving the locked notes: true") },
+      "the log says \(said)")
+    await line.releaseHeldPut()
+    await attempt.value
+  }
+
+  /// The commit waits for the store's writer, and its key comes behind it.
+  @Test
+  func aKeyTypedWhileAChangeIsBeingWrittenStaysInItsNoteUnderTheNewPassword() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
+    let release = try await holdTheWriter()
+    await line.releaseHeldPut()
+    try await waitUntil("the commit's turn") { model.actsLeft == 1 }
+    try type("secret, typed on", into: id, of: model)
+    release()
+
+    #expect(await attempt.value)
+    await model.settled()
+    #expect(model.detail == .copy(text: "secret, typed on"))
+    #expect(model.notes.count == 1)
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(
+      try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret, typed on")
   }
 
   @Test

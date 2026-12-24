@@ -399,16 +399,21 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   - A locked row that changed or arrived while the change ran, and one that did not open under the current password
     (sealed under a third one, or in a format this build does not read), is settled after the commit: opened under the
     current password and sealed under the new one (two KDFs), committed with its own compare-and-swap. Which these are,
-    the commit's own transaction answers, and it waits for the seal of a Lock press that is being written. One that
-    opens under the new password already (locked since a commit the store refused) is left alone and not named. One that
-    opens under neither, whose row moved again under the settle, or whose write the store refuses, never fails the
-    change: it is left as it is and named by one sentence for all three kinds: "Notes changed the password. One locked
-    note still has the password it was locked with: the one last edited {date}. To move it to the new password, open it
-    with that password." (for several: "{n} locked notes still have the password they were locked with: the ones last
-    edited {d1}, {d2}. To move them to the new password, open each with that password."); each date is the relative one
-    its list row shows. The sentence stands in the attention line (Status), red. A change that leaves notes is finished
-    all the same, and the form closes saying nothing. A finished change, whether it left notes or not, starts the short
-    sync any write starts (Sync, When), so the notes it moved upload with no further trigger.
+    the commit's own transaction answers by their ids; the settle reads each row at its turn, and one that moved while
+    its key was derived once more. A note that is open is sealed from the text its open copy holds by the turn of the
+    write. One that opens under the new password already (locked since a commit the store refused) is left alone and not
+    named. One that opens under neither, whose row moved again under the settle, or whose write the store refuses, never
+    fails the change: it is left as it is, the log says why, and it is named, by what its row holds by then, by one
+    sentence for all three kinds: "Notes changed the password. One locked note still has the password it was locked
+    with: the one last edited {date}. To move it to the new password, open it with that password." (for several: "{n}
+    locked notes still have the password they were locked with: the ones last edited {d1}, {d2}. To move them to the new
+    password, open each with that password."); each date is the relative one its list row shows. The sentence stands in
+    the attention line (Status), red. A change that leaves notes is finished all the same, and the form closes saying
+    nothing. A finished change, whether it left notes or not, starts the short sync any write starts (Sync, When), so
+    the notes it moved upload with no further trigger.
+  - Each write that moves a note to another password (the commit, each note's settle, the move at an open below) is one
+    act of the chain with its landing (Order), its derivations before it: a key typed meanwhile is written behind it,
+    under the key it left. A change works on `notesMovedAtOnce` notes side by side.
   - A locked note that opens under a typed password while the session holds its own, verified one is moved at that
     open, once one keyring read confirms the session's password is still the account's (one KDF; another device may
     have changed it since): sealed under the session's password (one KDF) and written with a compare-and-swap on the
@@ -474,31 +479,33 @@ What it cannot reach: a copy of the files made before (a backup, a snapshot of t
 blocks. A file system and an SSD do not overwrite the blocks they are given back, as those of the emptied log.
 
 **Order**: a view starts no task of its own. An act the user asks for (a delete, a new note, an undo, an edit, what a
-Lock press does to its note) goes to the model's one chain, `act`, and begins once the acts before it ended, so the
-store hears them as they were made: a Task started for each was seen reaching it in the other order. Every act is run: a
-session's screen is left only once no act is left (Flows, Stale key). A key that reaches the editor after that, before
-the editor is gone, is written into a plain note all the same, but for one deleted meanwhile, and the log says that a
-deleted note or an open locked one did not take it. A Lock press shows itself at once, and its close of an open note is
-an act, as is the write of its seal, asked for once the keyring is read and the key is derived, which hold no other act
-up. So what was typed before the press is in the note once it is locked. Words an input method still composes were typed
-before it too: the press first has the editor finish them (`ComposingEditor`), as the Mac's editor hands over finished
-words alone. A key that reaches the editor of an open note between the press and the update that holds the editor goes
-before the close as well. So does what takes the editor away, a selection, the Preview toggle and a delete of the open
-note, whose undo is to bring the words back: it asks for the words first. A landing that takes the editor away asks as
-well (a sync's, with another device's lock or delete of the open note or the close of its open copy), and one that
-leaves it asks for nothing, as asking breaks the composing off. The words are then an edit as any other. A selection
-lands the moment it is made; the note it leaves is discarded and the detail read as an act. A quit of the Mac's app has
-the editor finish an input method's composing, waits until no act is left and no Lock press is at work, and asks again
-for the words begun meanwhile, until asking makes no act, for `Waits.quit` at most: AppKit would end the program over
-them. Where that bound ends the wait, the log names the notes whose typing was not written, and those whose lock was
-not. The end of a session asks and waits the same way, with no bound, but for no Lock press, as it seals nothing more.
-An edit's text is shown the moment it is typed (`editTyped`), on an open copy as on a plain note and over a refused
-edit's text: the detail shows it until a read of the list lands with no edit of the note left waiting, whatever the row
-holds by then, or until a sync closes the open copy it was typed into; a refused edit's stands until the store takes
-one. A read of the list lands only when no later one was issued in the session, the store's reads running side by side.
-The notes screen is entered only once its list is read and its empty notes discarded, so no frame shows it empty or
-without a selection. After a sync a copy is closed only against a read of its own row made after the sync's read of the
-list.
+Lock press does to its note, what a password change writes) goes to the model's one chain, `act`, and begins once the
+acts before it ended, so the store hears them as they were made: a Task started for each was seen reaching it in the
+other order. Every act is run: a session's screen is left only once no act is left (Flows, Stale key). A key that
+reaches the editor after that, before the editor is gone, is written into a plain note all the same, but for one deleted
+meanwhile, and the log says that a deleted note or an open locked one did not take it. A Lock press shows itself at
+once, and its close of an open note is an act, as is the write of its seal, asked for once the keyring is read and the
+key is derived, which hold no other act up. So what was typed before the press is in the note once it is locked. Words
+an input method still composes were typed before it too: the press first has the editor finish them (`ComposingEditor`),
+as the Mac's editor hands over finished words alone. A key that reaches the editor of an open note between the press and
+the update that holds the editor goes before the close as well. So does what takes the editor away, a selection, the
+Preview toggle and a delete of the open note, whose undo is to bring the words back: it asks for the words first. A
+landing that takes the editor away asks as well (a sync's, with another device's lock or delete of the open note or the
+close of its open copy), and one that leaves it asks for nothing, as asking breaks the composing off. The words are then
+an edit as any other. A selection lands the moment it is made; the note it leaves is discarded and the detail read as an
+act. A quit of the Mac's app has the editor finish an input method's composing, waits until no act is left, no Lock
+press is at work and no password change is between the send of its keyring and the end of its settle, and asks again for
+the words begun meanwhile, until asking makes no act, for `Waits.quit` at most: AppKit would end the program over them.
+Where that bound ends the wait, the log names the notes whose typing was not written and those whose lock was not, and
+says whether a change was still moving notes. The end of a session asks and waits the same way, with no bound, but for
+no Lock press, as it seals nothing more. It waits for a password change, which would else leave notes on the old
+password with no word of it. An edit's text is shown the moment it is typed (`editTyped`), on an open copy as on a plain
+note and over a refused edit's text: the detail shows it until a read of the list lands with no edit of the note left
+waiting, whatever the row holds by then, or until a sync closes the open copy it was typed into; a refused edit's stands
+until the store takes one. A read of the list lands only when no later one was issued in the session, the store's reads
+running side by side. The notes screen is entered only once its list is read and its empty notes discarded, so no frame
+shows it empty or without a selection. After a sync a copy is closed only against a read of its own row made after the
+sync's read of the list.
 
 ```sql
 CREATE TABLE notes (

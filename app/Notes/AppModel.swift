@@ -765,8 +765,9 @@ final class AppModel {
   private var lastLockPress: UInt = 0
   /// The open note's editor, which gives itself as it is made: no view reads it.
   @ObservationIgnored weak var editor: (any ComposingEditor)?
-  /// The write of a seal, from the look at the session's password before it to its end: no view reads it.
-  @ObservationIgnored private var sealWrite: Task<PlainNoteSeal, any Error>?
+  /// A password change from the moment its record is sent, which the server can have taken from then on, until each locked
+  /// note is moved or named: no view reads it.
+  @ObservationIgnored private var changeWrite: Task<Void, Never>?
   /// The notes whose open copy has a write of its own in flight.
   private var copyWrites: Set<String> = []
 
@@ -1256,12 +1257,23 @@ final class AppModel {
     }
     guard generation == routeGeneration else { return }
     let kept = KeptCommit(current: current, new: new, notes: rewrapped)
+    let write = Task {
+      await self.sendChange(updated, over: keyring.version, kept, generation)
+      changeWrite = nil
+    }
+    changeWrite = write
+    await write.value
+  }
+
+  private func sendChange(
+    _ updated: Data, over version: Int, _ kept: KeptCommit, _ generation: UInt
+  ) async {
     let put: PutKeyringOutcome
     do {
-      put = try await api.putKeyring(baseVersion: keyring.version, blob: updated)
+      put = try await api.putKeyring(baseVersion: version, blob: updated)
     } catch {
       logFailure(error)
-      let check = await checkRecord(under: new)
+      let check = await checkRecord(under: kept.new)
       if let message = Decisions.lostPutFailure(putError: error, keyring: check) {
         landChange(.failed(message), generation)
         return
@@ -1302,59 +1314,81 @@ final class AppModel {
     return true
   }
 
-  /// Rewraps in a task group: one note after another would hold the form for every note's derivations.
-  private func rewrapLockedNotes(current: String, new: String) async throws -> [RewrappedNote] {
-    let copies = session?.openCopies ?? [:]
-    let rows = try await store.notes()
-    return try await withThrowingTaskGroup(of: RewrappedNote?.self) { group in
-      for row in rows {
-        guard case .locked(let oldBlob) = row.content else { continue }
-        // Only a copy current with the row: one a pull moved under (or an edit moved on) would seal its text over
-        // another device's blob.
-        let copy = copies[row.id].flatMap { $0.blob == oldBlob ? $0 : nil }
-        group.addTask {
-          if let copy {
-            let key = try await self.runCrypto {
-              try NotesCrypto.makeLockedNoteKey(password: new, toReseal: oldBlob)
-            }
-            let newBlob = try NotesCrypto.sealLockedNote(copy.text, key: key)
-            return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: newBlob, key: key)
-          }
-          let text: String
-          do {
-            text = try await self.runCrypto {
-              try NotesCrypto.unlockLockedNote(oldBlob, password: current).text
-            }
-          } catch NotesCrypto.Error.authenticationFailed, NotesCrypto.Error.unsupportedBlobFormat {
-            // The settle takes the row after the commit.
-            return nil
-          }
-          let key = try await self.runCrypto {
-            try NotesCrypto.makeLockedNoteKey(password: new, toReseal: oldBlob)
-          }
-          let newBlob = try NotesCrypto.sealLockedNote(text, key: key)
-          return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: newBlob, key: key)
-        }
+  /// How many notes a change works on side by side: each takes a derivation or two, a processor core for its whole time.
+  private static let notesMovedAtOnce = 4
+
+  /// What `work` makes of each of `ids`, but for the nils, in no set order.
+  private func moving<Answer: Sendable>(
+    _ ids: [String], _ work: @escaping @MainActor (String) async -> Answer?
+  ) async -> [Answer] {
+    var answers: [Answer] = []
+    var left = ids[...]
+    await withTaskGroup(of: Answer?.self) { group in
+      for id in left.prefix(Self.notesMovedAtOnce) { group.addTask { await work(id) } }
+      left = left.dropFirst(Self.notesMovedAtOnce)
+      while let answer = await group.next() {
+        if let answer { answers.append(answer) }
+        if let id = left.popFirst() { group.addTask { await work(id) } }
       }
-      var rewrapped: [RewrappedNote] = []
-      for try await note in group {
-        if let note {
-          rewrapped.append(note)
-        }
-      }
-      return rewrapped
     }
+    return answers
+  }
+
+  /// The locked notes sealed anew under `new`, but for those that do not open under `current`, which the settle looks at.
+  private func rewrapLockedNotes(current: String, new: String) async throws -> [RewrappedNote] {
+    let rewrapped = await moving(try await store.lockedNoteIDs()) { id in
+      await self.caught { try await self.rewrap(id, current: current, new: new) }
+    }
+    return try rewrapped.compactMap { try $0.get() }
+  }
+
+  private func rewrap(_ id: String, current: String, new: String) async throws -> RewrappedNote? {
+    guard let blob = try await lockedBlob(of: id) else { return nil }
+    let text: String
+    if let copy = session?.openCopies[id], copy.blob == blob {
+      text = copy.text
+    } else {
+      do {
+        text = try await runCrypto {
+          try NotesCrypto.unlockLockedNote(blob, password: current).text
+        }
+      } catch NotesCrypto.Error.authenticationFailed, NotesCrypto.Error.unsupportedBlobFormat {
+        return nil
+      }
+    }
+    let key = try await runCrypto {
+      try NotesCrypto.makeLockedNoteKey(password: new, toReseal: blob)
+    }
+    return RewrappedNote(
+      id: id, oldBlob: blob, newBlob: try NotesCrypto.sealLockedNote(text, key: key), key: key)
   }
 
   /// False only when the session ended before the commit and its settle did. The sync follows the write and the
   /// settle each: the server holds the old blobs under a password its record no longer has.
   private func commit(_ kept: KeptCommit, _ generation: UInt) async -> Bool {
-    // A seal that passed its look at the password before the record took the new one is in the store first, so its note
-    // is among the ones below
-    _ = await sealWrite?.result
+    // Behind the seals that passed their look at the password before the record took the new one: their notes are among
+    // the others
+    let others = await act { await self.writeCommit(kept, generation) }.value
     guard generation == routeGeneration else { return false }
+    guard let others else { return true }
+    await readList(generation)
+    await setUpDetail(generation)
+    scheduleSync(generation)
+    let left = await settle(others, kept: kept, generation)
+    guard generation == routeGeneration else { return false }
+    leftNotes = left
+    await readList(generation)
+    await setUpDetail(generation)
+    scheduleSync(generation)
+    return true
+  }
+
+  /// The commit's write and its landing: the ids of the locked notes it left as they were, or nil where the store refused
+  /// it and the session keeps it, or ended.
+  private func writeCommit(_ kept: KeptCommit, _ generation: UInt) async -> [String]? {
+    guard generation == routeGeneration else { return nil }
     let written: [Note]
-    let others: [Note]
+    let others: [String]
     do {
       (written, others) = try await store.rewrapLockedBlobsAnsweringTheOthers(
         kept.notes.map { BlobChange(id: $0.id, expected: $0.oldBlob, blob: $0.newBlob) })
@@ -1362,7 +1396,7 @@ final class AppModel {
       storeLog.error(
         "commit's rewrapped blobs were refused: \(String(describing: error), privacy: .public)")
       land(generation) { $0.keptCommit = kept }
-      return true
+      return nil
     }
     land(generation) { session in
       session.keptCommit = nil
@@ -1375,60 +1409,76 @@ final class AppModel {
       let isRelocked = session.selected?.locked?.isRelocked == true
       session.selected?.locked = isRelocked ? LockedState(isRelocked: true) : nil
     }
-    await readList(generation)
-    await setUpDetail(generation)
-    scheduleSync(generation)
-    guard let left = await settle(others, kept: kept, generation) else { return false }
-    leftNotes = left
-    await readList(generation)
-    await setUpDetail(generation)
-    scheduleSync(generation)
-    return true
+    return others
   }
 
-  /// Moves the locked notes the commit left as they were, one after another; the answered ones stay on the password they
-  /// were locked with. `rows` are the store's own: the session's list can be behind it.
-  private func settle(_ rows: [Note], kept: KeptCommit, _ generation: UInt) async
-    -> [LeftNote]?
-  {
-    var left: [LeftNote] = []
-    for row in rows {
-      guard case .locked(let blob) = row.content else { continue }
-      do {
-        let text: String? = try await runCrypto {
-          do {
-            return try NotesCrypto.unlockLockedNote(blob, password: kept.current).text
-          } catch NotesCrypto.Error.authenticationFailed {
-            // Nothing to move where it opens under the new one: locked since a commit the store refused, or elsewhere
-            _ = try NotesCrypto.unlockLockedNote(blob, password: kept.new)
-            return nil
+  /// Moves the locked notes that the commit left as they were; the answered ones stay on the password they were locked
+  /// with.
+  private func settle(_ ids: [String], kept: KeptCommit, _ generation: UInt) async -> [LeftNote] {
+    await moving(ids) { id in await self.settle(id, kept: kept, generation) }
+  }
+
+  /// Nil where the note is on the new password, or is no locked note any more.
+  ///
+  /// A note that moves while its key is derived is taken once more, from what its row holds by then.
+  private func settle(_ id: String, kept: KeptCommit, _ generation: UInt) async -> LeftNote? {
+    var why = "its row moved twice while its key was derived"
+    var blob: LockedNote?
+    do {
+      for _ in 1...2 {
+        blob = try await lockedBlob(of: id)
+        guard let read = blob, generation == routeGeneration else { return nil }
+        let text: String?
+        if session?.openCopies[id]?.blob == read {
+          text = nil
+        } else {
+          let current = try await runCrypto { () -> String? in
+            do {
+              return try NotesCrypto.unlockLockedNote(read, password: kept.current).text
+            } catch NotesCrypto.Error.authenticationFailed {
+              // Nothing to move where it opens under the new one: locked since a commit the store refused, or elsewhere
+              _ = try NotesCrypto.unlockLockedNote(read, password: kept.new)
+              return nil
+            }
           }
+          guard let current else { return nil }
+          text = current
         }
-        guard generation == routeGeneration else { return nil }
-        guard let text else { continue }
         let key = try await runCrypto {
-          try NotesCrypto.makeLockedNoteKey(password: kept.new, toReseal: blob)
+          try NotesCrypto.makeLockedNoteKey(password: kept.new, toReseal: read)
         }
-        guard generation == routeGeneration else { return nil }
-        let sealed = try NotesCrypto.sealLockedNote(text, key: key)
-        guard
-          let moved = try await store.rewrapLockedBlobs(
-            [BlobChange(id: row.id, expected: blob, blob: sealed)]
-          ).first
-        else {
-          left.append(LeftNote(id: row.id, blob: blob))
-          continue
+        let isMoved = try await actOrThrow {
+          try await self.writeSettled(id, from: read, text: text, under: key, generation)
         }
-        land(generation) { $0.adopt([moved], moved: [row.id: MovedBlob(from: blob, key: key)]) }
-        await readList(generation)
-      } catch {
-        let failure =
-          "a change left the locked note \(row.id) on the password it was locked with: \(error)"
-        storeLog.error("\(failure, privacy: .public)")
-        left.append(LeftNote(id: row.id, blob: blob))
+        if isMoved { return nil }
       }
+      blob = try await lockedBlob(of: id)
+    } catch {
+      why = String(describing: error)
     }
-    return left
+    guard let blob else { return nil }
+    storeLog.error(
+      "a change left the locked note \(id, privacy: .public) on the password it was locked with: \(why, privacy: .public)"
+    )
+    return LeftNote(id: id, blob: blob)
+  }
+
+  /// The write of one settled note and its landing. `text` is nil for a note that was open: it is sealed from what its
+  /// open copy holds by now, after the edits before this turn. False where the row holds another blob by then.
+  private func writeSettled(
+    _ id: String, from blob: LockedNote, text: String?, under key: LockedNoteKey,
+    _ generation: UInt
+  ) async throws -> Bool {
+    let copy = text == nil ? session?.openCopies[id] : nil
+    let held = copy?.blob ?? blob
+    guard let text = text ?? copy?.text else { return false }
+    guard
+      let moved = try await store.rewrapLockedBlobs([
+        BlobChange(id: id, expected: held, blob: try NotesCrypto.sealLockedNote(text, key: key))
+      ]).first
+    else { return false }
+    land(generation) { $0.adopt([moved], moved: [id: MovedBlob(from: held, key: key)]) }
+    return true
   }
 
   // MARK: The list, selection, edits
@@ -1528,6 +1578,23 @@ final class AppModel {
     return asked
   }
 
+  /// Runs an act that can fail, and returns once it ended.
+  private func actOrThrow<Answer: Sendable>(
+    _ act: @escaping @MainActor () async throws -> Answer
+  ) async throws -> Answer {
+    try await self.act { await self.caught(act) }.value.get()
+  }
+
+  private func caught<Answer: Sendable>(_ work: @MainActor () async throws -> Answer) async
+    -> Result<Answer, any Error>
+  {
+    do {
+      return .success(try await work())
+    } catch {
+      return .failure(error)
+    }
+  }
+
   /// Returns once no act is left: one asked for while this waited is waited for too.
   func settled() async {
     while actsLeft > 0 {
@@ -1546,6 +1613,7 @@ final class AppModel {
         while isWriting {
           await settled()
           await lockPresses.values.first?.task.value
+          await waitForTheChange()
         }
         end.yield(true)
       }
@@ -1566,17 +1634,27 @@ final class AppModel {
     }
   }
 
-  /// Whether something the person did is still to be written: an act, or the seal of a Lock press, which is no act until
-  /// the record is read and the key derived.
+  /// Whether something the person did is still to be written: an act, the seal of a Lock press, which is no act until
+  /// the record is read and the key derived, or a password change that the server may have taken.
   private var isWriting: Bool {
-    actsLeft > 0 || !lockPresses.isEmpty
+    actsLeft > 0 || !lockPresses.isEmpty || isMovingNotes
+  }
+
+  /// Ended before each locked note is moved or named, the change would leave notes on the old password with no word of it.
+  private var isMovingNotes: Bool {
+    changeWrite != nil || session?.commitLanding != nil
+  }
+
+  private func waitForTheChange() async {
+    await changeWrite?.value
+    _ = await session?.commitLanding?.value
   }
 
   private func logUnwrittenAtQuit() {
     let unwritten = Set(editsToWrite).sorted()
     let unlocked = lockPresses.values.filter { !$0.hasEnded }.map(\.noteID).sorted()
     storeLog.error(
-      "the app quits over what did not end in time: acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public)"
+      "the app quits over what did not end in time: acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public); a password change was still moving the locked notes: \(self.isMovingNotes, privacy: .public)"
     )
   }
 
@@ -1895,14 +1973,10 @@ final class AppModel {
       return .ended
     }
     do {
-      let write = Task {
-        try await store.sealPlainNote(id: id, now: now()) { text in
-          try NotesCrypto.sealLockedNote(text, key: key)
-        }
+      let answer = try await store.sealPlainNote(id: id, now: now()) { text in
+        try NotesCrypto.sealLockedNote(text, key: key)
       }
-      sealWrite = write
-      defer { sealWrite = nil }
-      switch try await write.value {
+      switch answer {
       case .sealed(let row):
         await landSeal(
           .sealed, sealed: row, foundLocked: [lockedElsewhere], of: pressed, with: password,
@@ -2145,17 +2219,11 @@ final class AppModel {
         }
         guard generation == routeGeneration else { return nil }
         let sealed = try NotesCrypto.sealLockedNote(copy.text, key: key)
-        guard
-          let moved = try await store.rewrapLockedBlobs(
-            [BlobChange(id: id, expected: copy.blob, blob: sealed)]
-          ).first
-        else {
-          return .moved
+        let open = OpenCopy(key: key, text: copy.text, blob: sealed)
+        let isMoved = try await actOrThrow {
+          try await self.writeMove(of: id, from: copy.blob, to: open, generation)
         }
-        land(generation) { session in
-          session.show(OpenCopy(key: key, text: copy.text, blob: sealed), for: id)
-          session.adopt([moved])
-        }
+        guard isMoved else { return .moved }
         // Before the reads: the note is open from here on, and can be locked again as they run
         landOpen(.opened, of: id, generation)
         await readList(generation)
@@ -2175,6 +2243,22 @@ final class AppModel {
     }
     land(generation) { $0.show(copy, for: id) }
     return .opened
+  }
+
+  /// The write of a note moved to the session's password and its landing. False where the row holds another blob by then.
+  private func writeMove(
+    of id: String, from blob: LockedNote, to open: OpenCopy, _ generation: UInt
+  ) async throws -> Bool {
+    guard
+      let moved = try await store.rewrapLockedBlobs(
+        [BlobChange(id: id, expected: blob, blob: open.blob)]
+      ).first
+    else { return false }
+    land(generation) { session in
+      session.show(open, for: id)
+      session.adopt([moved])
+    }
+    return true
   }
 
   private func lockedBlob(of id: String) async throws -> LockedNote? {
@@ -2378,7 +2462,8 @@ final class AppModel {
     sessionLog.log("the session ends once its acts did: the sync answered needsUnlock")
     land(generation) { $0.isEnding = true }
     editor?.finishComposing()
-    while actsLeft > 0 {
+    while actsLeft > 0 || isMovingNotes {
+      await waitForTheChange()
       await settled()
       // Words begun while this waited
       editor?.finishComposing()
