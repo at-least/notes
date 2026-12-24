@@ -50,6 +50,7 @@ public func makeClient(fake: FakeNotesAPI, key: SymmetricKey) async throws -> (
 extension FakeNotesAPI {
   public func setNetworkDown(_ down: Bool) { self.networkDown = down }
   public func setLoseResponseAfterApply(_ lose: Bool) { self.losesResponseAfterApply = lose }
+  public func startAgainAndHearTheNextPutTwice() { self.startsAgainAndHearsThePutTwice = true }
   public func setEditDuringPut(_ hook: (@Sendable (String) async -> Void)?) {
     self.editDuringPut = hook
   }

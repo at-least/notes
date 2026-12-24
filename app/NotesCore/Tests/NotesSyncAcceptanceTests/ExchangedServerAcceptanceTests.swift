@@ -245,10 +245,12 @@ struct ExchangedServerAcceptanceTests {
     #expect(try await phone.texts() == ["the Mac's"])
   }
 
-  /// The server took nothing of a put that it refused for its epoch, so a note that was never saved leaves no trace.
-  @Test func aNoteWhoseFirstPutMetAnotherStartIsGoneOnceDeleted() async throws {
-    let (phone, _) = try await devices()
-    let id = try await phone.write("never sent", at: 1)
+  /// The answer of another start is to one transmission of the put: the system may have sent it before by itself, and the
+  /// server have taken that one. So the note counts as one that the server may hold, and its delete goes up, for a note
+  /// that was never saved too.
+  @Test func aNoteWhoseFirstPutMetAnotherStartIsDeletedOnTheServerTooOnceDeleted() async throws {
+    let (phone, mac) = try await devices()
+    let id = try await phone.write("never saved", at: 1)
     let theirs = try await database(of: .empty)
     let exchange = Exchange(of: fake, for: theirs)
     await at(.beforeTheFirstPut) { await exchange.make() }
@@ -257,9 +259,46 @@ struct ExchangedServerAcceptanceTests {
 
     try await phone.delete(id, at: 2)
     await fake.restore(own)
+    try await phone.syncToIdle()
+    #expect(await fake.row(id: id)?.isDeleted == true)
     let puts = await fake.putCalls()
     try await phone.syncToIdle()
-    #expect(await fake.putCalls() == puts, "a delete went up of a note no server was given")
+    #expect(await fake.putCalls() == puts, "the delete waits still")
+    try await mac.syncToIdle()
+    #expect(try await mac.texts() == [])
+  }
+
+  /// What the person did with the note while its save was on its way.
+  enum Meanwhile: CaseIterable {
+    case typedOn, deleted
+  }
+
+  /// The save is on the server though its sender was told of another start: it is this device's own.
+  @Test(arguments: Meanwhile.allCases, [true, false])
+  func aSaveTakenBeforeItsSecondTransmissionMetAnotherStartIsKnownForThisDevicesOwn(
+    meanwhile: Meanwhile, isTheNotesFirst: Bool
+  ) async throws {
+    let (phone, mac) = try await devices()
+    let id = try await phone.write("typed", at: 1)
+    if !isTheNotesFirst {
+      for device in [phone, mac] { try await device.syncToIdle() }
+      try await phone.edit(id, to: "typed over", at: 2)
+    }
+    await fake.beforePut(1) {
+      do {
+        switch meanwhile {
+        case .typedOn: try await phone.edit(id, to: "typed on", at: 3)
+        case .deleted: try await phone.delete(id, at: 3)
+        }
+      } catch { Issue.record(error) }
+    }
+    await fake.startAgainAndHearTheNextPutTwice()
+
+    for device in [phone, mac, phone] { try await device.syncToIdle() }
+    for device in [phone, mac] {
+      #expect(try await device.texts() == (meanwhile == .typedOn ? ["typed on"] : []))
+    }
+    #expect(try await phone.store.notes().filter(\.isWaiting) == [])
   }
 }
 

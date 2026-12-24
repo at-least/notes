@@ -143,8 +143,6 @@ public actor Sync {
           id: note.id, base: note.base, sameAsBase: note.waiting == .lost, content: content,
           epoch: epoch)
         if outcome != .otherEpoch { record.refusals.forget(note.id) }
-        // The server took nothing of this put
-        if outcome == .otherEpoch, let hash { try await store.forgetSending(hash, of: note.id) }
         let write = try SyncDecisions.answerWrite(
           sent: note, outcome: outcome, key: key, timeZone: timeZone,
           newID: { UUID().uuidString.lowercased() })

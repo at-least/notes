@@ -851,10 +851,13 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   waits, and so does a note whose delete went up and was undone meanwhile: left on the sent base, its next push would
   meet this device's own upload.
 - 409: the decision above. Written, it empties `sent`; one whose write the app's own beat leaves it.
-- 412: the server wrote nothing, and has been started since the keyring was read. The note goes on waiting as it did, and
-  the run ends (above).
-- What empties `sent` is one of the first two, or a page's row decided for a note with an empty base; a 400, a 412 or a
-  413 takes out the hash of the blob it refused and no other; any other end leaves it, as the server may hold the blob.
+- 412: this transmission wrote nothing, as the server has been started since the keyring was read. The system may send a
+  put again by itself where a connection broke, and the server may have taken the one before the start. So the note goes
+  on waiting as it did, its `sent` as well, and the run ends (above). What this costs is a tombstone for a note that was
+  never saved and is deleted then.
+- What empties `sent` is one of the first two, or a page's row decided for a note with an empty base; a 400 or a 413 takes
+  out the hash of the blob it refused and no other, as it refuses the same bytes at each transmission; any other end
+  leaves it, as the server may hold the blob.
   The newest `sentKept` stay: a save forgotten that way would be met as another device's text, at the cost of a conflict
   copy, a plain one where the note was locked since that save.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",

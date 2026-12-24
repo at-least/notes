@@ -11,6 +11,9 @@ public actor FakeNotesAPI: NotesAPI {
   var networkDown = false
   var pullsDown = false
   var losesResponseAfterApply = false
+  /// The connection breaks once the server took a put, and the system sends the request again by itself, to a server that
+  /// was started since: the sender hears of the second transmission alone.
+  var startsAgainAndHearsThePutTwice = false
   var editDuringPut: (@Sendable (String) async -> Void)?
   var changesWait: (@Sendable () async -> Void)?
   var keyringWait: (@Sendable () async -> Void)?
@@ -44,6 +47,12 @@ public actor FakeNotesAPI: NotesAPI {
       id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch,
       now: tick())
     if losesResponseAfterApply, case .applied = outcome { throw NotesAPIError.network }
+    if startsAgainAndHearsThePutTwice {
+      startsAgainAndHearsThePutTwice = false
+      server.startAgain()
+      return try server.putNote(
+        id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch, now: tick())
+    }
     return outcome
   }
 
