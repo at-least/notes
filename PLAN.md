@@ -704,12 +704,15 @@ lost. `base` becomes the row's versions, `sent` is emptied, the note still waits
 save's, this moves the base even where the app wrote meanwhile.
 
 A note without an unsent edit (`no`, `lost`, `rewrapped`):
-- the same → nothing, and it does not wait;
+- the same → nothing;
 - newer → take the row; remove the note where the row is deleted. A `rewrapped` note takes it too: it opens with the old
   password, and is moved to the new one when it is opened (Crypto, Change Password);
-- the server went back → the note stays and is `lost`: it goes up with `same_as_base`, under the name it had. A
-  `rewrapped` one goes up as an ordinary save, as its blob is no saved version;
+- the server went back → the note stays and is `lost`: it goes up with `same_as_base`, under the name it had;
 - neither → the table.
+
+A note that waits meets neither of the first and the third, as the server takes a put whose base covers its row: a `lost`
+one's, and a `rewrapped` one's as an ordinary save, its blob being no saved version. A 409 that says otherwise is a bad
+response: met as another device's save, its row would leave one more copy at each sync.
 
 A note with an unsent edit (`edited`): the table, always. "On both" is the base joined with the row's versions, for each
 epoch the higher number; what stands on both waits as `edited` and never goes up with `same_as_base`, as it is no saved

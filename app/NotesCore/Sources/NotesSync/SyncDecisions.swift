@@ -121,8 +121,11 @@ enum SyncDecisions {
     case .applied(let versions):
       return .change(read: sent, .accepted(on: versions), copy: nil)
     case .conflict(let current):
-      // The id is in the authenticated data of what the row holds, and is never the server's to say
-      guard current.id == sent.id else { throw NotesAPIError.badResponse }
+      // The id is in the authenticated data of what the row holds, and is never the server's to say. And the server takes a
+      // put whose base covers the row
+      guard current.id == sent.id, !sent.base.covers(current.versions) else {
+        throw NotesAPIError.badResponse
+      }
       if case .live(let blob) = current.content, sent.sent.contains(SentHash(of: blob)) {
         return .change(read: sent, .ownSave(on: current.versions), copy: nil)
       }
@@ -131,7 +134,7 @@ enum SyncDecisions {
   }
 
   /// What a row of the server makes of the note `read`: one that a page brought to a note that does not wait, and one
-  /// that a refused put brought to a note that does.
+  /// that a refused put brought to a note that does, whose base does not cover the row then.
   ///
   /// `newID` is drawn only for a conflict copy, and a row is opened only when its content is taken or compared.
   static func write(
@@ -141,11 +144,10 @@ enum SyncDecisions {
     func write(_ edit: Edit) -> NoteWrite { .change(read: read, edit, copy: nil) }
     if read.waiting != .edited {
       switch RowStanding(of: row.versions, to: read.base) {
-      case .same where read.waiting != .rewrapped:
+      case .same:
         return write(.stand(on: row.versions))
-      case .same, .serverWentBack:
-        // The text sealed under another password is no saved version, so it is not put back as one
-        return write(.keep(on: read.base, as: read.waiting == .rewrapped ? .rewrapped : .lost))
+      case .serverWentBack:
+        return write(.keep(on: read.base, as: .lost))
       case .newer:
         guard case .live(let blob) = row.content else { return write(.remove) }
         return write(

@@ -108,30 +108,24 @@ func aNoteWithNoEditTakesANewerRowAndGoesWithADeletedOne(_ waiting: Waiting) thr
   }
 }
 
-/// It goes up as the version it is. The text sealed under another password is none, so it goes up as a save.
+/// It goes up as the version it is.
 @Test func aNoteWithNoEditStaysAndGoesUpAgainWhereTheServerWentBack() throws {
   for content in [try sealed("an older text"), .deleted, try sealed(lockThere)] {
-    for waiting: Waiting in [.no, .lost] {
-      #expect(
-        try met(note(waiting), by: row(older, content))
-          == Decided(edit: .keep(on: base, as: .lost)))
-    }
     #expect(
-      try met(note(.living(.locked(lockHere)), .rewrapped), by: row(older, content))
-        == Decided(edit: .keep(on: base, as: .rewrapped)))
+      try met(note(.no), by: row(older, content)) == Decided(edit: .keep(on: base, as: .lost)))
   }
 }
 
 @Test func aNoteWithNoEditStandsOnTheRowOfItsOwnVersionWithoutOpeningIt() throws {
   let unreadable = try sealed("there", under: NotesCrypto.makeMasterKey())
-  #expect(try met(note(.lost), by: row(base, unreadable)) == Decided(edit: .stand(on: base)))
+  #expect(try met(note(.no), by: row(base, unreadable)) == Decided(edit: .stand(on: base)))
   #expect(try pulled([note(.no)], row(base, unreadable)) == [], "a pull wrote what stands already")
 }
 
-/// The table of PLAN.md, "What a sync decides", for each note it is for: one with an edit whatever the row's versions are,
-/// and one without where the two parted.
+/// The table of PLAN.md, "What a sync decides", for each note it is for: one with an edit, and one without where the two
+/// parted. The base of a note that waits covers no row that it meets (`aRefusedPutWhoseBaseCoversTheRowIsABadAnswer`).
 private let meetings: [(waiting: Waiting, versions: SavedVersions, both: SavedVersions)] = [
-  (.edited, base, base), (.edited, newer, newer), (.edited, older, base), (.edited, parted, both),
+  (.edited, newer, newer), (.edited, parted, both),
   (.no, parted, both), (.lost, parted, both), (.rewrapped, parted, both),
 ]
 
@@ -260,6 +254,26 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
   }
 }
 
+/// The server takes a put whose base covers the row's versions. Met as another device's save, such a row would leave one
+/// more copy of its text at each sync.
+@Test func aRefusedPutWhoseBaseCoversTheRowIsABadAnswer() throws {
+  let there = try sealed("there")
+  let sent = try NotesCrypto.encryptNote("sent", id: noteID, key: key)
+  let reads = try [
+    note(), note(.deleted), note(.living(.locked(lockHere)), .rewrapped), note(.lost),
+    note(sent: [SentHash(of: sent)]),
+  ]
+  for read in reads {
+    for versions in [base, older] {
+      for content in [there, .deleted, .live(sent)] {
+        #expect(throws: NotesAPIError.badResponse, "\(read.waiting) met \(versions.json)") {
+          try answered(read, .conflict(current: row(versions, content)))
+        }
+      }
+    }
+  }
+}
+
 @Test func aCopysIDIsDrawnOnlyForACopy() throws {
   var drawn = 0
   func draw() -> String {
@@ -267,7 +281,7 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
     return "copy"
   }
   for content in [try sealed("here"), .deleted] {
-    for versions in [base, newer, older, parted] {
+    for versions in [newer, parted] {
       _ = try SyncDecisions.write(
         over: note(), row: row(versions, content), key: key, timeZone: .gmt, newID: draw)
     }
