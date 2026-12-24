@@ -70,6 +70,25 @@
           "fix": "the wait sleeps a second before its first look: write element.appears(within: 30), element.leaves(within: 30) or, for anything else, comesTrue(within: 30) { … } (app/UITests/Waits.swift)"
         },
         {
+          "check": "no-unit-test-alone-or-off",
+          "why": "the app's unit tests run beside each other in one process: one that runs alone holds the Mac's one simulator turn, for which every other project's gate waits; and one that is switched off, ends itself or is known to fail passes whatever the app does",
+          "refuse-lines": {
+            "pattern": "\\.serialized|\\.disabled\\b|\\.enabled\\(|withKnownIssue|Test\\.cancel",
+            "among": ["app/NotesTests"]
+          },
+          "fix": "the test runs alone or not at all, or its failure is none: take the trait, the withKnownIssue or the Test.cancel out, and mend what fails (AGENTS.md, Where a new test goes, says what the tests that run beside each other share)"
+        },
+        {
+          "check": "unit-tests-wait-by-no-clock",
+          "why": "the app's unit tests share the main actor, so a second is no second: what is to happen can come after it, and what is not to happen too. Waiting.swift holds the waits, and a look at Date.now by itself measures nothing",
+          "refuse-lines": {
+            "pattern": "[Ss]leep\\(|ContinuousClock|SuspendingClock|DispatchTime|CACurrentMediaTime|systemUptime|asyncAfter|timeout:|\\bTimer\\b|run\\(until:|timeIntervalSince(\\(|Now)|distance\\(to:|\\.timeLimit\\(|makeTimerSource|afterDelay:",
+            "among": ["app/NotesTests"],
+            "except": ["app/NotesTests/Waiting.swift"]
+          },
+          "fix": "the test waits or measures by a clock: write waitUntil(\"the …\") { … } for what happens, await time.pass(Waits.standard.…) for a wait of the model's, and derivations.close() and .open() for what a derivation is to outlast (app/NotesTests/Waiting.swift); what must not happen is looked for once the thing behind which it would have come has ended"
+        },
+        {
           "check": "one-kdf-work-factor",
           "refuse-lines": { "pattern": "iterations: [0-9]", "among": ["app/Notes", "app/NotesCore/Sources"] },
           "fix": "a caller of the app pins a KDF work factor: leave the argument out, so NotesCrypto's own holds"
@@ -139,13 +158,30 @@
         },
         {
           "check": "checks-test",
-          "swift-test": { "package": "checks", "targets": ["ReleaseBuildsTests"] }
+          "swift-test": { "package": "checks", "targets": ["ReleaseBuildsTests", "TestPlanTests"] }
         },
         {
           "check": "project",
           "run": ["xcodegen", "generate"],
           "in": "app",
           "fix": "mend app/project.yml"
+        },
+        {
+          "check": "test-plan",
+          "why": "a plan whose identifier of a target is stale runs none of its tests, one with the key parallelizable for the unit tests runs them alone or without the words of a failure, one that repeats a test makes a failure a pass, and one with two configurations runs each test twice; a test target that the plan does not name is run by nothing, and the plan is run at all only where the scheme names it",
+          "run": [
+            "swift",
+            "run",
+            "--skip-build",
+            "--package-path",
+            "checks",
+            "test-plan",
+            "app/Notes-iOS.xctestplan",
+            "app/Notes.xcodeproj",
+            "app/Notes.xcodeproj/xcshareddata/xcschemes/Notes-iOS.xcscheme"
+          ],
+          "tested-by": ["checks-test"],
+          "fix": "write what the last line above says into the file it names: app/Notes-iOS.xctestplan, or app/project.yml, which the project and its scheme are made from"
         },
         {
           "check": "core-build",
@@ -233,7 +269,7 @@
         },
         {
           "step": "ios-unit",
-          "why": "it runs what is not the UI tests', so a change of the unit tests alone does not run those, which take many times as long, and a test target added to the scheme runs here",
+          "why": "it runs what is not the UI tests', so a change of the unit tests alone does not run those, which take many times as long; a test target added to app/Notes-iOS.xctestplan runs here, and the check test-plan refuses one that the plan does not name",
           "xcodebuild-test": {
             "project": "app/Notes.xcodeproj",
             "scheme": "Notes-iOS",
@@ -246,6 +282,7 @@
           "stops-when-silent": 600,
           "reads": [
             "app/project.yml",
+            "app/Notes-iOS.xctestplan",
             "app/server-host.sh",
             "app/Notes",
             "app/NotesCore/Package.swift",
@@ -270,6 +307,7 @@
           "stops-when-silent": 600,
           "reads": [
             "app/project.yml",
+            "app/Notes-iOS.xctestplan",
             "app/server-host.sh",
             "app/Notes",
             "app/NotesCore/Package.swift",

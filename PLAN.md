@@ -40,6 +40,7 @@ These are settled; do not reopen them in code or in questions.
 | A PUT of a body of 4 MiB took the server some 26 ms in a release build, of which 3 ms were the look for bytes that are no ASCII, and 1.3 s in a debug build, nearly all of it that look | measured 2026-12-24 on Linux, Swift 6.4.3 |
 | The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
+| An app in the iOS simulator may hold 2,560 files open. The app's 402 unit tests, all begun at once with a store each, reached that: a read of the fake server's file failed with "Too many open files" and ended the app with every test in it. A store holds 11 files open | measured 2026-12-24 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 
 ## Architecture
 
@@ -116,6 +117,8 @@ checks/                 Swift package of what the gate runs that one-gate.json c
   Sources/release-builds/
                         refuses a Release build of the app that holds what only a UI test is to reach, or that is
                         built without its server's host
+  Sources/test-plan/    refuses a test plan of the iOS app that would not run each test once and as it is to, and a
+                        project or a scheme that has a test the plan does not run
 .github/workflows/gate.yml
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
 scripts/build-release.sh
@@ -125,11 +128,14 @@ scripts/deploy.sh       run on boss: install that very file as ~/.local/bin/note
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
+  Notes-iOS.xctestplan  the test plan of the iOS scheme: which test targets it runs and how, and the unit tests' app's
+                        launch argument
   server-host.sh        both apps' first build phase: ends a build that was given no server's host
   Notes/                SwiftUI sources; FakeServerAPI (the server contract in process) and UITestHooks
                         exist for the UI tests, UITestPasswordSetUp sets a password up for
                         those not about the setup, DebugLaunch tells a test's launch from a person's
-  NotesTests/           unit tests of the app's decisions and of the model over a store of its own
+  NotesTests/           unit tests of the app's decisions and of the model over a store of its own, run beside each
+                        other in one process
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
                         target); no UI, and one dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests
@@ -1169,7 +1175,13 @@ and a change whose tree is recorded is merged on that record.
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. No test asks the real server: a UI test starts the app
    with the fake one, and the app the unit tests are loaded into opens no store and makes no API client
-   (`app/Notes/DebugLaunch.swift`). A test that reaches the store's file from outside the
+   (`app/Notes/DebugLaunch.swift`). The unit tests run beside each other in one process, and the UI tests, which share the
+   simulator's screen, one after another: `app/Notes-iOS.xctestplan` says so, and the gate's check `test-plan` holds it, and
+   that the iOS scheme runs that plan alone and the plan names every iOS test target.
+   Of the tests that open a store only so many run at once as the files a process may hold open allow (`Places` in
+   `NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift`).
+   The model takes what runs its waits (`RunAfter`) and what stands before its derivations from its maker, so that a unit
+   test ends the one and holds the other itself, by no clock. A test that reaches the store's file from outside the
    store does so through OneSQLite too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's part `app` (`one-gate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs

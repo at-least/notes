@@ -188,7 +188,8 @@ enum Message: Equatable {
   }
 }
 
-/// The waits the model keeps, given at its making: a test passes short ones.
+/// The lengths of the waits the model keeps. Each is run by the model's `RunAfter` but `launchFloor`, which `start()` sleeps
+/// by the system's clock.
 struct Waits {
   /// macOS 27.2, measured 2026-12-01: a scene content swap before the window's first paint drops the window.
   var launchFloor: Duration
@@ -201,6 +202,21 @@ struct Waits {
   static let standard = Waits(
     launchFloor: .seconds(1), syncDelay: .seconds(2), undoOffer: .seconds(5), recheck: .seconds(5),
     quit: .seconds(15))
+}
+
+/// Runs `work` once `wait` is over. The model's is given at its making: `runAfterBySystemClock` in the app, and in a unit
+/// test one whose waits end when the test says so.
+typealias RunAfter =
+  @MainActor (
+    _ wait: Duration, _ work: @escaping @MainActor () async -> Void
+  ) -> Void
+
+@MainActor
+func runAfterBySystemClock(_ wait: Duration, _ work: @escaping @MainActor () async -> Void) {
+  Task {
+    try? await Task.sleep(for: wait)
+    await work()
+  }
 }
 
 /// The screen, each with the state only it has: leaving a screen drops its state with it.
@@ -1080,8 +1096,8 @@ final class AppModel {
   @ObservationIgnored private(set) var actsLeft = 0
   /// The deletes that are between two acts, each by its press: no view reads it.
   @ObservationIgnored private var deleteLooks: [UUID: DeleteLook] = [:]
-  /// The looks at a note or at the record that run beside the acts and have not ended: no view reads it.
-  @ObservationIgnored private(set) var looksLeft = 0
+  /// What runs beside the acts and has not ended (`beside`): no view reads it.
+  @ObservationIgnored private(set) var besideTheActsLeft = 0
   /// The note of each edit whose write has not ended, in the session's typing or not: one typed as the session had ended,
   /// or into an open copy that a sync closed since, is not. No view reads it.
   @ObservationIgnored private var editsToWrite: [String] = []
@@ -1105,6 +1121,9 @@ final class AppModel {
   private let keychain: MasterKeychain
   private let idiom: Idiom
   private let waits: Waits
+  private let runAfter: RunAfter
+  /// Awaited before each derivation, off the main actor: a unit test holds one here.
+  private let beforeDerivation: @Sendable () async -> Void
   /// The clock, locale and calendar every date the app writes is read by: sync's sentences, the list's rows and the
   /// left-notes sentence name a note by one date, and a conflict copy's line is dated in one zone.
   private let now: @Sendable () -> Int
@@ -1116,7 +1135,9 @@ final class AppModel {
     api: any NotesAPI, store: LocalStore, keychain: MasterKeychain, idiom: Idiom = Idiom.current,
     now: @escaping @Sendable () -> Int = millisecondsSince1970,
     locale: Locale = .autoupdatingCurrent,
-    calendar: Calendar = .autoupdatingCurrent, waits: Waits = .standard
+    calendar: Calendar = .autoupdatingCurrent, waits: Waits = .standard,
+    runAfter: @escaping RunAfter = runAfterBySystemClock,
+    beforeDerivation: @escaping @Sendable () async -> Void = {}
   ) {
     self.api = api
     self.keychain = keychain
@@ -1126,6 +1147,8 @@ final class AppModel {
     self.locale = locale
     self.calendar = calendar
     self.waits = waits
+    self.runAfter = runAfter
+    self.beforeDerivation = beforeDerivation
     sync = Sync(
       store: store, api: api, locale: locale, calendar: calendar, now: now,
       masterKey: { () async throws(KeychainReadFailure) -> SymmetricKey? in
@@ -1391,20 +1414,14 @@ final class AppModel {
       enter(.setup(epoch: epoch, FormState()))
     case .noConnection(let prompt, let sentence):
       enter(.noConnection(prompt, says: sentence))
-      keepRechecking(routeGeneration)
+      recheckLater(routeGeneration)
     }
   }
 
-  /// The tailnet can come back without the app ever deactivating, so becoming active alone may never recheck.
-  private func keepRechecking(_ generation: UInt) {
-    let wait = waits.recheck
-    Task { [weak self] in
-      while true {
-        try? await Task.sleep(for: wait)
-        guard let self, self.routeGeneration == generation else { return }
-        await self.recheck(generation)
-      }
-    }
+  /// The tailnet can come back without the app ever deactivating, so becoming active alone may never recheck. A recheck
+  /// that still reaches no server enters the screen anew, which begins the wait for the next.
+  private func recheckLater(_ generation: UInt) {
+    runAfter(waits.recheck) { [weak self] in await self?.recheck(generation) }
   }
 
   /// The screen stays while the read runs: a spinner would flicker over it every recheck while the tailnet is down.
@@ -2122,12 +2139,13 @@ final class AppModel {
     return asked
   }
 
-  /// Runs `look` beside the acts: it can wait for the server, or for a password change that has acts of its own to run.
-  private func beside(_ look: @escaping @MainActor () async -> Void) {
-    looksLeft += 1
+  /// Runs `work` beside the acts, a look at a note or at the record, an open or a sync: it can wait for a derivation, for the
+  /// server, or for a password change that has acts of its own to run.
+  private func beside(_ work: @escaping @MainActor () async -> Void) {
+    besideTheActsLeft += 1
     Task {
-      await look()
-      looksLeft -= 1
+      await work()
+      besideTheActsLeft -= 1
     }
   }
 
@@ -2175,10 +2193,7 @@ final class AppModel {
       }
     }
     waitForTheWrites()
-    Task {
-      try? await Task.sleep(for: waits.quit)
-      end.yield(false)
-    }
+    runAfter(waits.quit) { end.yield(false) }
     return Task {
       for await isInTime in ends {
         guard isInTime else { return logUnwrittenAtQuit() }
@@ -2598,8 +2613,9 @@ final class AppModel {
       let password = session.password,
       let blob = await beginOpen(note.id, generation)
     else { return }
-    Task {
-      await finishOpen(note.id, from: blob, with: .session(password), held: password, generation)
+    beside {
+      await self.finishOpen(
+        note.id, from: blob, with: .session(password), held: password, generation)
     }
   }
 
@@ -2824,6 +2840,8 @@ final class AppModel {
   private func checkStaleness(of password: String, refusedBy id: String, _ generation: UInt) async {
     let check = await checkRecord(under: password)
     guard check == .refuses else { return }
+    sessionLog.log(
+      "the record refuses the password that did not open note \(id, privacy: .public)")
     if isChangeUnanswered {
       await waitForTheChange()
     } else {
@@ -3035,8 +3053,7 @@ final class AppModel {
   }
 
   private func endUndoOffer(_ offer: UndoOffer, after wait: Duration, _ generation: UInt) {
-    Task { [weak self] in
-      try? await Task.sleep(for: wait)
+    runAfter(wait) { [weak self] in
       self?.land(generation) { session in
         guard session.undoOffer?.token == offer.token else { return }
         session.undoOffer = nil
@@ -3164,18 +3181,14 @@ final class AppModel {
     case .soon:
       scheduleSync(generation)
     case .atOnce:
-      Task { await syncNow() }
+      beside { await self.syncNow() }
     }
   }
 
   private func scheduleSync(_ generation: UInt) {
     let token = UUID()
     guard land(generation, { $0.syncWait = token }) else { return }
-    let wait = waits.syncDelay
-    Task { [weak self] in
-      try? await Task.sleep(for: wait)
-      await self?.syncWaitEnded(token)
-    }
+    runAfter(waits.syncDelay) { [weak self] in await self?.syncWaitEnded(token) }
   }
 
   /// Syncs where `token` is the wait of the last edit still: a session that began since holds none of an earlier one's.
@@ -3334,6 +3347,9 @@ final class AppModel {
   private nonisolated func runCrypto<T: Sendable>(
     _ work: @escaping @Sendable () throws -> T
   ) async throws -> T {
-    try await Task.detached(priority: .userInitiated, operation: work).value
+    try await Task.detached(priority: .userInitiated) { [beforeDerivation] in
+      await beforeDerivation()
+      return try work()
+    }.value
   }
 }

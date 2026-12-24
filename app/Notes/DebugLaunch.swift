@@ -11,7 +11,7 @@
     /// no store and asks no server, and its test fails for want of a screen.
     case uiTestWithoutStore
 
-    /// Given by the test action of the scheme Notes-iOS (app/project.yml).
+    /// Given by the test plan of the scheme Notes-iOS (app/Notes-iOS.xctestplan).
     private static let unitTestHostFlag = "-unit-test-host"
 
     /// With both flags it is the unit tests' host, which reaches the least.

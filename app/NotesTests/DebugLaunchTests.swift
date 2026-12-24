@@ -13,7 +13,8 @@ struct DebugLaunchTests {
       DebugLaunch(launchArguments: ProcessInfo.processInfo.arguments) == .unitTestHost,
       """
       the app these tests run in was started as a person starts it, and opens the person's store: run them with the \
-      scheme Notes-iOS, whose test action in app/project.yml gives commandLineArguments "-unit-test-host": true
+      scheme Notes-iOS, whose test plan app/Notes-iOS.xctestplan gives the argument "-unit-test-host" in \
+      commandLineArgumentEntries
       """)
   }
 

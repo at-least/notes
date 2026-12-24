@@ -11,8 +11,10 @@ private let uiTestTexts = [
 ]
 
 /// Given to xcodebuild for the Release builds here: the real host is in a file of the user's machines
-/// (app/server-host.sh), and the gate runs where that file is not.
-private let serverHost = "notes.example.com"
+/// (app/server-host.sh), and the gate runs where that file is not. It stands nowhere else in the repository, so an app
+/// that names it was given it here. The host of a Debug build (app/project.yml) would show nothing: written into the
+/// Info.plist, where it hides whatever a build is given, it would look like the one given here.
+private let serverHost = "given-by-release-builds.example.com"
 
 /// Builds the app of `scheme` in the Release configuration, and refuses one that holds a text of `uiTestTexts` or lacks
 /// the server's host, and a build that goes through without one.

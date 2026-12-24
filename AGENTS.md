@@ -78,6 +78,20 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
     `-uitest-password-set-up <password>` beside it has the app set that password up before it opens, by its own code
     (`app/Notes/UITestPasswordSetUp.swift`). A test begins so, with `launchWithPasswordSetUp()`, unless it is about the
     setup or its session must hold the password from its start, as after a relaunch none does.
+- Unit, of the app: `app/NotesTests/`. The tests run beside each other in one process and share its main actor, its log,
+  its Keychain and the one window scene. The gate refuses a test that runs alone, is switched off or waits by a clock,
+  and its refusal says what to write. What it cannot see:
+  - A line of the log is looked for by what is the test's own in it, a note's id or a key's: every test's lines are in
+    the log. A line that holds nothing of the kind is given it in the app, or the test asks another thing than the log.
+  - What a test names (a Keychain service, a file) has a UUID of the test's in its name or is in its `TemporaryFolder`,
+    and nothing is kept in a static variable or in `UserDefaults`.
+  - That a derivation or a sync is still at work is no fact a test can count on, unless the test holds it
+    (`DerivationGate`, `TestTime`, `Line`).
+  - While `derivations` is closed, a test awaits nothing of the model's plainly: an app that derives in it would leave the
+    test hanging, not failing. It writes `waitUntil("the end of …") { model.actsLeft == 0 }` for the acts, and
+    `waitUntilEnded` for a sync or another call (`app/NotesTests/Waiting.swift`).
+  - `syncNow()` leaves an act behind it, which closes a copy whose row has moved: a test that then moves the row itself
+    writes `await model.settled()` first.
 
 ## Conventions
 
