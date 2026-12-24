@@ -57,8 +57,8 @@ import Testing
   #expect(note.text == "sent")
   #expect(!note.isWaiting)
   #expect(try await store.notes().count == 1)
-  // The answer that says whose save it was, and the save on the versions that it gave.
-  #expect(await fake.putCalls() == [id, id, id])
+  // The refusal says whose save the row holds, and there is nothing else to send
+  #expect(await fake.putCalls() == [id, id])
 }
 
 @Test(.temporaryFolder) func aWaitingNoteSurvivesThePullWhileItsPushIsRejected() async throws {

@@ -221,7 +221,7 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
           id: "copy", content: .locked(lockThere.asConflictCopy()), editedAt: 55, met: versions)))
 }
 
-/// Read before what the row's content or its versions say: the text may have been typed on since.
+/// Whatever the row's versions say: the text was typed on since.
 @Test func aRowThatHoldsABlobThisDeviceSentIsItsOwnSave() throws {
   let blob = try NotesCrypto.encryptNote("typed first", id: noteID, key: key)
   let sent = [SentHash(of: Data([1])), SentHash(of: blob)]
@@ -237,6 +237,21 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
     #expect(
       try answered(note(body, sent: [sent[0]]), .conflict(current: row(parted, .live(blob))))
         != Decided(edit: .ownSave(on: parted)), "a blob that was not sent")
+  }
+}
+
+@Test func anOwnSaveMetAgainThatHoldsWhatTheNoteDoesIsAnAcceptedPut() throws {
+  let contents: [(Content, NoteContent)] = try [
+    (.text("here"), sealed("here")), (.locked(lockHere), sealed(lockHere)),
+  ]
+  for (held, sent) in contents {
+    guard case .live(let blob) = sent else { throw DidNot("a sealed content is no blob") }
+    for waiting: Waiting in [.edited, .rewrapped, .lost] {
+      #expect(
+        try answered(
+          note(.living(held), waiting, sent: [SentHash(of: blob)]),
+          .conflict(current: row(parted, sent))) == Decided(edit: .accepted(on: parted)))
+    }
   }
 }
 

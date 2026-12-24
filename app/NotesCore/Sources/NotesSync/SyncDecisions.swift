@@ -47,12 +47,12 @@ enum NoteWrite: Equatable, Sendable {
 }
 
 enum Edit: Equatable, Sendable {
-  /// The server took what was put: the note stands on the versions that made and stops waiting, and a delete that was
-  /// waiting is gone. Where the app wrote meanwhile, the note stands on them all the same and waits, so its next push does
-  /// not meet this one.
+  /// The server took what was put, or a put before it that held the same and whose answer was lost: the note stands on the
+  /// versions that made and stops waiting, and a delete that was waiting is gone. Where the app wrote meanwhile, the note
+  /// stands on them all the same and waits, so its next push does not meet this one.
   case accepted(on: SavedVersions)
-  /// The row holds a save of this device's whose answer was lost: the note stands on it, wherever the app wrote
-  /// meanwhile too, and waits as it did.
+  /// The row holds a save of this device's whose answer was lost, and the note another content by now: it stands on the
+  /// row's versions, wherever the app wrote meanwhile too, and waits as it did.
   case ownSave(on: SavedVersions)
   /// The server holds what the note holds: it stands on those versions and stops waiting.
   case stand(on: SavedVersions)
@@ -127,7 +127,11 @@ enum SyncDecisions {
         throw NotesAPIError.badResponse
       }
       if case .live(let blob) = current.content, sent.sent.contains(SentHash(of: blob)) {
-        return .change(read: sent, .ownSave(on: current.versions), copy: nil)
+        let saved = try content(of: blob, row: current, key: key)
+        let edit: Edit =
+          sent.body == .living(saved)
+          ? .accepted(on: current.versions) : .ownSave(on: current.versions)
+        return .change(read: sent, edit, copy: nil)
       }
       return try write(over: sent, row: current, key: key, timeZone: timeZone, newID: newID)
     }

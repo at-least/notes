@@ -700,8 +700,9 @@ base (the server is newer); the base covers the row (the server's database went 
 apart).
 
 First, for a note that waits: where the row's blob is one of `sent`, the row is this device's own save, whose answer was
-lost. `base` becomes the row's versions, `sent` is emptied, the note still waits, and no copy is made. Like an accepted
-save's, this moves the base even where the app wrote meanwhile.
+lost. `base` becomes the row's versions, `sent` is emptied and no copy is made; the note goes on waiting only where it
+holds another content than the row by now. Like an accepted save's, this moves the base even where the app wrote
+meanwhile.
 
 A note without an unsent edit (`no`, `lost`, `rewrapped`):
 - the same → nothing;

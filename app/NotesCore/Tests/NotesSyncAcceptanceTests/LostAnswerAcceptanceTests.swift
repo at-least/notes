@@ -101,6 +101,37 @@ struct LostAnswerAcceptanceTests {
     #expect(try await phone.store.notes().allSatisfy { !$0.isWaiting })
   }
 
+  /// The put that is refused tells the phone that the server has what the note holds, and nothing of it is left to send:
+  /// the sync is cut there, and what is typed over the text elsewhere meets no edit of the phone's.
+  @Test(arguments: [true, false])
+  func aSaveMetAgainWhoseContentTheNoteStillHoldsWaitsNoMore(isLocked: Bool) async throws {
+    let (phone, mac) = try await devices()
+    let id = try await phone.write("typed", at: 1)
+    if isLocked { try await phone.lock(id, under: password, at: 2) }
+    await fake.setLoseResponseAfterApply(true)
+    _ = await phone.sync.syncNow()
+    await fake.setLoseResponseAfterApply(false)
+    let puts = await fake.putCalls().count
+    await fake.setPullsDown(true)
+    _ = await phone.sync.syncNow()
+    await fake.setPullsDown(false)
+    #expect(await fake.putCalls().count == puts + 1)
+    #expect(try await phone.store.notes().map(\.isWaiting) == [false])
+
+    try await mac.syncToIdle()
+    if isLocked {
+      try await mac.editLocked(id, to: "typed, and on", under: password, at: 3)
+    } else {
+      try await mac.edit(id, to: "typed, and on", at: 3)
+    }
+    for device in [mac, phone, mac] { try await device.syncToIdle() }
+    for device in [phone, mac] {
+      #expect(
+        try await device.texts(lockedUnder: password)
+          == [isLocked ? "locked: typed, and on" : "typed, and on"])
+    }
+  }
+
   /// The row holds no blob of the phone's by then, so the two meet as any two texts.
   @Test func aTextTypedOnElsewhereOverASaveWhoseAnswerWasLostStaysInACopy() async throws {
     let (phone, mac) = try await devices()
