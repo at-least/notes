@@ -6096,6 +6096,29 @@ struct AppModelTests {
     #expect((try? NotesCrypto.unlockLockedNote(blob, password: "pw2").text) == "secret")
   }
 
+  /// The press reads the record that this device's change has just written, and ends once the session has that password.
+  @Test
+  func aLockPressThatThisDevicesChangeOvertakesTellsOfNoOtherDevice() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "plain")
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+    let release = holdTheActs(of: model)
+    model.pressLock()
+    try await waitUntil("the refused press's turn asked for") { model.actsLeft == 2 }
+    await line.releaseHeldPut()
+    try await waitUntil("the commit's turn asked for") { model.actsLeft == 3 }
+
+    release()
+    #expect(await attempt.value)
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    #expect(model.lockSheet == nil)
+    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    #expect(model.hasVerifiedPassword)
+  }
+
   /// The new password is typed for the note while the change to it runs, so the note refuses it, and the look at the record
   /// comes back only once the commit has moved the note.
   @Test

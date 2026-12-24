@@ -2100,8 +2100,16 @@ final class AppModel {
   ) async {
     while generation == routeGeneration {
       let isLanded = await act {
+        self.finishComposing(in: id)
         if self.hasWaitingEdit(of: id) { return false }
-        await self.landSeal(end, of: id, with: password, generation)
+        // The record refused a password that this device's own change replaced: no other device's change
+        let isOvertaken =
+          if end == .refused, case .session(let pressed) = password {
+            self.holdsAnotherPassword(than: pressed)
+          } else {
+            false
+          }
+        await self.landSeal(isOvertaken ? .failed : end, of: id, with: password, generation)
         return true
       }
       .value
