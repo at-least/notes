@@ -45,12 +45,63 @@ struct NoTemporaryFolder: Error, CustomStringConvertible {
     "this test has no temporary folder: write @Test(.temporaryFolder), or @Suite(.temporaryFolder) for each test of a suite"
 }
 
+struct TwoTemporaryFolders: Error, CustomStringConvertible {
+  let description =
+    "this test asks for a temporary folder twice, and would wait for a second place while it holds one: take .temporaryFolder off the test, whose suite has it"
+}
+
+/// The places of the tests that have a temporary folder: only so many of them run beside each other, as each opens stores
+/// and a process may hold only so many files open. A test that waits for a place has begun nothing.
+actor Places {
+  /// An app in the iOS simulator may hold 2,560 files open, and the app's unit tests all at once asked for more. A store
+  /// takes 11, for its five connections; the test that held most had 34 open at its end, and a statement on the store's
+  /// file from outside it takes a store's more for as long as it runs (2026-12-24). So 24 tests take 1,080 at most, and a
+  /// test that opens twice as many stores as any does now still fits.
+  static let ofThisProcess = Places(24)
+
+  private var free: Int
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  init(_ count: Int) { free = count }
+
+  var waitingCount: Int { waiting.count }
+
+  func take() async {
+    if free > 0 {
+      free -= 1
+    } else {
+      await withCheckedContinuation { waiting.append($0) }
+    }
+  }
+
+  /// The place goes to the test that has waited longest.
+  func giveBack() {
+    if waiting.isEmpty {
+      free += 1
+    } else {
+      waiting.removeFirst().resume()
+    }
+  }
+}
+
 public struct TemporaryFolderTrait: TestTrait, SuiteTrait, TestScoping {
   public var isRecursive: Bool { true }
 
   public func provideScope(
     for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
   ) async throws {
+    guard TemporaryFolder.current == nil else { throw TwoTemporaryFolders() }
+    await Places.ofThisProcess.take()
+    do {
+      try await runInAFolder(function)
+    } catch {
+      await Places.ofThisProcess.giveBack()
+      throw error
+    }
+    await Places.ofThisProcess.giveBack()
+  }
+
+  private func runInAFolder(_ function: @Sendable () async throws -> Void) async throws {
     let folder = try TemporaryFolder()
     do {
       try await TemporaryFolder.$current.withValue(folder) { try await function() }

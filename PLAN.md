@@ -40,6 +40,7 @@ These are settled; do not reopen them in code or in questions.
 | A PUT of a body of 4 MiB took the server some 26 ms in a release build, of which 3 ms were the look for bytes that are no ASCII, and 1.3 s in a debug build, nearly all of it that look | measured 2026-12-24 on Linux, Swift 6.4.3 |
 | The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
+| An app in the iOS simulator may hold 2,560 files open. The app's 402 unit tests, all begun at once with a store each, reached that: a read of the fake server's file failed with "Too many open files" and ended the app with every test in it. A store holds 11 files open | measured 2026-12-24 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 
 ## Architecture
 
@@ -1140,6 +1141,8 @@ and a change whose tree is recorded is merged on that record.
    with the fake one, and the app the unit tests are loaded into opens no store and makes no API client
    (`app/Notes/DebugLaunch.swift`). The unit tests run beside each other in one process, and the UI tests, which share the
    simulator's screen, one after another: `app/Notes-iOS.xctestplan` says so, and the gate's check `test-plan` holds it.
+   Of the tests that open a store only so many run at once as the files a process may hold open allow (`Places` in
+   `NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift`).
    The model takes what runs its waits (`RunAfter`) and what stands before its derivations from its maker, so that a unit
    test ends the one and holds the other itself, by no clock. A test that reaches the store's file from outside the
    store does so through OneSQLite too (a file an earlier build left, a trigger that refuses a write): the unit-test
