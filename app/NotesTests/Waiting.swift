@@ -69,6 +69,11 @@ actor DerivationGate {
 
   func open() {
     isClosed = false
+    letTheHeldGoOn()
+  }
+
+  /// Ends the wait of those held now; the gate stays as it is, so the next derivation is held by a closed one.
+  func letTheHeldGoOn() {
     for derivation in held { derivation.resume() }
     held = []
   }

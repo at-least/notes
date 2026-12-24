@@ -533,7 +533,8 @@ struct AppModelTests {
     #expect(after.blob == edited.blob, "the relock wrote a blob")
   }
 
-  /// The edit lands from a second connection as the lock's derivations wait.
+  /// The edit lands from a second connection as the last of the lock's two derivations waits, so that a text read at any
+  /// time before the seal's own write is the old one.
   @Test
   func anotherDevicesEditThatLandsWhileTheLockIsWorkingIsTheTextThatIsSealed() async throws {
     defer { keychain.delete() }
@@ -542,7 +543,9 @@ struct AppModelTests {
 
     await derivations.close()
     model.pressLock()
-    try await waitUntil("the lock's derivation") { await derivations.heldCount == 1 }
+    try await waitUntil("the look at the password") { await derivations.heldCount == 1 }
+    await derivations.letTheHeldGoOn()
+    try await waitUntil("the making of the note's key") { await derivations.heldCount == 1 }
     try await editInTheStore(id, from: "secret", to: "edited elsewhere")
     await derivations.open()
     try await waitUntil("the press's end") { model.lockPress == nil }
@@ -580,8 +583,7 @@ struct AppModelTests {
       throw DidNot("the key that is gone did not bring the unlock screen up")
     }
     #expect(model.lockPress == nil, "the press's working state outlived its session")
-    await derivations.open()
-    await everythingWritten(by: model)
+    try await everythingWritten(by: model) { await derivations.open() }
     #expect(
       try await stored(id)?.text == "secret", "a lock that outlived its session sealed the note")
     #expect(!model.hasVerifiedPassword, "a lock that outlived its session kept its password")
@@ -650,9 +652,14 @@ struct AppModelTests {
     #expect(text == "secret 注音", "the words went with the session")
   }
 
-  /// Returns once no act, no Lock press and no password change of `model` is left, of an ended session's too.
-  private func everythingWritten(by model: AppModel) async {
-    await model.finishWritingBeforeQuit()?.value
+  /// Calls `release`, which lets go on what the test holds of `model`'s work, and returns once no act, no Lock press and no
+  /// password change is left, of an ended session's too.
+  private func everythingWritten(by model: AppModel, after release: () async -> Void) async throws {
+    let quit = try #require(
+      model.finishWritingBeforeQuit(), "the model says that it has nothing to write, and it is held"
+    )
+    await release()
+    await quit.value
   }
 
   /// A quit's wait, run beside the test, which says when it is over and how many acts were left then.
@@ -2331,27 +2338,19 @@ struct AppModelTests {
     defer { keychain.delete() }
     let model = try await launched()
     let id = try await noted(model, "")
-    // Each edit of the row is slow now: the second one is still committing when the first one's read lands.
-    try await exec(
-      "CREATE TABLE pad (x INTEGER)",
-      "CREATE TRIGGER slow_edit BEFORE UPDATE ON notes BEGIN "
-        + "INSERT INTO pad WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000000) "
-        + "SELECT x FROM n; END")
-    let release = try await holdTheWriter()
-    let reader = try await otherStore()
+    let releaseTheFirst = holdTheActs(of: model)
     try type("typed", into: id, of: model)
+    let releaseTheSecond = holdTheActs(of: model)
     try type("typed more", into: id, of: model)
-    release()
-    try await waitUntil("the first edit stored") {
-      (try? await reader.note(id: id))??.text == "typed"
-    }
-
+    releaseTheFirst()
+    try await waitUntil("the first edit in the list") { model.notes.map(\.text) == ["typed"] }
     #expect(
       model.detail?.text == "typed more", "the editor followed the first edit's read of the list")
+
+    releaseTheSecond()
     await model.settled()
-    #expect(model.detail?.text == "typed more")
     #expect(try await stored(id)?.text == "typed more")
-    try await exec("DROP TRIGGER slow_edit")
+    #expect(model.detail?.text == "typed more")
   }
 
   /// Two devices that hold one note "A", the first with it open, and "A, phone" on the server from the second, with a
@@ -2969,7 +2968,7 @@ struct AppModelTests {
     var thereBehindThePress: LockedNote?
     model.act { thereBehindThePress = try? await self.stored(id)?.blob }
     try await waitUntil("the next act, as the derivation waits") { thereBehindThePress == blob }
-    #expect(await derivations.heldCount == 1)
+    try await waitUntil("the look's derivation") { await derivations.heldCount == 1 }
     #expect(model.attentionLine == nil)
 
     await derivations.open()
@@ -3063,11 +3062,16 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await openLocked(model, "secret")
     _ = try await replaceTheRow(of: id, with: "secret")
+    await derivations.close()
     model.pressDelete(try #require(model.selectedNote))
+    try await waitUntil("the look's derivation") { await derivations.heldCount == 1 }
+    // The delete's own act ends first, so that the look alone is left to wait for
     await model.act {}.value
 
-    await model.finishWritingBeforeQuit()?.value
-    #expect(try await stored(id) == nil)
+    let quit = try #require(model.finishWritingBeforeQuit(), "a quit found nothing to wait for")
+    await derivations.open()
+    await quit.value
+    #expect(try await stored(id) == nil, "the app quit before the delete")
   }
 
   /// The second edit writes the copy anew that the first one made, over another device's lock.
@@ -5215,9 +5219,8 @@ struct AppModelTests {
       model.select(id)
       await model.settled()
     }
-    func releaseTheHeldRead() async {
-      await line.releaseHeldRead()
-      await everythingWritten(by: model)
+    func releaseTheHeldRead() async throws {
+      try await everythingWritten(by: model) { await line.releaseHeldRead() }
     }
 
     await line.holdNextKeyringRead()
@@ -5225,7 +5228,7 @@ struct AppModelTests {
     let submit = Task { await model.submitLockSheet(noteID: id, password: "pw") }
     try await waitUntil("the sheet's seal at its read") { await line.heldReadCount > 0 }
     try await endSession(to: "another password 12")
-    await releaseTheHeldRead()
+    try await releaseTheHeldRead()
     await submit.value
     #expect(
       model.lockSheet == nil, "a sheet's seal of the ended session opened a sheet over the new one")
@@ -5242,7 +5245,7 @@ struct AppModelTests {
     try await waitUntil("the first press at its read") { await line.heldReadCount > 1 }
     try await endSession(to: "a third password 12")
     await line.set(.keyringReadsFail)
-    await releaseTheHeldRead()
+    try await releaseTheHeldRead()
     #expect(
       model.lockPress == nil, "a press's refusal line of the ended session stands in the new one")
     #expect(model.lockSheet == nil)
@@ -5254,7 +5257,7 @@ struct AppModelTests {
     model.pressLock()
     try await waitUntil("the second press at its read") { await line.heldReadCount > 2 }
     try await endSession(to: "a fourth password 12")
-    await releaseTheHeldRead()
+    try await releaseTheHeldRead()
     #expect(
       model.lockSheet == nil, "a refused press of the ended session opened a sheet over the new one"
     )
@@ -6079,7 +6082,9 @@ struct AppModelTests {
       goesOn.signal()
     }
     await move.value
-    #expect(await derivations.heldCount == 1, "the look did not outlast the move")
+    try await waitUntil("the look's derivation, which outlasts the move") {
+      await derivations.heldCount == 1
+    }
     await derivations.open()
     try await waitUntil("the end of the look at the note that is back") {
       model.besideTheActsLeft == 0
@@ -7644,17 +7649,14 @@ struct AppModelTests {
     let id = try await openLocked(model, "secret")
     try await keptCommit(model)
     try await edit("secret, typed on", into: id, of: model)
-    let releaseTheWriter = try await holdTheWriter()
+    await derivations.close()
     let sync = Task { await model.syncNow() }
-    try await waitUntil("the commit's turn") { model.actsLeft == 1 }
-    // Begins the quit as the commit's act ends, before the settle goes on
-    let quit = Task {
-      await model.settled()
-      return model.finishWritingBeforeQuit()
-    }
-    releaseTheWriter()
-    let wait = try #require(await quit.value, "a quit found nothing to wait for")
-    await wait.value
+    try await waitUntil("the settle's derivation") { await derivations.heldCount == 1 }
+    await model.settled()
+
+    let quit = try #require(model.finishWritingBeforeQuit(), "a quit found nothing to wait for")
+    await derivations.open()
+    await quit.value
     let blob = try #require(try await stored(id)?.blob)
     #expect(
       try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret, typed on",
