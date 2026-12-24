@@ -1,7 +1,9 @@
 /// The one deployment's values, not settings: caddy is the only client, and it reaches the server on the loopback.
 public let listenHost = "127.0.0.1"
-/// These two are reached by a `Words` alone, `Words([])` where the deployed ones are meant: the program cannot take one of
-/// them where its words name a trial's.
+/// These two are reached by a `Words` alone, `Words([])` where the deployed ones are meant: the compiler lets no other module
+/// name them. That the program asks the `Words` it was started with, and neither writes `Words([])` nor one of the two
+/// itself, which the compiler would take, is held by the gate's rule `the-deployed-values-by-the-words-given` (one-gate.json),
+/// whose pattern is of the port and the root of the path below.
 let listenPort = 8790
 let databasePath = "/srv/db/notes/notes.db"
 

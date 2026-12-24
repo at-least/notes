@@ -82,6 +82,12 @@
             "among": ["scripts", "server/Tests", "app/NotesCore/Tests"]
           },
           "fix": "a swift build names two products and builds the last alone: write one swift build for each product"
+        },
+        {
+          "check": "the-deployed-values-by-the-words-given",
+          "why": "the tests' harness asks what the words of a start come to: a program that took the deployed database or port by another way would be started by a test and open them",
+          "refuse-lines": { "pattern": "Words(\\.init)?\\( *\\[|/srv/|8_?790", "among": ["server/Sources/notes"] },
+          "fix": "the program names the deployed database or port by itself: take words.database or words.port of the Words that main reads its own words into, or change the value in server/Sources/Deployment/Words.swift"
         }
       ]
     },
