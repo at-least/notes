@@ -15,6 +15,7 @@ step=none
 revision=""
 folder=""
 file=""
+unfinished=""
 
 record() {
   status=$?
@@ -33,6 +34,7 @@ record() {
   printf '%s\t%s\t%s\t%s\t%s\n' "$time" "${revision:-unknown}" "$step" "$status" "$place" >>"$records" ||
     unwritten=", and its row could not be written to $records"
   rm -rf "$folder" || unwritten="$unwritten, and $folder could not be removed"
+  rm -f "$unfinished" || unwritten="$unwritten, and $unfinished could not be removed"
   now=$(date +%s)
   took=$((now - began))
   if [ "$status" -eq 0 ]; then
@@ -79,9 +81,10 @@ file="$folder/server/.build/deployed/release/notes"
 one-gate shipped "$folder"
 
 begin install "$installed"
-# Under another name first: a rename puts it in place whole or not at all
-install -m 755 "$file" "$installed.new"
-mv "$installed.new" "$installed"
+# Under another name first: a rename puts it in place whole or not at all. Where it comes to none, the end takes it away
+unfinished="$installed.new"
+install -m 755 "$file" "$unfinished"
+mv "$unfinished" "$installed"
 
 begin restart "the unit notes"
 sudo systemctl restart notes

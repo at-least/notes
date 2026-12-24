@@ -62,8 +62,17 @@
         step: "take", status: 1, place: "not compared", says: "no full run passed for this tree"),
       DeployEnd(
         testDescription: "the file cannot be copied",
-        standIns: ["install": "echo 'No space left on device' >&2; exit 1"],
+        standIns: ["install": "printf ne >\"$4\"; echo 'No space left on device' >&2; exit 1"],
         step: "install", status: 1, place: "not in place", says: "No space left on device"),
+      DeployEnd(
+        testDescription: "a signal comes in the copy",
+        standIns: ["install": "printf ne >\"$4\"; kill -TERM $PPID"],
+        step: "install", status: 143, place: "not in place",
+        says: "deploy: failed at the step install with status 143 "),
+      DeployEnd(
+        testDescription: "the copy cannot be renamed",
+        standIns: ["mv": "echo 'Input/output error' >&2; exit 1"],
+        step: "install", status: 1, place: "not in place", says: "Input/output error"),
       DeployEnd(
         testDescription: "the restart fails",
         standIns: ["systemctl": "echo 'Unit notes.service not found.' >&2; exit 5"],
@@ -106,6 +115,7 @@
     #expect(lines.last?.hasPrefix("deploy: ") == true, "\(said)")
     #expect(lines.last?.contains(/\b\d+s\b/) == true, "\(said)")
     #expect(deploy.installed == (end.isInstalled ? "new" : "old"))
+    #expect(deploy.programs == ["notes"])
     #expect(deploy.leftInItsTemporaryFolder.isEmpty)
     #expect(deploy.time.contains(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/))
     #expect(
@@ -126,6 +136,7 @@
       ], commit: commit)
     #expect(deploy.ended.output.hasPrefix("deploy: prepare: "), "\(deploy.ended.output)")
     #expect(deploy.installed == "old")
+    #expect(deploy.programs == ["notes"])
     #expect(deploy.leftInItsTemporaryFolder.isEmpty)
     #expect(deploy.row == [commit, "install", "141", "not in place"])
   }
@@ -144,6 +155,8 @@
     let ended: CommandEnded
     /// What the installed file holds.
     let installed: String
+    /// The files beside it, itself among them.
+    let programs: [String]
     let leftInItsTemporaryFolder: [String]
     /// Of its one row: the time, and the columns after it.
     let time: String
@@ -194,6 +207,7 @@
       try #require(columns.count == 5, "\(table)")
       result = StandInDeploy(
         ended: ended, installed: try String(contentsOf: installed, encoding: .utf8),
+        programs: try files.contentsOfDirectory(atPath: bin.path),
         leftInItsTemporaryFolder: try files.contentsOfDirectory(atPath: temporary.path),
         time: columns[0], row: Array(columns.dropFirst()))
     }
