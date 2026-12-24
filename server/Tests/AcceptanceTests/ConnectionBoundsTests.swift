@@ -99,6 +99,51 @@ func aStopEndsWithinItsBoundWhateverAClientLeavesUndone(what: String) async thro
   }
 }
 
+/// Two saves wait at the stop's longest time, one begun and one behind it, as another connection holds the writer. Which is
+/// which the log tells while the writer is still held: a save that has not begun is refused at once. Neither client is
+/// answered.
+@Test(.timeLimit(.minutes(1)))
+func aSaveThatHasBegunAtTheStopsLongestTimeIsMadeWholeAndTheOneBehindItNotAtAll() async throws {
+  let puts = PutsReached()
+  let bounds = ConnectionBounds(longestIdle: .seconds(600), most: 64, longestStop: .seconds(1))
+  try await withServer(now: puts.clock, bounds: bounds) { s in
+    let clients = [try connection(to: s), try connection(to: s)]
+    defer { for client in clients { client.end() } }
+    let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
+    try await withTheWriterHeld(of: s) { endTheHold in
+      _ = s.loggedLines()
+      for (client, id) in zip(clients, [noteA, noteB]) {
+        let head =
+          "PUT /v1/notes/\(id) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+        try await client.send(Data(head.utf8) + body)
+      }
+      await puts.wait(for: 2)
+      await s.listening.stop()
+      let whileHeld = try await lines(of: s) { $0.contains { $0.hasPrefix("PUT ") } }
+      #expect(whileHeld.count == 2, "\(whileHeld)")
+      #expect(whileHeld.first == "write note: CancellationError()")
+      let isARefused = whileHeld.last?.hasPrefix("PUT /v1/notes/\(noteA) 500 ") == true
+      let (refused, begun) = isARefused ? (noteA, noteB) : (noteB, noteA)
+      #expect(whileHeld.last?.hasPrefix("PUT /v1/notes/\(refused) 500 ") == true, "\(whileHeld)")
+
+      endTheHold()
+      try await s.running.value
+      let afterwards = s.loggedLines()
+      #expect(afterwards.count == 2, "\(afterwards)")
+      #expect(afterwards.first?.hasPrefix("PUT /v1/notes/\(begun) 200 ") == true, "\(afterwards)")
+      #expect(afterwards.last?.hasPrefix("the run was cancelled ") == true, "\(afterwards)")
+      let rows = try await everyRow(of: s)
+      #expect(rows.count == 2, "\(rows)")
+      for kind in ["note", "revision"] {
+        #expect(rows.contains { $0.hasPrefix("\(kind) '\(begun)'") }, "\(rows)")
+      }
+    }
+    for client in clients {
+      #expect(try await client.waitForTheClose().isEmpty, "a client was answered")
+    }
+  }
+}
+
 /// How much of the body that `Content-Length` names came before the server closed the connection.
 private func takenOfAnswer(_ received: Data) throws -> (bytes: Int, of: Int) {
   let headEnd = try #require(received.range(of: Data("\r\n\r\n".utf8)))
@@ -151,23 +196,21 @@ func aStopCutsAnAnswerThatItsClientHasNotTakenWhole() async throws {
       "PUT", "/v1/notes/\(noteA)", body: notePutBody(ofSize: maxBodyBytes))
     try #require(put.status == 200)
     let largest = try await s.client.changes(since: 0).body.count
-    let bitsASecond = Double(largest * 8) / (bounds.longestIdle / .seconds(1))
+    let bitsOnTheLine = Double(largest * 8) * 1.25
+    let taken = Duration.seconds(bitsOnTheLine / 56_000)
     #expect(
-      bitsASecond <= 56_000,
-      "the largest answer has \(largest) bytes and is to be taken whole over 56 kbit/s, the slowest line served, within longestIdle: a device on such a line would never get past that page"
+      bounds.longestIdle > taken + .seconds(120),
+      "the largest answer has \(largest) bytes and takes \(taken) over 56 kbit/s, the slowest line served, a quarter added for the line's own bytes: a device on such a line would never get past a page that is cut before. Then caddy keeps the connection idle for 2 minutes (its keepalive): a server that closes it sooner has caddy answer 502 to a PUT sent on it at that moment"
     )
   }
-  #expect(
-    bounds.longestIdle > .seconds(120),
-    "caddy keeps an idle connection for 2 minutes (its keepalive): a server that closes one sooner has caddy answer 502 to a PUT sent on it at that moment"
-  )
   #expect(
     bounds.most > 32,
     "caddy keeps up to 32 idle connections to a server (its keepalive_idle_conns_per_host): with no more served, they could leave none for the health check"
   )
   #expect(
     bounds.longestStop > .seconds(10),
-    "a write waits up to 10 seconds for a lock (OneSQLite): a stop is to let it be answered")
+    "a write waits up to 10 seconds for a lock that another process holds (OneSQLite): a stop is to let one that waited so be answered"
+  )
   #expect(
     bounds.longestStop + .seconds(30) < .seconds(90),
     "systemd kills a service that has not stopped after 90 seconds (its DefaultTimeoutStopSec), and the store closes after the run, which may wait for a lock again"

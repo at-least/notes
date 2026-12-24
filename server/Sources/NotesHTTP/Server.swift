@@ -502,8 +502,9 @@ public struct Listening: Sendable {
 public struct ConnectionBounds: Sendable {
   /// How long a connection is kept on which nothing comes while no answer is owed, and how long an answer may take to be
   /// taken whole. The second is counted from where the server has the answer ready, and what the client takes meanwhile
-  /// does not start it anew: an answer still being taken by then is cut. A request whose body stopped half way leaves its
-  /// line in the log.
+  /// does not start it anew: an answer still being taken by then is cut. It is not where a later request that came whole
+  /// waits on the same connection: such a connection has no longest time but the stop's. A request whose body stopped
+  /// half way leaves its line in the log.
   public let longestIdle: Duration
 
   /// How many connections are served at once. At that many, which the log says, no other is taken until one is closed: it
@@ -521,15 +522,18 @@ public struct ConnectionBounds: Sendable {
   }
 
   /// A served database's.
-  /// - 10 minutes: the largest answer, one note of `maxBodyBytes`, is taken whole over a line of 56 kbit/s, the slowest
-  ///   that is served. It is past the 2 minutes for which caddy keeps an idle connection too, so the server never closes
-  ///   one that caddy is sending a request on.
+  /// - 15 minutes: the largest answer, one note of `maxBodyBytes`, is taken whole over a line of 56 kbit/s, the slowest
+  ///   that is served, in 12 and a half, a quarter of its bytes added for the line's own (the headers of its packets, of
+  ///   TLS and of the tunnel). What is left is over the 2 minutes for which caddy keeps the connection idle after that,
+  ///   so caddy has given it up before the server closes it, and sends no request on one that is being closed.
   /// - 64: above the 32 idle connections that caddy keeps, and each may hold a body of `maxBodyBytes` in memory, several
   ///   times over while it is decoded.
-  /// - 30 seconds: past the 10 for which a write waits for a lock, so that a request which came whole is answered, and
-  ///   with as long again for the store to close below the 90 after which systemd kills a service that has not stopped.
+  /// - 30 seconds: past the 10 for which a write waits for a lock that another process holds, so one such wait does not
+  ///   keep a request from its answer. Writes run one at a time and each may wait so long, so several may: a save that
+  ///   has not begun by then is refused, and one that has runs to its end, which the run waits for. With as long again for
+  ///   that and for the store to close it is below the 90 after which systemd kills a service that has not stopped.
   public static let served = ConnectionBounds(
-    longestIdle: .seconds(600), most: 64, longestStop: .seconds(30))
+    longestIdle: .seconds(900), most: 64, longestStop: .seconds(30))
 }
 
 /// The framework's server, which a stop that took its longest time cancels: it then closes its connections.

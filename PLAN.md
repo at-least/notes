@@ -151,12 +151,14 @@ is refused with the rest because a decoder takes a body that has them for UTF-16
 0x7F. `\/`, which the app's encoder writes for the slash of base64, is taken.
 
 The server closes a connection on which nothing came for its longest idle time while no answer was owed, a body that
-stopped half way included. An answer has the same time to be taken whole, counted from where the server has it ready: past
-it the answer is cut, though its client is still reading. So the time is long enough for the largest answer, one note's,
-over the slowest line that is served. The server has a bounded number of connections at once; one past them is not
-refused, but waits until another is closed. A stop closes a connection on which no answer is owed, cuts an answer that is
-not taken whole yet, and has a longest time of its own for the requests that are still being read or answered, whose
-connections it then closes: a client that was cut asks again. The bounds stand in `ConnectionBounds.served`
+stopped half way included. An answer has the same time to be taken whole, counted from where the server has it ready:
+past it the answer is cut, though its client is still reading. So the time is long enough for the largest answer, one
+note's, over the slowest line that is served. Only where a later request that came whole waits on the same connection is
+no answer cut before a stop. The server has a bounded number of connections at once; one past them is not refused, but
+waits until another is closed. A stop closes a connection on which no answer is owed, cuts an answer that is not taken
+whole yet, and has a longest time of its own for the requests that are still being read or answered, whose connections
+it then closes: a client that was cut asks again. A save that has not begun by then is not made, and one that has runs
+to its end, made whole or not at all; neither client gets an answer. The bounds stand in `ConnectionBounds.served`
 (Server.swift) with their reasons, and a test holds them to those.
 
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
@@ -963,7 +965,9 @@ What is kept, and the query that reads it:
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
 - A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had
-  not come whole its request's own line, a 400. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
+  not come whole its request's own line, a 400. A save that had not begun by then has the line `write note:
+  CancellationError()` and its request's, a 500: no fault of the store. One that had begun has its request's line, a 200
+  after that time, though its client never got the answer. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
   line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.
   `ssh boss "journalctl -u notes -g 'made a new'"`
