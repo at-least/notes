@@ -132,7 +132,8 @@ func serve(
   // No port comes where the run ended before it listened, or where this task was cancelled
   for await port in ports where !Task.isCancelled {
     return Served(
-      client: Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)"))),
+      client: Client(
+        baseURL: try #require(URL(string: "http://127.0.0.1:\(port)")), epoch: epoch.text),
       databasePath: databasePath, lines: lines, listening: listening, running: running)
   }
   await listening.stop()
@@ -215,9 +216,17 @@ struct Answer: Sendable {
 
   /// The keyring a GET of it answered with, nil before the first setup.
   func keyring() throws -> KeyringRow? {
+    try keyringAnswer().keyring
+  }
+
+  /// The epoch a GET of the keyring answered with: that of a put which acts on this answer.
+  func epoch() throws -> String {
+    try keyringAnswer().epoch
+  }
+
+  private func keyringAnswer() throws -> KeyringAnswer {
     try #require(
-      status == 200 ? decoded(KeyringAnswer.self) : nil, "the keyring: \(status) \(text)"
-    ).keyring
+      status == 200 ? decoded(KeyringAnswer.self) : nil, "the keyring: \(status) \(text)")
   }
 
   /// Whether `key` is in the body's object, whatever its value.
@@ -243,14 +252,16 @@ struct ConflictAnswer: Decodable {
 
 /// The keyring's answer: `keyring` must be there, null or not.
 private struct KeyringAnswer: Decodable {
+  var epoch: String
   var keyring: KeyringRow?
 
   private enum CodingKeys: String, CodingKey {
-    case keyring
+    case epoch, keyring
   }
 
   init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    epoch = try container.decode(String.self, forKey: .epoch)
     keyring = try container.decode(KeyringRow?.self, forKey: .keyring)
   }
 }
@@ -295,6 +306,8 @@ struct WireNote: Decodable, Equatable {
 /// A client of the server, as caddy reaches it: from the loopback, with the app's address in `X-Forwarded-For`.
 struct Client: Sendable {
   let baseURL: URL
+  /// The epoch its puts are sent with: that of the start it was made for, as a sender that has read the keyring since has it.
+  let epoch: String
   private let session = URLSession(configuration: Self.withNoTimeout)
 
   /// A request waits for its answer until its test is cancelled. URLSession cannot be told so: a day is past the end of any
@@ -343,11 +356,13 @@ struct Client: Sendable {
   {
     try await send(
       "PUT", "/v1/notes/\(id)",
-      body: noteBody(base: base, sameAsBase: sameAsBase, deleted: false, blob: blob))
+      body: noteBody(
+        epoch: epoch, base: base, sameAsBase: sameAsBase, deleted: false, blob: blob))
   }
 
   func deleteNote(id: String, base: Versions) async throws -> Answer {
-    try await send("PUT", "/v1/notes/\(id)", body: noteBody(base: base, deleted: true, blob: nil))
+    try await send(
+      "PUT", "/v1/notes/\(id)", body: noteBody(epoch: epoch, base: base, deleted: true, blob: nil))
   }
 
   func keyring() async throws -> Answer {
@@ -355,7 +370,8 @@ struct Client: Sendable {
   }
 
   func putKeyring(base: Int64, blob: Data) async throws -> Answer {
-    try await send("PUT", "/v1/keyring", body: try keyringBody(base: base, blob: blob))
+    try await send(
+      "PUT", "/v1/keyring", body: try keyringBody(epoch: epoch, base: base, blob: blob))
   }
 
   func changes(since: Int64) async throws -> Answer {
@@ -545,16 +561,21 @@ func waitUntilTheServerHasReadWhatWasSent(_ served: Served) async throws {
 }
 
 /// A note's PUT's body with every field of it.
-func noteBody(base: Versions, sameAsBase: Bool = false, deleted: Bool, blob: Data?) throws -> Data {
+func noteBody(
+  epoch: String, base: Versions, sameAsBase: Bool = false, deleted: Bool, blob: Data?
+) throws -> Data {
   let blobJSON: Any = blob.map { $0.base64EncodedString() } ?? NSNull()
   return try JSONSerialization.data(withJSONObject: [
-    "base": base, "same_as_base": sameAsBase, "deleted": deleted, "blob": blobJSON,
+    "epoch": epoch, "base": base, "same_as_base": sameAsBase, "deleted": deleted,
+    "blob": blobJSON,
   ])
 }
 
-func keyringBody(base: Int64, blob: Data?) throws -> Data {
+func keyringBody(epoch: String, base: Int64, blob: Data?) throws -> Data {
   let blobJSON: Any = blob.map { $0.base64EncodedString() } ?? NSNull()
-  return try JSONSerialization.data(withJSONObject: ["base_version": base, "blob": blobJSON])
+  return try JSONSerialization.data(withJSONObject: [
+    "epoch": epoch, "base_version": base, "blob": blobJSON,
+  ])
 }
 
 /// A note id whose two variable groups are `number` in hex, zero-padded to a UUID's widths.

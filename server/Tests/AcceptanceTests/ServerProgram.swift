@@ -39,7 +39,8 @@ struct ServerProgram: Sendable {
       let (process, epoch, port) = try await start.untilItListens(started)
       // What the program said before the cancellation is read all the same
       try Task.checkCancellation()
-      let client = Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)")))
+      let client = Client(
+        baseURL: try #require(URL(string: "http://127.0.0.1:\(port)")), epoch: epoch)
       try await test(ServerProgram(client: client, epoch: epoch, process: process, start: start))
     } catch {
       await start.end()

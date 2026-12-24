@@ -54,30 +54,33 @@ private struct Case: CustomTestStringConvertible {
   }
 }
 
-/// What a stand-in for the server takes: a put whose every field is of its type, its base of a version's form, and its
+/// What a stand-in for the server takes: a put whose every field is of its type, its epoch and its base of their form, and its
 /// content a living note's blob or that it is deleted.
 private struct Values: Decodable {
+  var epoch: String
   var base: Versions
   var sameAsBase: Bool
   var deleted: Bool
   var blob: Data?
 
   private enum CodingKeys: String, CodingKey {
-    case base, deleted, blob
+    case epoch, base, deleted, blob
     case sameAsBase = "same_as_base"
+  }
+
+  private static func isEpoch(_ text: String) -> Bool {
+    text.range(of: #"^[a-z0-9]{1,32}\z"#, options: .regularExpression) != nil
   }
 
   /// Whether `put` is made of such values.
   static func canMake(_ put: Data) -> Bool {
-    // Decoded, a blob that is missing is one that is null, and a field beside the four is left out
+    // Decoded, a blob that is missing is one that is null, and a field beside the five is left out
     guard let fields = try? JSONSerialization.jsonObject(with: put) as? [String: Any],
-      Set(fields.keys) == ["base", "same_as_base", "deleted", "blob"],
+      Set(fields.keys) == ["epoch", "base", "same_as_base", "deleted", "blob"],
       let values = try? JSONDecoder().decode(Values.self, from: put)
     else { return false }
-    return values.deleted == (values.blob == nil)
-      && values.base.allSatisfy { epoch, number in
-        number >= 1 && epoch.range(of: #"^[a-z0-9]{1,32}\z"#, options: .regularExpression) != nil
-      }
+    return values.deleted == (values.blob == nil) && isEpoch(values.epoch)
+      && values.base.allSatisfy { epoch, number in number >= 1 && isEpoch(epoch) }
   }
 }
 
@@ -127,11 +130,12 @@ private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws 
         #expect(current?.deleted == test.row?.deleted, "\(test.name): \(answer.text)")
         #expect(page.notes == [current], "\(test.name): current is not the row that stands")
         #expect(try await everyRow(of: s) == before, "\(test.name): a refused put wrote")
-      case 400:
+      case 400, 412:
         #expect(answer.refusal != nil, "\(test.name): \(answer.text)")
         #expect(try await everyRow(of: s) == before, "\(test.name): a refused put wrote")
       default:
-        Issue.record("\(test.name): the answer \(test.answer.status) is none of 200, 409 and 400")
+        Issue.record(
+          "\(test.name): the answer \(test.answer.status) is none of 200, 409, 400 and 412")
       }
     }
   }

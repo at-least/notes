@@ -97,7 +97,7 @@ func aSaveThatHasBegunAtTheStopsLongestTimeIsMadeWholeAndTheOneBehindItNotAtAll(
   try await withServer(now: puts.clock, bounds: bounds) { s in
     let clients = [try connection(to: s), try connection(to: s)]
     defer { for client in clients { client.end() } }
-    let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
+    let body = try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x"))
     try await withTheWriterHeld(of: s) { endTheHold in
       _ = s.loggedLines()
       for (client, id) in zip(clients, [noteA, noteB]) {
@@ -185,7 +185,7 @@ func anAnswerStillBeingTakenAfterTheLongestIdleTimeIsCut() async throws {
   let bounds = ConnectionBounds.served
   try await withServer { s in
     let put = try await s.client.send(
-      "PUT", "/v1/notes/\(noteA)", body: notePutBody(ofSize: maxBodyBytes))
+      "PUT", "/v1/notes/\(noteA)", body: notePutBody(ofSize: maxBodyBytes, epoch: s.client.epoch))
     try #require(put.status == 200)
     let largest = try await s.client.changes(since: 0).body.count
     let bitsOnTheLine = Double(largest * 8) * 1.25

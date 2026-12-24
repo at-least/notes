@@ -187,6 +187,13 @@ An **epoch** is one start of the server: at process start it makes `epoch`, 16 r
 back in time (a restore, an empty one) is served only after a start. So what is saved from then on is saved under an epoch
 no earlier version has, and a page of changes with a new epoch tells every client that seqs may have gone backwards.
 
+The epoch also says which look at the server a request rests on. The server may be stopped between two requests of one
+sender and started on another database, an empty one or another install's, as by a wrong mount, and no request fails
+meanwhile. So the answer to the keyring's `GET` names the epoch, and each put carries that of the keyring answer its
+sender acted on: one with another start's is refused (Endpoints), and nothing is written into a database that its sender
+did not look at. The number of a keyring cannot say it, as two databases may each have one of the same number. A restart
+on the same database is refused alike, as the server cannot tell the two apart, and costs the sender one more look.
+
 A saved version's name is its epoch and its number. `versions` says what a content was made from: for each epoch the
 highest number, `{"9f…": 4, "c1…": 7}`. It is known as a version vector, its actors being the server's starts and not the
 devices.
@@ -246,10 +253,11 @@ server then does not start, and its line in the journal says what to do.
   another stamp it is of a form this server does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
-`versions` as `base`, `{}` where the note has no row, and `same_as_base` false, which makes it a new version. A blob
-written under the versions that stand there would be a second text of one name, and the devices that hold the first would
-see nothing new and write over it. The put replaces the text that stands, whichever is newer: which text of a database
-that was replaced is to come back is said in Deploy, "A database that goes back".
+`versions` as `base`, `{}` where the note has no row, `same_as_base` false, which makes it a new version, and the
+`epoch` of a `GET /v1/keyring` whose keyring has the `keyID` (Crypto) of the master key this blob is sealed under. A
+blob written under the versions that stand there would be a second text of one name, and the devices that hold the first
+would see nothing new and write over it. The put replaces the text that stands, whichever is newer: which text of a
+database that was replaced is to come back is said in Deploy, "A database that goes back".
 
 Through OneSQLite, the app's store's package: one writer and four readers, each on a thread of its own, WAL, foreign
 keys enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
@@ -261,10 +269,11 @@ commit SQLite refuses answers 500 and is rolled back, so the next write succeeds
 
 `GET /healthz` → 200 `ok`.
 
-The paths begin with `/v1`, which names the form of the wire. A later change of that form gets paths of its own,
-`/v2/…`, and those before it go: an app of the other form then reads a 404, which no path of its own form answers, and
-says that the versions differ. That is why a keyring not set up is no 404 (below). The app from before this server asks
-under `/v1` too, so no 404 stops it: Deploy says what does.
+The paths begin with `/v1`, which names the form of the wire. No server of that form is installed yet (Deploy), so until
+one is the form may change under `/v1`. A change after that gets paths of its own, `/v2/…`, and those before it go: an
+app of the other form then reads a 404, which no path of its own form answers, and says that the versions differ. That
+is why a keyring not set up is no 404 (below). The app from before this server asks under `/v1` too, so no 404 stops it:
+Deploy says what does.
 
 A note row in responses is `{"id","versions","deleted","blob","updated_at"}`; a deleted one has `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
@@ -278,8 +287,11 @@ A page ends at a number of rows or at a number of bytes, whichever comes first (
 in Store.swift), and has at least one row where any is left, so that a reader always gets on. `more` is true when the page
 ended at one of the two bounds, and the page after it may be empty.
 
-`PUT /v1/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
+`PUT /v1/notes/{id}` body
+`{"epoch":<epoch>, "base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.
+- `epoch` is that of the keyring answer the sender acted on (Versions). One that has not the form of an epoch, 1 to 32
+  characters of a-z and 0-9, is 400, and one that is not this start's is 412: nothing is written.
 - `base` is an object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1, `{}` for a note never
   uploaded; anything else is 400.
 - `same_as_base` says that the content is the very version `base` names, put back because the server lost it. With an
@@ -294,20 +306,24 @@ ended at one of the two bounds, and the page after it may be empty.
   only a base the server never gave can bring about.
 - Otherwise 409 `{"current": row}`: there is always a row.
 
+The refusals of this put and of the keyring's have one order. First the 413 and each 400 that the request alone shows,
+whatever its epoch; then the 412; and only then what the rows say: the 409, and a 400 that hangs on them (no number left,
+a `base_version` above 0 where no keyring is). So nobody is told of the rows of a database that they did not look at.
+
 What a put answers is held case by case by `note-put-cases.json` at the repository's root, whose `about` says how a case
 reads. Whoever reads JSON, as the server's tests do, runs both its lists whole, `cases` and `bodies`; whoever takes
 values, as a stand-in for the server in a test does, runs `cases` whole.
 
-`GET /v1/keyring` → 200 `{"keyring": {"version","blob"}}`, or 200 `{"keyring": null}` before the first setup. No 404, as a
-404 is then only a server that does not know the path.
-`PUT /v1/keyring` body `{"base_version","blob"}`, `base_version` required, a missing one 400. The keyring keeps its
-number: the put is accepted when `base_version` equals the stored version (0 = create); 200 `{}` or 409
-`{}`: the client reads the status alone, and the next `GET` gives the version. `base_version > 0` while the keyring row is
-missing is 400, not a 409: a change of the password reads the keyring first, and says that a server with none does not
-have the notes (Flows). A missing or empty `blob` is 400.
+`GET /v1/keyring` → 200 `{"epoch", "keyring": {"version","blob"}}`, or 200 `{"epoch", "keyring": null}` before the first
+setup. No 404, as a 404 is then only a server that does not know the path.
+`PUT /v1/keyring` body `{"epoch","base_version","blob"}`, all required, a missing one 400; `epoch` is as in a note's
+put. The keyring keeps its number: the put is accepted when `base_version` equals the stored version (0 = create); 200
+`{}` or 409 `{}`: the client reads the status alone, and the next `GET` gives the version. `base_version > 0` while the
+keyring row is missing is 400, not a 409: a change of the password reads the keyring first, and says that a server with
+none does not have the notes (Flows). An empty `blob` is 400.
 
-Every error the server's routes and handlers answer (400, 404, 405, 413, 500) has the body `{"error": "<message>"}`; a
-409 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause and
+Every error the server's routes and handlers answer (400, 404, 405, 412, 413, 500) has the body `{"error": "<message>"}`;
+a 409 carries its own body above. A store failure is 500 with the operation's name alone (`"write note"`); its cause and
 the step that failed go to the log. A request whose head HTTP cannot parse never reaches them, nor does one whose target
 and headers' names and values are over 80 KiB together or that has more than 1,000 headers: the web framework answers it
 a 400 with no body, and no line is logged. The server reads a body in a `PUT` of a note or of the keyring alone: one
@@ -1036,9 +1052,8 @@ and a change whose tree is recorded is merged on that record.
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
    `one-gate test` on boss.
 2. **Deploy**. Before the server is deployed the app's half of the Server contract is in the app, every device has that
-   app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it: left at
-   its setup screen, its `PUT /v1/keyring` with `base_version` 0 would set the account's password on a server that has
-   none yet.
+   app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it. Each
+   put of it is a 400, as it sends no `epoch`: it can neither set a password nor send a note, and it would go on trying.
    An install is these steps, in this order, on boss and as `newlix`, whom the service runs as:
    1. A pool for the database, where boss has none: the one it lay on, `rpool`, is gone with its dataset `rpool/db` (seen
       2026-12-22). Which disks a pool takes is the owner's choice, and the install waits for it. On the pool a dataset is
@@ -1118,7 +1133,8 @@ and a change whose tree is recorded is merged on that record.
         was typed since. Where neither row covers the other, the text that stands is read in the app first, and copied
         into a note of its own where it is to stay, as the put replaces it on every device.
       - Nothing is put from a folder whose keyring has another `keyID` than the server's, or that has no keyring: a blob
-        sealed under another master key ends each device's sync.
+        sealed under another master key ends each device's sync. The put's `epoch` is that of the answer in which the
+        server's `keyID` was read.
       - No command for this is kept here, as none would be run before the day it is needed. It is written then, and
         tried on copies of both files first.
 
@@ -1155,12 +1171,14 @@ What is kept, and the query that reads it:
   `notes` unit's journal: method, path, status, duration in ms, the client's address (caddy's `X-Forwarded-For`), and
   for a 4xx or 5xx the reason the client was sent (for a note's 409, the epochs of the row in which `base` has a lower
   number or none, each with both numbers, at most four of them and then how many more there are, and nothing else of
-  `base`; for the keyring's, the `base_version` sent and the stored version; for a 404 `no such path` and for a 405 the
-  methods the path takes, as the line has the method and the path already). A store failure's cause is its own line
-  before it, in the same journal; that of a row which cannot be read names the note's id and the column, as one such row
-  makes every page it is on a 500, for every device. Such a row was written by hand, and a text of it is no UTF-8 or
-  `versions` has another form: the database refuses a value of another type than its column's. The line may quote a name
-  or a number of `versions`. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
+  `base`; for the keyring's, the `base_version` sent and the stored version; for a 412 the epoch sent and this start's:
+  a `listening` line names this start's, and the one sent where a start of this unit still in the journal made it; for a
+  404 `no such path` and for a 405 the methods the path takes, as the line has the method and the path already). A store
+  failure's cause is its own line before it, in the same journal; that of a row which cannot be read names the note's id
+  and the column, as one such row makes every page it is on a 500, for every device. Such a row was written by hand, and
+  a text of it is no UTF-8 or `versions` has another form: the database refuses a value of another type than its
+  column's. The line may quote a name or a number of `versions`. No body, blob or key.
+  `ssh boss journalctl -u notes --since -7d`
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
 - A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had

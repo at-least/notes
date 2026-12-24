@@ -68,6 +68,8 @@ public enum StoreError: Error, Equatable {
   case emptyBlob
   /// Only a living content that has versions can be put back under them.
   case nothingToPutBack
+  /// The keyring answer that the sender of a put acted on is another start's: it may have been of another database.
+  case otherEpoch
   /// The number of the note's last save, or the one its base has in this epoch, is the largest there is.
   case noNextNumber
   /// No file is at the path a database was to be opened at, or an empty one. `madeBy` here and below is the command that
@@ -91,6 +93,7 @@ extension StoreError: CustomStringConvertible {
     switch self {
     case .emptyBlob: "a living note or a keyring was given an empty blob"
     case .nothingToPutBack: "a put back was given no versions, or a deleted note"
+    case .otherEpoch: "a put was made on a keyring answer of another start of the server"
     case .noNextNumber: "no number is left for the note's next save"
     case .noDatabase(let path, let isAFileThere, let command):
       "no database is at \(path): \(isAFileThere ? "the file there is empty" : "no file is there"). \(Self.whereToLook). "
@@ -334,14 +337,18 @@ public final class Store: Sendable {
 
   /// Writes the note, made from `base`, when there is no row or `base` covers the row's versions. Its versions are then
   /// `base` with its number under `epoch`, or, `sameAsBase`, `base` alone: the very version `base` names, put back.
+  ///
+  /// `epoch` is this start's, and `actedOn` that of the keyring answer that the sender acted on. Where the two differ the
+  /// put is refused, after what is wrong with the put itself and before any row is read.
   public func putNote(
-    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: Epoch,
-    now: Int64
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, actedOn: Epoch,
+    epoch: Epoch, now: Int64
   ) async throws -> WriteResult<SavedVersions, NoteRow> {
     guard content != .living(Data()) else { throw StoreError.emptyBlob }
     guard !sameAsBase || (!base.isEmpty && content != .deleted) else {
       throw StoreError.nothingToPutBack
     }
+    guard actedOn == epoch else { throw StoreError.otherEpoch }
     let (deleted, blob) = Store.columns(of: content)
     return try await database.write { tx in
       let stored = try tx.row(
@@ -380,11 +387,13 @@ public final class Store: Sendable {
     try await database.read { tx in try Store.keyring(in: tx) }
   }
 
-  /// Writes the keyring at the next version when the stored one is at `base`.
-  public func putKeyring(base: Int64, blob: Data) async throws
+  /// Writes the keyring at the next version when the stored one is at `base`. A version says nothing of the database it is
+  /// of: `actedOn` and `epoch` are as in `putNote`.
+  public func putKeyring(base: Int64, blob: Data, actedOn: Epoch, epoch: Epoch) async throws
     -> WriteResult<Int64, KeyringRow?>
   {
     guard !blob.isEmpty else { throw StoreError.emptyBlob }
+    guard actedOn == epoch else { throw StoreError.otherEpoch }
     return try await database.write { tx in
       let stored = try Store.keyring(in: tx)
       guard base == stored?.version ?? 0 else { return .conflict(current: stored) }

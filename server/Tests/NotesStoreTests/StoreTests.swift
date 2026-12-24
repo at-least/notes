@@ -16,7 +16,8 @@ private func save(
   _ store: Store, _ id: String, from base: SavedVersions, _ content: NoteContent, now: Int64 = 0
 ) async throws -> SavedVersions {
   let result = try await store.putNote(
-    id: id, base: base, sameAsBase: false, content: content, epoch: Epoch("e"), now: now)
+    id: id, base: base, sameAsBase: false, content: content, actedOn: Epoch("e"), epoch: Epoch("e"),
+    now: now)
   guard case .written(let versions) = result else {
     throw NotWritten(description: "\(id) from \(base.json): \(result)")
   }
@@ -109,7 +110,7 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
 @Test func putKeyringRefusesAnEmptyBlob() async throws {
   try await withStore { store, _ async throws in
     await #expect(throws: StoreError.emptyBlob) {
-      try await store.putKeyring(base: 0, blob: Data())
+      try await store.putKeyring(base: 0, blob: Data(), actedOn: Epoch("e"), epoch: Epoch("e"))
     }
     #expect(try await store.keyring() == nil, "a refused put left a keyring")
   }
@@ -142,8 +143,8 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
     let base = try JSONDecoder().decode(SavedVersions.self, from: Data(#"{"lost":4}"#.utf8))
     for now in [Int64(1000), 2000] {
       let back = try await store.putNote(
-        id: noteA, base: base, sameAsBase: true, content: .living(blobOf("v4")), epoch: Epoch("e"),
-        now: now)
+        id: noteA, base: base, sameAsBase: true, content: .living(blobOf("v4")),
+        actedOn: Epoch("e"), epoch: Epoch("e"), now: now)
       guard case .written(base) = back else {
         Issue.record("the put back at \(now): \(back)")
         return

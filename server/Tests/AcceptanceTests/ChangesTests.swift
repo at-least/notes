@@ -24,8 +24,8 @@ private func object(_ answer: Answer) throws -> [String: Any] {
 @Test func blobDeletedMismatchIs400() async throws {
   try await withServer { s in
     for body in [
-      try noteBody(base: [:], deleted: false, blob: nil),
-      try noteBody(base: [:], deleted: true, blob: blobOf("x")),
+      try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: nil),
+      try noteBody(epoch: s.client.epoch, base: [:], deleted: true, blob: blobOf("x")),
     ] {
       let answer = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: body)
       #expect(answer.status == 400, "\(answer.status) \(answer.text)")
@@ -43,7 +43,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
       upper, "0B79EC50" + noteA.dropFirst(8), "short", String(noteA.prefix(35)), "not-a-uuid",
       "xx" + noteA, noteA + "yy",
     ] {
-      let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
+      let body = try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x"))
       let answer = try await s.client.send("PUT", "/v1/notes/\(id)", body: body)
       #expect(answer.status == 400, "\(id): \(answer.status) \(answer.text)")
       #expect(

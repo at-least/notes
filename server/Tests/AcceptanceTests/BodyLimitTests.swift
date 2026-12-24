@@ -2,13 +2,15 @@ import Foundation
 import Testing
 
 /// A PUT's body of exactly `size` bytes, its blob as long as the room left.
-func notePutBody(ofSize size: Int) -> Data {
-  let fixed = Data(#"{"base":{},"same_as_base":false,"deleted":false,"blob":""}"#.utf8).count
+func notePutBody(ofSize size: Int, epoch: String) -> Data {
+  let fixed = Data(
+    #"{"epoch":"\#(epoch)","base":{},"same_as_base":false,"deleted":false,"blob":""}"#.utf8
+  ).count
   let b64 = size - fixed
   let pad = b64 % 4
   let blob = Data(repeating: 0, count: (b64 - pad) / 4 * 3)
   let text =
-    "{\"base\":{}" + String(repeating: " ", count: pad)
+    "{\"epoch\":\"\(epoch)\",\"base\":{}" + String(repeating: " ", count: pad)
     + ",\"same_as_base\":false,\"deleted\":false,\"blob\":\""
     + blob.base64EncodedString() + "\"}"
   return Data(text.utf8)
@@ -43,7 +45,8 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
     defer { connection.end() }
 
     let limit = Data(
-      putHead("/v1/notes/\(noteA)", contentLength: 4 << 20) + notePutBody(ofSize: 4 << 20))
+      putHead("/v1/notes/\(noteA)", contentLength: 4 << 20)
+        + notePutBody(ofSize: 4 << 20, epoch: s.client.epoch))
     try await connection.send(limit)
     let accepted = try await connection.readResponse()
     #expect(accepted.status == 200, "a 4,194,304-byte body: \(accepted.status) \(accepted.text)")
@@ -52,7 +55,8 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
     // The same connection: the cap reads the body to its end, so it stays for the client's next request.
     let oversized = 4 << 20 + 1
     let over = Data(
-      putHead("/v1/notes/\(noteB)", contentLength: oversized) + notePutBody(ofSize: oversized))
+      putHead("/v1/notes/\(noteB)", contentLength: oversized)
+        + notePutBody(ofSize: oversized, epoch: s.client.epoch))
     try await connection.send(over)
     let refused = try await connection.readResponse()
     #expect(refused.status == 413, "\(refused.status) \(refused.text)")

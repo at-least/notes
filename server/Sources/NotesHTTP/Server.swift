@@ -92,14 +92,16 @@ private struct ConflictAnswer: Encodable {
 
 /// `keyring` is null under its key before the first setup.
 private struct KeyringAnswer: Encodable {
+  var epoch: Epoch
   var keyring: KeyringRow?
 
   private enum CodingKeys: String, CodingKey {
-    case keyring
+    case epoch, keyring
   }
 
   func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(epoch, forKey: .epoch)
     try container.encode(keyring, forKey: .keyring)
   }
 }
@@ -115,19 +117,22 @@ private struct ChangesAnswer: Encodable {
 
 /// The body of a note's PUT. Every field is required: a missing one is no create.
 private struct NotePutBody: Decodable {
+  /// That of the keyring answer the sender acted on, as in the keyring's own put.
+  var epoch: Epoch
   var base: SavedVersions
   var sameAsBase: Bool
   var deleted: Bool
   var blob: Data?
 
   private enum CodingKeys: String, CodingKey {
-    case base, deleted, blob
+    case epoch, base, deleted, blob
     case sameAsBase = "same_as_base"
   }
 
   /// `blob` may be null and may not be missing, which the synthesized one takes for null.
   init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    epoch = try container.decode(Epoch.self, forKey: .epoch)
     base = try container.decode(SavedVersions.self, forKey: .base)
     sameAsBase = try container.decode(Bool.self, forKey: .sameAsBase)
     deleted = try container.decode(Bool.self, forKey: .deleted)
@@ -136,10 +141,12 @@ private struct NotePutBody: Decodable {
 }
 
 private struct KeyringPutBody: Decodable {
+  var epoch: Epoch
   var baseVersion: Int64
   var blob: Data?
 
   private enum CodingKeys: String, CodingKey {
+    case epoch
     case baseVersion = "base_version"
     case blob
   }
@@ -178,6 +185,8 @@ private func refusal(of error: any Error) -> String {
   case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context),
     DecodingError.dataCorrupted(let context):
     switch context.codingPath.first?.stringValue {
+    case "epoch":
+      return "epoch must be the one GET /v1/keyring answered, 1 to 32 characters of a-z and 0-9"
     case "base":
       return
         "base must be an object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1, "
@@ -343,13 +352,15 @@ public struct Server: Sendable {
     let result: WriteResult<SavedVersions, NoteRow>
     do {
       result = try await store.putNote(
-        id: id, base: put.base, sameAsBase: put.sameAsBase, content: content, epoch: epoch,
-        now: now())
+        id: id, base: put.base, sameAsBase: put.sameAsBase, content: content, actedOn: put.epoch,
+        epoch: epoch, now: now())
     } catch StoreError.emptyBlob {
       return .refused(.badRequest, "blob must not be empty")
     } catch StoreError.nothingToPutBack {
       return .refused(
         .badRequest, "same_as_base must be false when base is {} or deleted is true")
+    } catch StoreError.otherEpoch {
+      return actedOnAnotherStart(put.epoch)
     } catch StoreError.noNextNumber {
       return .refused(.badRequest, "\(StoreError.noNextNumber)")
     } catch {
@@ -372,7 +383,7 @@ public struct Server: Sendable {
     } catch {
       return storeFailed("read keyring", error)
     }
-    return .json(.ok, KeyringAnswer(keyring: row))
+    return .json(.ok, KeyringAnswer(epoch: epoch, keyring: row))
   }
 
   private func putKeyring(_ request: Request) async -> Reply {
@@ -387,9 +398,12 @@ public struct Server: Sendable {
     let result: WriteResult<Int64, KeyringRow?>
     do {
       guard let blob = put.blob else { throw StoreError.emptyBlob }
-      result = try await store.putKeyring(base: put.baseVersion, blob: blob)
+      result = try await store.putKeyring(
+        base: put.baseVersion, blob: blob, actedOn: put.epoch, epoch: epoch)
     } catch StoreError.emptyBlob {
       return .refused(.badRequest, "blob is required")
+    } catch StoreError.otherEpoch {
+      return actedOnAnotherStart(put.epoch)
     } catch {
       return storeFailed("write keyring", error)
     }
@@ -403,6 +417,16 @@ public struct Server: Sendable {
         .conflict, Empty(),
         reason: "base_version \(put.baseVersion), stored \(current.version)")
     }
+  }
+
+  /// The refusal of a put whose sender looked at the server before it was started as this one. What it saw may have been
+  /// another database, so nothing of this one is told but its epoch.
+  private func actedOnAnotherStart(_ sent: Epoch) -> Reply {
+    .refused(
+      .preconditionFailed,
+      "epoch \(sent) is another start's, and this one's is \(epoch): nothing was written. "
+        + "GET /v1/keyring again: only where its keyring is still the one this put was made for, send the put again with "
+        + "the epoch of that answer")
   }
 
   /// The request's body as `type`, or the refusal of one that is over the limit, unreadable, more than ASCII or not of that

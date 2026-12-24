@@ -182,11 +182,14 @@ func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     try await withStore(onANewDatabaseAt: path) { store in
+      let epoch = Epoch.make()
       for (id, content) in [("a", NoteContent.living(Data("x".utf8))), ("b", .deleted)] {
         _ = try await store.putNote(
-          id: id, base: .none, sameAsBase: false, content: content, epoch: .make(), now: 0)
+          id: id, base: .none, sameAsBase: false, content: content, actedOn: epoch, epoch: epoch,
+          now: 0)
       }
-      _ = try await store.putKeyring(base: 0, blob: Data("k".utf8))
+      _ = try await store.putKeyring(
+        base: 0, blob: Data("k".utf8), actedOn: epoch, epoch: epoch)
     }
     let lines = KeptLines()
     try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }

@@ -13,29 +13,22 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     changePage(try await c.changes(since: 0)).notes.first?.updatedAt, "no row in changes")
 }
 
-private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
-  (0..<puts).map { i in
-    let id = noteID(i)
-    return (id, Data(#"{"base":{},"same_as_base":false,"deleted":false,"blob":"eA=="}"#.utf8))
-  }
-}
-
 @Test func concurrentPutsAllSucceedAndAllComeBack() async throws {
   try await withServer { s in
     let puts = 16
-    let bodies = createBodies(puts)
+    let ids = (0..<puts).map(noteID)
     try await withThrowingTaskGroup(of: Void.self) { group in
-      for put in bodies {
+      for id in ids {
         group.addTask {
-          let answer = try await s.client.send("PUT", "/v1/notes/\(put.id)", body: put.body)
-          #expect(try Array(answer.versions().values) == [1], "\(put.id): \(answer.text)")
+          let answer = try await s.client.putNote(id: id, base: [:], blob: blobOf("x"))
+          #expect(try Array(answer.versions().values) == [1], "\(id): \(answer.text)")
         }
       }
       try await group.waitForAll()
     }
     let notes = try changePage(try await s.client.changes(since: 0)).notes
     #expect(notes.count == puts)
-    #expect(Set(notes.map(\.id)) == Set(bodies.map(\.id)))
+    #expect(Set(notes.map(\.id)) == Set(ids))
   }
 }
 
@@ -52,7 +45,7 @@ func aWriteIsNotCancelledByItsRequest() async throws {
         // On a connection of the test's own, which is closed at once: URLSession, cancelled, may not have sent anything
         let connection = try RawConnection(
           host: "127.0.0.1", port: try #require(s.client.baseURL.port))
-        let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
+        let body = try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x"))
         let head =
           "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
         try await connection.send(Data(head.utf8) + body)
@@ -95,11 +88,13 @@ func aWriteIsNotCancelledByItsRequest() async throws {
       ("changes", "GET", "/v1/changes?since=0", nil, "read changes"),
       (
         "put note", "PUT", "/v1/notes/\(noteA)",
-        try noteBody(base: [:], deleted: false, blob: blobOf("x")), "write note"
+        try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x")),
+        "write note"
       ),
       ("get keyring", "GET", "/v1/keyring", nil, "read keyring"),
       (
-        "put keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x")),
+        "put keyring", "PUT", "/v1/keyring",
+        try keyringBody(epoch: s.client.epoch, base: 0, blob: blobOf("x")),
         "write keyring"
       ),
     ] {
@@ -123,13 +118,17 @@ func aWriteIsNotCancelledByItsRequest() async throws {
       ("read changes", "GET", "/v1/changes?since=0", nil),
       (
         "write note", "PUT", "/v1/notes/\(noteA)",
-        try noteBody(base: [:], deleted: false, blob: blobOf("x"))
+        try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x"))
       ),
       (
-        "write note", "PUT", "/v1/notes/\(noteA)", try noteBody(base: [:], deleted: true, blob: nil)
+        "write note", "PUT", "/v1/notes/\(noteA)",
+        try noteBody(epoch: s.client.epoch, base: [:], deleted: true, blob: nil)
       ),
       ("read keyring", "GET", "/v1/keyring", nil),
-      ("write keyring", "PUT", "/v1/keyring", try keyringBody(base: 0, blob: blobOf("x"))),
+      (
+        "write keyring", "PUT", "/v1/keyring",
+        try keyringBody(epoch: s.client.epoch, base: 0, blob: blobOf("x"))
+      ),
     ] {
       _ = s.loggedLines()
       _ = try await s.client.send(method, path, body: body)
@@ -160,7 +159,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
       ("read changes", "GET", "/v1/changes?since=0", nil),
       (
         "write note", "PUT", "/v1/notes/\(noteB)",
-        try noteBody(base: [:], deleted: false, blob: blobOf("y"))
+        try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("y"))
       ),
     ] {
       _ = s.loggedLines()
@@ -197,31 +196,39 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
   try await withServer { s in
     let blob = "c2VjcmV0"
     let caddy = "203.0.113.7"
+    let epoch = s.client.epoch
     // The start's own lines
     _ = s.loggedLines()
     for (forwardedFor, method, path, body, want) in [
       (
         "\(caddy)", "PUT", "/v1/notes/\(noteA)",
-        #"{"base":{},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
+        #"{"epoch":"\#(epoch)","base":{},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
         #"^PUT /v1/notes/\#(noteA) 200 \d+ms from 203\.0\.113\.7$"#
       ),
       (
         "\(caddy)", "PUT", "/v1/notes/\(noteA)",
-        #"{"base":{"e1":7},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
+        #"{"epoch":"\#(epoch)","base":{"e1":7},"same_as_base":false,"deleted":false,"blob":"\#(blob)"}"#,
         #"^PUT /v1/notes/\#(noteA) 409 \d+ms from 203\.0\.113\.7: base is behind the row in [0-9a-f]{32} \(none, the row 1\)$"#
       ),
       (
         "\(caddy)", "PUT", "/v1/notes/\(noteA)",
-        #"{"base":{},"same_as_base":true,"deleted":false,"blob":"\#(blob)"}"#,
+        #"{"epoch":"\#(epoch)","base":{},"same_as_base":true,"deleted":false,"blob":"\#(blob)"}"#,
         #"^PUT /v1/notes/\#(noteA) 400 \d+ms from 203\.0\.113\.7: same_as_base must be false when base is \{\} or deleted is true$"#
       ),
       (
-        "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":0,"blob":"\#(blob)"}"#,
+        "\(caddy)", "PUT", "/v1/keyring",
+        #"{"epoch":"\#(epoch)","base_version":0,"blob":"\#(blob)"}"#,
         #"^PUT /v1/keyring 200 \d+ms from 203\.0\.113\.7$"#
       ),
       (
-        "\(caddy)", "PUT", "/v1/keyring", #"{"base_version":3,"blob":"\#(blob)"}"#,
+        "\(caddy)", "PUT", "/v1/keyring",
+        #"{"epoch":"\#(epoch)","base_version":3,"blob":"\#(blob)"}"#,
         #"^PUT /v1/keyring 409 \d+ms from 203\.0\.113\.7: base_version 3, stored 1$"#
+      ),
+      (
+        "\(caddy)", "PUT", "/v1/keyring",
+        #"{"epoch":"another","base_version":1,"blob":"\#(blob)"}"#,
+        #"^PUT /v1/keyring 412 \d+ms from 203\.0\.113\.7: epoch another is another start's, and this one's is \#(epoch): nothing was written\."#
       ),
       (
         "\(caddy)", "GET", "/v1/changes?since=1%0A2", "",
@@ -404,7 +411,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
 @Test func refusalsAreNotHTMLEscaped() async throws {
   try await withServer { s in
     let answer = try await s.client.send(
-      "PUT", "/v1/keyring", body: Data(#"{"base_version":-1,"blob":"eA=="}"#.utf8))
+      "PUT", "/v1/keyring", body: keyringBody(epoch: s.client.epoch, base: -1, blob: blobOf("x")))
     #expect(answer.text == #"{"error":"base_version must be >= 0"}"# + "\n")
   }
 }
@@ -436,15 +443,15 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
     try await withServer(newDatabase: path) { first in
       try await withServer(database: path) { second in
         let servers = [first, second]
-        let bodies = createBodies(32)
+        let ids = (0..<32).map(noteID)
         try await withThrowingTaskGroup(of: Void.self) { group in
-          for (i, put) in bodies.enumerated() {
+          for (i, id) in ids.enumerated() {
             group.addTask {
-              let answer = try await servers[i % 2].client.send(
-                "PUT", "/v1/notes/\(put.id)", body: put.body)
+              let answer = try await servers[i % 2].client.putNote(
+                id: id, base: [:], blob: blobOf("x"))
               #expect(
                 try Array(answer.versions().values) == [1],
-                "create \(put.id) on server \(i % 2): \(answer.text)")
+                "create \(id) on server \(i % 2): \(answer.text)")
             }
           }
           try await group.waitForAll()

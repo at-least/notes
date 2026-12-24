@@ -17,7 +17,8 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   try await withServer { s in
     let answer = try await s.client.keyring()
     #expect(answer.status == 200, "\(answer.status) \(answer.text)")
-    #expect(answer.text == #"{"keyring":null}"# + "\n")
+    let body = try #require(try JSONSerialization.jsonObject(with: answer.body) as? [String: Any])
+    #expect(body["keyring"] is NSNull, "\(answer.text)")
   }
 }
 
@@ -72,8 +73,8 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 @Test func keyringRequiresBlob() async throws {
   try await withServer { s in
     for (name, body) in [
-      ("no blob", try keyringBody(base: 0, blob: nil)),
-      ("an empty blob", try keyringBody(base: 0, blob: Data())),
+      ("no blob", try keyringBody(epoch: s.client.epoch, base: 0, blob: nil)),
+      ("an empty blob", try keyringBody(epoch: s.client.epoch, base: 0, blob: Data())),
     ] {
       let answer = try await s.client.send("PUT", "/v1/keyring", body: body)
       #expect(answer.status == 400, "\(name): \(answer.status) \(answer.text)")
@@ -93,7 +94,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 @Test func keyringPutWithoutItsBaseVersionIsNoSetup() async throws {
   try await withServer { s in
     let answer = try await s.client.send(
-      "PUT", "/v1/keyring", body: Data(#"{"blob":"eA=="}"#.utf8))
+      "PUT", "/v1/keyring", body: Data(#"{"epoch":"\#(s.client.epoch)","blob":"eA=="}"#.utf8))
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
     #expect(answer.refusal == "base_version is required", "\(answer.status) \(answer.text)")
     #expect(try await s.client.keyring().keyring() == nil)
@@ -142,12 +143,12 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     let keyring = "/v1/keyring"
     for (path, body) in [
       (note, "{oops"), (keyring, "{oops"), (note, "null"), (keyring, "null"), (note, "[]"),
-      (note, #"{"base":{"e1":3.5},"same_as_base":false,"deleted":true,"blob":null}"#),
+      (note, #"{"epoch":"e1","base":{"e1":3.5},"same_as_base":false,"deleted":true,"blob":null}"#),
       (
         note,
-        #"{"base":{"e1":9223372036854775808},"same_as_base":false,"deleted":true,"blob":null}"#
+        #"{"epoch":"e1","base":{"e1":9223372036854775808},"same_as_base":false,"deleted":true,"blob":null}"#
       ),
-      (keyring, #"{"base_version":1.5,"blob":"eA=="}"#),
+      (keyring, #"{"epoch":"e1","base_version":1.5,"blob":"eA=="}"#),
     ] {
       let answer = try await s.client.send("PUT", path, body: Data(body.utf8))
       #expect(answer.status == 400, "\(path) \(body): \(answer.status) \(answer.text)")
@@ -209,7 +210,8 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
       let answer = try await s.client.send(
         "PUT", "/v1/notes/\(id)",
         body: Data(
-          #"{"\#(name)":1,"base":{},"same_as_base":false,"deleted":false,"blob":"\/\/\/\/"}"#.utf8))
+          #"{"\#(name)":1,"epoch":"\#(s.client.epoch)","base":{},"same_as_base":false,"deleted":false,"blob":"\/\/\/\/"}"#
+            .utf8))
       #expect(answer.status == 200, "\(name): \(answer.status) \(answer.text)")
     }
     let page = try changePage(try await s.client.changes(since: 0))
@@ -278,7 +280,8 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
       ("PUT", "/healthz", "GET"),
     ] {
       let answer = try await s.client.send(
-        method, path, body: noteBody(base: [:], deleted: false, blob: blobOf("x")))
+        method, path,
+        body: noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x")))
       #expect(answer.status == 405, "\(method) \(path)")
       #expect(
         answer.headers["allow"] == allow,
@@ -307,7 +310,8 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 @Test func eachFieldOfANotesPutIsRequired() async throws {
   try await withServer { s in
     let whole: [String: Any] = [
-      "base": Versions(), "same_as_base": false, "deleted": true, "blob": NSNull(),
+      "epoch": s.client.epoch, "base": Versions(), "same_as_base": false, "deleted": true,
+      "blob": NSNull(),
     ]
     for field in whole.keys.sorted() {
       let body = try JSONSerialization.data(withJSONObject: whole.filter { $0.key != field })
@@ -324,19 +328,19 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     let note = "/v1/notes/\(noteA)"
     for (path, body, words) in [
       (
-        note, #"{"base":{},"same_as_base":null,"deleted":true,"blob":null}"#,
+        note, #"{"epoch":"e1","base":{},"same_as_base":null,"deleted":true,"blob":null}"#,
         "same_as_base must be true or false"
       ),
       (
-        note, #"{"base":{},"same_as_base":false,"deleted":1,"blob":null}"#,
+        note, #"{"epoch":"e1","base":{},"same_as_base":false,"deleted":1,"blob":null}"#,
         "deleted must be true or false"
       ),
       (
-        note, #"{"base":{},"same_as_base":false,"deleted":false,"blob":"%"}"#,
+        note, #"{"epoch":"e1","base":{},"same_as_base":false,"deleted":false,"blob":"%"}"#,
         "blob must be standard base64, or null for a deleted note"
       ),
       (
-        "/v1/keyring", #"{"base_version":"1","blob":"eA=="}"#,
+        "/v1/keyring", #"{"epoch":"e1","base_version":"1","blob":"eA=="}"#,
         "base_version must be an integer >= 0"
       ),
     ] {
@@ -355,7 +359,8 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
     ] {
       let answer = try await s.client.send(
         "PUT", "/v1/notes/\(noteA)",
-        body: Data(#"{"base":\#(base),"same_as_base":false,"deleted":true,"blob":null}"#.utf8))
+        body: Data(
+          #"{"epoch":"e1","base":\#(base),"same_as_base":false,"deleted":true,"blob":null}"#.utf8))
       #expect(
         answer.refusal
           == "base must be an object of epochs, each 1 to 32 characters of a-z and 0-9, and numbers from 1, "
