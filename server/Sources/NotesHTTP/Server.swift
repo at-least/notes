@@ -43,10 +43,11 @@ private struct Reply {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .withoutEscapingSlashes
     // Every answer is a struct of Data, strings and numbers, which JSON holds
-    guard let data = try? encoder.encode(value) else {
-      fatalError("an answer of \(type(of: value)) did not encode as JSON")
+    do {
+      return try encoder.encode(value)
+    } catch {
+      fatalError("an answer of \(type(of: value)) did not encode as JSON: \(error)")
     }
-    return data
   }
 
   static func text(_ status: HTTPResponse.Status, _ text: String) -> Reply {
@@ -537,6 +538,14 @@ private struct ConnectionsTaken: AvailableConnectionsDelegate {
   func isAcceptingNewConnections() -> Bool { open < most }
 }
 
+/// A client's address as a request's log line has it.
+private func named(_ address: SocketAddress?) -> String {
+  guard let address, let ip = address.ipAddress, let port = address.port else {
+    return "an address that is not known"
+  }
+  return "\(ip):\(port)"
+}
+
 /// Listens for the app's requests on `host:port` (0 for a port the system picks) and answers them from `server`.
 /// `listening` is told the port once it is bound.
 public func listen(
@@ -553,11 +562,16 @@ public func listen(
     eventLoopGroup: MultiThreadedEventLoopGroup.singleton,
     logger: logger
   ) { request, responseWriter, channel in
-    let peer = channel.remoteAddress.map { "\($0.ipAddress ?? ""):\($0.port ?? 0)" } ?? ""
-    let response = await server.answer(request, from: peer)
+    let response = await server.answer(request, from: named(channel.remoteAddress))
     try await responseWriter.write(response: response.head, body: response.body)
   } onServerRunning: { channel in
-    await listening(channel.localAddress?.port ?? 0)
+    // What is bound to a host has a port, so there is no way on for a caller without one
+    guard let port = channel.localAddress?.port else {
+      fatalError(
+        "the listening socket has no port: its address is \(channel.localAddress.map { "\($0)" } ?? "not known")"
+      )
+    }
+    await listening(port)
   }
   return Listening(
     group: ServiceGroup(
