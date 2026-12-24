@@ -6064,6 +6064,96 @@ struct AppModelTests {
     _ = await attempt.value
   }
 
+  /// The change gives the session its new password and asks for its commit behind the open's turn, so the row stands still at
+  /// that turn and moves right after it.
+  @Test(arguments: [nil, "pw", "pw2"])
+  func anOpenWhoseTurnComesBetweenAChangesPasswordAndItsCommitOpensTheNote(typed: String?)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    let release = holdTheActs(of: model)
+    let open = Task {
+      if let typed {
+        await model.openLockedNote(id: id, password: typed)
+      } else {
+        await model.openLockedNote(id: id)
+      }
+    }
+    try await waitUntil("the open's turn asked for") { model.actsLeft == 2 }
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the commit's turn asked for") { model.actsLeft == 3 }
+
+    release()
+    await open.value
+    #expect(await attempt.value)
+    #expect(
+      model.detail == .copy(text: "secret"),
+      "the detail stands with \(model.detail?.lockedLine?.failure?.text ?? "no sentence")")
+    let blob = try #require(try await stored(id)?.blob)
+    #expect((try? NotesCrypto.unlockLockedNote(blob, password: "pw2").text) == "secret")
+  }
+
+  /// The new password is typed for the note while the change to it runs, so the note refuses it, and the look at the record
+  /// comes back only once the commit has moved the note.
+  @Test
+  func aPasswordTypedAsTheChangeToItMovesTheNoteOpensIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+    await line.holdNextKeyringRead()
+    let open = Task { await model.openLockedNote(id: id, password: "pw2") }
+    try await waitUntil("the refused open's look at the record") { await line.heldReadCount == 1 }
+    await line.releaseHeldPut()
+    #expect(await attempt.value)
+
+    await line.releaseHeldRead()
+    await open.value
+    #expect(
+      model.detail == .copy(text: "secret"),
+      "the detail stands with \(model.detail?.lockedLine?.failure?.text ?? "no sentence")")
+  }
+
+  /// A note under a password of its own opens under it as this device's change takes the record to another: the look at the
+  /// record refuses the password from before the change, and the session holds the new one by the open's turn.
+  @Test
+  func aNoteOpenedUnderItsOwnPasswordAsAChangeEndsIsMovedToTheNewOne() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "sealed elsewhere")
+    let sealed = try NotesCrypto.sealLockedNote(
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
+    try #require(
+      try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }.isSealed)
+    await model.syncNow()
+    try await waitUntil("the refused open by itself") {
+      model.detail?.lockedLine?.failure == .lockedWithAnotherPassword
+    }
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+    await line.holdNextKeyringRead()
+    let open = Task { await model.openLockedNote(id: id, password: "another password 12") }
+    try await waitUntil("the open's look at the record") { await line.heldReadCount == 1 }
+    await line.releaseHeldPut()
+    #expect(await attempt.value)
+
+    await line.releaseHeldRead()
+    await open.value
+    #expect(model.detail == .copy(text: "sealed elsewhere"))
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(
+      (try? NotesCrypto.unlockLockedNote(blob, password: "pw2").text) == "sealed elsewhere",
+      "the opened note stays on a password that the session does not hold")
+    #expect(model.attentionLine == nil)
+  }
+
   /// The open of a left note under the session's password is refused, and its look at the record comes back only once this
   /// device has changed the password.
   @Test

@@ -454,11 +454,13 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   - Each write that moves a note to another password (the commit, each note's settle, the move at an open below) is one
     act of the chain with its landing (Order), its derivations before it: a key typed meanwhile is written behind it,
     under the key it left. A change works on `notesMovedAtOnce` notes side by side. An open's last look at the row and
-    its showing are one act too, so no such write comes between them; each try of an open derives under the password the
-    session holds by then, and where the row or that password moved meanwhile the open tries once more: under the
-    session's password, and under a typed one where the note refuses that. A row that moves again under the second try
-    ends the open with "Notes couldn't unlock the note. Try again." The write that
-    moves the selected note ends what an open of it said before, or asked for, and the note opens by itself.
+    its showing, or the sentence it ends with, are one act too, so no such write comes between them; each try of an open
+    derives under the password the session holds by then. Where the row moved meanwhile the open tries once more: under
+    the session's password, and under a typed one where the note refuses that. So it does where that password alone
+    moved, but for a note that opened under the one from before, which is shown, and which the change moves or names as
+    any other. A row that moves again under the second try ends the open with "Notes couldn't unlock the note. Try
+    again.", said after that turn. The write that moves the selected note ends what an open of it said before, or asked
+    for, and the note opens by itself.
   - Once a change has moved the notes, a locked note that is there again (an Undo, a key typed as another device's delete
     of it arrived) is looked at when no change runs, by one derivation, and named by the same sentence where it does not
     open under the session's password: it was not there as the notes were moved.

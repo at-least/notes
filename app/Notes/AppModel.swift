@@ -2222,14 +2222,15 @@ final class AppModel {
       let blob = await beginOpen(note.id, generation)
     else { return }
     Task {
-      await finishOpen(note.id, from: blob, with: .session(password), generation)
+      await finishOpen(note.id, from: blob, with: .session(password), held: password, generation)
     }
   }
 
   func openLockedNote(id: String, password: String) async {
     let generation = routeGeneration
+    let held = session?.password
     guard let blob = await beginOpen(id, generation) else { return }
-    await finishOpen(id, from: blob, with: .typed(password), generation)
+    await finishOpen(id, from: blob, with: .typed(password), held: held, generation)
   }
 
   func openLockedNote(id: String) async {
@@ -2237,7 +2238,7 @@ final class AppModel {
     guard let password = session?.password, let blob = await beginOpen(id, generation) else {
       return
     }
-    await finishOpen(id, from: blob, with: .session(password), generation)
+    await finishOpen(id, from: blob, with: .session(password), held: password, generation)
   }
 
   /// The blob an open derives from, or nil when no open begins: one open per note, for the selected note's
@@ -2276,38 +2277,53 @@ final class AppModel {
 
   /// Derives from the row's blob and comes to the row again at its turn. A row or a session's password that moved meanwhile,
   /// by a password change of this device say, is tried once more: under the password the session holds by then, and under
-  /// the typed one where the note refuses that. Moved again, the open ends with a sentence and the Unlock under it tries
-  /// again.
+  /// the typed one where the note refuses that. A row that moves again ends the open with a sentence, and the Unlock under
+  /// it tries again.
+  ///
+  /// `heldBefore` is the session's password as it was before the row was read.
   private func finishOpen(
-    _ id: String, from first: LockedNote, with given: KeyPassword, _ generation: UInt
+    _ id: String, from first: LockedNote, with given: KeyPassword, held heldBefore: String?,
+    _ generation: UInt
   ) async {
     var blob = first
     var password = given
+    var held = heldBefore
     var hasMoved = false
     while true {
-      switch await tryToOpen(id, from: blob, with: password, given: given, generation) {
+      var turn = await tryToOpen(
+        id, from: blob, with: password, given: given, held: held, generation)
+      if case .refused = turn, password == given {
+        guard let end = await refusal(ofTyped: password.text, generation) else { return }
+        // The look at the record ran beside the acts, and a change can have moved the note meanwhile
+        turn = await act { [blob, held] in
+          await self.landRefusal(end, of: id, from: blob, held: held, generation)
+        }
+        .value
+      }
+      switch turn {
       case .opened:
         if case .typed(let typed) = password { await adoptIfRecordTakes(typed, generation) }
         return
       case .ended:
         return
       case .moved(let to):
-        guard !hasMoved else { return landOpen(.moved, of: id, generation) }
-        hasMoved = true
+        // A change gives the session its password before its commit moves the row, whose move is then still to come
+        if to != blob {
+          guard !hasMoved else { return landOpen(.moved, of: id, generation) }
+          hasMoved = true
+        }
         blob = to
-        password = session?.password.map(KeyPassword.session) ?? given
-      case .refused where password != given:
-        password = given
+        held = session?.password
+        password = held.map(KeyPassword.session) ?? given
       case .refused:
-        guard let end = await refusal(ofTyped: password.text, generation) else { return }
-        return landOpen(end, of: id, generation)
+        password = given
       }
     }
   }
 
   private func tryToOpen(
     _ id: String, from blob: LockedNote, with password: KeyPassword, given: KeyPassword,
-    _ generation: UInt
+    held: String?, _ generation: UInt
   ) async -> OpenTurn {
     let opened = await caught {
       try await self.runCrypto {
@@ -2315,26 +2331,27 @@ final class AppModel {
       }
     }
     guard case .typed(let typed) = password, case .success(let (text, key)) = opened,
-      let held = session?.password, held != typed
+      let current = session?.password, current != typed
     else {
       return await act {
-        await self.landTry(opened, of: id, from: blob, with: password, given: given, generation)
+        await self.landTry(
+          opened, of: id, from: blob, with: password, given: given, held: held, generation)
       }
       .value
     }
-    let keyring = await checkRecord(under: held)
-    land(generation, password: Decisions.passwordAfterCheck(keyring, of: .session(held)))
+    let keyring = await checkRecord(under: current)
+    land(generation, password: Decisions.passwordAfterCheck(keyring, of: .session(current)))
     let change =
       keyring == .opens
-      ? await moveOfAnOpenedNote(id, OpenLock(blob: blob, key: key), text, to: held) : nil
+      ? await moveOfAnOpenedNote(id, OpenLock(blob: blob, key: key), text, to: current) : nil
     return await act {
       if let change,
-        let moved = await self.writeMove(change, to: held, opening: text, generation)
+        let moved = await self.writeMove(change, to: current, opening: text, generation)
       {
         return moved
       }
       return await self.landTry(
-        opened, of: id, from: blob, with: password, given: given, generation)
+        opened, of: id, from: blob, with: password, given: given, held: current, generation)
     }
     .value
   }
@@ -2343,8 +2360,53 @@ final class AppModel {
   /// copy shown of a blob that a change had moved would take what is typed next back to the old password.
   private func landTry(
     _ opened: Result<(text: String, key: LockedNoteKey), any Error>, of id: String,
-    from blob: LockedNote, with password: KeyPassword, given: KeyPassword, _ generation: UInt
+    from blob: LockedNote, with password: KeyPassword, given: KeyPassword, held: String?,
+    _ generation: UInt
   ) async -> OpenTurn {
+    if let turn = await turnFromElsewhere(id, than: blob, generation) { return turn }
+    switch opened {
+    case .success(let (text, key)):
+      // Open under the password from before a change, the note is moved by the change's own commit or settle
+      if password.text != held, holdsAnotherPassword(than: held) { return .moved(to: blob) }
+      land(generation) { $0.show(text, openedAs: OpenLock(blob: blob, key: key), for: id) }
+      landOpen(.opened, of: id, generation)
+      return .opened
+    case .failure(let error):
+      logFailure(error)
+      let end = Decisions.openEnd(refusedBy: error)
+      guard end == .wrongPassword else {
+        landOpen(end, of: id, generation)
+        return .ended
+      }
+      guard case .session(let tried) = password, case .session = given else { return .refused }
+      if holdsAnotherPassword(than: tried) { return .moved(to: blob) }
+      landOpen(.refused(adopting: nil), of: id, generation)
+      // Beside the prompt that stands by now, since opening needs no server
+      Task { await checkStaleness(of: tried, refusedBy: id, generation) }
+      return .ended
+    }
+  }
+
+  /// The end of an open whose typed password the note refused, at its turn.
+  private func landRefusal(
+    _ end: OpenEnd, of id: String, from blob: LockedNote, held: String?, _ generation: UInt
+  ) async -> OpenTurn {
+    if let turn = await turnFromElsewhere(id, than: blob, generation) { return turn }
+    if holdsAnotherPassword(than: held) { return .moved(to: blob) }
+    landOpen(end, of: id, generation)
+    return .ended
+  }
+
+  private func holdsAnotherPassword(than password: String?) -> Bool {
+    guard let held = session?.password else { return false }
+    return held != password
+  }
+
+  /// What a try of an open finds at its turn that is not its own: the session gone, or the row gone, unreadable or on
+  /// another blob than `blob`. Nil where the row is as it was read.
+  private func turnFromElsewhere(
+    _ id: String, than blob: LockedNote, _ generation: UInt
+  ) async -> OpenTurn? {
     guard generation == routeGeneration else { return .ended }
     let stored: LockedNote?
     do {
@@ -2358,26 +2420,7 @@ final class AppModel {
       landOpen(.gone, of: id, generation)
       return .ended
     }
-    guard stored == blob else { return .moved(to: stored) }
-    switch opened {
-    case .success(let (text, key)):
-      land(generation) { $0.show(text, openedAs: OpenLock(blob: blob, key: key), for: id) }
-      landOpen(.opened, of: id, generation)
-      return .opened
-    case .failure(let error):
-      logFailure(error)
-      let end = Decisions.openEnd(refusedBy: error)
-      guard end == .wrongPassword else {
-        landOpen(end, of: id, generation)
-        return .ended
-      }
-      guard case .session(let tried) = password, case .session = given else { return .refused }
-      if let held = session?.password, held != tried { return .moved(to: stored) }
-      landOpen(.refused(adopting: nil), of: id, generation)
-      // Beside the prompt that stands by now, since opening needs no server
-      Task { await checkStaleness(of: tried, refusedBy: id, generation) }
-      return .ended
-    }
+    return stored == blob ? nil : .moved(to: stored)
   }
 
   /// How an open the note refused ends, or nil once the session ended.
