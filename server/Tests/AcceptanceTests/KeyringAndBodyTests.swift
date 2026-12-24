@@ -114,10 +114,11 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 
 @Test func updatedAtIsTheWallClock() async throws {
   try await withServer { s in
+    let before = wallClock()
     _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("v1"))
+    let after = wallClock()
     let stamped = try await updatedAt(s.client)
-    let now = wallClock()
-    #expect((now - 30_000...now + 30_000).contains(stamped), "\(stamped) against now \(now)")
+    #expect((before...after).contains(stamped), "\(stamped), put from \(before) to \(after)")
   }
 }
 
