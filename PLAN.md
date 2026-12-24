@@ -92,8 +92,9 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
                         serves until stopped; Run.swift: one start of a program, from its database's opening to its
                         close, with the lines the log says of it
-  Sources/notes/        the deployed executable: constants for the listen address and database path; `usage` in
-                        Words.swift says its words
+  Sources/notes/        the deployed executable
+  Sources/Deployment/   Words.swift: constants for its listen address and database path, and its words, which `usage` says;
+                        a library, so that the tests ask it what words come to before they start the executable
   Sources/RehearsalServer/
                         notes-rehearsal, the server at a port the system picks on a database it is given, which it makes
                         where none is: the app's end-to-end test starts it, which no gate runs; `usage` in main.swift
@@ -104,7 +105,7 @@ server/                 Swift package `notes-server`, built and tested on the mi
                         ServerProgram.swift runs the programs, for what only a process of its own shows
   Tests/NotesStoreTests/
                         the store's unit tests
-  Tests/NotesProgramTests/
+  Tests/DeploymentTests/
                         the unit tests of the deployed executable's words
   Tests/ServerTestSupport/
                         the temporary folder a test is given, removed once the test ends, the store it is given,
@@ -174,7 +175,8 @@ The server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/sr
 deployment's values as constants. Asked with no word, `notes` serves; `notes make-new-database` makes the database and
 ends; any other word but `--trial` is refused, so that nobody starts the deployed server by asking for something else.
 `--trial <database>` is for a test of the very file that is deployed: it takes the place of both values at once, so that no
-trial reaches the deployed database or its port by leaving one out, and as a word it is seen in the call.
+trial reaches the deployed database or its port by leaving one out, and as a word it is seen in the call. The tests'
+harness starts no `notes` whose words come to either (`Start`, ServerProgram.swift).
 At each start under its unit the journal also holds one line from the Swift runtime, `Failed to set thread priority for
 worker thread`: its cooperative thread pool may not raise a thread's priority in a service without `CAP_SYS_NICE`.
 Nothing to act on (measured 2026-12-13 on boss: a program that only awaits prints it too, under a system unit and a

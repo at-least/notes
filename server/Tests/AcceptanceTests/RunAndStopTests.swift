@@ -35,16 +35,16 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
       let path = folder.appendingPathComponent("other.db").path
       try await makeNewDatabase(at: path, log: silentLog)
       // An address of documentation's, which no machine has, and a name that no name server knows
-      for (host, port) in [("127.0.0.1", taken), ("192.0.2.1", 8790), ("a.invalid", 8790)] {
+      for host in ["127.0.0.1", "192.0.2.1", "a.invalid"] {
         let error = await #expect(throws: (any Error).self) {
           try await serveUntilStopped(
-            databaseAt: path, newOneBy: newOneByCommand, host: host, port: port, builtFrom: nil,
+            databaseAt: path, newOneBy: newOneByCommand, host: host, port: taken, builtFrom: nil,
             endsWithItsInput: false,
             on: MultiThreadedEventLoopGroup.singleton, log: silentLog)
         }
         let said = "\(try #require(error))"
-        #expect(said.hasPrefix("cannot listen on \(host):\(port): "), "\(said)")
-        #expect(said.contains("`sudo ss -ltnp 'sport = :\(port)'`"), "\(said)")
+        #expect(said.hasPrefix("cannot listen on \(host):\(taken): "), "\(said)")
+        #expect(said.contains("`sudo ss -ltnp 'sport = :\(taken)'`"), "\(said)")
       }
     }
   }
@@ -117,6 +117,7 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
     try await makeNewDatabase(at: path, log: silentLog)
     let (processes, process) = AsyncStream.makeStream(of: Int32.self)
     let start = Task {
+      defer { process.finish() }
       try await ServerProgram.run(
         database: path,
         started: {
@@ -125,12 +126,13 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
         }
       ) { _ in Issue.record("the test ran, though it was cancelled") }
     }
-    for await process in processes {
-      start.cancel()
-      await #expect(throws: CancellationError.self) { try await start.value }
-      #expect(!isThere(process), "the program was left running")
-      break
-    }
+    let started = await processes.first { _ in true }
+    // Where none came, the start says why
+    if started == nil { try await start.value }
+    let program = try #require(started)
+    start.cancel()
+    await #expect(throws: CancellationError.self) { try await start.value }
+    #expect(!isThere(program), "the program was left running")
   }
 }
 

@@ -14,11 +14,11 @@ import Testing
       #expect(refused.lines.count == 1, "\(refused.log)")
       #expect(refused.log.contains(" serve: no database is at \(path): "), "\(refused.log)")
       #expect(!FileManager.default.fileExists(atPath: path))
+      #expect(
+        refused.log.contains(" `notes make-new-database --trial \(path)` makes one"),
+        "\(refused.log)")
 
-      // The command as that line names it, which is not to make the deployed database
-      let named = try #require(refused.log.firstMatch(of: /`notes ([^`]+)`/), "\(refused.log)")
-      let make = named.1.split(separator: " ").map(String.init)
-      #expect(make == ["make-new-database", "--trial", path])
+      let make = ["make-new-database", "--trial", path]
       let made = try await ServerProgram.ended("notes", make)
       #expect(made.status == 0, "\(made.log)")
       #expect(made.lines.count == 1, "\(made.log)")
@@ -84,8 +84,8 @@ import Testing
     }
   #endif
 
-  /// Which words it refuses, the unit tests of `Words` say. These name a trial's database that is not there: were the last
-  /// one left unread, the program would refuse that, and reach no deployed one.
+  /// Which words it refuses, the unit tests of `Words` say. Were the last one here left unread, the words would come to the
+  /// deployed database, and the harness would not start the program.
   @Test func itRefusesWordsItDoesNotKnowBeforeItOpensAnything() async throws {
     try await withTemporaryFolder { folder in
       let words = ["--trial", folder.appendingPathComponent("copy.db").path, "make-new-database"]
@@ -122,7 +122,9 @@ import Testing
 }
 
 @Test(
-  arguments: [([], "no word"), (["a.db", "--host"], "\"a.db\" \"--host\"")])
+  arguments: [
+    ([], "no word"), (["/no-such-folder/a.db", "--host"], "\"/no-such-folder/a.db\" \"--host\""),
+  ])
 func theRehearsalsProgramSaysTheWordsItWasGivenAndCannotTake(words: [String], said: String)
   async throws
 {

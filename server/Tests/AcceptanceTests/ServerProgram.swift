@@ -1,3 +1,4 @@
+import Deployment
 import Foundation
 import Subprocess
 import Testing
@@ -101,8 +102,18 @@ private struct Start: Sendable {
   /// The program ends with the task that runs it: at a cancellation it is sent SIGTERM, and SIGKILL where that does not end it.
   /// Foundation's Process is no way to start it: with some 1,350 files open, as the tests side by side have, that of Swift
   /// 6.4.3 reads past the end of its list of them, and now and then the whole test process crashes.
+  ///
+  /// The deployed program is asked what its words come to first, by the code it reads them with, and is not started where
+  /// that is the deployed database or port: no test reaches those, also where that code is broken.
   init(_ name: String, _ words: [String]) throws {
     self.name = name
+    if name == "notes", let asked = Words(words),
+      asked.database == databasePath || asked.port == listenPort
+    {
+      throw DidNot(
+        "start notes with \(words), which come to \(asked.database) and the port \(asked.port): a test names a database of its own by --trial"
+      )
+    }
     let program = try builtProgram(named: name).path
     let (orders, order) = AsyncStream.makeStream(of: Order.self)
     self.orders = order

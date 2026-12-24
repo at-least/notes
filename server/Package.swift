@@ -52,10 +52,14 @@ let package = Package(
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
       ],
       swiftSettings: strict),
+    // The deployed program's words and the values it is deployed with, apart from it: the tests start no program whose words
+    // come to those values
+    .target(name: "Deployment", swiftSettings: strict),
     .executableTarget(
       name: "notes",
       dependencies: [
-        "CBuild", "NotesHTTP", "NotesStore", .product(name: "Logging", package: "swift-log"),
+        "CBuild", "Deployment", "NotesHTTP", "NotesStore",
+        .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOPosix", package: "swift-nio"),
       ],
       swiftSettings: strict),
@@ -88,11 +92,11 @@ let package = Package(
       ],
       swiftSettings: strict),
     .testTarget(
-      name: "NotesProgramTests", dependencies: ["notes"], swiftSettings: strict),
+      name: "DeploymentTests", dependencies: ["Deployment"], swiftSettings: strict),
     .testTarget(
       name: "AcceptanceTests",
       dependencies: [
-        "NotesHTTP", "NotesStore", "ServerTestSupport",
+        "Deployment", "NotesHTTP", "NotesStore", "ServerTestSupport",
         .product(name: "OneSQLite", package: "one-sqlite"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),

@@ -1,14 +1,10 @@
 import CBuild
+import Deployment
 import Foundation
 import Logging
 import NIOPosix
 import NotesHTTP
 import NotesStore
-
-/// The one deployment's values, not settings: caddy is the only client, and it reaches the server on the loopback.
-let listenHost = "127.0.0.1"
-let listenPort = 8790
-let databasePath = "/srv/db/notes/notes.db"
 
 /// The deployed server. The gate runs the very file that is deployed on trial, so what it changes there, the database and the
 /// port, is a word of the call.
@@ -29,7 +25,7 @@ struct Notes {
       } else {
         try await serveUntilStopped(
           databaseAt: words.database, newOneBy: words.newDatabaseCommand, host: listenHost,
-          port: words.trialDatabase == nil ? listenPort : 0,
+          port: words.port,
           // notes_revision answers a pointer to a string constant of the binary, which outlives every read of it
           builtFrom: unsafe String(cString: notes_revision()),
           endsWithItsInput: words.trialDatabase != nil, on: MultiThreadedEventLoopGroup.singleton,

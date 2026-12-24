@@ -1,6 +1,5 @@
+import Deployment
 import Testing
-
-@testable import notes
 
 /// The deployed database would be served otherwise, or a new one made in its place, whatever was asked.
 @Test(arguments: [
@@ -13,19 +12,20 @@ func wordsThatNotesDoesNotKnowAreRefused(words: [String]) {
 }
 
 @Test(arguments: [
-  ([], false, "/srv/db/notes/notes.db", "notes make-new-database"),
-  (["make-new-database"], true, "/srv/db/notes/notes.db", "notes make-new-database"),
-  (["--trial", "/a.db"], false, "/a.db", "notes make-new-database --trial /a.db"),
+  ([], false, "/srv/db/notes/notes.db", 8790, "notes make-new-database"),
+  (["make-new-database"], true, "/srv/db/notes/notes.db", 8790, "notes make-new-database"),
+  (["--trial", "/a.db"], false, "/a.db", 0, "notes make-new-database --trial /a.db"),
   (
-    ["make-new-database", "--trial", "/a.db"], true, "/a.db",
+    ["make-new-database", "--trial", "/a.db"], true, "/a.db", 0,
     "notes make-new-database --trial /a.db"
   ),
 ])
 func aTrialsDatabaseIsTheOneThatItsRefusalHasMade(
-  given: [String], makes: Bool, database: String, command: String
+  given: [String], makes: Bool, database: String, port: Int, command: String
 ) throws {
   let words = try #require(Words(given))
   #expect(words.makesNewDatabase == makes)
   #expect(words.database == database)
+  #expect(words.port == port)
   #expect(words.newDatabaseCommand == command)
 }

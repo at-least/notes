@@ -1,6 +1,12 @@
-/// What the program was asked for.
-struct Words {
-  static let usage = """
+/// The one deployment's values, not settings: caddy is the only client, and it reaches the server on the loopback.
+public let listenHost = "127.0.0.1"
+public let listenPort = 8790
+public let databasePath = "/srv/db/notes/notes.db"
+
+/// What the deployed program was asked for. It is no part of the program itself, so that the tests can ask what words come
+/// to before they start it with them.
+public struct Words: Sendable {
+  public static let usage = """
     notes [make-new-database] [--trial <database>]
       no word              serve \(databasePath) on \(listenHost):\(listenPort) until a signal
       make-new-database    make that database, empty, where no file is, and end
@@ -8,10 +14,10 @@ struct Words {
                            system picks, which its log says, and stops once its standard input ends too
     """
 
-  private(set) var makesNewDatabase = false
-  private(set) var trialDatabase: String?
+  public private(set) var makesNewDatabase = false
+  public private(set) var trialDatabase: String?
 
-  init?(_ words: [String]) {
+  public init?(_ words: [String]) {
     var rest = words[...]
     if rest.first == "make-new-database" {
       makesNewDatabase = true
@@ -24,10 +30,13 @@ struct Words {
     guard rest.isEmpty else { return nil }
   }
 
-  var database: String { trialDatabase ?? databasePath }
+  public var database: String { trialDatabase ?? databasePath }
+
+  /// The port it listens on; 0 has the system pick one.
+  public var port: Int { trialDatabase == nil ? listenPort : 0 }
 
   /// The words that make a new database where these serve one.
-  var newDatabaseCommand: String {
+  public var newDatabaseCommand: String {
     "notes make-new-database" + (trialDatabase.map { " --trial \($0)" } ?? "")
   }
 }
