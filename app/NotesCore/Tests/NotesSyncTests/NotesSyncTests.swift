@@ -2142,7 +2142,7 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
   let run = await sync.run()
   #expect(run.end == .serverProblem)
   let line =
-    "a row on versions \(v(1).json) that met note \(id), which waits and whose base \(v(1).json) covers them"
+    "a row on versions \(v(1).json) that met note \(id), which waits on base \(v(1).json): that base covers the row, and a row that meets a waiting note is to be one its base does not cover, as the server takes a put on a base that does; look at the server's answer to the put of this note (409), or, where none was refused, at what decided a page's row for a waiting note (SyncDecisions.pullWrites)"
   #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line) after ") == true)
   #expect(run.copies == [])
   #expect(try await store.notes().map(\.text) == ["mine, typed on"])

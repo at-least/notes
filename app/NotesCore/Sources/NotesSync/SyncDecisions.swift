@@ -88,7 +88,8 @@ struct WalkPage: Equatable, Sendable {
 /// An answer of the server that the contract rules out, with what its line in the log shows of it.
 enum RuledOutAnswer: Error, Equatable {
   case rowOfAnotherNote(asked: String, named: String)
-  /// A refused put's row, as the push of a note that waits is what meets one: the server takes a put whose base covers it.
+  /// A refused put's row: the server takes a put whose base covers it. A page's row meets a waiting note on an empty base
+  /// alone, which covers no saved row.
   case rowCoveredByTheBaseOfAWaitingNote(note: String, base: SavedVersions, row: SavedVersions)
   case pageNamingANoteTwice(note: String)
   /// The page ends behind the point it was asked from, or on it while it says that more follow.
@@ -101,7 +102,7 @@ extension RuledOutAnswer: CustomStringConvertible {
     case .rowOfAnotherNote(let asked, let named):
       "a refused put of note \(asked) answered with the row of note \(named)"
     case .rowCoveredByTheBaseOfAWaitingNote(let note, let base, let row):
-      "a row on versions \(row.json) that met note \(note), which waits and whose base \(base.json) covers them"
+      "a row on versions \(row.json) that met note \(note), which waits on base \(base.json): that base covers the row, and a row that meets a waiting note is to be one its base does not cover, as the server takes a put on a base that does; look at the server's answer to the put of this note (409), or, where none was refused, at what decided a page's row for a waiting note (SyncDecisions.pullWrites)"
     case .pageNamingANoteTwice(let note):
       "a page that names note \(note) twice"
     case .pageThatDoesNotGoOn(let since, let next, let hasMore):
@@ -162,8 +163,9 @@ enum SyncDecisions {
 
   /// What a row of the server makes of the note `read`: a refused put's, or a page's.
   ///
-  /// The base of a note that waits does not cover the row: its push alone meets the row, and the server takes a put whose
-  /// base does. One that came here all the same would stop waiting with its content never sent, so it is refused.
+  /// The base of a note that waits does not cover the row: the server takes a put whose base does, and a page's row is
+  /// decided for a waiting note on an empty base alone, which covers no saved row. One that came here all the same would
+  /// stop waiting with its content never sent, so it is refused.
   ///
   /// `newID` is drawn only for a conflict copy, and a row is opened only when its content is taken or compared.
   static func write(
