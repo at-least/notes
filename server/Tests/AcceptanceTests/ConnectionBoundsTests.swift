@@ -87,7 +87,8 @@ func aStopEndsWithinItsBoundWhateverAClientLeavesUndone(what: String) async thro
 @Test(.timeLimit(.minutes(1)))
 func aSaveThatHasBegunAtTheStopsLongestTimeIsMadeWholeAndTheOneBehindItNotAtAll() async throws {
   let puts = PutsReached()
-  let bounds = ConnectionBounds(longestIdle: .seconds(600), most: 64, longestStop: .seconds(1))
+  // Longer than a save takes from the clock's reading to the writer, and shorter than the 10 seconds it waits for the lock
+  let bounds = ConnectionBounds(longestIdle: .seconds(600), most: 64, longestStop: .seconds(3))
   try await withServer(now: puts.clock, bounds: bounds) { s in
     let clients = [try connection(to: s), try connection(to: s)]
     defer { for client in clients { client.end() } }
