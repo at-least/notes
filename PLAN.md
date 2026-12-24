@@ -378,7 +378,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   forgotten password means the notes stay encrypted; every copy of the keyring blob, in backups included, is
   equally unreadable. Rejected: keeping a recovery wrap — two secrets to record outweighs one recovery path.
 - **Keychain**: the master key's 32 bytes under the service `com.newlix.notesapp`,
-  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, `kSecAttrSynchronizable` false.
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, `kSecAttrSynchronizable` false. A key that replaces another is an
+  update of the item, which names the key alone: the accessibility is the one the add gave.
 
 ### Flows
 

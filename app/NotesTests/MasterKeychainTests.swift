@@ -109,4 +109,43 @@ struct MasterKeychainTests {
     await keychain.save(key)
     #expect(await system.read() == .key(key), "the item still holds the key the save replaced")
   }
+
+  /// The item has its accessibility from its add. Named in an update too, it could have the whole update refused, and the
+  /// next launch would read the key before.
+  @Test
+  func anAddSaysWhenTheItemCanBeReadAndAnUpdateGivesTheKeyAlone() async {
+    struct Given {
+      var added: [(names: Set<String>, accessible: String?)] = []
+      var updated: [Set<String>] = []
+    }
+    defer { system.delete() }
+    let given = OSAllocatedUnfairLock(initialState: Given())
+    let calls = SecItemCalls(
+      add: { item in
+        let names = Set(item.keys)
+        let accessible = item[kSecAttrAccessible as String] as? String
+        given.withLock { $0.added.append((names, accessible)) }
+        return SecItemCalls.system.add(item)
+      },
+      update: { query, attributes in
+        let names = Set(attributes.keys)
+        given.withLock { $0.updated.append(names) }
+        return SecItemCalls.system.update(query, attributes)
+      },
+      copy: SecItemCalls.system.copy)
+    let keychain = MasterKeychain(service: service, calls: calls)
+    await keychain.save(SymmetricKey(size: .bits256))
+    await keychain.save(key)
+
+    let value = kSecValueData as String
+    let calledWith = given.withLock { $0 }
+    #expect(
+      calledWith.updated == [[value], [value]],
+      "the first save's, which finds no item, and the second's")
+    #expect(
+      calledWith.added.map(\.accessible)
+        == [kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String])
+    #expect(calledWith.added.first?.names.contains(value) == true)
+    #expect(await system.read() == .key(key))
+  }
 }

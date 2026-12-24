@@ -74,14 +74,16 @@ actor MasterKeychain {
 
   /// The item takes `key` in one step, so a write that is refused, or that the app does not live to make, leaves the
   /// key before it.
+  ///
+  /// An update names the key alone. The item has its accessibility from its add, and a Keychain that refused the attribute
+  /// in an update would refuse the key with it: each launch would then come up with the key before.
   func save(_ key: SymmetricKey) {
-    let attributes: [String: Any] = [
-      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-      kSecValueData as String: NotesCrypto.bytes(of: key),
-    ]
-    var status = calls.update(baseQuery, attributes)
+    let held: [String: Any] = [kSecValueData as String: NotesCrypto.bytes(of: key)]
+    var status = calls.update(baseQuery, held)
     if status == errSecItemNotFound {
-      status = calls.add(baseQuery.merging(attributes) { _, new in new })
+      var item = baseQuery.merging(held) { _, new in new }
+      item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      status = calls.add(item)
     }
     guard status == errSecSuccess else {
       keychainLog.error(
