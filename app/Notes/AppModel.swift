@@ -942,7 +942,8 @@ final class AppModel {
   private(set) var route: Route = .launching
   /// The wraps of the locked notes that a password change left on the password they were locked with. What is typed into
   /// such a note, an undone delete and a conflict copy of it keep its wrap, so it is named as long as the list has it; a
-  /// move to another password makes another wrap. Outlives the session; a relaunch ends it.
+  /// move to another password makes another wrap. Outlives the session; a relaunch ends it, and so does the move to another
+  /// server, where every locked note is on the password it was locked with.
   private var leftWraps: Set<Data> = []
   /// Whether a password change has moved the locked notes since the launch. No view reads it.
   @ObservationIgnored private var haveNotesMoved = false
@@ -1807,6 +1808,8 @@ final class AppModel {
       _ = try await runCrypto { try NotesCrypto.unlockLockedNote(blob, password: password) }
       leftWraps.remove(blob.wrap)
     } catch {
+      // The device moved to another server meanwhile, where no note is one that a change left
+      guard haveNotesMoved else { return }
       storeLog.error(
         "a change left the locked note \(id, privacy: .public) on the password it was locked with: \(why, privacy: .public)"
       )
@@ -3063,7 +3066,7 @@ final class AppModel {
     await keychain.save(key)
     sessionLog.log("the key of this device is the server's now: every note goes up to it")
     // Every locked note keeps the password it was locked with from here on, and none is one that a change left
-    haveNotesMoved = false
+    (haveNotesMoved, leftWraps) = (false, [])
     land(generation, password: .set(password)) { session in
       session.serverSwitch = nil
       session.status = .idle

@@ -841,13 +841,13 @@ the next Undo or delete), a kept commit's sentence (Crypto, Change Password; sec
 user's), the sentence naming the locked notes a password change left on the old password (red; it names each locked note
 in the list whose blob has the wrap of a left one: what is typed into it, a conflict copy of it and an undone delete
 keep the wrap, and a move to another password, here or on another device, makes another; so a delete, an undo and a pull
-change it with no action of their own; a change that fails leaves it, a relaunch ends it, and it yields to every line
-above), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo
-button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a delete's five
-seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with
-the search field. On a compact width, where the open note covers the list, the same row stands under the open note while
-that shows no lock failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline
-device and a note waiting to sync show nothing; they resolve on their own.
+change it with no action of their own; a change that fails leaves it, a relaunch and the move to another server end it,
+and it yields to every line above), and — for the five seconds after a delete — "Note deleted." (secondary). While an
+undo offer stands, the Undo button sits at the row's trailing edge whatever the words: a sync message that stays up
+never takes a delete's five seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row
+lines up left and right with the search field. On a compact width, where the open note covers the list, the same row
+stands under the open note while that shows no lock failure and no store refusal; a regular width has the list's row
+alone. A healthy sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 

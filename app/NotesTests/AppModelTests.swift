@@ -5504,6 +5504,28 @@ struct AppModelTests {
   }
 
   @Test
+  func theSentenceOfTheNotesAPasswordChangeLeftEndsWithTheMoveToAnotherServer() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let left = try await leftByAChange(model)
+    try await open(.emptied)
+    await model.syncNow()
+    model.askToUseThisServer()
+    model.continueToUseThisServer(.noKeyring)
+    await model.useThisServer(password: "new")
+    #expect(try await stored(left.id)?.isLocked == true)
+    #expect(
+      model.attentionLine == nil,
+      "one locked note is named as on its former password, on a server where every one is")
+    await model.delete(try #require(model.notes.first { $0.id == left.id }))
+    model.undoDelete()
+    await model.settled()
+    try await waitUntil("the end of a look at the note that is back") { model.looksLeft == 0 }
+    #expect(try await stored(left.id)?.isLocked == true)
+    #expect(model.attentionLine == nil, "the note that is back is named as a change's")
+  }
+
+  @Test
   func aPasswordChangeWhoseCommitIsKeptLandsOnceTheDeviceUsesAnotherServer() async throws {
     defer { keychain.delete() }
     let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
