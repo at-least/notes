@@ -2055,8 +2055,9 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
     #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line) after ") == true)
   }
   #expect(
-    String(describing: RuledOutAnswer.refusalOfACoveringBase(note: id, base: v(2), row: v(1)))
-      == "a refused put of note \(id) whose base \(v(2).json) covers the row's versions \(v(1).json)"
+    String(
+      describing: RuledOutAnswer.rowCoveredByTheBaseOfAWaitingNote(note: id, base: v(2), row: v(1)))
+      == "a row on versions \(v(1).json) that met note \(id), which waits and whose base \(v(2).json) covers them"
   )
 }
 

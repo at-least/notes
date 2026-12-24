@@ -88,8 +88,8 @@ struct WalkPage: Equatable, Sendable {
 /// An answer of the server that the contract rules out, with what its line in the log shows of it.
 enum RuledOutAnswer: Error, Equatable {
   case rowOfAnotherNote(asked: String, named: String)
-  /// The server takes a put whose base covers its row.
-  case refusalOfACoveringBase(note: String, base: SavedVersions, row: SavedVersions)
+  /// A refused put's row, as the push of a note that waits is what meets one: the server takes a put whose base covers it.
+  case rowCoveredByTheBaseOfAWaitingNote(note: String, base: SavedVersions, row: SavedVersions)
   case pageNamingANoteTwice(note: String)
   /// The page ends behind the point it was asked from, or on it while it says that more follow.
   case pageThatDoesNotGoOn(since: Int, next: Int, hasMore: Bool)
@@ -100,8 +100,8 @@ extension RuledOutAnswer: CustomStringConvertible {
     switch self {
     case .rowOfAnotherNote(let asked, let named):
       "a refused put of note \(asked) answered with the row of note \(named)"
-    case .refusalOfACoveringBase(let note, let base, let row):
-      "a refused put of note \(note) whose base \(base.json) covers the row's versions \(row.json)"
+    case .rowCoveredByTheBaseOfAWaitingNote(let note, let base, let row):
+      "a row on versions \(row.json) that met note \(note), which waits and whose base \(base.json) covers them"
     case .pageNamingANoteTwice(let note):
       "a page that names note \(note) twice"
     case .pageThatDoesNotGoOn(let since, let next, let hasMore):
@@ -152,41 +152,35 @@ enum SyncDecisions {
     case .applied(let versions):
       return .change(read: sent, .accepted(on: versions), copy: nil)
     case .conflict(let current):
-      // The id is in the authenticated data of what the row holds, and is never the server's to say. And the server takes a
-      // put whose base covers the row
+      // The id is in the authenticated data of what the row holds, and is never the server's to say
       guard current.id == sent.id else {
         throw RuledOutAnswer.rowOfAnotherNote(asked: sent.id, named: current.id)
       }
-      guard !sent.base.covers(current.versions) else {
-        throw RuledOutAnswer.refusalOfACoveringBase(
-          note: sent.id, base: sent.base, row: current.versions)
-      }
-      return try write(ofWaiting: sent, row: current, key: key, timeZone: timeZone, newID: newID)
+      return try write(over: sent, row: current, key: key, timeZone: timeZone, newID: newID)
     }
   }
 
-  /// What a row that the base of a waiting note does not cover makes of it: a refused put's, or a page's.
-  private static func write(
-    ofWaiting read: StoredNote, row: NoteRow, key: SymmetricKey, timeZone: TimeZone,
-    newID: () -> String
-  ) throws(SyncEnd) -> NoteWrite {
-    guard case .live(let blob) = row.content, read.sent.contains(SentHash(of: blob)) else {
-      return try write(over: read, row: row, key: key, timeZone: timeZone, newID: newID)
-    }
-    let isWhatItHolds = read.body == .living(try content(of: blob, row: row, key: key))
-    return .change(
-      read: read, isWhatItHolds ? .accepted(on: row.versions) : .ownSave(on: row.versions),
-      copy: nil)
-  }
-
-  /// What a row of the server makes of the note `read`. The base of one that waits does not cover the row.
+  /// What a row of the server makes of the note `read`: a refused put's, or a page's.
+  ///
+  /// The base of a note that waits does not cover the row: its push alone meets the row, and the server takes a put whose
+  /// base does. One that came here all the same would stop waiting with its content never sent, so it is refused.
   ///
   /// `newID` is drawn only for a conflict copy, and a row is opened only when its content is taken or compared.
   static func write(
     over read: StoredNote, row: NoteRow, key: SymmetricKey, timeZone: TimeZone,
     newID: () -> String
-  ) throws(SyncEnd) -> NoteWrite {
+  ) throws -> NoteWrite {
     func write(_ edit: Edit) -> NoteWrite { .change(read: read, edit, copy: nil) }
+    if read.waiting != .no {
+      guard !read.base.covers(row.versions) else {
+        throw RuledOutAnswer.rowCoveredByTheBaseOfAWaitingNote(
+          note: read.id, base: read.base, row: row.versions)
+      }
+      if case .live(let blob) = row.content, read.sent.contains(SentHash(of: blob)) {
+        let isWhatItHolds = read.body == .living(try content(of: blob, row: row, key: key))
+        return write(isWhatItHolds ? .accepted(on: row.versions) : .ownSave(on: row.versions))
+      }
+    }
     if read.waiting != .edited {
       switch RowStanding(of: row.versions, to: read.base) {
       case .same:
@@ -288,13 +282,9 @@ enum SyncDecisions {
             editedAt: row.updatedAt))
         continue
       }
-      if read.waiting != .no {
-        // Its push meets the row. A delete of a note on no version leaves nothing to push, so that one meets it here
-        guard read.base.isEmpty else { continue }
-        writes.append(
-          try write(ofWaiting: read, row: row, key: key, timeZone: timeZone, newID: newID))
-        continue
-      }
+      // The push of one that waits meets the row. A delete of a note on no version leaves nothing to push, so that one
+      // meets it here
+      guard read.waiting == .no || read.base.isEmpty else { continue }
       let write = try write(over: read, row: row, key: key, timeZone: timeZone, newID: newID)
       if case .change(_, .stand(on: read.base), nil) = write { continue }
       writes.append(write)

@@ -282,13 +282,28 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
     for versions in [base, older] {
       for content in [there, .deleted, .live(sent)] {
         #expect(
-          throws: RuledOutAnswer.refusalOfACoveringBase(
+          throws: RuledOutAnswer.rowCoveredByTheBaseOfAWaitingNote(
             note: noteID, base: read.base, row: versions), "\(read.waiting)"
         ) {
           try answered(read, .conflict(current: row(versions, content)))
         }
       }
     }
+  }
+}
+
+/// Whoever asks for the decision. Its text sealed under another password would never go up, as the note would stop waiting,
+/// or would go up as the version it was not made from.
+@Test(arguments: [Waiting.edited, .rewrapped, .lost])
+func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) throws {
+  let read = note(.living(.locked(try lockHere)), waiting)
+  for versions in [base, older] {
+    let refusal = #expect(throws: RuledOutAnswer.self) {
+      try met(read, by: row(versions, sealed(lockThere)))
+    }
+    #expect(
+      refusal
+        == .rowCoveredByTheBaseOfAWaitingNote(note: noteID, base: read.base, row: versions))
   }
 }
 
