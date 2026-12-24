@@ -179,25 +179,28 @@ devices.
 ```sql
 CREATE TABLE notes (
   id          TEXT PRIMARY KEY,
-  save_number INTEGER NOT NULL,         -- the number of the note's last save: it rises at each accepted put, and is the
+  save_number INTEGER NOT NULL CHECK (save_number >= 1),
+                                        -- the number of the note's last save: it rises at each accepted put, and is the
                                         -- key of revisions. After an ordinary save it is the number versions has under
                                         -- that save's epoch; after one with same_as_base, which leaves versions as
                                         -- base, it belongs to none of them, though it may be equal to one
   versions    TEXT NOT NULL,            -- the JSON object, its keys sorted
   seq         INTEGER NOT NULL UNIQUE,  -- global change counter; max(seq)+1 inside the write transaction
-  deleted     INTEGER NOT NULL,         -- 0/1
-  blob        BLOB,                     -- NULL exactly when deleted = 1
-  updated_at  INTEGER NOT NULL          -- unix ms, server clock
+  deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+  blob        BLOB CHECK (length(blob) > 0),
+  updated_at  INTEGER NOT NULL,         -- unix ms, server clock
+  CHECK ((blob IS NULL) = (deleted = 1))
 );
 CREATE TABLE revisions (                -- append-only; write-only in v1, read by hand with sqlite3 (a revision is put
                                         -- back by a PUT, below). Kept because hourly snapshots miss edits made within
                                         -- the hour.
   note_id     TEXT NOT NULL,
-  save_number INTEGER NOT NULL,
-  deleted     INTEGER NOT NULL,
-  blob        BLOB,
+  save_number INTEGER NOT NULL CHECK (save_number >= 1),
+  deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+  blob        BLOB CHECK (length(blob) > 0),
   created_at  INTEGER NOT NULL,
-  PRIMARY KEY (note_id, save_number)
+  PRIMARY KEY (note_id, save_number),
+  CHECK ((blob IS NULL) = (deleted = 1))
 );
 CREATE TABLE keyring (
   id         INTEGER PRIMARY KEY CHECK (id = 1),

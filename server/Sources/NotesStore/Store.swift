@@ -164,22 +164,24 @@ public final class Store: Sendable {
     """
     CREATE TABLE notes (
       id          TEXT PRIMARY KEY,
-      save_number INTEGER NOT NULL,
+      save_number INTEGER NOT NULL CHECK (save_number >= 1),
       versions    TEXT NOT NULL,
       seq         INTEGER NOT NULL UNIQUE,
-      deleted     INTEGER NOT NULL,
-      blob        BLOB,
-      updated_at  INTEGER NOT NULL
+      deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+      blob        BLOB CHECK (length(blob) > 0),
+      updated_at  INTEGER NOT NULL,
+      CHECK ((blob IS NULL) = (deleted = 1))
     )
     """,
     """
     CREATE TABLE revisions (
       note_id     TEXT NOT NULL,
-      save_number INTEGER NOT NULL,
-      deleted     INTEGER NOT NULL,
-      blob        BLOB,
+      save_number INTEGER NOT NULL CHECK (save_number >= 1),
+      deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+      blob        BLOB CHECK (length(blob) > 0),
       created_at  INTEGER NOT NULL,
-      PRIMARY KEY (note_id, save_number)
+      PRIMARY KEY (note_id, save_number),
+      CHECK ((blob IS NULL) = (deleted = 1))
     )
     """,
     """

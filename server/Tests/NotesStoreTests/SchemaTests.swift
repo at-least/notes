@@ -33,7 +33,8 @@ func aLivingRowWithItsBlobAndADeletedOneWithNoneAreTaken(deleted: String, blob: 
   async throws
 {
   #expect(
-    try await refusal(of: "INSERT INTO notes VALUES ('a', 1, '{}', 1, \(deleted), \(blob), 1)") == nil)
+    try await refusal(of: "INSERT INTO notes VALUES ('a', 1, '{}', 1, \(deleted), \(blob), 1)")
+      == nil)
   #expect(
     try await refusal(of: "INSERT INTO revisions VALUES ('a', 1, \(deleted), \(blob), 1)") == nil)
 }
