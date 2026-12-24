@@ -453,7 +453,12 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     and that a later pull brings, is not named.
   - Each write that moves a note to another password (the commit, each note's settle, the move at an open below) is one
     act of the chain with its landing (Order), its derivations before it: a key typed meanwhile is written behind it,
-    under the key it left. A change works on `notesMovedAtOnce` notes side by side.
+    under the key it left. A change works on `notesMovedAtOnce` notes side by side. An open's last look at the row and
+    its showing are one act too, so no such write comes between them; each try of an open derives under the password the
+    session holds by then, and where the row or that password moved meanwhile the open tries once more: under the
+    session's password, and under a typed one where the note refuses that. A row that moves again under the second try
+    ends the open with "Notes couldn't unlock the note. Try again." The write that
+    moves the selected note ends what an open of it said before, or asked for, and the note opens by itself.
   - Once a change has moved the notes, a locked note that is there again (an Undo, a key typed as another device's delete
     of it arrived) is looked at when no change runs, by one derivation, and named by the same sentence where it does not
     open under the session's password: it was not there as the notes were moved.
@@ -463,7 +468,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     blob it opened, the copy taking the new blob and key. It is no longer left, and the sentence ends with the last
     one. A keyring that refuses the session's password drops it (the typed one is then adopted as any typed open's
     is); that answer, any other but one that opens, and a seal or write that fails leave the note open on the blob
-    it had; a row that moved meanwhile opens nothing and says "Notes couldn't unlock the note. Try again."
+    it had. The write looks at the session's password at its turn, so a note is never moved to one that a change of this
+    device has replaced since. A row or a session's password that moved meanwhile is tried once more, as at any open.
 - **A server without this device's notes**: every sync first `GET /v1/keyring`. No keyring there, or one whose `keyID`
   is not the Keychain key's, is no proof that the notes are gone: the server may have opened another database. The sync
   ends before it wrote or sent anything, and the device keeps its key, its session and its open notes. The attention
@@ -898,23 +904,23 @@ alone. A healthy sync, an offline device and a note waiting to sync show nothing
   a newer version of Notes. Update Notes on this device to open it." and keeps the typing. Opening is local crypto: no
   open waits on the server, offline or with the keyring unreadable or damaged. A password a typed open succeeds with
   becomes the session's only while the session holds none and only once the keyring opens under it (one read and one KDF
-  after the note is already open; offline it is not adopted): a password that opens one note is not the account's
-  by that alone. A typed password the note refuses is checked the same way (no read when it is the session's own):
-  one the keyring opens under says "This note wasn't locked with your current password. Enter the password it was
-  locked with." and is adopted if the session holds none; one the keyring refuses is the wrong-password sentence.
-  A keyring that cannot say keeps the typing and says why, never that the password is incorrect: out of reach
-  "Notes can't reach the server. Connect to your tailnet and try again.", one that does not parse the keyring sentence
-  (Flows), any other failure "Notes couldn't unlock the note. Try again." Both refusal sentences empty the field. An
-  open with the session's password keeps it on the format error. Refused by the note's blob, the detail stands at once
-  the prompt for the password it was locked with, under "This note wasn't locked with your current password. Enter the
-  password it was locked with.", a later typo in it included. One keyring read runs beside it only to tell whether the
-  session's password is stale: a keyring that refuses it drops the session's password and, while the prompt still says
-  the sentence above, turns it to "Your password was changed on another device. Enter that password to continue."; any
-  other answer changes nothing. A refusal of the session's password by the keyring on a seal is never a typing mistake
-  either: it says the changed-on-another-device sentence, and a Lock press refused that way opens the lock sheet with
-  the sentence and its field while its note is still selected; with the selection moved, the sentence stands as the
-  press's line for its note. A wrong password typed into the lock sheet refuses the typed one alone: the field is
-  emptied and a password the session already holds stays.
+  after the note is already open; offline it is not adopted): a password that opens one note is not the account's by
+  that alone. A typed password the note refuses is checked the same way (no read when it is the session's own): one the
+  keyring opens under says "This note wasn't locked with your current password. Enter the password it was locked with."
+  and is adopted if the session holds none; one the keyring refuses is the wrong-password sentence. A keyring that
+  cannot say keeps the typing and says why, never that the password is incorrect: out of reach "Notes can't reach the
+  server. Connect to your tailnet and try again.", one that does not parse the keyring sentence (Flows), any other
+  failure "Notes couldn't unlock the note. Try again." Both refusal sentences empty the field. An open with the
+  session's password keeps it on the format error. Refused by the note's blob, the detail stands at once the prompt for
+  the password it was locked with, under "This note wasn't locked with your current password. Enter the password it was
+  locked with.", a later typo in it included. One keyring read runs beside it only to tell whether the session's
+  password is stale: a keyring that refuses it drops the session's password and, while the prompt still says the
+  sentence above and the session holds no other password by then, turns it to "Your password was changed on another
+  device. Enter that password to continue."; any other answer changes nothing. A refusal of the session's password by
+  the keyring on a seal is never a typing mistake either: it says the changed-on-another-device sentence, and a Lock
+  press refused that way opens the lock sheet with the sentence and its field while its note is still selected; with the
+  selection moved, the sentence stands as the press's line for its note. A wrong password typed into the lock sheet
+  refuses the typed one alone: the field is emptied and a password the session already holds stays.
 - The editor's first line and the Preview's start at one top and left edge, in the same body font: neither view
   keeps an inset of its own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
