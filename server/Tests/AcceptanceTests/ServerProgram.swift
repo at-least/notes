@@ -82,6 +82,16 @@ struct ServerProgram: Sendable {
   #endif
 }
 
+/// The line by which a program itself says that it listens, or nil where `log` has not come to it: the first whole line of
+/// its own from the framework's `listening on` line on, whatever it says. The framework logs that line once the socket is
+/// bound and then has the program say its own, before it takes a connection (Hummingbird's Server.swift, 2.29.0), so none
+/// but the framework's own come between the two.
+func ownLineOfListening(in log: String) -> Substring? {
+  log.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+    .drop { !$0.contains("listening on") }
+    .first { !$0.contains("[HummingbirdCore]") }
+}
+
 /// A program that was started, its log as it comes and its end.
 private struct Start: Sendable {
   enum Order { case sendSIGTERM, endInput }
@@ -91,11 +101,8 @@ private struct Start: Sendable {
     let process: Int32
     let log: String
 
-    /// Its whole lines that say it listens: the framework's own, which comes first, and the program's.
-    var linesOfListening: [Substring] {
-      log.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
-        .filter { $0.contains("listening on") }
-    }
+    /// Whether a line says that it listens, the framework's or its own.
+    var listens: Bool { log.contains("listening on") }
   }
 
   let name: String
@@ -147,8 +154,8 @@ private struct Start: Sendable {
     }
   }
 
-  /// Returns what the program says of itself once it listens. `started` is given its process once it has one. A line of its
-  /// own that says so in other words than wanted is thrown with the log: the program serves on, and no other would come.
+  /// Returns what the program says of itself once it listens. `started` is given its process once it has one. Where its own
+  /// line of that reads otherwise than wanted, it is thrown with the log: the program serves on, and no other would come.
   func untilItListens(_ started: (_ process: Int32) async -> Void) async throws
     -> (process: Int32, epoch: String, port: Int)
   {
@@ -156,7 +163,7 @@ private struct Start: Sendable {
     for await course in courses {
       if !isStarted { await started(course.process) }
       isStarted = true
-      if let line = course.linesOfListening.first(where: { !$0.contains("[HummingbirdCore]") }) {
+      if let line = ownLineOfListening(in: course.log) {
         guard
           let said = line.firstMatch(
             of: /epoch ([0-9a-f]{32}) listening on 127\.0\.0\.1:(\d+)(,|$)/),
@@ -176,7 +183,7 @@ private struct Start: Sendable {
 
   /// Returns the log once the program listens, or nil once it closed its log and never did.
   func logOnceItListens() async -> String? {
-    for await course in courses where !course.linesOfListening.isEmpty {
+    for await course in courses where course.listens {
       return course.log
     }
     return nil
@@ -201,14 +208,19 @@ private struct Start: Sendable {
   }
 }
 
-/// Why no test may start the program `name` with `words`, or nil where one may. What the words of `notes` come to is asked of
-/// the code it reads them with: where that is the deployed database or port none starts it, also where that code is broken.
+/// Why no test may start the program `name` with `words`, or nil where one may. No program is given the deployed database's
+/// path, as one may make a database where none is. What the words of `notes` come to is asked of the code it reads them with:
+/// where that is the deployed database or port none starts it, also where that code is broken.
 func refusalToStart(_ name: String, with words: [String]) -> String? {
-  // Words that it does not take have it end before it opens anything
-  guard name == "notes", let asked = Words(words) else { return nil }
   guard let deployed = Words([]) else {
+    return "`Words([])` is refused, so which database and port are the deployed ones is not known"
+  }
+  // Words that notes does not take have it end before it opens anything
+  let asked = name == "notes" ? Words(words) : nil
+  guard let asked else {
+    guard words.contains(where: { $0.contains(deployed.database) }) else { return nil }
     return
-      "notes takes no word no longer, so which database and port are the deployed ones is not known"
+      "\(words) hold the deployed server's database, \(deployed.database): a test names a database of its own"
   }
   guard asked.database == deployed.database || asked.port == deployed.port else { return nil }
   return

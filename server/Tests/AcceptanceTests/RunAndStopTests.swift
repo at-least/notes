@@ -109,7 +109,7 @@ func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
 }
 
 /// Of this suite's own harness. It starts nothing: on the day the refusal is gone, a start would be the deployed server's.
-@Test func noTestIsGivenNotesToStartWithWordsThatComeToTheDeployedDatabaseOrPort() throws {
+@Test func noTestIsGivenAProgramToStartWithWordsThatComeToTheDeployedDatabaseOrPort() throws {
   let deployed = try #require(Words([]))
   for words in [[], ["make-new-database"]] {
     let refusal = try #require(refusalToStart("notes", with: words), "\(words) may start notes")
@@ -124,6 +124,26 @@ func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
     #expect(refusalToStart("notes", with: words) == nil)
   }
   #expect(refusalToStart("notes-rehearsal", with: []) == nil)
+  #expect(refusalToStart("notes-rehearsal", with: ["/a.db", "127.0.0.1"]) == nil)
+  // It would make its database there, where none is
+  let ofTheRehearsal = try #require(
+    refusalToStart("notes-rehearsal", with: [deployed.database, "127.0.0.1"]),
+    "notes-rehearsal may start with the deployed database")
+  #expect(ofTheRehearsal.contains(" hold the deployed server's database, \(deployed.database): "))
+}
+
+/// Of this suite's own harness: a test waits for this line, and a server that says it in other words serves on and says no
+/// other.
+@Test func theLineByWhichAProgramListensIsTheOneAfterTheFrameworksWhateverItSays() {
+  let before = "info notes: [NotesStore] opened the database at /a.db\n"
+  let frameworks = "info notes: [HummingbirdCore] Server started and listening on 127.0.0.1:1\n"
+  #expect(ownLineOfListening(in: before) == nil)
+  #expect(ownLineOfListening(in: before + frameworks) == nil)
+  #expect(ownLineOfListening(in: before + frameworks + "info notes: serv") == nil)
+  for own in ["info notes: [NotesHTTP] serving at 1", "epoch 9f listening on 127.0.0.1:1", ""] {
+    #expect(ownLineOfListening(in: before + frameworks + own + "\nlater\n") == own[...])
+  }
+  #expect(ownLineOfListening(in: before + "epoch 9f listening on 127.0.0.1:1\n") != nil)
 }
 
 private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }
