@@ -30,7 +30,9 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-log.git", exact: "1.18.0"),
     // the server's run and stop: a service group takes a signal and shuts every service down gracefully
     .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", exact: "2.13.0"),
-    // the programs that the tests start: Swift's own way to run one, and AcceptanceTests alone takes it
+    // the programs that the tests start, and AcceptanceTests alone takes it. ProcessRunner, by which checks/ starts its own,
+    // takes a program's input as the path of a file and gives what it wrote once it ended: these tests hold an input open and
+    // close it, and read a log as it comes
     .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.3"),
   ],
   targets: [
