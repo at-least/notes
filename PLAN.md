@@ -698,15 +698,15 @@ Where the note is there again by then (another device's edit met the delete, and
 and what the delete took becomes a conflict copy, a locked one for a locked note, unless the note holds the same: the
 versions do not say whether it was made from the text that was deleted.
 
-**Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
-with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
-next sync handles it. This is the only protection against sync overwriting typing, so it applies to every rule below.
-Five writes are not guarded by `revision`, and none touches content: an accepted push whose guard refused it, and the
-answer that shows this device's own save, move `base` alone on a row still on the sent base (Push); the hash of a blob
-about to go up is written into `sent` by the transaction that reads the note, and a refused blob's is taken out; and the
-resync sweep's conditions (living, not waiting, uploaded) are read in the write
-itself. A page is decided inside the transaction that writes it, so no write of the app's comes between: a note it put
-there while the page was on its way meets the row.
+**Guarded writes**: what an answer to a put makes of a note is written by `UPDATE … WHERE id = ? AND revision = ?`, with
+the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the next sync
+handles it. This is the only protection of what is typed while a push is on its way, so it applies to every rule below
+for the answer of a put. A page needs none: it is decided inside the transaction that writes it, so no write of the
+app's comes between, and a note the app put there while the page was on its way meets the row. Five writes are not
+guarded by `revision`, and none touches content: an accepted push whose guard refused it, and the answer that shows this
+device's own save, move `base` alone on a row still on the sent base (Push); the hash of a blob about to go up is
+written into `sent` by the transaction that reads the note, and a refused blob's is taken out; and the resync sweep's
+conditions (living, not waiting, uploaded) are read in the write itself.
 
 `Sync` is an actor; one sync runs at a time. The app gives it the device's locale and calendar, whose time zone dates
 the undecryptable sentence and the line of a sync's conflict copy. A sync is: keyring check (Flows, A server without
@@ -779,9 +779,10 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   waits, and so does a note whose delete went up and was undone meanwhile: left on the sent base, its next push would
   meet this device's own upload.
 - 409: the decision above. Written, it empties `sent`; one whose write the app's own beat leaves it.
-- What empties `sent` is one of these two, or a page's row decided for a note with an empty base; a 400 or a 413 takes out the hash of the blob it refused and no other; any
-  other end leaves it, as the server may hold the blob. The newest `sentKept` stay: a save forgotten that way would be
-  met as another device's text, at the cost of a conflict copy, a plain one where the note was locked since that save.
+- What empties `sent` is one of these two, or a page's row decided for a note with an empty base; a 400 or a 413 takes
+  out the hash of the blob it refused and no other; any other end leaves it, as the server may hold the blob. The newest
+  `sentKept` stay: a save forgotten that way would be met as another device's text, at the cost of a conflict copy, a
+  plain one where the note was locked since that save.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
   continue with the next note. A sentence names a note by its title, by at most `mostShownOfATitle` characters of it
   with "…" after a cut: the first line of a note too large to sync may be all of it.
