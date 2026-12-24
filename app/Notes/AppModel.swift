@@ -937,6 +937,8 @@ final class AppModel {
   private var lastAct: Task<Void, Never>?
   /// The acts asked for that have not ended: no view reads it.
   @ObservationIgnored private(set) var actsLeft = 0
+  /// The looks at a note or at the record that run beside the acts and have not ended: no view reads it.
+  @ObservationIgnored private(set) var looksLeft = 0
   /// The note of each edit whose write has not ended, in the session's typing or not: one typed as the session had ended,
   /// or into an open copy that a sync closed since, is not. No view reads it.
   @ObservationIgnored private var editsToWrite: [String] = []
@@ -1771,16 +1773,15 @@ final class AppModel {
   /// not find it.
   private func lookAtTheNoteThatIsBack(_ id: String, _ generation: UInt) {
     guard haveNotesMoved else { return }
-    // No act: a change that is moving the notes has acts of its own to run first
-    Task {
-      await waitForTheChange()
-      guard generation == routeGeneration, let password = session?.password else {
+    beside {
+      await self.waitForTheChange()
+      guard generation == self.routeGeneration, let password = self.session?.password else {
         storeLog.error(
           "note \(id, privacy: .public) is back, and the session's password is gone that would tell whether a change left it"
         )
         return
       }
-      await nameIfLeft(id, under: password, "it was not there as the change moved the notes")
+      await self.nameIfLeft(id, under: password, "it was not there as the change moved the notes")
     }
   }
 
@@ -1900,6 +1901,15 @@ final class AppModel {
       actsLeft -= 1
     }
     return asked
+  }
+
+  /// Runs `look` beside the acts: it can wait for the server, or for a password change that has acts of its own to run.
+  private func beside(_ look: @escaping @MainActor () async -> Void) {
+    looksLeft += 1
+    Task {
+      await look()
+      looksLeft -= 1
+    }
   }
 
   /// Runs an act that can fail, and returns once it ended.
@@ -2513,7 +2523,7 @@ final class AppModel {
       if holdsAnotherPassword(than: tried) { return .moved(to: blob) }
       landOpen(.refused(adopting: nil), of: id, generation)
       // Beside the prompt that stands by now, since opening needs no server
-      Task { await checkStaleness(of: tried, refusedBy: id, generation) }
+      beside { await self.checkStaleness(of: tried, refusedBy: id, generation) }
       return .ended
     }
   }

@@ -5447,8 +5447,7 @@ struct AppModelTests {
     await model.delete(try #require(model.selectedNote))
     model.undoDelete()
     await model.settled()
-    // Nothing shows that the look at the note that is back found nothing to name: it is a derivation
-    try await Task.sleep(for: .seconds(1))
+    try await waitUntil("the end of the look at the note that is back") { model.looksLeft == 0 }
     #expect(model.attentionLine == nil, "a note that kept its password is named as a change's")
     let blob = try #require(try await stored(id)?.blob)
     #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
@@ -6576,8 +6575,7 @@ struct AppModelTests {
     }
 
     await line.releaseHeldRead()
-    // No reading shows the end of the look, so the detail is read once its derivation cannot be running
-    try await Task.sleep(for: .seconds(2))
+    try await waitUntil("the end of each open's look at the record") { model.looksLeft == 0 }
     #expect(model.detail?.lockedLine?.failure == .lockedWithAnotherPassword)
     #expect(model.hasVerifiedPassword)
   }
@@ -6978,11 +6976,15 @@ struct AppModelTests {
   func anUndoWhoseOfferEndsBeforeItsTurnBringsTheNoteBack() async throws {
     defer { keychain.delete() }
     let model = try await launched(waits: Self.shortWaits)
+    let next = try await noted(model, "deleted next")
     let id = try await noted(model, "typed")
     await model.delete(try #require(model.selectedNote))
     let release = holdTheActs(of: model)
     model.undoDelete()
-    try await Task.sleep(for: Self.shortWaits.undoOffer * 2)
+    // The later delete's offer has the later timer, whose end shows
+    await model.delete(try #require(model.notes.first { $0.id == next }))
+    try #require(model.undoOffer != nil)
+    try await waitUntil("the end of the later offer") { model.undoOffer == nil }
     release()
     await model.settled()
     #expect(try await stored(id)?.text == "typed")
