@@ -34,17 +34,27 @@ public struct Note: Identifiable, Sendable, Equatable {
   /// A line that reads blank that way (`[](url)`) stays as written. Sync's sentences and the conflict copy's line
   /// quote this same name.
   ///
-  /// - Complexity: O(n) in the length of the text.
+  /// - Complexity: O(n) in the length of the text up to the end of that line.
   public static func title(of text: String?) -> String {
-    guard let text else { return "New Note" }
-    for line in text.split(whereSeparator: \.isNewline) {
-      let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty {
-        let plain = InlineMarkdown.plain(line: trimmed)
-        return plain.isEmpty ? trimmed : plain
-      }
+    title(of: text, readingOfItsLine: .max)
+  }
+
+  /// The title as the first `most` characters of its line give it. A marker whose other end is past them stays as written.
+  static func title(of text: String?, readingOfItsLine most: Int) -> String {
+    guard let text,
+      // Every newline is one of the set
+      let start = text.unicodeScalars.firstIndex(where: {
+        !CharacterSet.whitespacesAndNewlines.contains($0)
+      })
+    else { return "New Note" }
+    var read = 0
+    let line = text[start...].prefix { character in
+      read += 1
+      return read <= most && !character.isNewline
     }
-    return "New Note"
+    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    let plain = InlineMarkdown.plain(line: trimmed)
+    return plain.isEmpty ? trimmed : plain
   }
 
   /// The one way a note's edit date is written: the list's row, the left-notes sentence and sync's sentences name

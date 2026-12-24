@@ -382,6 +382,7 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
   #expect(title("\n \nsecond") == "second")
   #expect(title("first\r\nsecond") == "first")
   #expect(title("  spaced  \nsecond") == "spaced")
+  #expect(title("\u{2028}\u{B}\u{3000}first\u{2029}second") == "first")
   #expect(title("") == "New Note")
   #expect(title("\n \n") == "New Note")
   #expect(title(nil) == "New Note")
@@ -394,6 +395,22 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
   #expect(title("# Trip **plan**\nbody") == "Trip plan")
   #expect(title("see [maps](https://example.com)") == "see maps")
   #expect(title("[](https://example.com)\nbody") == "[](https://example.com)")
+}
+
+/// The marker that stays shows where the reading of the line ended.
+@Test func aTitleIsReadNoFurtherIntoItsLineThanAsked() {
+  func title(_ text: String, _ most: Int) -> String {
+    Note.title(of: text, readingOfItsLine: most)
+  }
+  #expect(title("\n  **plan** of a trip\nbody", 6) == "**plan")
+  #expect(title("\n  **plan** of a trip\nbody", 8) == "plan")
+  #expect(title("**plan**\nbody", 100) == "plan")
+  let mostRead = RefusedNote.mostReadOfALine
+  let line = "**\(String(repeating: "x", count: mostRead - 4))**"
+  let note = StoredNote(
+    id: "", body: .living(.text(line + "x")), updatedAt: 1, base: .none, waiting: .edited, sent: [],
+    typedCopy: nil, revision: 1)
+  #expect(RefusedNote(note) == .titled(String(line.dropFirst(2).dropLast(2))))
 }
 
 @Test func aLineStartingWithASpaceKeepsIt() {

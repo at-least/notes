@@ -1425,6 +1425,30 @@ private final class ConflictsFirst: NotesAPI {
   #expect(try #require(try await store.note(id: id)).isWaiting)
 }
 
+/// What the person is to do stands after the name, and would be out of sight behind a whole line of such a note. The
+/// second character is written as two.
+@Test(.temporaryFolder, arguments: [("x", 3_000_000), ("x", 61), ("e\u{301}", 61), ("x", 60)])
+func aRefusedNoteWithALongFirstLineIsNamedByItsBeginning(character: String, length: Int)
+  async throws
+{
+  let text = String(repeating: character, count: length) + "\nbody"
+  let name = String(repeating: character, count: 60) + (length > 60 ? "…" : "")
+  let key = NotesCrypto.makeMasterKey()
+  let fake = FakeNotesAPI()
+  await fake.setKeyring(try makeKeyringData(key: key))
+  let (store, sync) = try await makeClient(fake: fake, key: key)
+  let id = testID()
+  try await store.createNote(id: id, text: text, now: 1)
+
+  await fake.setPutError(id: id, error: .tooLarge)
+  let tooLarge = await sync.syncNow()
+  #expect(
+    tooLarge == .failed("“\(name)” is too large to sync. Shorten it or split it."))
+  await fake.setPutError(id: id, error: .badRequest)
+  let rejected = await sync.syncNow()
+  #expect(rejected == .failed("“\(name)” couldn't sync. Copy its text into a new note."))
+}
+
 @Test(.temporaryFolder) func aRefusedNoteWhoseFirstLineReadsBlankIsNamedByTheLineAsWritten()
   async throws
 {
