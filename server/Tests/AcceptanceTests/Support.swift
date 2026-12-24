@@ -178,7 +178,8 @@ func withServer<T: Sendable>(
   _ test: (Served) async throws -> T
 ) async throws -> T {
   let lines = KeptLines()
-  return try await withStore(path: path, log: lines.logger(from: .info)) { store in
+  return try await withStore(path: path, newOneBy: newOneByCommand, log: lines.logger(from: .info))
+  { store in
     let served = try await serve(
       store: store, databasePath: path, lines: lines, epoch: epoch, now: now,
       on: eventLoops, bounds: bounds, signals: signals)

@@ -4,17 +4,18 @@ public import NIOCore
 import NotesStore
 
 /// One start of the server as a program, over the database at `path`, until a signal stops it; returns once the database is
-/// closed. Its log says what it opened, that it listens and under which epoch, and how long it ran. The epoch stands before
+/// closed. `newOneBy` is the command that makes a new database at `path`, which the refusal of a missing one names. Its log says what it opened, that it listens and under which epoch, and how long it ran. The epoch stands before
 /// the address, as the app's rehearsal takes what follows the last colon of that line for the port.
 ///
 /// `revision` is what the program says it was built from, where it knows it. `endsWithItsInput` has the end of the standard
 /// input stop it too.
-public func run(
-  overDatabaseAt path: String, host: String, port: Int, builtFrom revision: String?,
+public func serveUntilStopped(
+  databaseAt path: String, newOneBy command: String, host: String, port: Int,
+  builtFrom revision: String?,
   endsWithItsInput: Bool, on eventLoops: any EventLoopGroup, log: Logger
 ) async throws {
   let started = ContinuousClock.now
-  try await withStore(path: path, log: log) { store in
+  try await withStore(path: path, newOneBy: command, log: log) { store in
     let epoch = Epoch.make()
     let server = Server(store: store, epoch: epoch, now: wallClock, log: log)
     let built = revision.map { ", built from \($0)" } ?? ""

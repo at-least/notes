@@ -93,7 +93,7 @@ server/                 Swift package `notes-server`, built and tested on the mi
                         serves until stopped; Run.swift: one start of a program, from its database's opening to its
                         close, with the lines the log says of it
   Sources/notes/        the deployed executable: constants for the listen address and database path; `usage` in
-                        main.swift says its words
+                        Words.swift says its words
   Sources/RehearsalServer/
                         notes-rehearsal, the server at a port the system picks on a database it is given, which it makes
                         where none is: the app's end-to-end test starts it, which no gate runs; `usage` in main.swift
@@ -104,6 +104,8 @@ server/                 Swift package `notes-server`, built and tested on the mi
                         ServerProgram.swift runs the programs, for what only a process of its own shows
   Tests/NotesStoreTests/
                         the store's unit tests
+  Tests/NotesProgramTests/
+                        the unit tests of the deployed executable's words
   Tests/ServerTestSupport/
                         the temporary folder a test is given, removed once the test ends, the store it is given,
                         closed then, and the log whose lines it reads
@@ -986,8 +988,9 @@ What is kept, and the query that reads it:
   its client never got the answer. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
 - Starts and stops: a start logs `opened the database at`, with the path, how many living notes it holds and whether it has
   a keyring, then `epoch <epoch> listening on`, by which the rows' `versions` and the line of a refused put tell which start
-  saved a text. A start that failed has `serve:` with the reason in their place. A stop's last line is `stopped after`, with
-  how long the server ran, once its database is closed; a run with none was killed or crashed.
+  saved a text. A start that failed has `serve:` with the reason, after the `opened the database at` line where it came that
+  far. A stop's last line is `stopped after`, with how long the server ran, once its database is closed; a run with neither
+  `serve:` nor `stopped after` was killed or crashed.
   `ssh boss "journalctl -u notes -g 'opened the database|epoch [0-9a-f]+ listening|serve:|stopped after'"`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,save_number,deleted,created_at,length(blob) from revisions order by created_at"'`

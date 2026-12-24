@@ -16,9 +16,10 @@ import Testing
       #expect(refused.log.contains(" serve: no database is at \(path): "), "\(refused.log)")
       #expect(!FileManager.default.fileExists(atPath: path))
 
-      // The command as that line names it
-      let named = try #require(refused.log.firstMatch(of: /`notes ([a-z-]+)`/), "\(refused.log)")
-      let make = [String(named.1), "--trial", path]
+      // The command as that line names it, which is not to make the deployed database
+      let named = try #require(refused.log.firstMatch(of: /`notes ([^`]+)`/), "\(refused.log)")
+      let make = named.1.split(separator: " ").map(String.init)
+      #expect(make == ["make-new-database", "--trial", path])
       let made = try await ServerProgram.ended("notes", make)
       #expect(made.status == 0, "\(made.log)")
       #expect(made.lines.count == 1, "\(made.log)")
@@ -28,7 +29,7 @@ import Testing
       #expect(again.status == 1)
       #expect(again.lines.count == 1, "\(again.log)")
       #expect(
-        again.log.contains(" \(named.1): something is at \(path) already, "), "\(again.log)")
+        again.log.contains(" make-new-database: something is at \(path) already, "), "\(again.log)")
       #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == new)
 
       try await ServerProgram.run(database: path) { program async throws in
@@ -85,22 +86,22 @@ import Testing
     }
   #endif
 
-  /// The deployed database would be served otherwise, whatever was asked.
-  @Test(
-    .timeLimit(.minutes(1)),
-    arguments: [
-      ["--version"], ["/tmp/copy.db"], ["make-new-database", "/tmp/copy.db"], ["--trial"],
-      ["--trial", "/tmp/copy.db", "make-new-database"], [""],
-    ])
-  func itRefusesWordsItDoesNotKnowBeforeItOpensAnything(words: [String]) async throws {
-    let ended = try await ServerProgram.ended("notes", words)
-    #expect(ended.status == 2)
-    let said = words.map { "\"\($0)\"" }.joined(separator: " ")
-    #expect(
-      ended.lines.first
-        == "notes was given \(said), and takes notes [make-new-database] [--trial <database>]",
-      "\(ended.log)")
-    #expect(!ended.log.contains(" notes: "), "a line of its log: \(ended.log)")
+  /// Which words it refuses, the unit tests of `Words` say. These name a trial's database that is not there: were the last
+  /// one left unread, the program would refuse that, and reach no deployed one.
+  @Test(.timeLimit(.minutes(1))) func itRefusesWordsItDoesNotKnowBeforeItOpensAnything()
+    async throws
+  {
+    try await withTemporaryFolder { folder in
+      let words = ["--trial", folder.appendingPathComponent("copy.db").path, "make-new-database"]
+      let ended = try await ServerProgram.ended("notes", words)
+      #expect(ended.status == 2)
+      let said = words.map { "\"\($0)\"" }.joined(separator: " ")
+      #expect(
+        ended.lines.first
+          == "notes was given \(said), and takes notes [make-new-database] [--trial <database>]",
+        "\(ended.log)")
+      #expect(!ended.log.contains(" notes: "), "a line of its log: \(ended.log)")
+    }
   }
 }
 

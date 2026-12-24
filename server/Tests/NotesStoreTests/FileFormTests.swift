@@ -104,11 +104,13 @@ func aStartMakesNoDatabaseAsAnEmptyOneWouldHideThatTheNotesAreElsewhere(
     #expect(!said.contains("\n"), "\(said)")
     for part in [
       "the disk it is on is mounted", "the path is right",
-      "a copy that was put back lies elsewhere", "`notes make-new-database`",
+      "a copy that was put back lies elsewhere",
       "where no database of notes was ever there",
     ] {
       #expect(said.lowercased().contains(part), "\(said)")
     }
+    // None is made beside a log, whatever command is run
+    #expect(said.contains("`\(newOneByCommand)`") == (what != "a log alone"), "\(said)")
     #expect(lines.take().isEmpty)
     #expect(try files(in: folder) == before)
   }
@@ -207,7 +209,7 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
         + "This server does not read it, and no table and no row in it was changed: first stop the service, as a start "
         + "between two moves mixes this file with the new one, then move the file into another folder, with its -wal "
         + "and -shm where they are there, each under the name it has, and only then make a new, empty database with "
-        + "`notes make-new-database` and start the service"
+        + "`\(newOneByCommand)` and start the service"
     )
     #expect(opening.isFileAsItWas)
   }

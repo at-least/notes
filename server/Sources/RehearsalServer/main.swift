@@ -43,8 +43,9 @@ struct RehearsalServer {
       if !FileManager.default.fileExists(atPath: start.database) {
         try await makeNewDatabase(at: start.database, log: log)
       }
-      try await run(
-        overDatabaseAt: start.database, host: start.host, port: 0, builtFrom: nil,
+      try await serveUntilStopped(
+        databaseAt: start.database, newOneBy: "notes-rehearsal \(start.database)", host: start.host,
+        port: 0, builtFrom: nil,
         endsWithItsInput: start.endsWithItsInput, on: MultiThreadedEventLoopGroup.singleton,
         log: log)
     } catch {

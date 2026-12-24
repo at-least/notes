@@ -38,8 +38,9 @@ func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async
       // An address of documentation's, which no machine has, and a name that no name server knows
       for (host, port) in [("127.0.0.1", taken), ("192.0.2.1", 8790), ("a.invalid", 8790)] {
         let error = await #expect(throws: (any Error).self) {
-          try await run(
-            overDatabaseAt: path, host: host, port: port, builtFrom: nil, endsWithItsInput: false,
+          try await serveUntilStopped(
+            databaseAt: path, newOneBy: newOneByCommand, host: host, port: port, builtFrom: nil,
+            endsWithItsInput: false,
             on: MultiThreadedEventLoopGroup.singleton, log: silentLog)
         }
         let said = "\(try #require(error))"

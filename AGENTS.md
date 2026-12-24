@@ -32,7 +32,8 @@ session and cannot read out of the code.
 - `scripts/deploy.sh` is a deploy: run it only when the task is one. A test of it (`DeployScriptTests`) has stand-ins of
   each program it calls that asks or changes the machine: one that it newly calls gets one there.
 - `notes` with no word, and `notes make-new-database`, are the deployed server's, with its database and its port. By hand it
-  is run on a database of its own: `notes --trial <database>`.
+  is run on a database of its own, which `notes make-new-database --trial <database>` makes: `sleep 600 | notes --trial
+  <database>`, as a trial stops once its standard input ends, which an agent's shell gives at once.
 - The repository is public, and so are its runs' logs, its notes and its commit messages: no address of a machine, mail
   address, key or person's data goes into any of them.
 

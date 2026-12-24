@@ -11,7 +11,7 @@ func aStoreIsClosedOnceWhatItWasOpenedForReturnsOrThrows(throwing: Bool) async t
     let path = folder.appendingPathComponent("notes.db").path
     try await makeNewDatabase(at: path, log: silentLog)
     do {
-      try await withStore(path: path, log: silentLog) { _ in
+      try await withStore(path: path, newOneBy: newOneByCommand, log: silentLog) { _ in
         #expect(FileManager.default.fileExists(atPath: path + "-wal"))
         if throwing { throw Thrown() }
       }

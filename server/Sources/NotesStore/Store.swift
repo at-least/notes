@@ -70,17 +70,18 @@ public enum StoreError: Error, Equatable {
   case nothingToPutBack
   /// The number of the note's last save, or the one its base has in this epoch, is the largest there is.
   case noNextNumber
-  /// No file is at the path a database was to be opened at, or an empty one.
-  case noDatabase(path: String, isAFileThere: Bool)
+  /// No file is at the path a database was to be opened at, or an empty one. `madeBy` here and below is the command that
+  /// makes a new database at this very path.
+  case noDatabase(path: String, isAFileThere: Bool, madeBy: String)
   /// The same, with the log of the database that was there still beside it.
   case logWithoutDatabase(path: String, log: String)
   /// A database is there with nothing in its schema and no stamp.
-  case nothingInDatabase(path: String)
+  case nothingInDatabase(path: String, madeBy: String)
   /// A new database was to be made where something is already.
   case notNew(path: String)
   /// The file's schema holds something and the file has no stamp (its `PRAGMA user_version` is 0): a database from before
   /// this server.
-  case schemaWithoutStamp(path: String)
+  case schemaWithoutStamp(path: String, madeBy: String)
   /// The file's `PRAGMA user_version` is another than this build's.
   case formNotRead(stamp: Int64, path: String)
 }
@@ -91,30 +92,30 @@ extension StoreError: CustomStringConvertible {
     case .emptyBlob: "a living note or a keyring was given an empty blob"
     case .nothingToPutBack: "a put back was given no versions, or a deleted note"
     case .noNextNumber: "no number is left for the note's next save"
-    case .noDatabase(let path, let isAFileThere):
+    case .noDatabase(let path, let isAFileThere, let command):
       "no database is at \(path): \(isAFileThere ? "the file there is empty" : "no file is there"). \(Self.whereToLook). "
         + "Where no database of notes was ever there, "
         + (isAFileThere ? "move the empty file away, and then " : "")
-        + "`notes make-new-database` makes one"
+        + "`\(command)` makes one"
     case .logWithoutDatabase(let path, let log):
       "no database is at \(path), and the log of the one that was there may hold its last saves: delete nothing, and "
         + "copy \(log) into another folder before anything else. \(Self.whereToLook). What loses no row then is in "
-        + "https://github.com/at-least/one-sqlite#a-log-without-its-database. `notes make-new-database` makes one only "
-        + "where no database of notes was ever there, and refuses this path"
-    case .nothingInDatabase(let path):
+        + "https://github.com/at-least/one-sqlite#a-log-without-its-database. A new database is made only where no "
+        + "database of notes was ever there, and none beside this log"
+    case .nothingInDatabase(let path, let command):
       "\(path) is a database with nothing in it, as a making that was stopped leaves one. \(Self.whereToLook). Where no "
         + "database of notes was ever there, move the file away, with its -wal and -shm where they are there, and then "
-        + "`notes make-new-database` makes one"
+        + "`\(command)` makes one"
     case .notNew(let path):
       "something is at \(path) already, and it was not changed: a new database is made only where no file is. Where it is "
         + "the database of notes, start the server, which opens it. Where no database of notes was ever there, as where "
         + "a making was stopped, move it away, with its -wal and -shm where they are there, and run this again"
-    case .schemaWithoutStamp(let path):
+    case .schemaWithoutStamp(let path, let command):
       "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. This "
         + "server does not read it, and no table and no row in it was changed: first stop the service, as a start between "
         + "two moves mixes this file with the new one, then move the file into another folder, with its -wal and -shm "
         + "where they are there, each under the name it has, and only then make a new, empty database with "
-        + "`notes make-new-database` and start the service"
+        + "`\(command)` and start the service"
     case .formNotRead(let stamp, let path):
       stamp > Store.form
         ? "\(path) is of form \(stamp) (its PRAGMA user_version), later than form \(Store.form), the last this server "
@@ -150,11 +151,12 @@ private struct NoUTF8: Error, CustomStringConvertible {
 
 /// Runs `body` over the store on the database at `path`, closed once `body` returns or throws. It is the one way to open a
 /// store, so that none is left open: its last saves would be in the `-wal` alone. A database that is not there is refused,
-/// and none is made: `makeNewDatabase` does that. One line of `log` says what was opened.
+/// and none is made: `makeNewDatabase` does that, and `newOneBy` is the command that has it do so at `path`, for the refusal
+/// to name. One line of `log` says what was opened.
 nonisolated(nonsending) public func withStore<T: Sendable>(
-  path: String, log: Logger, _ body: (Store) async throws -> T
+  path: String, newOneBy command: String, log: Logger, _ body: (Store) async throws -> T
 ) async throws -> T {
-  let store = try await Store(path: path, log: log)
+  let store = try await Store(path: path, newOneBy: command, log: log)
   let value: T
   do {
     value = try await body(store)
@@ -210,18 +212,18 @@ public final class Store: Sendable {
     "CAST(id AS BLOB) AS id, CAST(versions AS BLOB) AS versions, deleted, blob, updated_at"
 
   /// Opens the database at `path`, which is to be there and of this build's form.
-  fileprivate init(path: String, log: Logger) async throws {
+  fileprivate init(path: String, newOneBy command: String, log: Logger) async throws {
     do {
       database = try SQLiteDatabase(path: path, file: .mustExist)
     } catch SQLiteError.noFile {
-      throw StoreError.noDatabase(path: path, isAFileThere: false)
+      throw StoreError.noDatabase(path: path, isAFileThere: false, madeBy: command)
     } catch SQLiteError.emptyFile {
-      throw StoreError.noDatabase(path: path, isAFileThere: true)
+      throw StoreError.noDatabase(path: path, isAFileThere: true, madeBy: command)
     } catch SQLiteError.logWithoutDatabase(_, let log) {
       throw StoreError.logWithoutDatabase(path: path, log: log)
     }
     do {
-      let held = try await Store.refuseAnotherForm(of: database, path: path)
+      let held = try await Store.whatItHolds(database, path: path, newOneBy: command)
       log.info(
         "opened the database at \(path): living notes: \(held.livingNotes), keyring: \(held.hasAKeyring ? "yes" : "none")"
       )
@@ -231,16 +233,17 @@ public final class Store: Sendable {
     }
   }
 
-  /// Returns what the database holds, where it is of this build's form.
-  private static func refuseAnotherForm(of database: SQLiteDatabase, path: String) async throws
-    -> (livingNotes: Int64, hasAKeyring: Bool)
-  {
+  /// Returns what the database holds, and refuses one that is not of this build's form.
+  private static func whatItHolds(
+    _ database: SQLiteDatabase, path: String, newOneBy command: String
+  ) async throws -> (livingNotes: Int64, hasAKeyring: Bool) {
     try await database.read { tx in
       let stamp = try number(tx, "PRAGMA user_version")
       guard stamp == form else {
         guard stamp == 0 else { throw StoreError.formNotRead(stamp: stamp, path: path) }
         throw try number(tx, "SELECT count(*) FROM sqlite_schema") == 0
-          ? StoreError.nothingInDatabase(path: path) : .schemaWithoutStamp(path: path)
+          ? StoreError.nothingInDatabase(path: path, madeBy: command)
+          : .schemaWithoutStamp(path: path, madeBy: command)
       }
       return (
         try number(tx, "SELECT count(*) FROM notes WHERE deleted = 0"),

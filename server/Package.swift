@@ -88,6 +88,8 @@ let package = Package(
       ],
       swiftSettings: strict),
     .testTarget(
+      name: "NotesProgramTests", dependencies: ["notes"], swiftSettings: strict),
+    .testTarget(
       name: "AcceptanceTests",
       dependencies: [
         "NotesHTTP", "NotesStore", "ServerTestSupport",

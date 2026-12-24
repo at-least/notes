@@ -98,7 +98,7 @@
       "steps": [
         {
           "step": "tests",
-          "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests"] },
+          "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests", "NotesProgramTests"] },
           "reads": ["server", "note-put-cases.json", "scripts", "one-gate.json"]
         },
         {
