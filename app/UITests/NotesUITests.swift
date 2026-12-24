@@ -313,7 +313,7 @@ final class NotesUITests: XCTestCase {
     var state = try XCTUnwrap(readServerState(), "server state unreadable at the arriving note")
     state["locks"] = [Self.arrivingLockedNoteID: ["bytes": bytes, "updatedAt": updatedAt]]
     try writeServerState(state)
-    return (state["nextSeq"] as? Int ?? 0) + 1
+    return (state["lastSeq"] as? Int ?? 0) + 1
   }
 
   /// `row` as another device's save of it leaves it, but for what that save put in.
@@ -832,13 +832,13 @@ final class NotesUITests: XCTestCase {
     var state = try XCTUnwrap(readServerState())
     var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
     let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
-    let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+    let nextSeq = (state["lastSeq"] as? Int ?? 0) + 1
     var row = savedOnceMore(
       try XCTUnwrap(notes[id], "the server state lost the note row"), seq: nextSeq)
     row["blob"] = "AAAA"
     notes[id] = row
     state["notes"] = notes
-    state["nextSeq"] = nextSeq
+    state["lastSeq"] = nextSeq
     try writeServerState(state)
 
     app.terminate()
@@ -960,13 +960,13 @@ final class NotesUITests: XCTestCase {
     var state = try XCTUnwrap(readServerState(), "server state unreadable at rewrite time")
     var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
     let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
-    let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+    let nextSeq = (state["lastSeq"] as? Int ?? 0) + 1
     var liveRow = savedOnceMore(
       try XCTUnwrap(notes[id], "the server state lost the note row"), seq: nextSeq)
     let capturedRow = try XCTUnwrap(capturedNotes[id], "the captured state lost the note row")
     liveRow["deleted"] = false
     liveRow["blob"] = capturedRow["blob"]
-    state["nextSeq"] = nextSeq
+    state["lastSeq"] = nextSeq
     notes[id] = liveRow
     state["notes"] = notes
     try writeServerState(state)
@@ -1639,14 +1639,14 @@ final class NotesUITests: XCTestCase {
       var state = try XCTUnwrap(readServerState(), "server state unreadable at the rewrite")
       var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
       let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
-      let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+      let nextSeq = (state["lastSeq"] as? Int ?? 0) + 1
       var serverRow = savedOnceMore(
         try XCTUnwrap(notes[id], "the server state lost the note row"), seq: nextSeq)
       serverRow["deleted"] = true
       serverRow["blob"] = NSNull()
       notes[id] = serverRow
       state["notes"] = notes
-      state["nextSeq"] = nextSeq
+      state["lastSeq"] = nextSeq
       try writeServerState(state)
 
       bringToFront(app)
@@ -1701,14 +1701,14 @@ final class NotesUITests: XCTestCase {
       var state = try XCTUnwrap(readServerState(), "server state unreadable at the delete")
       var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
       let id = try XCTUnwrap(notes.keys.first, "no note id on the server")
-      let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
+      let nextSeq = (state["lastSeq"] as? Int ?? 0) + 1
       var serverRow = savedOnceMore(
         try XCTUnwrap(notes[id], "the server state lost the note row"), seq: nextSeq)
       serverRow["deleted"] = true
       serverRow["blob"] = NSNull()
       notes[id] = serverRow
       state["notes"] = notes
-      state["nextSeq"] = nextSeq
+      state["lastSeq"] = nextSeq
       try writeServerState(state)
 
       bringToFront(app)
@@ -2250,12 +2250,12 @@ final class NotesUITests: XCTestCase {
         "the second device's server state is unreadable after the change")
       var notes = try XCTUnwrap(
         secondState["notes"] as? [String: [String: Any]], "the second server holds no notes")
-      let nextSeq = (secondState["nextSeq"] as? Int ?? 0) + 1
+      let nextSeq = (secondState["lastSeq"] as? Int ?? 0) + 1
       var row = locked.value
       row["seq"] = nextSeq
       notes[locked.key] = row
       secondState["notes"] = notes
-      secondState["nextSeq"] = nextSeq
+      secondState["lastSeq"] = nextSeq
       try JSONSerialization.data(withJSONObject: secondState).write(
         to: secondStateURL, options: .atomic)
       pressHome(second)

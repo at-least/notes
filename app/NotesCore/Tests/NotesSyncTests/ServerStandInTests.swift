@@ -108,3 +108,56 @@ private func thePutOfANoteAnswersAsTheServersTableOfCasesSays(_ test: PutCase) t
     Issue.record("the answer is \(answer), and the table's is \(test.answer.status)")
   }
 }
+
+/// The bounds are the server's: its rows and its bytes, of which a page has at least one row over.
+@Test func aPageEndsAtARowsOrABytesBoundAndSaysThatMoreFollows() throws {
+  var server = ServerStandIn()
+  let ids = (1...3).map { "0000000\($0)-0000-4000-8000-000000000000" }
+  // Ten bytes each: `{"e1":1}` and a blob of two
+  for id in ids {
+    server.place(id: id, versions: saved(["e1": 1]), saveNumber: 1, blob: Data([1, 2]), now: 1)
+  }
+  func page(since: Int, rows: Int = 500, bytes: Int = 1 << 20) -> (ids: [String], more: Bool) {
+    let page = server.changes(since: since, pageSize: rows, pageBytes: bytes)
+    return (page.notes.map(\.id), page.hasMore)
+  }
+  #expect(page(since: 0) == (ids, false))
+  #expect(page(since: 0, bytes: 29) == (Array(ids[..<2]), true))
+  #expect(page(since: 0, bytes: 30) == (ids, false))
+  #expect(page(since: 1, bytes: 1) == ([ids[1]], true), "a page with none of what is left")
+  #expect(page(since: 2, bytes: 1) == ([ids[2]], false))
+  #expect(page(since: 0, rows: 3) == (ids, true), "an end at the bound of rows says no more")
+  #expect(page(since: 3, rows: 3) == ([], false))
+}
+
+/// The contract's bound is of a body, in which a blob is base64: `longest` is the longest blob that a body has room for
+/// beside the 58 bytes of its other fields.
+@Test func aBodyPastFourMebibytesIsTooLargeAndOneOfThatLengthIsTaken() throws {
+  let id = "aaaaaaaa-0000-4000-8000-000000000000"
+  let longest = Data(repeating: 0, count: 3 * ((1 << 20) - 15))
+  var server = ServerStandIn()
+  #expect(throws: NotesAPIError.tooLarge) {
+    try server.putNote(
+      id: id, base: .none, sameAsBase: false,
+      content: .live(longest + Data(repeating: 0, count: 3)),
+      now: 1)
+  }
+  #expect(server.notes.isEmpty, "a refused put wrote")
+  #expect(
+    try server.putNote(
+      id: id, base: .none, sameAsBase: false, content: .live(longest), now: 1)
+      == .applied(saved(["e1": 1])))
+  #expect(throws: NotesAPIError.tooLarge) {
+    try server.putKeyring(baseVersion: 0, blob: Data(repeating: 0, count: 3 << 20))
+  }
+  #expect(server.keyring == .absent)
+}
+
+@Test func anEmptyKeyringIsRefusedAndTheOneThatStandsStays() throws {
+  var server = ServerStandIn()
+  #expect(throws: NotesAPIError.badRequest) { try server.putKeyring(baseVersion: 0, blob: Data()) }
+  #expect(server.keyring == .absent)
+  try #require(try server.putKeyring(baseVersion: 0, blob: Data([1])) == .applied)
+  #expect(throws: NotesAPIError.badRequest) { try server.putKeyring(baseVersion: 1, blob: Data()) }
+  #expect(server.keyring == .present(KeyringResponse(version: 1, blob: Data([1]))))
+}

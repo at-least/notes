@@ -28,8 +28,12 @@
       fileprivate let keyring: KeyringResponse?
     }
 
-    /// The server's own size of a page.
+    /// The server's own bounds of a page (`mostRowsOfAPage` and `mostBytesOfAPage` in its Store.swift).
     public static let pageSize = 500
+    public static let pageBytes = 1 << 20
+
+    /// The server's own bound of a request's body.
+    private static let mostBytesOfABody = 4 << 20
 
     public private(set) var notes: [String: Row] = [:]
     private var keyringVersion = 0
@@ -38,7 +42,7 @@
     private var starts: Int
 
     enum CodingKeys: String, CodingKey {
-      case notes, keyringVersion, keyringBlob, nextSeq, starts
+      case notes, keyringVersion, keyringBlob, lastSeq, starts
     }
 
     /// The seq of the last change, which the next one is past, as the server counts from the rows it holds.
@@ -62,13 +66,13 @@
       }
     }
 
-    /// `nextSeq` is the last seq taken: a test that writes a row into the file gives it the one after.
+    /// `lastSeq` is for a test that writes a row into the file, which gives it the one after.
     public func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       try container.encode(notes, forKey: .notes)
       try container.encode(keyringVersion, forKey: .keyringVersion)
       try container.encodeIfPresent(keyringBlob, forKey: .keyringBlob)
-      try container.encode(lastSeq, forKey: .nextSeq)
+      try container.encode(lastSeq, forKey: .lastSeq)
       try container.encode(starts, forKey: .starts)
     }
 
@@ -76,21 +80,35 @@
 
     // MARK: Requests
 
-    public func changes(since: Int, pageSize: Int = Self.pageSize) -> ChangesResponse {
-      let page =
+    /// A page ends at `pageSize` rows or at `pageBytes` of blobs and versions, whichever comes first, and has at least one
+    /// row where any is left.
+    public func changes(
+      since: Int, pageSize: Int = Self.pageSize, pageBytes: Int = Self.pageBytes
+    ) -> ChangesResponse {
+      let left =
         notes
         .filter { $0.value.seq > since }
         .sorted { $0.value.seq < $1.value.seq }
         .prefix(pageSize)
+      var bytes = 0
+      let page = left.prefix { _, row in
+        let isFirst = bytes == 0
+        bytes += row.versions.json.utf8.count + (row.blob?.count ?? 0)
+        return isFirst || bytes <= pageBytes
+      }
       return ChangesResponse(
         epoch: epoch, notes: page.map { Self.noteRow($0.key, $0.value) },
-        next: page.last?.value.seq ?? since, hasMore: page.count == pageSize)
+        next: page.last?.value.seq ?? since,
+        hasMore: page.count < left.count || page.count == pageSize)
     }
 
     /// Answers as note-put-cases.json at the repository's root says, case by case.
     public mutating func putNote(
       id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, now: Int
     ) throws(NotesAPIError) -> PutNoteOutcome {
+      let sent: Data? = if case .live(let blob) = content { blob } else { nil }
+      try Self.refuseTooLarge(
+        NoteBody(base: base, isSameAsBase: sameAsBase, isDeleted: sent == nil, blob: sent))
       guard
         id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil,
         content != .live(Data()), !sameAsBase || (!base.isEmpty && content != .deleted)
@@ -105,8 +123,7 @@
       guard !overflows else { throw .badRequest }
       if !sameAsBase { numbers[epoch] = number }
       let versions = Self.versions(numbers)
-      let blob: Data? = if case .live(let sent) = content { sent } else { nil }
-      place(id: id, versions: versions, saveNumber: number, blob: blob, now: now)
+      place(id: id, versions: versions, saveNumber: number, blob: sent, now: now)
       return .applied(versions)
     }
 
@@ -132,11 +149,43 @@
     public mutating func putKeyring(baseVersion: Int, blob: Data) throws(NotesAPIError)
       -> PutKeyringOutcome
     {
+      try Self.refuseTooLarge(KeyringBody(baseVersion: baseVersion, blob: blob))
+      guard !blob.isEmpty else { throw .badRequest }
       if keyringBlob != nil, keyringVersion != baseVersion { return .conflict }
       if keyringBlob == nil, baseVersion != 0 { throw .badRequest }
       keyringVersion = baseVersion + 1
       keyringBlob = blob
       return .applied
+    }
+
+    /// The bodies as the contract has them, for their length alone.
+    private struct NoteBody: Encodable {
+      let base: SavedVersions
+      let isSameAsBase: Bool
+      let isDeleted: Bool
+      let blob: Data?
+
+      enum CodingKeys: String, CodingKey {
+        case base, blob
+        case isSameAsBase = "same_as_base"
+        case isDeleted = "deleted"
+      }
+    }
+    private struct KeyringBody: Encodable {
+      let baseVersion: Int
+      let blob: Data
+
+      enum CodingKeys: String, CodingKey {
+        case blob
+        case baseVersion = "base_version"
+      }
+    }
+
+    private static func refuseTooLarge(_ body: some Encodable) throws(NotesAPIError) {
+      guard let sent = try? JSONEncoder().encode(body) else {
+        fatalError("the body \(body) did not encode as JSON")
+      }
+      guard sent.count <= mostBytesOfABody else { throw .tooLarge }
     }
 
     // MARK: What a request does not do

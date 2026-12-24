@@ -327,6 +327,25 @@ struct URLSessionNotesAPITests {
     _ = try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]))
   }
 
+  /// The server refuses a body with any other byte, and one that writes a character as a `\u` escape. The blob is one
+  /// whose base64 is slashes, which the encoder writes as `\/`.
+  @Test func everyBodyIsASCIIWithoutAUnicodeEscape() async throws {
+    let blob = Data(repeating: 0xFF, count: 6)
+    stub.handler = { request in
+      let body = Self.bodyData(request)
+      #expect(!body.isEmpty)
+      #expect(body.allSatisfy { (0x01...0x7F).contains($0) })
+      #expect(!String(decoding: body, as: UTF8.self).contains(#"\u"#))
+      return (200, Data(#"{"versions":{"e1":1}}"#.utf8))
+    }
+    for content in [NoteContent.live(blob), .deleted] {
+      for base in [SavedVersions.none, saved(["e1": 3, "9f": 5])] {
+        _ = try await stub.api().putNote(id: "abc", base: base, sameAsBase: false, content: content)
+      }
+    }
+    _ = try await stub.api().putKeyring(baseVersion: 1, blob: blob)
+  }
+
   @Test func putKeyringIsAppliedOn200AndConflictOn409() async throws {
     stub.handler = { _ in (200, Data("{}".utf8)) }
     #expect(try await stub.api().putKeyring(baseVersion: 1, blob: Data([9])) == .applied)

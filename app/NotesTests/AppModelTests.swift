@@ -82,7 +82,7 @@ struct AppModelTests {
       ]
     }
     let state: [String: Any] = [
-      "notes": notes, "keyringVersion": 0, "nextSeq": ids.count, "holdKeyringRead": false,
+      "notes": notes, "keyringVersion": 0, "lastSeq": ids.count, "holdKeyringRead": false,
       "holdKeyringPut": false,
       "edits": Dictionary(uniqueKeysWithValues: ids.map { ($0, "edited") }),
       "locks": [String: Any](),

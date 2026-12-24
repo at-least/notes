@@ -7,6 +7,7 @@ public actor FakeNotesAPI: NotesAPI {
   private var server = ServerStandIn()
   private var clock = clockStart
   var maxPageSize = ServerStandIn.pageSize
+  var maxPageBytes = ServerStandIn.pageBytes
   var networkDown = false
   var pullsDown = false
   var losesResponseAfterApply = false
@@ -27,7 +28,7 @@ public actor FakeNotesAPI: NotesAPI {
     await changesWait?()
     // URLSession answers a request of a cancelled task with URLError.cancelled, which the client reads as this.
     if Task.isCancelled { throw NotesAPIError.cancelled }
-    return server.changes(since: since, pageSize: maxPageSize)
+    return server.changes(since: since, pageSize: maxPageSize, pageBytes: maxPageBytes)
   }
 
   public func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)

@@ -58,6 +58,7 @@ extension FakeNotesAPI {
   public func setChangesWait(_ wait: (@Sendable () async -> Void)?) { self.changesWait = wait }
   public func setPutError(id: String, error: NotesAPIError?) { self.putErrors[id] = error }
   public func setMaxPageSize(_ size: Int) { self.maxPageSize = size }
+  public func setMaxPageBytes(_ bytes: Int) { self.maxPageBytes = bytes }
 }
 
 struct FixtureWriteRefused: Error, CustomStringConvertible {

@@ -909,3 +909,39 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
 
   #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
 }
+
+/// A page ends at a number of bytes too, so one far shorter than the most rows has others behind it, and the last page
+/// after one that ended at a bound may be empty. A walk from 0 ends with that one, and only then is a note that no page
+/// had known for lost.
+@Test(
+  .temporaryFolder,
+  arguments: [(rows: 500, bytes: 1, pages: 3), (rows: 3, bytes: 1 << 20, pages: 2), (1, 1, 4)])
+func aWalkOverPagesThatEndEarlyAndAnEmptyLastOneTakesEveryNoteAndPutsTheLostOneBack(
+  rows: Int, bytes: Int, pages: Int
+) async throws {
+  let key = NotesCrypto.makeMasterKey()
+  let fake = FakeNotesAPI()
+  await fake.setKeyring(try makeKeyringData(key: key))
+  let phone = try await Device(fake: fake, key: key)
+  let mac = try await Device(fake: fake, key: key)
+  for text in ["first", "second", "third"] { _ = try await phone.write(text, at: 1) }
+  try await phone.syncToIdle()
+  let copy = await fake.copy()
+  let lost = try await mac.write("lost", at: 2)
+  try await mac.syncToIdle()
+  await fake.restore(copy)
+  await fake.setMaxPageSize(rows)
+  await fake.setMaxPageBytes(bytes)
+
+  let asked = await fake.changeCalls().count
+  let fresh = try await Device(fake: fake, key: key)
+  try await fresh.syncToIdle()
+  #expect(await fake.changeCalls().count - asked == pages)
+  #expect(try await fresh.texts() == ["first", "second", "third"])
+
+  try await mac.syncToIdle()
+  #expect(try await mac.texts() == ["first", "lost", "second", "third"])
+  #expect(await fake.row(id: lost) != nil, "the lost note is not on the server again")
+  try await fresh.syncToIdle()
+  #expect(try await fresh.texts() == ["first", "lost", "second", "third"])
+}
