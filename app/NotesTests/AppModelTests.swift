@@ -3855,6 +3855,61 @@ struct AppModelTests {
     #expect(copiedTexts(model) == [], "the copy stays plain")
   }
 
+  /// The sheet of a note that no other device locked is cancelled with nothing said.
+  @Test(arguments: [false, true])
+  func aLockSheetCancelledAfterAFailedTrySaysWhereTheTextStandsOverAnotherDevicesLock(
+    isLockedElsewhere: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    _ = try await noted(try await launched(), "other")
+    let model = try await relaunched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    if isLockedElsewhere { _ = try await lockElsewhere(id, "from elsewhere") }
+    try await edit("Ax", into: id, of: model)
+    model.pressLock()
+    try #require(model.lockSheet == LockSheet(noteID: id))
+    await model.syncNow()
+    try #require(model.selectedNote?.isLocked == isLockedElsewhere)
+    await line.set(.keyringReadsFail)
+    await model.submitLockSheet(noteID: id, password: "pw")
+    try #require(model.lockSheet == LockSheet(noteID: id, failure: .noConnectionToLock))
+
+    model.lockSheetDismissed()
+    #expect(model.lockSheet == nil)
+    await model.settled()
+    #expect(
+      model.lockPress
+        == (isLockedElsewhere ? LockPress(noteID: id, failure: .lockedElsewhereFirst) : nil))
+    #expect(try await storedRows().contains { $0.text?.hasSuffix("Ax") == true })
+  }
+
+  /// A sync that finds the notes on the server again ends the sentence of the try, and the sheet stands without one.
+  @Test
+  func aLockSheetWhoseSentenceASyncEndedStillSaysWhereTheTextStandsAsItIsCancelled() async throws {
+    defer { keychain.delete() }
+    _ = try await noted(try await launched(), "other")
+    let model = try await relaunched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    try await edit("Ax", into: id, of: model)
+    model.pressLock()
+    await model.syncNow()
+    let server = await api.copy()
+    try await open(.emptied)
+    await model.submitLockSheet(noteID: id, password: "pw")
+    try #require(model.lockSheet?.failure == .serverWithoutTheNotes)
+    try await api.restore(server)
+    await model.syncNow()
+    try #require(model.lockSheet != nil)
+    try #require(model.lockSheet?.failure == nil)
+
+    model.lockSheetDismissed()
+    await model.settled()
+    #expect(model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst))
+  }
+
   @Test
   func aLockSheetThatCannotLockTheCopyItsNotesTypingWentIntoLocksItAtTheNextTry() async throws {
     defer { keychain.delete() }

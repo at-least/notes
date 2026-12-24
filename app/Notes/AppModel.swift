@@ -285,9 +285,16 @@ struct LockPress: Equatable {
 
 struct LockSheet: Identifiable, Equatable {
   let noteID: String
-  var isWorking = false
+  let isWorking: Bool
   var failure: Message?
+  /// Its last try failed, though a sync has ended the sentence that said so.
+  let hasFailed: Bool
   var id: String { noteID }
+
+  init(noteID: String, isWorking: Bool = false, failure: Message? = nil) {
+    (self.noteID, self.isWorking, self.failure) = (noteID, isWorking, failure)
+    hasFailed = failure != nil
+  }
 }
 
 /// The selected note's locked state: it stands only while its row is locked and not open.
@@ -2209,11 +2216,23 @@ final class AppModel {
     }
   }
 
+  /// A sheet cancelled after a failed try is a press that failed: over another device's lock its sentence says where the
+  /// typed text stands, as the sheet did not.
   func lockSheetDismissed() {
-    land(routeGeneration) { session in
-      if case .sheet(let sheet) = session.seal, !sheet.isWorking {
-        session.seal = nil
+    guard case .sheet(let sheet) = session?.seal, !sheet.isWorking else { return }
+    let generation = routeGeneration
+    land(generation) { $0.seal = nil }
+    guard sheet.hasFailed else { return }
+    // An act: an edit typed before the sheet can still be to write, and makes the copy
+    act {
+      guard let locked = await self.noteLockedBesideItsPlainTyping(sheet.noteID) else { return }
+      self.land(generation) { session in
+        session.showWritten([locked])
+        guard session.seal == nil, session.selected?.id == sheet.noteID else { return }
+        session.seal = .refused(noteID: sheet.noteID, failure: .lockedElsewhereFirst)
       }
+      await self.readList(generation)
+      await self.setUpDetail(generation)
     }
   }
 

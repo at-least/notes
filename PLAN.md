@@ -921,8 +921,9 @@ alone. A healthy sync, an offline device and a note waiting to sync show nothing
   the session's password says "Another device locked this note first. What you typed here is in a conflicted copy that
   isn't locked.". Two refusals keep their own answer there: a server without the notes (Flows), and a record that
   refuses the session's password, which opens the lock sheet. The sheet stands with the failure's own sentence, and its
-  next try locks the copy. A failed press's sentence stands under its note until the selection leaves the note, the
-  session ends or Lock is pressed again, on this note or another.
+  next try locks the copy; its Cancel after a failed try leaves the sentence of the copy under the note. A failed
+  press's sentence stands under its note until the selection leaves the note, the session ends or Lock is pressed again,
+  on this note or another.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
   incorrect. Try again." and clear the field; a blob in a format this reader does not know says "This note was locked by
   a newer version of Notes. Update Notes on this device to open it." and keeps the typing. Opening is local crypto: no
