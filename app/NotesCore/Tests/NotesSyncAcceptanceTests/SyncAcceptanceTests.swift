@@ -96,7 +96,7 @@ import Testing
 
   let id = testID()
   try await store.createNote(id: id, text: "temp", now: 1)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
   #expect(try await store.note(id: id) == nil)
 
   #expect(await sync.syncNow() == .idle)
@@ -112,7 +112,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "original", now: 1)
   #expect(await sync.syncNow() == .idle)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
@@ -197,7 +197,7 @@ import Testing
   try await store.createNote(id: id, text: "original", now: 1)
   #expect(await sync.syncNow() == .idle)
   await fake.saveElsewhere(id: id, blob: nil)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
@@ -294,7 +294,7 @@ import Testing
   try await lockNote(store, locked, blob: blob, now: 2)
   // Uploaded first, so its delete leaves a tombstone.
   #expect(await sync.syncNow() == .idle)
-  _ = try #require(try await store.deleteNote(id: deleted, now: 3))
+  _ = try #require(try await deleteNote(store, deleted, now: 3))
 
   for id in [locked, deleted, testID()] {
     #expect(
@@ -322,7 +322,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 2)
-  _ = try #require(try await store.deleteNote(id: id, now: 3))
+  _ = try #require(try await deleteNote(store, id, now: 3))
 
   #expect(await sync.syncNow() == .idle)
   let row = try #require(await fake.row(id: id))
@@ -369,7 +369,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 2)
-  let deleted = try #require(try await store.deleteNote(id: id, now: 3))
+  let deleted = try #require(try await deleteNote(store, id, now: 3))
   try await store.restore(deleted, timeZone: .gmt)
 
   let restored = try #require(try await store.note(id: id))
@@ -781,7 +781,7 @@ func whatWasTypedIntoANoteAPullLockedReachesEveryDeviceInOneCopyAndTheLockStands
 func whatWasTypedIntoANoteAnotherDeviceDeletedBringsItBackOnEveryDevice() async throws {
   let id = testID()
   let (fake, mac, phone) = try await twoDevicesWithANote(id)
-  _ = try #require(try await phone.store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(phone.store, id, now: 2))
   #expect(await phone.sync.syncNow() == .idle)
   #expect(await mac.sync.syncNow() == .idle)
   try #require(try await mac.store.note(id: id) == nil, "the pull did not bring the delete")
@@ -884,14 +884,14 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
   let gone = testID()
   try await store.createNote(id: gone, text: "temp", now: 1)
   try #require(
-    try await store.deleteNote(id: gone, now: 2) != nil, "a delete gave back no note to restore")
+    try await deleteNote(store, gone, now: 2) != nil, "a delete gave back no note to restore")
 
   #expect(
     try await store.writeEdit(
       id: gone, .plain("typed"), typedOver: .text("temp"), bringsBack: false, now: 3, timeZone: .gmt
     )
       == .notWritten(.gone))
-  #expect(try await store.deleteNote(id: gone, now: 4) == nil)
+  #expect(try await deleteNote(store, gone, now: 4) == nil)
   #expect(try await store.note(id: gone) == nil, "a write to a gone note made a row")
 }
 
@@ -905,10 +905,10 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
   let id = testID()
   try await store.createNote(id: id, text: "uploaded", now: 1)
   #expect(await sync.syncNow() == .idle)
-  try #require(try await store.deleteNote(id: id, now: 2) != nil)
+  try #require(try await deleteNote(store, id, now: 2) != nil)
 
   #expect(
-    try await store.deleteNote(id: id, now: 3) == nil,
+    try await deleteNote(store, id, now: 3) == nil,
     "a delete waiting to upload was deleted again")
   #expect(
     try await store.writeEdit(
@@ -933,7 +933,7 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
   await fake.setEditDuringPut { id in
     guard id == first else { return }
     do {
-      _ = try #require(try await store.deleteNote(id: deleted, now: 3))
+      _ = try #require(try await deleteNote(store, deleted, now: 3))
     } catch {
       Issue.record("the delete during the earlier upload failed: \(error)")
     }
@@ -961,7 +961,7 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
   try await lockNote(store, id, blob: blob, now: 2)
   await fake.setEditDuringPut { _ in
     do {
-      _ = try #require(try await store.deleteNote(id: id, now: 3))
+      _ = try #require(try await deleteNote(store, id, now: 3))
     } catch {
       Issue.record("the delete during the upload failed: \(error)")
     }
@@ -989,7 +989,7 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
   try await editNote(store, id, to: "v2", now: 2)
   await fake.setEditDuringPut { _ in
     do {
-      _ = try #require(try await store.deleteNote(id: id, now: 3))
+      _ = try #require(try await deleteNote(store, id, now: 3))
     } catch {
       Issue.record("the delete during the upload failed: \(error)")
     }
@@ -1014,7 +1014,7 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
   try await store.createNote(id: id, text: "typed", now: 1)
   await fake.setEditDuringPut { _ in
     do {
-      _ = try #require(try await store.deleteNote(id: id, now: 2))
+      _ = try #require(try await deleteNote(store, id, now: 2))
     } catch {
       Issue.record("the delete during the first upload failed: \(error)")
     }
@@ -1049,7 +1049,7 @@ func aNeverUploadedNoteEditedDuringItsFirstUploadThenDeletedIsDeletedOnTheServer
 
   #expect(await sync.syncNow() == .idle)
   await fake.setEditDuringPut(nil)
-  _ = try #require(try await store.deleteNote(id: id, now: 3))
+  _ = try #require(try await deleteNote(store, id, now: 3))
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
   #expect(await fake.row(id: id)?.isDeleted == true)
@@ -1069,7 +1069,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   await fake.setEditDuringPut { _ in
     do {
       try await editNote(store, id, to: "typed during the first upload", now: 2)
-      let deleted = try #require(try await store.deleteNote(id: id, now: 3))
+      let deleted = try #require(try await deleteNote(store, id, now: 3))
       try await store.restore(deleted, timeZone: .gmt)
     } catch {
       Issue.record("the edit, delete and undo during the first upload failed: \(error)")
@@ -1127,7 +1127,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
   #expect(await sync.syncNow() == .idle)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
   let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
 
   #expect(
@@ -1149,7 +1149,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   let id = testID()
   try await store.createNote(id: id, text: "keep", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let deleted = try #require(try await store.deleteNote(id: id, now: 2))
+  let deleted = try #require(try await deleteNote(store, id, now: 2))
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
 
@@ -1256,7 +1256,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   let id = testID()
   try await store.createNote(id: id, text: "going", now: 1)
   #expect(await sync.syncNow() == .idle)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
 
   #expect(
     try await store.writeEdit(
@@ -1288,7 +1288,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
     guard id == deleted else { return }
     do {
       try await editNote(store, deleted, to: "typed during the upload", now: 11)
-      _ = try #require(try await store.deleteNote(id: deleted, now: 12))
+      _ = try #require(try await deleteNote(store, deleted, now: 12))
     } catch {
       Issue.record("the edit and delete during the first upload failed: \(error)")
     }
@@ -1517,7 +1517,7 @@ private final class ConflictsFirst: NotesAPI {
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
   await fake.saveElsewhere(id: id, blob: theirs)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id)?.text == "theirs")
@@ -1538,7 +1538,7 @@ private final class ConflictsFirst: NotesAPI {
   #expect(await sync.syncNow() == .idle)
   let (theirs, _) = try makeLockedNote("sealed elsewhere", password: "lock password 12")
   try await fake.saveElsewhere(id: id, lock: theirs, key: key)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
   #expect(

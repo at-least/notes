@@ -183,7 +183,7 @@ public final class LocalStore: Sendable {
       try insert(
         tx, id: id, body: .living(.text(text)), editedAt: now, base: .none, waiting: .edited,
         sent: [],
-        revision: nextRevision(tx))
+        typedCopy: nil, revision: nextRevision(tx))
     }
   }
 
@@ -225,7 +225,7 @@ public final class LocalStore: Sendable {
         // On no version: its push meets the deleted row on the server and moves the note onto that one's versions
         try insert(
           tx, id: id, body: .living(content), editedAt: now, base: .none, waiting: .edited,
-          sent: [], revision: nextRevision(tx))
+          sent: [], typedCopy: nil, revision: nextRevision(tx))
       }
       guard let written = try readNote(id, in: tx)?.note else {
         fatalError("the row of note \(id) is gone in the write that wrote it")
@@ -311,16 +311,18 @@ public final class LocalStore: Sendable {
     try await database.read { tx in try readLockedIDs(tx) }
   }
 
-  /// Deletes a living note and returns what `restore` brings back; nil when no living note has that id, and then
+  /// Deletes a living note that holds `shown`, what the screen showed of it as the person deleted it, and answers what
+  /// `restore` brings back. One that holds another content by now was changed since on another device: it stays, and
   /// nothing is written.
-  public func deleteNote(id: String, now: Int) async throws -> DeletedNote? {
+  public func deleteNote(id: String, shown: Content, now: Int) async throws -> DeleteAnswer {
     try await database.write { tx in
-      guard let note = try readNote(id, in: tx), case .living(let content) = note.body else {
-        return nil
-      }
-      try delete(tx, note, now: now)
-      return DeletedNote(
-        id: id, content: content, updatedAt: note.updatedAt, base: note.base, sent: note.sent)
+      guard let row = try readNote(id, in: tx), let note = row.note else { return .notThere }
+      guard note.content == shown else { return .changed(note) }
+      try delete(tx, row, now: now)
+      return .deleted(
+        DeletedNote(
+          id: id, content: note.content, updatedAt: row.updatedAt, base: row.base, sent: row.sent,
+          typedCopy: row.typedCopy))
     }
   }
 
@@ -341,7 +343,12 @@ public final class LocalStore: Sendable {
   public func restore(_ deleted: DeletedNote, timeZone: TimeZone) async throws -> UndoAnswer {
     let answer = try await database.write { tx -> UndoAnswer in
       if let living = try readNote(deleted.id, in: tx)?.note {
-        if living.content == deleted.content { return .isThereAlready }
+        if living.content == deleted.content {
+          if let copy = deleted.typedCopy {
+            try tx.execute("UPDATE notes SET typed_copy = \(copy) WHERE id = \(deleted.id)")
+          }
+          return .isThereAlready
+        }
         return .keptInCopy(
           id: try insertConflictCopy(
             tx, of: deleted.content, metIn: living.content, editedAt: deleted.updatedAt,
@@ -350,7 +357,8 @@ public final class LocalStore: Sendable {
       try tx.execute("DELETE FROM notes WHERE id = \(deleted.id)")
       try insert(
         tx, id: deleted.id, body: .living(deleted.content), editedAt: deleted.updatedAt,
-        base: deleted.base, waiting: .edited, sent: deleted.sent, revision: nextRevision(tx))
+        base: deleted.base, waiting: .edited, sent: deleted.sent, typedCopy: deleted.typedCopy,
+        revision: nextRevision(tx))
       return .broughtBack
     }
     if case .keptInCopy(let copyID) = answer {
@@ -528,16 +536,16 @@ private func setSent(_ hashes: [SentHash], of id: String, in tx: SQLiteWriteTx) 
 /// Every new note is written here (a restore brings back an id this wrote), so a note's id is lowercase.
 private func insert(
   _ tx: SQLiteWriteTx, id: String, body: StoredNote.Body, editedAt: Int, base: SavedVersions,
-  waiting: Waiting, sent: [SentHash], revision: Int
+  waiting: Waiting, sent: [SentHash], typedCopy: String?, revision: Int
 ) throws {
   guard id == id.lowercased() else { throw NoteIDNotLowercase(id: id) }
   let columns = body.columns
   let sentList = String(decoding: try JSONEncoder().encode(sent), as: UTF8.self)
   try tx.execute(
     """
-    INSERT INTO notes (id, text, blob, deleted, edited_at, base, waiting, sent, revision)
+    INSERT INTO notes (id, text, blob, deleted, edited_at, base, waiting, sent, typed_copy, revision)
       VALUES (\(id), \(sql: columns.text), \(sql: columns.blob), \(sql: columns.deleted), \(editedAt),
-              \(base.json), \(waiting.rawValue), \(sentList), \(revision))
+              \(base.json), \(waiting.rawValue), \(sentList), \(typedCopy), \(revision))
     """)
 }
 
@@ -550,7 +558,7 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
   case .insert(let id, let content, let base, let editedAt):
     try insert(
       tx, id: id, body: .living(content), editedAt: editedAt, base: base, waiting: .no, sent: [],
-      revision: StoredNote.syncInsertRevision)
+      typedCopy: nil, revision: StoredNote.syncInsertRevision)
     return true
   case .change(let readBefore, let decided, let copyToInsert):
     (read, edit, copy) = (readBefore, decided, copyToInsert)
@@ -605,7 +613,7 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
   if let copy {
     try insert(
       tx, id: copy.id, body: .living(copy.content), editedAt: copy.editedAt, base: .none,
-      waiting: .edited, sent: [], revision: StoredNote.syncInsertRevision)
+      waiting: .edited, sent: [], typedCopy: nil, revision: StoredNote.syncInsertRevision)
   }
   return true
 }
@@ -677,7 +685,7 @@ private func insertConflictCopy(
     of: copied, metIn: note, editedAt: editedAt, timeZone: timeZone)
   try insert(
     tx, id: id, body: .living(content), editedAt: editedAt, base: .none, waiting: .edited, sent: [],
-    revision: nextRevision(tx))
+    typedCopy: nil, revision: nextRevision(tx))
   return id
 }
 
@@ -769,6 +777,14 @@ public enum EditAnswer: Equatable, Sendable {
     case deleted
     case gone
   }
+}
+
+public enum DeleteAnswer: Equatable, Sendable {
+  case deleted(DeletedNote)
+  /// The note holds another content than the one that was shown, and stays as it is here.
+  case changed(Note)
+  /// No living note has the id.
+  case notThere
 }
 
 public enum UndoAnswer: Equatable, Sendable {

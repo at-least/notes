@@ -263,7 +263,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "keep", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let deleted = try #require(try await store.deleteNote(id: id, now: 2))
+  let deleted = try #require(try await deleteNote(store, id, now: 2))
 
   await fake.setEditDuringPut { _ in
     do {
@@ -374,7 +374,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
 
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
   await fake.saveElsewhere(id: id, blob: theirs)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
@@ -495,7 +495,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let old = await fake.copy()
   try await editNote(store, id, to: "v2", now: 2)
   #expect(await sync.syncNow() == .idle)
-  _ = try #require(try await store.deleteNote(id: id, now: 3))
+  _ = try #require(try await deleteNote(store, id, now: 3))
 
   await fake.restore(old)
 
@@ -702,7 +702,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
   await fake.saveElsewhere(id: id, blob: theirs)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
   #expect(

@@ -30,7 +30,7 @@ public struct Device: Sendable {
 
   @discardableResult
   public func delete(_ id: String, at now: Int) async throws -> DeletedNote {
-    guard let deleted = try await store.deleteNote(id: id, now: now) else {
+    guard let deleted = try await deleteNote(store, id, now: now) else {
       throw FixtureWriteRefused(description: "the fixture's delete of \(id) found no living note")
     }
     return deleted

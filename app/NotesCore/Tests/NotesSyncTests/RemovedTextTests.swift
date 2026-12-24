@@ -73,7 +73,7 @@ func aSyncTakesADeletedNotesTextOutOfTheStoresFilesOfflineToo() async throws {
   let store = try await openStore(at: url)
   let id = testID()
   try await store.createNote(id: id, text: longText, now: 1)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
   try #require(try storeFiles(at: url, holding: words) != [], "nothing was left to clear")
 
   await syncOffline(store)

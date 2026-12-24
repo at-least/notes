@@ -83,7 +83,7 @@ struct AppModelTests {
     }
     let state: [String: Any] = [
       "notes": notes, "keyringVersion": 0, "lastSeq": ids.count, "holdKeyringRead": false,
-      "holdKeyringPut": false,
+      "holdKeyringPut": false, "holdSecondPage": false,
       "edits": Dictionary(uniqueKeysWithValues: ids.map { ($0, "edited") }),
       "locks": [String: Any](),
     ]
@@ -253,6 +253,24 @@ struct AppModelTests {
 
   private func stored(_ id: String) async throws -> Note? {
     try await storedRows().first { $0.id == id }
+  }
+
+  /// Another device's text in the store's row of `id`, as a pull leaves it, past the model.
+  private func editInTheStore(_ id: String, from held: String, to text: String) async throws {
+    let answer = try await otherStore().writeEdit(
+      id: id, .plain(text), typedOver: .text(held), bringsBack: false,
+      now: millisecondsSince1970(), timeZone: .gmt)
+    guard case .written(_, _, replacedIn: nil) = answer else {
+      throw DidNot("another device's text did not come into the store: \(answer)")
+    }
+  }
+
+  /// Deletes what the store holds under `id`, past the model.
+  private func deleteInTheStore(_ id: String) async throws {
+    let held = try #require(try await stored(id)).content
+    let answer = try await otherStore().deleteNote(
+      id: id, shown: held, now: millisecondsSince1970())
+    guard case .deleted = answer else { throw DidNot("the delete in the store: \(answer)") }
   }
 
   /// Ends with the event; the bound only says when an event that never comes is given up, so it is wide.
@@ -2404,6 +2422,368 @@ struct AppModelTests {
     return { goesOn.finish() }
   }
 
+  /// The pull has written the phone's text, and the screen shows the one before it until the sync has ended.
+  @Test
+  func aDeleteOfANoteWhoseNewTextTheScreenHasNotShownLeavesItShowsTheTextAndSaysSo() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let (id, _, phoneKeychain) = try await noteEditedOnAnotherDevice(model)
+    defer { phoneKeychain.delete() }
+    await line.holdChangesRead(after: 1)
+    let sync = Task { await model.syncNow() }
+    try await waitUntil("the pull at its second page") { await line.heldChangesCount == 1 }
+    try #require(try await stored(id)?.text == "A, phone", "the first page is not written")
+    try #require(model.detail?.text == "A", "the editor shows the pulled text already")
+
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id)?.text == "A, phone", "the delete took a text never shown")
+    #expect(model.detail?.text == "A, phone", "the screen does not show the text that stays")
+    #expect(model.undoOffer == nil)
+    #expect(model.attentionLine == .changedBeforeDelete)
+
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id) == nil, "the second delete left the note")
+    #expect(model.attentionLine == .undoOffer)
+    await line.releaseHeldChanges()
+    await sync.value
+  }
+
+  enum TypedHere: CaseIterable {
+    case waiting
+    case refused
+  }
+
+  @Test(arguments: TypedHere.allCases)
+  func aDeleteTakesWhatWasTypedHereAndIsNotWrittenYet(typed: TypedHere) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    switch typed {
+    case .waiting:
+      let release = holdTheActs(of: model)
+      try type("Ab", into: id, of: model)
+      model.pressDelete(try #require(model.selectedNote))
+      release()
+    case .refused:
+      try await refuseWrites()
+      try await edit("Ab", into: id, of: model)
+      try await allowWrites()
+      model.pressDelete(try #require(model.selectedNote))
+    }
+    await model.settled()
+    #expect(try await stored(id) == nil, "this device's own typing kept the note")
+    #expect(model.attentionLine == .undoOffer)
+  }
+
+  @Test
+  func aRefusedEditGivesWayToTheTextOfTheNoteThatItsDeleteLeft() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    try await refuseWrites()
+    try await edit("Ab", into: id, of: model)
+    try await allowWrites()
+    try await editInTheStore(id, from: "A", to: "A, phone")
+
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(model.attentionLine == .changedBeforeDelete)
+    #expect(model.detail?.text == "A, phone", "the screen does not show the text that stays")
+    #expect(model.noteStoreFailure == nil)
+    #expect(try await stored(id)?.text == "A, phone")
+  }
+
+  /// The note is typed on over a text that the pull has written and the screen has not shown: the delete takes what was
+  /// typed, and the other device's text stays in its copy.
+  @Test
+  func aDeleteOfWhatWasTypedOverATextNotShownTakesTheTypedTextAlone() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let (id, _, phoneKeychain) = try await noteEditedOnAnotherDevice(model)
+    defer { phoneKeychain.delete() }
+    await line.holdChangesRead(after: 1)
+    let sync = Task { await model.syncNow() }
+    try await waitUntil("the pull at its second page") { await line.heldChangesCount == 1 }
+    try #require(try await stored(id)?.text == "A, phone", "the first page is not written")
+
+    try type("Ab", into: id, of: model)
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id) == nil, "this device's own typing kept the note")
+    #expect(copiedTexts(model) == ["A, phone"], "the text that was never shown is gone")
+    #expect(model.attentionLine == .undoOffer)
+    await line.releaseHeldChanges()
+    await sync.value
+  }
+
+  enum OwnSeal: CaseIterable {
+    case lock
+    case passwordChange
+  }
+
+  /// The delete is pressed while the write of the seal waits for its turn.
+  @Test(arguments: OwnSeal.allCases)
+  func aDeleteBehindThisDevicesOwnSealOfTheNoteDeletesIt(seal: OwnSeal) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    if seal == .passwordChange {
+      try await locked(model, id: id)
+      model.select(nil)
+      await model.settled()
+    }
+    await line.holdNextKeyringPutAnswer()
+    let change =
+      seal == .passwordChange ? Task { await change(model, current: "pw", new: "pw2") } : nil
+    if change != nil {
+      try await waitUntil("the PUT of the change") { await line.heldPutCount == 1 }
+    }
+    let release = holdTheActs(of: model)
+    if change != nil { await line.releaseHeldPut() } else { model.pressLock() }
+    try await waitUntil("the write of the seal in the acts") { model.actsLeft == 2 }
+
+    model.pressDelete(try #require(model.notes.first { $0.id == id }))
+    release()
+    await model.settled()
+    #expect(try await stored(id) == nil, "this device's own seal kept the note")
+    #expect(model.attentionLine != .changedBeforeDelete)
+    _ = await change?.value
+  }
+
+  /// Another device sealed the note anew, and the screen has not shown it. What the session's password opens to the text
+  /// of the open copy is the same note; with no open copy nothing here says so.
+  @Test(arguments: [
+    (true, "secret", "pw", true), (true, "secret, phone", "pw", false),
+    (true, "secret", "pw2", false), (false, "secret", "pw", false),
+  ])
+  func aDeleteOfALockedNoteSealedAnewElsewhereLooksAtTheTextWhereItsCopyIsOpen(
+    isOpen: Bool, text: String, password: String, isDeleted: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    if !isOpen {
+      model.pressLock()
+      await model.settled()
+      try #require(!model.isOpen(id))
+    }
+    _ = try await replaceTheRow(of: id, with: text, under: password)
+
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id) == nil ? isDeleted : !isDeleted)
+    #expect(model.attentionLine == (isDeleted ? .undoOffer : .changedBeforeDelete))
+    guard !isDeleted else { return }
+    if isOpen, password == "pw" {
+      try await waitUntil("the text that stays on the screen") { model.detail?.text == text }
+    }
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id) == nil, "the second delete left the note")
+  }
+
+  /// The refused edit stands in the place of the other device's text, which the note was opened again with.
+  @Test
+  func aDeleteOfALockedNoteOpenedAgainUnderARefusedEditLeavesItsNewText() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    try await refuseWrites()
+    try await edit("secret, typed on", into: id, of: model)
+    try await allowWrites()
+    let elsewhere = try await replaceTheRow(of: id, with: "secret, phone")
+    await model.syncNow()
+    try await waitUntil("the note open again") {
+      await model.settled()
+      return model.isOpen(id) && model.selectedNote?.blob == elsewhere
+    }
+    try #require(model.detail?.text == "secret, typed on")
+
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id)?.blob == elsewhere, "the delete took a text never shown")
+    #expect(model.attentionLine == .changedBeforeDelete)
+    try await waitUntil("the text that stays on the screen") {
+      model.detail?.text == "secret, phone"
+    }
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id) == nil, "the second delete left the note")
+  }
+
+  /// The Lock press closes the open copy between the delete's press and its turn.
+  @Test
+  func aDeleteBehindTheCloseOfItsNotesOpenCopyLooksAtTheTextThatWasOpen() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    _ = try await replaceTheRow(of: id, with: "secret")
+    let release = holdTheActs(of: model)
+    model.pressLock()
+    model.pressDelete(try #require(model.selectedNote))
+    release()
+    await model.settled()
+    #expect(try await stored(id) == nil, "a lock of the text on the screen kept the note")
+    #expect(model.attentionLine == .undoOffer)
+  }
+
+  /// The press seals the text that the pull has written, and the locked note's look does not show it either.
+  @Test
+  func aDeleteOfANoteWhoseLockSealedATextNotShownLeavesItOnce() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    try await editInTheStore(id, from: "A", to: "A, phone")
+    try await locked(model, id: id)
+
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id) != nil, "the delete took a text never shown")
+    #expect(model.attentionLine == .changedBeforeDelete)
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id) == nil, "the second delete left the note")
+  }
+
+  /// The editor is gone and the prompt of the other device's lock stands, so that lock is what the screen showed.
+  @Test
+  func aDeleteAtThePromptOfAnotherDevicesLockTakesTheNoteWhateverWasTypedBefore() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    try await refuseWrites()
+    try await edit("Ab", into: id, of: model)
+    try await allowWrites()
+    let blob = try NotesCrypto.sealLockedNote(
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
+    try await api.saveElsewhere(id, lock: blob, updatedAt: millisecondsSince1970())
+    await model.syncNow()
+    await model.settled()
+    try #require(model.selectedNote?.isLocked == true)
+    try #require(!model.isOpen(id))
+
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id) == nil, "the lock on the screen kept the note")
+    #expect(model.attentionLine == .undoOffer)
+  }
+
+  @Test
+  func anEditTypedAfterADeleteGoesOnWithTheNoteThatStaysAndEndsTheSentence() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    try await editInTheStore(id, from: "A", to: "A, phone")
+    let release = holdTheActs(of: model)
+    model.pressDelete(try #require(model.selectedNote))
+    try type("Ab", into: id, of: model)
+    release()
+    await model.settled()
+    #expect(try await stored(id)?.text == "Ab")
+    #expect(copiedTexts(model) == ["A, phone"])
+    #expect(model.attentionLine == nil)
+  }
+
+  /// The second edit writes the copy anew that the first one made, over another device's lock.
+  @Test
+  func aDeleteOfATypedCopyBehindAnEditThatGoesIntoItTakesIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    let blob = try NotesCrypto.sealLockedNote(
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
+    try #require(try await otherStore().sealPlainNote(id: id, now: 2) { _ in blob }.isSealed)
+    let releaseTheFirst = holdTheActs(of: model)
+    try type("Ab", into: id, of: model)
+    let releaseTheSecond = holdTheActs(of: model)
+    try type("Abc", into: id, of: model)
+    releaseTheFirst()
+    try await waitUntil("the copy of the first edit") { copiedTexts(model) == ["Ab"] }
+
+    model.pressDelete(try #require(model.notes.first { $0.id != id }))
+    releaseTheSecond()
+    await model.settled()
+    #expect(copiedTexts(model) == [], "this device's own typing kept the copy")
+    #expect(model.attentionLine == .undoOffer)
+  }
+
+  @Test
+  func theNoteThatADeleteLeftStaysInTheSearchThatFoundIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "apple")
+    model.select(nil)
+    await model.settled()
+    try await editInTheStore(id, from: "apple", to: "banana")
+    model.searchQuery = "apple"
+    model.pressDelete(try #require(model.visibleNotes.first))
+    await model.settled()
+    #expect(model.attentionLine == .changedBeforeDelete)
+    #expect(model.visibleNotes.map(\.text) == ["banana"])
+  }
+
+  @Test
+  func theSentenceOfANoteThatADeleteLeftIsNotSaidUnderAnotherOpenNote() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "A")
+    try await editInTheStore(id, from: "A", to: "A, phone")
+    let release = holdTheActs(of: model)
+    model.pressDelete(try #require(model.selectedNote))
+    model.select(other)
+    release()
+    await model.settled()
+    #expect(model.attentionLine == .changedBeforeDelete)
+    #expect(model.attentionLineUnderNote == nil)
+    model.pressDelete(try #require(model.notes.first { $0.id == id }))
+    await model.settled()
+    #expect(try await stored(id) == nil)
+  }
+
+  enum EndOfTheSentence: CaseIterable {
+    case undo
+    case refusedNewNote
+    case typing
+    case anotherNote
+    case anotherDelete
+    case gone
+  }
+
+  @Test(arguments: EndOfTheSentence.allCases)
+  func theSentenceOfANoteThatADeleteLeftEndsWith(end: EndOfTheSentence) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let gone = try await noted(model, "gone")
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "A")
+    try await editInTheStore(id, from: "A", to: "A, phone")
+    model.pressDelete(try #require(model.notes.first { $0.id == gone }))
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    try #require(model.attentionLine == .changedBeforeDelete)
+    #expect(model.attentionLineUnderNote == .changedBeforeDelete)
+
+    switch end {
+    case .undo: model.undoDelete()
+    case .refusedNewNote:
+      try await refuseWrites()
+      await model.openNewNote()
+      #expect(model.attentionLine == .storeFailure(.couldNotCreate))
+    case .typing: try await edit("A, phone, typed on", into: id, of: model)
+    case .anotherNote: model.select(other)
+    case .anotherDelete: model.pressDelete(try #require(model.notes.first { $0.id == other }))
+    case .gone:
+      try await deleteInTheStore(id)
+      await model.syncNow()
+    }
+    await model.settled()
+    #expect(model.attentionLine != .changedBeforeDelete)
+  }
+
   /// The second edit brings back the text from before the first, so each read that lands before the first is written
   /// holds what the editor shows, though both edits wait.
   @Test
@@ -2882,10 +3262,12 @@ struct AppModelTests {
   }
 
   /// Puts another device's text into the store's row of the locked note `id`, as a pull does.
-  private func replaceTheRow(of id: String, with text: String) async throws -> LockedNote {
+  private func replaceTheRow(of id: String, with text: String, under password: String = "pw")
+    async throws -> LockedNote
+  {
     let held = try #require(try await stored(id)?.blob)
     let blob = try NotesCrypto.sealLockedNote(
-      text, key: NotesCrypto.makeLockedNoteKey(password: "pw"))
+      text, key: NotesCrypto.makeLockedNoteKey(password: password))
     try #require(
       try await otherStore().rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: blob)])
         .map(\.id) == [id])
@@ -6821,7 +7203,7 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
-    _ = try await otherStore().deleteNote(id: id, now: millisecondsSince1970())
+    try await deleteInTheStore(id)
 
     await model.openLockedNote(id: id)
     #expect(
@@ -7039,6 +7421,10 @@ struct AppModelTests {
     (Message.couldNotEdit, "Notes couldn't save this change. Your next change saves the note."),
     (Message.couldNotCreate, "Notes couldn't create a note. Try again."),
     (Message.couldNotDelete, "Notes couldn't delete the note. Try again."),
+    (
+      Message.changedBeforeDelete,
+      "This note was changed on another device. To delete it anyway, delete it again."
+    ),
     (Message.couldNotUndo, "Notes couldn't undo the delete. Try again."),
     (Message.couldNotRead, "Notes couldn't load your notes. It will try again."),
     (Message.cantReachServer, "Can't Reach the Server"),
@@ -7205,7 +7591,7 @@ struct AppModelTests {
     await model.syncNow()
     try #require(await api.row(id) != nil, "the note never reached the server")
     let listed = try #require(model.notes.first { $0.id == id })
-    _ = try #require(try await otherStore().deleteNote(id: id, now: 2))
+    try await deleteInTheStore(id)
     try #require(try await tombstoneCount(id) == 1)
 
     await model.delete(listed)

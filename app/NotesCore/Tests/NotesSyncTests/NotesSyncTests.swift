@@ -986,13 +986,45 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   #expect(try await store.storedNote(id: pulled.id)?.typedCopy == nil)
 }
 
+/// The copy of the typed text is found by the lock pressed once the delete of the locked note is undone,
+/// where a sync brought the same note back before the Undo too.
+@Test(.temporaryFolder, arguments: [false, true])
+func anUndoneDeleteOfANoteLockedElsewhereKeepsTheRecordOfTheTypedCopy(isBackAlready: Bool)
+  async throws
+{
+  let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("undone-delete"))
+  let blob = try makeLockedNote("locked elsewhere", password: lockPassword).blob
+  let read = try #require(try await store.storedNote(id: pulled.id))
+  try await page(
+    store, .change(read: read, .take(.locked(blob), on: v(4), editedAt: 4), copy: nil))
+  let answer = try await store.writeEdit(
+    id: pulled.id, .plain("typed"), typedOver: .text("pulled"), bringsBack: true, now: 9,
+    timeZone: .gmt)
+  let copy = try #require(answer.copy, "the edit over the lock ended \(answer)")
+
+  let deleted = try #require(try await deleteNote(store, pulled.id, now: 10))
+  if isBackAlready {
+    let deletedRow = try #require(try await store.storedNote(id: pulled.id))
+    try await page(
+      store, .change(read: deletedRow, .take(.locked(blob), on: v(5), editedAt: 5), copy: nil))
+  }
+  #expect(
+    try await store.restore(deleted, timeZone: .gmt)
+      == (isBackAlready ? .isThereAlready : .broughtBack))
+  let sealed = try await store.sealPlainNote(id: pulled.id, now: 11) { text in
+    try makeLockedNote(text, password: lockPassword).blob
+  }
+  #expect(sealed.isSealed)
+  #expect(try await store.note(id: copy)?.isLocked == true, "a Lock press did not find the copy")
+}
+
 @Test(.temporaryFolder) func anEditOfATombstoneWritesNothingAndSaysSo() async throws {
   let store = try await openStore(at: tempStoreURL("text-on-tombstone"))
   let id = testID()
   try await store.createNote(id: id, text: "kept", now: 1)
   #expect(
     try await answer(store, try #require(try await store.storedNote(id: id)), .accepted(on: v(1))))
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
   let tombstone = try #require(try await store.storedNote(id: id))
 
   #expect(
@@ -1091,7 +1123,7 @@ func aRewrapAnswersTheLockedNotesItLeftAsTheyWereAndNoPlainOne() async throws {
   let store = try await openStore(at: tempStoreURL("delete-fresh"))
   let id = testID()
   try await store.createNote(id: id, text: "gone", now: 1)
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
   #expect(try await store.storedNote(id: id) == nil)
 }
 
@@ -1103,7 +1135,7 @@ func aRewrapAnswersTheLockedNotesItLeftAsTheyWereAndNoPlainOne() async throws {
   try await store.createNote(id: id, text: "kept", now: 1)
   let uploaded = try #require(try await store.storedNote(id: id))
   #expect(try await answer(store, uploaded, .accepted(on: v(1))))
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
   let tombstone = try #require(try await store.storedNote(id: id))
   #expect(tombstone.isDeleted)
   #expect(tombstone.text == nil)
@@ -1149,7 +1181,7 @@ func aRewrapAnswersTheLockedNotesItLeftAsTheyWereAndNoPlainOne() async throws {
   #expect(
     try await answer(
       store, try #require(try await store.storedNote(id: tombstone)), .accepted(on: v(1))))
-  _ = try #require(try await store.deleteNote(id: tombstone, now: 3))
+  _ = try #require(try await deleteNote(store, tombstone, now: 3))
   let before = [
     try await store.storedNote(id: withText), try await store.storedNote(id: locked),
     try await store.storedNote(id: tombstone),
@@ -1224,7 +1256,7 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
   #expect(try await store.storedNote(id: id) == read.note)
 
   try await editNote(store, id, to: "typed on", now: 2)
-  _ = try #require(try await store.deleteNote(id: id, now: 3))
+  _ = try #require(try await deleteNote(store, id, now: 3))
   let delete = try #require(try await store.readToSend(id) { _ in .deleted })
   #expect(delete.hash == nil)
   #expect(try await store.storedNote(id: id) == delete.note)
@@ -1271,7 +1303,7 @@ private func deletedNote(_ store: LocalStore, text: String) async throws -> Dele
   try await store.createNote(id: id, text: text, now: 100)
   try await #require(
     try answer(store, try #require(await store.storedNote(id: id)), .accepted(on: v(1))))
-  return try #require(try await store.deleteNote(id: id, now: 200))
+  return try #require(try await deleteNote(store, id, now: 200))
 }
 
 @Test(.temporaryFolder)
@@ -1345,7 +1377,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) asy
 {
   let store = try await openStore(at: tempStoreURL("resurrect"))
   let id = try await uploadedNote(store, "kept")
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
   let tombstone = try #require(try await store.storedNote(id: id))
 
   #expect(try await answer(store, tombstone, .take(.text("server"), on: v(4), editedAt: 9)))
@@ -1366,7 +1398,7 @@ func aNoteDeletedDuringItsFirstPutLeavesADeleteThatWaitsOnTheAnswer()
   let id = testID()
   try await store.createNote(id: id, text: "gone", now: 1)
   let sent = try #require(try await store.readToSend(id) { _ in .live(Data([1])) }).note
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  _ = try #require(try await deleteNote(store, id, now: 2))
   let deleted = try #require(
     try await store.storedNote(id: id),
     "the server may hold the note, and nothing tells it of the delete")
@@ -1392,7 +1424,7 @@ func anAcceptedAnswerStandsARowEditedThenDeletedDuringTheUploadOnTheAppliedVersi
     try await answer(store, try #require(try await store.storedNote(id: id)), .accepted(on: v(1))))
   try await editNote(store, id, to: "v2", now: 2)
   let read = try #require(try await store.storedNote(id: id))
-  let deleted = try #require(try await store.deleteNote(id: id, now: 3))
+  let deleted = try #require(try await deleteNote(store, id, now: 3))
 
   #expect(try await answer(store, read, .accepted(on: v(2))) == false)
   let tombstone = try #require(try await store.storedNote(id: id))
@@ -1541,7 +1573,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   try await editLockedNote(
     store, id, to: "typed on", openedAs: OpenLock(blob: blob, key: key), now: 5)
   taken.append(("a new blob", try #require(try await store.storedNote(id: id)).revision))
-  let deleted = try #require(try await store.deleteNote(id: id, now: 6))
+  let deleted = try #require(try await deleteNote(store, id, now: 6))
   taken.append(("a delete", try #require(try await store.storedNote(id: id)).revision))
   try await store.restore(deleted, timeZone: .gmt)
   taken.append(("a restore", try #require(try await store.storedNote(id: id)).revision))
@@ -1556,13 +1588,13 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   try await store.createNote(id: id, text: "typed", now: 1)
   try await editNote(store, id, to: "typed again", now: 2)
   let edited = try #require(try await store.storedNote(id: id))
-  let deleted = try #require(try await store.deleteNote(id: id, now: 3))
+  let deleted = try #require(try await deleteNote(store, id, now: 3))
   #expect(try await store.storedNote(id: id) == nil)
 
   try await store.restore(deleted, timeZone: .gmt)
   let restored = try #require(try await store.storedNote(id: id))
   #expect(restored.revision > edited.revision)
-  _ = try #require(try await store.deleteNote(id: id, now: 4))
+  _ = try #require(try await deleteNote(store, id, now: 4))
   let other = testID()
   try await openStore(at: path).createNote(id: other, text: "after a relaunch", now: 5)
   #expect(try #require(try await store.storedNote(id: other)).revision > restored.revision)
@@ -1704,7 +1736,7 @@ func theSweepMarksExactlyTheUploadedNotesWithNothingWaitingThatTheWalkNeverRetur
   let stillWaiting = try await uploadedNote(store, "edited offline")
   try await editNote(store, stillWaiting, to: "typed", now: 2)
   let tombstone = try await uploadedNote(store, "deleted offline")
-  _ = try #require(try await store.deleteNote(id: tombstone, now: 2))
+  _ = try #require(try await deleteNote(store, tombstone, now: 2))
   let neverUploaded = testID()
   try await store.createNote(id: neverUploaded, text: "new", now: 3)
 

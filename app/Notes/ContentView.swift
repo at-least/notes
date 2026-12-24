@@ -11,14 +11,24 @@ struct ContentView: View {
       List(selection: Binding(get: { model.selectedNoteID }, set: { model.select($0) })) {
         ForEach(model.visibleNotes) { note in
           NoteRowView(model: model, note: note)
+            #if os(iOS)
+              // Not onDelete: the list takes the row out as it is pressed, and the row of a note that stays does not come
+              // back (iOS 27.2 simulator, measured 2026-12-24).
+              .swipeActions {
+                Button("Delete", systemImage: "trash") { model.pressDelete(note) }.tint(.red)
+              }
+            #endif
         }
-        .onDelete { offsets in
-          guard let offset = offsets.first,
-            let note = model.visibleNotes.indices.contains(offset)
-              ? model.visibleNotes[offset] : nil
-          else { return }
-          model.pressDelete(note)
-        }
+        #if os(macOS)
+          // The Edit menu's Delete too
+          .onDelete { offsets in
+            guard let offset = offsets.first,
+              let note = model.visibleNotes.indices.contains(offset)
+                ? model.visibleNotes[offset] : nil
+            else { return }
+            model.pressDelete(note)
+          }
+        #endif
       }
       .searchable(text: $model.searchQuery)
       .navigationTitle("Notes")
@@ -77,13 +87,13 @@ struct ContentView: View {
               ActionStatus(error: press.failure, isWorking: press.isWorking)
             } else if let failure = model.noteStoreFailure {
               ActionStatus(error: failure)
-            } else if horizontalSizeClass == .compact, let line = model.attentionLine {
+            } else if horizontalSizeClass == .compact, let line = model.attentionLineUnderNote {
               AttentionRow(model: model, line: line)
                 .padding(.top, 6)
                 .accessibilityIdentifier("DetailAttentionLine")
             }
           }
-          .animation(.default, value: model.attentionLine)
+          .animation(.default, value: model.attentionLineUnderNote)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 16)
           .padding(.bottom, 8)
@@ -271,6 +281,8 @@ private struct AttentionRow: View {
 
   private var words: String {
     switch line {
+    case .changedBeforeDelete:
+      return Message.changedBeforeDelete.text
     case .sync(let message, _):
       return message
     case .serverWithoutTheNotes:

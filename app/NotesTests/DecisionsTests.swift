@@ -479,34 +479,48 @@ struct DecisionsTests {
   }
 
   @Test(arguments: [
-    (SyncStatus.idle, nil as Message?, false, [] as [Int], false, nil as AttentionLine?),
-    (.needsUnlock, nil, false, [], false, nil),
-    (.serverWithoutTheNotes(.noKeyring), .couldNotDelete, true, [7], true, .serverWithoutTheNotes),
-    (.failed("stopped"), .couldNotDelete, true, [], true, .sync("stopped", needsAction: true)),
-    (.retrying("later"), .couldNotDelete, true, [], true, .sync("later", needsAction: false)),
-    (.idle, .couldNotUndo, true, [], true, .storeFailure(.couldNotUndo)),
-    (.needsUnlock, .couldNotCreate, false, [], false, .storeFailure(.couldNotCreate)),
-    (.idle, .couldNotDelete, false, [7], false, .storeFailure(.couldNotDelete)),
-    (.failed("stopped"), nil, true, [7], false, .sync("stopped", needsAction: true)),
-    (.retrying("later"), nil, false, [7], false, .sync("later", needsAction: false)),
-    (.idle, nil, true, [7], true, .changeNotFinished),
-    (.idle, nil, false, [7], true, .leftNotes(updatedAt: [7])),
-    (.idle, nil, false, [7], false, .leftNotes(updatedAt: [7])),
-    (.idle, nil, false, [], true, .undoOffer),
+    (false, SyncStatus.idle, nil as Message?, false, [] as [Int], false, nil as AttentionLine?),
+    (false, .needsUnlock, nil, false, [], false, nil),
+    (
+      false, .serverWithoutTheNotes(.noKeyring), .couldNotDelete, true, [7], true,
+      .serverWithoutTheNotes
+    ),
+    (
+      false, .failed("stopped"), .couldNotDelete, true, [], true,
+      .sync("stopped", needsAction: true)
+    ),
+    (
+      false, .retrying("later"), .couldNotDelete, true, [], true, .sync("later", needsAction: false)
+    ),
+    (false, .idle, .couldNotUndo, true, [], true, .storeFailure(.couldNotUndo)),
+    (false, .needsUnlock, .couldNotCreate, false, [], false, .storeFailure(.couldNotCreate)),
+    (false, .idle, .couldNotDelete, false, [7], false, .storeFailure(.couldNotDelete)),
+    (false, .failed("stopped"), nil, true, [7], false, .sync("stopped", needsAction: true)),
+    (false, .retrying("later"), nil, false, [7], false, .sync("later", needsAction: false)),
+    (false, .idle, nil, true, [7], true, .changeNotFinished),
+    (false, .idle, nil, false, [7], true, .leftNotes(updatedAt: [7])),
+    (false, .idle, nil, false, [7], false, .leftNotes(updatedAt: [7])),
+    (false, .idle, nil, false, [], true, .undoOffer),
+    (true, .failed("stopped"), .couldNotDelete, true, [7], true, .changedBeforeDelete),
   ])
-  func theAttentionLineShowsTheSyncThenTheRefusalThenTheKeptCommitThenTheLeftNotesThenTheOffer(
-    status: SyncStatus, refusal: Message?, keptCommit: Bool, left: [Int], offered: Bool,
-    expected: AttentionLine?
-  ) {
+  func
+    theAttentionLineShowsTheChangedNoteThenTheSyncThenTheRefusalThenTheKeptCommitThenTheLeftNotesThenTheOffer(
+      changed: Bool, status: SyncStatus, refusal: Message?, keptCommit: Bool, left: [Int],
+      offered: Bool,
+      expected: AttentionLine?
+    )
+  {
     #expect(
       AttentionLine(
-        status: status, listFailure: refusal, changeNotFinished: keptCommit,
+        isChangedBeforeDelete: changed, status: status, listFailure: refusal,
+        changeNotFinished: keptCommit,
         leftNotesUpdatedAt: left,
         isUndoOffered: offered) == expected)
   }
 
   @Test func theErrorVoiceIsForASyncThatNeedsActionARefusalAndALeftNotesSentence() {
     #expect(AttentionLine.sync("stopped", needsAction: true).isError)
+    #expect(AttentionLine.changedBeforeDelete.isError)
     #expect(AttentionLine.serverWithoutTheNotes.isError)
     #expect(AttentionLine.storeFailure(.couldNotRead).isError)
     #expect(AttentionLine.leftNotes(updatedAt: [7]).isError)

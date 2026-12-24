@@ -15,6 +15,9 @@ import NotesSync
       var server = ServerStandIn()
       var holdKeyringRead = false
       var holdKeyringPut = false
+      /// While it stands a page of `changes` holds one row, and the read behind the first page waits: the app has written
+      /// that page's row, and its sync has not ended.
+      var holdSecondPage = false
       var edits: [String: String] = [:]
       /// The bytes of a locked note that another device locked, by the note's id: the save of them comes with the next
       /// pull, sealed under this app's master key, as a file that a test writes cannot hold it.
@@ -26,7 +29,7 @@ import NotesSync
       }
 
       enum CodingKeys: String, CodingKey {
-        case holdKeyringRead, holdKeyringPut, edits, locks
+        case holdKeyringRead, holdKeyringPut, holdSecondPage, edits, locks
       }
 
       init() {}
@@ -36,6 +39,7 @@ import NotesSync
         let container = try decoder.container(keyedBy: CodingKeys.self)
         holdKeyringRead = try container.decode(Bool.self, forKey: .holdKeyringRead)
         holdKeyringPut = try container.decode(Bool.self, forKey: .holdKeyringPut)
+        holdSecondPage = try container.decode(Bool.self, forKey: .holdSecondPage)
         edits = try container.decode([String: String].self, forKey: .edits)
         locks = try container.decode([String: Lock].self, forKey: .locks)
       }
@@ -45,6 +49,7 @@ import NotesSync
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(holdKeyringRead, forKey: .holdKeyringRead)
         try container.encode(holdKeyringPut, forKey: .holdKeyringPut)
+        try container.encode(holdSecondPage, forKey: .holdSecondPage)
         try container.encode(edits, forKey: .edits)
         try container.encode(locks, forKey: .locks)
       }
@@ -54,10 +59,12 @@ import NotesSync
     private let fileURL: URL
     private let readHeldMarkerURL: URL
     private let putHeldMarkerURL: URL
+    private let secondPageHeldMarkerURL: URL
     private let servedMarkerURL: URL
     private let masterKey: @Sendable () async throws(KeychainReadFailure) -> SymmetricKey?
     private var fileData: Data?
     private var isStopped = false
+    private var hasServedAFirstPage = false
 
     init(
       directory: URL,
@@ -66,6 +73,7 @@ import NotesSync
       fileURL = directory.appendingPathComponent("fake-server.json")
       readHeldMarkerURL = directory.appendingPathComponent("fake-server-keyring-read-held")
       putHeldMarkerURL = directory.appendingPathComponent("fake-server-keyring-put-held")
+      secondPageHeldMarkerURL = directory.appendingPathComponent("fake-server-second-page-held")
       servedMarkerURL = directory.appendingPathComponent("fake-server-changes-served")
       self.masterKey = masterKey
       if let saved = Self.contents(of: fileURL) {
@@ -122,7 +130,12 @@ import NotesSync
     func changes(since: Int) async throws -> ChangesResponse {
       try reloadIfRewritten()
       try await applyScriptedSaves()
-      let page = state.server.changes(since: since, pageSize: changesPageSize)
+      if hasServedAFirstPage {
+        try await waitOutHold(\.holdSecondPage, marker: secondPageHeldMarkerURL)
+      }
+      hasServedAFirstPage = state.holdSecondPage
+      let page = state.server.changes(
+        since: since, pageSize: state.holdSecondPage ? 1 : changesPageSize)
       // A UI test reads the served seq to know a pull carried its row to the app.
       try Data(String(page.next).utf8).write(to: servedMarkerURL, options: .atomic)
       return page
@@ -174,7 +187,7 @@ import NotesSync
       return outcome
     }
 
-    /// Keeps a keyring call waiting while the test's hold stands, its marker telling the test so.
+    /// Keeps a call waiting while the test's hold stands, its marker telling the test so.
     ///
     /// The actor stays free while it waits: a sync's pull lands through it during a held PUT, the point of that hold.
     private func waitOutHold(_ held: KeyPath<State, Bool>, marker: URL) async throws {

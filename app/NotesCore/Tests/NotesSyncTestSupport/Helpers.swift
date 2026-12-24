@@ -76,6 +76,16 @@ public func editNote(_ store: LocalStore, _ id: String, to text: String, now: In
   }
 }
 
+/// A delete of what the row holds, as where the screen shows it; `deleteNote` of the store itself is for a test of a delete
+/// that meets another write. Nil where no living note is there.
+public func deleteNote(_ store: LocalStore, _ id: String, now: Int) async throws -> DeletedNote? {
+  guard let held = try await store.note(id: id)?.content else { return nil }
+  guard case .deleted(let note) = try await store.deleteNote(id: id, shown: held, now: now) else {
+    throw FixtureWriteRefused(description: "the fixture's delete of \(id) did not land")
+  }
+  return note
+}
+
 public func lockNote(_ store: LocalStore, _ id: String, blob: LockedNote, now: Int) async throws {
   guard try await store.sealPlainNote(id: id, now: now, seal: { _ in blob }).isSealed else {
     throw FixtureWriteRefused(description: "the fixture's seal of \(id) did not land")

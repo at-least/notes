@@ -326,15 +326,18 @@ final class NotesUITests: XCTestCase {
     return row
   }
 
-  /// A keyring call the fake server keeps waiting until the test releases it.
-  private enum KeyringHold: String {
+  /// A call the fake server keeps waiting until the test releases it.
+  private enum Hold: String {
     case read = "holdKeyringRead"
     case put = "holdKeyringPut"
+    /// The read of `changes` behind a first page of one row.
+    case secondPage = "holdSecondPage"
 
     var markerName: String {
       switch self {
       case .read: "fake-server-keyring-read-held"
       case .put: "fake-server-keyring-put-held"
+      case .secondPage: "fake-server-second-page-held"
       }
     }
   }
@@ -343,18 +346,18 @@ final class NotesUITests: XCTestCase {
     try XCTUnwrap(tempDirectory, "the test has no temp directory").appendingPathComponent(name)
   }
 
-  private func hold(_ hold: KeyringHold) throws {
+  private func hold(_ hold: Hold) throws {
     var state = try XCTUnwrap(readServerState(), "server state unreadable at the hold")
     state[hold.rawValue] = true
     try writeServerState(state)
   }
 
-  private func waitUntilHeld(_ hold: KeyringHold, timeout: TimeInterval) -> Bool {
+  private func waitUntilHeld(_ hold: Hold, timeout: TimeInterval) -> Bool {
     guard let marker = try? tempFileURL(hold.markerName) else { return false }
     return comesTrue(within: timeout) { FileManager.default.fileExists(atPath: marker.path) }
   }
 
-  private func release(_ hold: KeyringHold, _ change: (inout [String: Any]) -> Void = { _ in })
+  private func release(_ hold: Hold, _ change: (inout [String: Any]) -> Void = { _ in })
     throws
   {
     var state = try XCTUnwrap(readServerState(), "server state unreadable at the release")
@@ -1686,6 +1689,41 @@ final class NotesUITests: XCTestCase {
       XCTAssertEqual(
         settledEditorText(editor, expected: "Edited elsewhere!"), "Edited elsewhere!",
         "the keystroke did not land on the pulled text")
+    }
+  #endif
+
+  #if os(iOS)
+    /// The app's store holds the other device's text while its list shows the one before: the sync waits at its second page.
+    func testADeleteOfANoteChangedElsewhereLeavesItShowsItsNewTextAndSaysSo() throws {
+      let app = try launchWithPasswordSetUp()
+      createNote(app, text: "Shown here")
+      XCTAssertTrue(showList(app), "list did not reappear")
+      let pushedNotes = try XCTUnwrap(
+        waitForServerPush(), "the pushed note never reached the fake server")
+      let id = try XCTUnwrap(pushedNotes.keys.first, "no note id on the server")
+
+      pressHome(app)
+      var state = try XCTUnwrap(readServerState(), "server state unreadable at the edit")
+      state["edits"] = [id: "Changed elsewhere"]
+      state["locks"] = [
+        Self.arrivingLockedNoteID: ["bytes": Self.arrivingLockedNoteBytes, "updatedAt": 1]
+      ]
+      state[Hold.secondPage.rawValue] = true
+      try writeServerState(state)
+      bringToFront(app)
+      XCTAssertTrue(
+        waitUntilHeld(.secondPage, timeout: 30), "the app never read the page behind the edit")
+      let shown = app.staticTexts["Shown here"]
+      XCTAssertTrue(shown.appears(within: 30), "the list shows the new text already")
+
+      XCTAssertTrue(deleteInTheList(app, row: shown), "the list offered no Delete for the row")
+      XCTAssertTrue(
+        app.staticTexts[
+          "This note was changed on another device. To delete it anyway, delete it again."
+        ].appears(within: 30), "the delete did not say why the note stays\n\(app.debugDescription)")
+      XCTAssertTrue(
+        app.staticTexts["Changed elsewhere"].appears(within: 30),
+        "the list does not show the text that stays\n\(app.debugDescription)")
     }
   #endif
 

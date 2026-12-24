@@ -108,6 +108,7 @@ public struct DeletedNote: Equatable, Sendable {
   let updatedAt: Int
   let base: SavedVersions
   let sent: [SentHash]
+  let typedCopy: String?
 }
 
 /// What a note has to send, by the names its column holds.

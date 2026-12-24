@@ -42,6 +42,7 @@ enum Message: Equatable {
   case couldNotEdit
   case couldNotCreate
   case couldNotDelete
+  case changedBeforeDelete
   case couldNotUndo
   case couldNotRead
   case cantReachServer
@@ -115,6 +116,8 @@ enum Message: Equatable {
       return "Notes couldn't create a note. Try again."
     case .couldNotDelete:
       return "Notes couldn't delete the note. Try again."
+    case .changedBeforeDelete:
+      return "This note was changed on another device. To delete it anyway, delete it again."
     case .couldNotUndo:
       return "Notes couldn't undo the delete. Try again."
     case .couldNotRead:
@@ -397,6 +400,17 @@ final class EditRun {
   }
 }
 
+/// A delete that waits for its turn.
+struct PressedDelete {
+  let token = UUID()
+  let noteID: String
+  /// What the screen showed of the note as it was pressed, then what each write of this device's since left of that: any
+  /// other content that the note holds at the turn is another device's.
+  var shown: Content
+  /// The text of the note's open copy that the screen showed as it was pressed, until an edit of before is written.
+  var openText: String?
+}
+
 /// The row that a Lock press's seal left, and what it sealed.
 private struct SealedNote {
   let row: Note
@@ -472,6 +486,8 @@ enum StoreRefusal: Equatable {
 }
 
 enum AttentionLine: Equatable {
+  /// A delete left its note, which holds another content than the screen showed.
+  case changedBeforeDelete
   case sync(String, needsAction: Bool)
   /// With the button "Use This Server…".
   case serverWithoutTheNotes
@@ -482,9 +498,15 @@ enum AttentionLine: Equatable {
 
   /// The first line that stands, in this order, or nil when none does.
   init?(
-    status: SyncStatus, listFailure: Message?, changeNotFinished: Bool, leftNotesUpdatedAt: [Int],
+    isChangedBeforeDelete: Bool, status: SyncStatus, listFailure: Message?, changeNotFinished: Bool,
+    leftNotesUpdatedAt: [Int],
     isUndoOffered: Bool
   ) {
+    // The answer to the last press, which a sync's sentence that stands for days would leave unsaid
+    if isChangedBeforeDelete {
+      self = .changedBeforeDelete
+      return
+    }
     switch status {
     case .failed(let message):
       self = .sync(message, needsAction: true)
@@ -515,7 +537,7 @@ enum AttentionLine: Equatable {
     switch self {
     case .sync(_, let needsAction):
       return needsAction
-    case .serverWithoutTheNotes, .storeFailure, .leftNotes:
+    case .changedBeforeDelete, .serverWithoutTheNotes, .storeFailure, .leftNotes:
       return true
     case .changeNotFinished, .undoOffer:
       return false
@@ -648,6 +670,7 @@ struct Session {
   @MainActor
   mutating func show(_ text: String, openedAs lock: OpenLock, for id: String) {
     dropTyping(of: id)
+    shownBeforeSeal[id] = nil
     let run = typing[id]?.run ?? EditRun(over: lock)
     run.goOn(over: lock)
     openCopies[id] = OpenCopy(lock: lock, text: text, run: run)
@@ -668,6 +691,7 @@ struct Session {
   @MainActor
   mutating func type(_ text: String, into id: String, in run: EditRun) {
     typing[id] = Typing(text: text, run: run, isRefused: typing[id]?.isRefused ?? false)
+    if changedBeforeDelete == id { changedBeforeDelete = nil }
     if run.isOfALockedNote { goOnOverTheOpenCopy(of: id, in: run) }
   }
 
@@ -713,6 +737,64 @@ struct Session {
     deletedHere.insert(id)
   }
 
+  private(set) var pressedDeletes: [PressedDelete] = []
+  /// The note that a delete left, as another device had changed it: its sentence stands until the next delete is pressed,
+  /// the note is typed into, left or gone, or another one is selected.
+  private(set) var changedBeforeDelete: String?
+
+  /// What the screen showed of each note whose Lock press sealed another text, one a sync had brought meanwhile: nothing
+  /// shows that text until the note is opened.
+  private var shownBeforeSeal: [String: Content] = [:]
+
+  @MainActor
+  mutating func pressDelete(of note: Note) -> UUID {
+    changedBeforeDelete = nil
+    // A refused edit stands over the note opened again in the place of its text, which the screen has not shown
+    let open = openCopies[note.id].flatMap {
+      $0.run.held == .locked($0.lock.blob) ? $0.text : nil
+    }
+    let press = PressedDelete(noteID: note.id, shown: shown(of: note), openText: open)
+    pressedDeletes.append(press)
+    return press.token
+  }
+
+  /// What is typed into a note, or was before it was left, may not be in the list yet: its run says what the editor knows
+  /// of the store's. A note shown locked is what the list holds, whatever was typed into it before.
+  @MainActor
+  private func shown(of note: Note) -> Content {
+    if let before = shownBeforeSeal[note.id] { return before }
+    guard openCopies[note.id] != nil || !note.isLocked else { return note.content }
+    return (typing[note.id]?.run ?? openCopies[note.id]?.run)?.held ?? note.content
+  }
+
+  mutating func takePressedDelete(_ token: UUID) -> PressedDelete? {
+    guard let place = pressedDeletes.firstIndex(where: { $0.token == token }) else { return nil }
+    return pressedDeletes.remove(at: place)
+  }
+
+  /// A write of this device's left `content` in the note: every delete that waits was pressed after it was asked for.
+  mutating func moveDeletes(of id: String, to content: Content) {
+    for place in pressedDeletes.indices where pressedDeletes[place].noteID == id {
+      (pressedDeletes[place].shown, pressedDeletes[place].openText) = (content, nil)
+    }
+  }
+
+  /// A delete found `note` with another content than the screen showed. It is shown as it is: the open copy goes, and a
+  /// refused edit. An edit typed since the press goes on with the note, which is to hold its text and not this one.
+  @MainActor
+  mutating func showChangedBeforeDelete(_ note: Note) {
+    showWritten([note])
+    openCopies[note.id] = nil
+    shownBeforeSeal[note.id] = nil
+    guard typing[note.id].map({ $0.run.waiting > 0 }) != true else { return }
+    typing[note.id] = nil
+    changedBeforeDelete = note.id
+  }
+
+  mutating func endChangedBeforeDelete(notOf selected: String? = nil) {
+    if changedBeforeDelete != selected { changedBeforeDelete = nil }
+  }
+
   /// Takes the list a read gave. It was read after every edit the store took, so each such typing ends, whatever its
   /// row holds: the text typed, or one a sync brought since.
   @MainActor
@@ -720,6 +802,9 @@ struct Session {
     notes = rows
     typing = typing.filter { $0.value.isRefused || $0.value.run.waiting > 0 }
     deletedHere.subtract(rows.map(\.id))
+    let ids = Set(rows.map(\.id))
+    if let left = changedBeforeDelete, !ids.contains(left) { changedBeforeDelete = nil }
+    shownBeforeSeal = shownBeforeSeal.filter { ids.contains($0.key) }
   }
 
   /// Puts each row a write of this session left, or found locked, in its place in the list, ahead of the read that follows
@@ -768,14 +853,22 @@ struct Session {
 
   /// The run of what is typed into `id`, and that of its open copy: most often one.
   @MainActor
-  private func moveRuns(of id: String, from content: Content, to lock: OpenLock) {
+  private mutating func moveRuns(of id: String, from content: Content, to lock: OpenLock) {
     typing[id]?.run.move(from: content, to: lock)
     openCopies[id]?.run.move(from: content, to: lock)
+    for place in pressedDeletes.indices
+    where pressedDeletes[place].noteID == id && pressedDeletes[place].shown == content {
+      pressedDeletes[place].shown = .locked(lock.blob)
+    }
   }
 
   /// A Lock press sealed `text`, the plain note's or its typing's copy's.
   @MainActor
   mutating func adopt(sealed: Note, from text: String, under key: LockedNoteKey) {
+    if let listed = notes.first(where: { $0.id == sealed.id }) {
+      let shown = shown(of: listed)
+      if shown != .text(text) { shownBeforeSeal[sealed.id] = shown }
+    }
     showWritten([sealed])
     guard let blob = sealed.blob else { return }
     sealedHere[sealed.id] = blob
@@ -933,6 +1026,8 @@ final class AppModel {
   var visibleNotes: [Note] {
     guard let session, !session.search.isEmpty else { return notes }
     return session.notes.filter { note in
+      // Its sentence tells the person to delete it again
+      if note.id == session.changedBeforeDelete { return true }
       guard let text = note.text else { return false }
       return text.localizedCaseInsensitiveContains(session.search)
     }
@@ -1029,11 +1124,22 @@ final class AppModel {
   }
 
   var attentionLine: AttentionLine? {
+    attentionLine(isChangedBeforeDelete: session?.changedBeforeDelete != nil)
+  }
+
+  /// The line where it stands under the open note: "This note" is said of that one alone.
+  var attentionLineUnderNote: AttentionLine? {
+    let changed = session?.changedBeforeDelete
+    return attentionLine(isChangedBeforeDelete: changed != nil && changed == selectedNoteID)
+  }
+
+  private func attentionLine(isChangedBeforeDelete: Bool) -> AttentionLine? {
     guard let session else { return nil }
     let isUnderNote = session.storeRefusal == .read && session.selected != nil
     // The refused Undo's first: the button beside the line is its own
     let refusal = isUnderNote ? nil : session.storeRefusal?.message
     return AttentionLine(
+      isChangedBeforeDelete: isChangedBeforeDelete,
       status: session.status,
       listFailure: session.undoOffer?.isRefused == true ? .couldNotUndo : refusal,
       changeNotFinished: session.keptCommit != nil,
@@ -1705,6 +1811,7 @@ final class AppModel {
     let left = session.selected?.id
     land(generation) { session in
       session.selected = id.map { Selected(id: $0) }
+      session.endChangedBeforeDelete(notOf: id)
       if let left { session.dropRefusedTypingIfLeft(of: left) }
       if case .refused(let refused, _) = session.seal, refused == left {
         session.seal = nil
@@ -1723,7 +1830,10 @@ final class AppModel {
   func openNewNote() async {
     guard session != nil else { return }
     let generation = routeGeneration
-    land(generation) { $0.search = "" }
+    land(generation) { session in
+      session.search = ""
+      session.endChangedBeforeDelete()
+    }
     if let open = selectedNote, open.text == "" {
       land(generation) { session in
         let asked = session.selected?.focus ?? 0
@@ -1919,12 +2029,14 @@ final class AppModel {
     case .written(let row, let key, _), .broughtBack(let row, let key):
       run.end(storing: row.content, under: key)
       land(generation) { session in
+        session.moveDeletes(of: id, to: row.content)
         session.takeEdit(of: id, in: run)
         if let key { session.takeLockedEdit(row, text, under: key, in: run) }
       }
-    case .keptInCopy:
+    case .keptInCopy(id: let copy):
       run.end(storing: .text(text))
       land(generation) { $0.takeEdit(of: id, in: run) }
+      await moveDeletes(ofTypedCopy: copy, generation)
     case .notWritten(let reason):
       let found = reason == .locked ? "locked" : "deleted"
       logUnwrittenEdit(
@@ -1939,6 +2051,17 @@ final class AppModel {
     await readList(generation)
     await setUpDetail(generation)
     if isWritten { scheduleSync(generation) }
+  }
+
+  /// A delete of the copy that waits was pressed after this edit, which wrote the copy anew.
+  private func moveDeletes(ofTypedCopy id: String, _ generation: UInt) async {
+    guard session?.pressedDeletes.contains(where: { $0.noteID == id }) == true else { return }
+    do {
+      guard let copy = try await store.note(id: id) else { return }
+      land(generation) { $0.moveDeletes(of: id, to: copy.content) }
+    } catch {
+      logFailure(error)
+    }
   }
 
   private func typed(_ text: String, into id: String, intoLock: Bool, in run: EditRun) throws
@@ -2533,30 +2656,63 @@ final class AppModel {
   /// undo of the delete brings them back with the rest.
   func pressDelete(_ row: Note) {
     if selectedNoteID == row.id { editor?.finishComposing() }
-    act { await self.delete(row) }
+    guard let pressed = beginDelete(of: row) else { return }
+    act { await self.delete(row, pressed) }
   }
 
   func delete(_ row: Note) async {
+    guard let pressed = beginDelete(of: row) else { return }
+    await delete(row, pressed)
+  }
+
+  private func beginDelete(of row: Note) -> UUID? {
+    var pressed: UUID?
+    land(routeGeneration) { pressed = $0.pressDelete(of: row) }
+    return pressed
+  }
+
+  private func delete(_ row: Note, _ pressed: UUID) async {
     guard let session else { return }
     let generation = routeGeneration
+    var taken: PressedDelete?
+    land(generation) { taken = $0.takePressedDelete(pressed) }
+    guard let taken else { return }
     let neighbor =
       idiom == .mac
       ? Decisions.selectionAfterDelete(
         deletedID: row.id, in: visibleNotes.map(\.id), selectedID: session.selected?.id)
       : nil
-    let deleted: DeletedNote?
+    let answer: DeleteAnswer
     do {
-      deleted = try await store.deleteNote(id: row.id, now: now())
+      answer = try await deleteAsShown(taken)
     } catch {
       recordRefusal(.delete, error, generation)
       return
     }
-    // Before the list is read, which takes a note that is there out again
-    land(generation) { $0.noteDeletedHere(row.id) }
-    guard let deleted else {
+    let deleted: DeletedNote
+    switch answer {
+    case .changed(let note):
+      storeLog.log(
+        "note \(row.id, privacy: .public) was not deleted: it holds another content than the screen showed"
+      )
+      if let typed = self.session?.typing[row.id], typed.run.waiting == 0 {
+        logUnwrittenEdit(
+          of: row.id, "the store had refused it, and its note was then to be deleted")
+      }
+      endRefusal(of: .delete, generation)
+      land(generation) { $0.showChangedBeforeDelete(note) }
       await readList(generation)
       await setUpDetail(generation)
       return
+    case .notThere:
+      // Before the list is read, which takes a note that is there out again
+      land(generation) { $0.noteDeletedHere(row.id) }
+      await readList(generation)
+      await setUpDetail(generation)
+      return
+    case .deleted(let note):
+      land(generation) { $0.noteDeletedHere(row.id) }
+      deleted = note
     }
     endRefusal(of: .delete, generation)
     let clearedSelection = selectedNoteID == row.id
@@ -2570,6 +2726,19 @@ final class AppModel {
       select(neighbor)
     }
     scheduleSync(generation)
+  }
+
+  /// Another device's lock of the text that the note's open copy showed is no change of it, and is deleted where the
+  /// session's password opens it: nothing else here can say what it holds.
+  private func deleteAsShown(_ pressed: PressedDelete) async throws -> DeleteAnswer {
+    let answer = try await store.deleteNote(id: pressed.noteID, shown: pressed.shown, now: now())
+    guard case .changed(let note) = answer, let blob = note.blob, let password = session?.password,
+      case .locked = pressed.shown, let openText = pressed.openText,
+      case .success(let (text, _)) = await caught({
+        try await self.runCrypto { try NotesCrypto.unlockLockedNote(blob, password: password) }
+      }), text == openText
+    else { return answer }
+    return try await store.deleteNote(id: pressed.noteID, shown: note.content, now: now())
   }
 
   private func endUndoOffer(_ offer: UndoOffer, after wait: Duration, _ generation: UInt) {
@@ -2586,7 +2755,10 @@ final class AppModel {
   /// while the act waits for its turn, takes nothing from it.
   func undoDelete() {
     guard let offer = session?.undoOffer else { return }
-    land(routeGeneration) { $0.undoOffer = nil }
+    land(routeGeneration) { session in
+      session.undoOffer = nil
+      session.endChangedBeforeDelete()
+    }
     act { await self.undo(offer) }
   }
 
