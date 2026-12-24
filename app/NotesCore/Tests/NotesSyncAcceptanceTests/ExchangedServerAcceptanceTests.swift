@@ -55,19 +55,25 @@ struct ExchangedServerAcceptanceTests {
   }
 
   /// What the phone has to send: an edit, an edit of a locked note, a delete and a new note. The Mac has saved two notes
-  /// that the phone has not seen, so that its pull has two pages where a page holds one row.
-  private func phoneWithSomethingOfEachKindToSend(_ phone: Device, _ mac: Device) async throws {
+  /// that the phone has not seen, so that its pull has two pages where a page holds one row. The answer is the server's
+  /// database as it stood before the Mac's two.
+  @discardableResult
+  private func phoneWithSomethingOfEachKindToSend(_ phone: Device, _ mac: Device) async throws
+    -> ServerStandIn.Copy
+  {
     let edited = try await phone.write("edited 1", at: 1)
     let locked = try await phone.writeLocked("secret 1", under: password, at: 2)
     let deleted = try await phone.write("deleted", at: 3)
     try await phone.syncToIdle()
     try await mac.syncToIdle()
+    let older = await fake.copy()
     for number in 1...2 { _ = try await mac.write("the Mac's \(number)", at: 3 + number) }
     try await mac.syncToIdle()
     try await phone.edit(edited, to: "edited 2", at: 6)
     try await phone.editLocked(locked, to: "secret 2", under: password, at: 7)
     try await phone.delete(deleted, at: 8)
     _ = try await phone.write("new", at: 9)
+    return older
   }
 
   private let whatBothHaveInTheEnd = [
@@ -120,6 +126,35 @@ struct ExchangedServerAcceptanceTests {
     #expect(try await phone.store.notes().filter(\.isWaiting) == [])
     try await mac.syncToIdle()
     #expect(try await mac.texts(lockedUnder: password) == whatBothHaveInTheEnd)
+  }
+
+  /// The keyring is the devices' own, so the same sync goes on with the older copy and gives back what the phone holds. A
+  /// delete that the server took after the copy was made is the one thing no device can tell of.
+  @Test(arguments: Moment.allCases)
+  func anOlderCopyOfTheDatabasePutInItsPlaceWithinASyncGetsBackWhatItLost(moment: Moment)
+    async throws
+  {
+    let (phone, mac) = try await devices()
+    let older = try await phoneWithSomethingOfEachKindToSend(phone, mac)
+    let exchange = Exchange(of: fake, for: older)
+    await at(moment) { await exchange.make() }
+
+    try await phone.syncToIdle()
+    try #require(await exchange.taken != nil, "the sync ended before the exchange")
+    let isDeleteLost = moment == .betweenThePushAndThePull || moment == .betweenTwoPages
+    // The Mac's two are the phone's to give back where its pull had brought one
+    let brought = moment == .betweenTwoPages ? ["the Mac's 1"] : []
+    let lostDelete = isDeleteLost ? ["deleted"] : []
+    #expect(
+      try await phone.texts(lockedUnder: password)
+        == (lostDelete + ["edited 2", "locked: secret 2", "new"] + brought))
+    #expect(try await phone.store.notes().filter(\.isWaiting) == [], "one waits for a next sync")
+
+    for device in [mac, phone] { try await device.syncToIdle() }
+    for device in [phone, mac] {
+      #expect(try await device.texts(lockedUnder: password) == lostDelete + whatBothHaveInTheEnd)
+      #expect(try await device.store.notes().filter(\.isWaiting) == [])
+    }
   }
 
   /// What cuts the sync's last run off before it comes to the note that the server refused.
