@@ -161,12 +161,13 @@ public actor Sync {
       case .apply(let walkPage):
         walk = walkPage
       }
-      let local = try await store.storedNotes(ids: page.notes.map(\.id))
-      let writes = try SyncDecisions.pullWrites(
-        local: local, rows: page.notes, key: key, timeZone: timeZone,
-        newID: { UUID().uuidString.lowercased() })
       let written = try await store.writePullPage(
-        writes: writes, resume: page.next, epoch: page.epoch, walk: walk)
+        naming: page.notes.map(\.id), resume: page.next, epoch: page.epoch, walk: walk
+      ) { local in
+        try SyncDecisions.pullWrites(
+          local: local, rows: page.notes, key: key, timeZone: timeZone,
+          newID: { UUID().uuidString.lowercased() })
+      }
       record.pulled += page.notes.count
       for write in written.landed { record.note(write) }
       if written.swept > 0 { record.leavesSomethingWaiting = true }

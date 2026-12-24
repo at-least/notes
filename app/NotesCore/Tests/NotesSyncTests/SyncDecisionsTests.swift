@@ -319,6 +319,24 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
   }
 }
 
+/// A note on no version whose delete would leave nothing to push: the page's row is decided as a refused put's is.
+@Test func aPagesRowMeetsAWaitingNoteOnNoVersion() throws {
+  let blob = try NotesCrypto.encryptNote("here", id: noteID, key: key)
+  let reads = try [
+    note(base: .none), note(.deleted, base: .none, sent: [SentHash(of: Data([1]))]),
+    note(base: .none, sent: [SentHash(of: blob)]),
+    note(.living(.locked(lockHere)), base: .none, sent: [SentHash(of: blob)]),
+  ]
+  for read in reads {
+    for content in [NoteContent.live(blob), try sealed("there"), .deleted] {
+      let there = row(newer, content)
+      #expect(
+        try pulled([read], there).map { try decided($0, over: read) }
+          == [try answered(read, .conflict(current: there))])
+    }
+  }
+}
+
 @Test func aPageLeavesAWaitingNoteToItsPushAndDoesNotOpenTheRow() throws {
   let unreadable = try sealed("there", under: NotesCrypto.makeMasterKey())
   for waiting: Waiting in [.edited, .rewrapped, .lost] {

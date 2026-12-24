@@ -392,26 +392,23 @@ public final class LocalStore: Sendable {
     }
   }
 
-  func storedNotes(ids: [String]) async throws -> [String: StoredNote] {
-    guard !ids.isEmpty else { return [:] }
-    return try await database.read { tx in
-      let found = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE id IN (\(ids))").map(
-        readNote)
-      return Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
-    }
-  }
-
   /// Whether the write landed, its copy with it: an app write made meanwhile leaves both unwritten.
   func writePushAnswer(_ write: NoteWrite) async throws -> Bool {
     try await database.write { tx in try apply(write, in: tx) }
   }
 
   /// The pull point the page wrote, its writes that landed, and the number of notes swept as lost at a walk's end.
+  ///
+  /// `decide` is given the notes here that the page names, by id, and runs inside the write, with the writer held until it
+  /// returns: it must not touch the store. Decided before, a row could meet a note the app put there since, and be passed
+  /// over for good.
   @discardableResult
-  func writePullPage(writes: [NoteWrite], resume: Int, epoch: String, walk: WalkPage?)
-    async throws -> (point: PullPoint, landed: [NoteWrite], swept: Int)
-  {
+  func writePullPage(
+    naming ids: [String], resume: Int, epoch: String, walk: WalkPage?,
+    decide: @Sendable ([String: StoredNote]) throws -> [NoteWrite]
+  ) async throws -> (point: PullPoint, landed: [NoteWrite], swept: Int) {
     try await database.write { tx in
+      let writes = try decide(try readNotes(ids, in: tx))
       let landed = try writes.filter { try apply($0, in: tx) }
       var swept = 0
       if let walk {
@@ -467,6 +464,13 @@ private func readNote(_ id: String, in tx: SQLiteReadTx) throws -> StoredNote? {
   try tx.row("SELECT \(sql: noteColumns) FROM notes WHERE id = \(id)").map(readNote)
 }
 
+private func readNotes(_ ids: [String], in tx: SQLiteReadTx) throws -> [String: StoredNote] {
+  guard !ids.isEmpty else { return [:] }
+  let found = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE id IN (\(ids))").map(
+    readNote)
+  return Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
+}
+
 private func readLockedIDs(_ tx: SQLiteReadTx) throws -> [String] {
   try tx.values("SELECT id FROM notes WHERE blob IS NOT NULL ORDER BY edited_at DESC, id")
 }
@@ -500,21 +504,19 @@ private func setSent(_ hashes: [SentHash], of id: String, in tx: SQLiteWriteTx) 
 }
 
 /// Every new note is written here (a restore brings back an id this wrote), so a note's id is lowercase.
-@discardableResult
 private func insert(
   _ tx: SQLiteWriteTx, id: String, body: StoredNote.Body, editedAt: Int, base: SavedVersions,
-  waiting: Waiting, sent: [SentHash], revision: Int, onConflict: SQL = ""
-) throws -> Bool {
+  waiting: Waiting, sent: [SentHash], revision: Int
+) throws {
   guard id == id.lowercased() else { throw NoteIDNotLowercase(id: id) }
   let columns = body.columns
   let sentList = String(decoding: try JSONEncoder().encode(sent), as: UTF8.self)
-  return try tx.execute(
+  try tx.execute(
     """
     INSERT INTO notes (id, text, blob, deleted, edited_at, base, waiting, sent, revision)
       VALUES (\(id), \(sql: columns.text), \(sql: columns.blob), \(sql: columns.deleted), \(editedAt),
               \(base.json), \(waiting.rawValue), \(sentList), \(revision))
-    \(sql: onConflict)
-    """) == 1
+    """)
 }
 
 /// Applies one sync write; false when an app write made meanwhile kept it from landing.
@@ -524,9 +526,10 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
   let copy: ConflictCopy?
   switch write {
   case .insert(let id, let content, let base, let editedAt):
-    return try insert(
+    try insert(
       tx, id: id, body: .living(content), editedAt: editedAt, base: base, waiting: .no, sent: [],
-      revision: StoredNote.syncInsertRevision, onConflict: "ON CONFLICT(id) DO NOTHING")
+      revision: StoredNote.syncInsertRevision)
+    return true
   case .change(let readBefore, let decided, let copyToInsert):
     (read, edit, copy) = (readBefore, decided, copyToInsert)
   }

@@ -27,7 +27,7 @@ enum RowStanding: Equatable {
 
 /// One sync write to one note.
 enum NoteWrite: Equatable, Sendable {
-  /// A page brought a note the store held none of. Where the app put one there since, that one stands.
+  /// A page brought a note the store holds none of.
   case insert(id: String, Content, base: SavedVersions, editedAt: Int)
   /// `read` is the note as read before deciding: the write lands only where the note still holds that revision, so a
   /// write the app made meanwhile stands, and the next sync handles the note. The copy, a new note, is inserted only if
@@ -126,19 +126,25 @@ enum SyncDecisions {
       guard current.id == sent.id, !sent.base.covers(current.versions) else {
         throw NotesAPIError.badResponse
       }
-      if case .live(let blob) = current.content, sent.sent.contains(SentHash(of: blob)) {
-        let saved = try content(of: blob, row: current, key: key)
-        let edit: Edit =
-          sent.body == .living(saved)
-          ? .accepted(on: current.versions) : .ownSave(on: current.versions)
-        return .change(read: sent, edit, copy: nil)
-      }
-      return try write(over: sent, row: current, key: key, timeZone: timeZone, newID: newID)
+      return try write(ofWaiting: sent, row: current, key: key, timeZone: timeZone, newID: newID)
     }
   }
 
-  /// What a row of the server makes of the note `read`: one that a page brought to a note that does not wait, and one
-  /// that a refused put brought to a note that does, whose base does not cover the row then.
+  /// What a row that the base of a waiting note does not cover makes of it: a refused put's, or a page's.
+  private static func write(
+    ofWaiting read: StoredNote, row: NoteRow, key: SymmetricKey, timeZone: TimeZone,
+    newID: () -> String
+  ) throws(SyncEnd) -> NoteWrite {
+    guard case .live(let blob) = row.content, read.sent.contains(SentHash(of: blob)) else {
+      return try write(over: read, row: row, key: key, timeZone: timeZone, newID: newID)
+    }
+    let isWhatItHolds = read.body == .living(try content(of: blob, row: row, key: key))
+    return .change(
+      read: read, isWhatItHolds ? .accepted(on: row.versions) : .ownSave(on: row.versions),
+      copy: nil)
+  }
+
+  /// What a row of the server makes of the note `read`. The base of one that waits does not cover the row.
   ///
   /// `newID` is drawn only for a conflict copy, and a row is opened only when its content is taken or compared.
   static func write(
@@ -244,8 +250,13 @@ enum SyncDecisions {
             editedAt: row.updatedAt))
         continue
       }
-      // Its push meets the row
-      if read.waiting != .no { continue }
+      if read.waiting != .no {
+        // Its push meets the row. A delete of a note on no version leaves nothing to push, so that one meets it here
+        guard read.base.isEmpty else { continue }
+        writes.append(
+          try write(ofWaiting: read, row: row, key: key, timeZone: timeZone, newID: newID))
+        continue
+      }
       let write = try write(over: read, row: row, key: key, timeZone: timeZone, newID: newID)
       if case .change(_, .stand(on: read.base), nil) = write { continue }
       writes.append(write)

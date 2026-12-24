@@ -1412,6 +1412,8 @@ func whatTheServerMayHoldIsForgottenAsItAnswers(end: PutEnd, left: [PutBlob]) as
     }
   }
 
+  // A page would meet the note again
+  await fake.setPullsDown(true)
   _ = await sync.run()
 
   let note = try #require(try await store.storedNote(id: id))
@@ -1426,6 +1428,16 @@ enum PutEnd {
 
 enum PutBlob {
   case earlier, this
+}
+
+extension LocalStore {
+  /// A page whose writes were decided before.
+  @discardableResult
+  func writePullPage(writes: [NoteWrite], resume: Int, epoch: String, walk: WalkPage?)
+    async throws -> (point: PullPoint, landed: [NoteWrite], swept: Int)
+  {
+    try await writePullPage(naming: [], resume: resume, epoch: epoch, walk: walk) { _ in writes }
+  }
 }
 
 private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) async throws {
@@ -1590,28 +1602,9 @@ func aPulledNoteTheStoreLacksIsInsertedOnTheRowsVersionAndEditTimeWithNothingWai
   #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "e1", isWalking: false))
 }
 
-/// An Undo between the read of a page's rows and its write brings a note back that the page brings too.
-@Test(.temporaryFolder) func aNoteTheAppPutThereSinceThePageWasReadStandsAndTheRestOfThePageLands()
-  async throws
+/// In the transaction that writes it: a note the app puts there while the page is on its way is among them.
+@Test(.temporaryFolder) func aPageIsDecidedOnTheNotesItNamesAsTheyStandAsItIsWritten() async throws
 {
-  let store = try await openStore(at: tempStoreURL("page-meets-a-note"))
-  let (undone, other) = (testID(), testID())
-  try await store.createNote(id: undone, text: "typed", now: 1)
-  let typed = try #require(try await store.storedNote(id: undone))
-
-  let written = try await store.writePullPage(
-    writes: [
-      .insert(id: undone, .text("server"), base: v(1), editedAt: 2),
-      .insert(id: other, .text("another note"), base: v(1), editedAt: 2),
-    ],
-    resume: 9, epoch: "e1", walk: nil)
-  #expect(written.landed == [.insert(id: other, .text("another note"), base: v(1), editedAt: 2)])
-  #expect(try await store.storedNote(id: undone) == typed)
-  #expect(try await store.storedNote(id: other)?.text == "another note")
-  #expect(written.point.resume == 9)
-}
-
-@Test(.temporaryFolder) func aPageReadsTheRowsItNamesWithTheirRevisions() async throws {
   let store = try await openStore(at: tempStoreURL("page-rows"))
   let plain = testID()
   let edited = testID()
@@ -1621,11 +1614,17 @@ func aPulledNoteTheStoreLacksIsInsertedOnTheRowsVersionAndEditTimeWithNothingWai
   try await editNote(store, edited, to: "v2", now: 3)
   try await store.createNote(id: unnamed, text: "not on the page", now: 4)
 
-  let found = try await store.storedNotes(ids: [plain, edited, "missing", plain])
+  let given = Mutex<[String: StoredNote]>([:])
+  try await store.writePullPage(
+    naming: [plain, edited, "missing", plain], resume: 1, epoch: "e1", walk: nil
+  ) { local in
+    given.withLock { $0 = local }
+    return []
+  }
+  let found = given.withLock { $0 }
   #expect(Set(found.keys) == [plain, edited])
   #expect(found[plain] == (try await store.storedNote(id: plain)))
   #expect(found[edited] == (try await store.storedNote(id: edited)))
-  #expect(try await store.storedNotes(ids: []).isEmpty)
 }
 
 @Test(.temporaryFolder)

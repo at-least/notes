@@ -945,3 +945,38 @@ func aWalkOverPagesThatEndEarlyAndAnEmptyLastOneTakesEveryNoteAndPutsTheLostOneB
   try await fresh.syncToIdle()
   #expect(try await fresh.texts() == ["first", "lost", "second", "third"])
 }
+
+/// A note that another device deleted is typed into as the pull runs, and is there again on no version; the page brings the
+/// row of the same note, brought back elsewhere. Deleted here before it went up, it would leave nothing to push that meets
+/// the row, and no later page names it.
+@Test(.temporaryFolder) func aRowThatAPageBringsToANoteOnNoVersionIsNotPassedOver() async throws {
+  let key = NotesCrypto.makeMasterKey()
+  let fake = FakeNotesAPI()
+  await fake.setKeyring(try makeKeyringData(key: key))
+  let phone = try await Device(fake: fake, key: key)
+  let mac = try await Device(fake: fake, key: key)
+  let id = try await phone.write("theirs", at: 1)
+  for device in [phone, mac] { try await device.syncToIdle() }
+  let deleted = try await mac.delete(id, at: 2)
+  for device in [mac, phone] { try await device.syncToIdle() }
+  #expect(try await phone.texts() == [])
+  try await mac.undo(deleted)
+  try await mac.syncToIdle()
+
+  let answer = Mutex<EditAnswer?>(nil)
+  await fake.setChangesWait { [fake] in
+    await fake.setChangesWait(nil)
+    let typed = try? await phone.store.writeEdit(
+      id: id, .plain("typed here"), typedOver: .text("theirs"), bringsBack: true, now: 3,
+      timeZone: .gmt)
+    answer.withLock { $0 = typed }
+  }
+  try await phone.syncToIdle()
+  guard case .broughtBack = answer.withLock({ $0 }) else {
+    throw DidNot("the note was not there again as the page came")
+  }
+  try await phone.delete(id, at: 4)
+  for device in [phone, mac, phone] { try await device.syncToIdle() }
+  #expect(try await phone.texts() == ["copy: theirs"])
+  #expect(try await mac.texts() == ["copy: theirs"])
+}

@@ -682,8 +682,8 @@ next sync handles it. This is the only protection against sync overwriting typin
 Four writes are not guarded by `revision`, and none touches content: an accepted push whose guard refused it, and the
 answer that shows this device's own save, move `base` alone on a row still on the sent base (Push); a refused blob's
 hash is taken out of `sent`; and the resync sweep's conditions (living, not waiting, uploaded) are read in the write
-itself. An insert of a pulled note meets the row the app put there since the page was read: the row stands, and the rest
-of the page lands.
+itself. A page is decided inside the transaction that writes it, so no write of the app's comes between: a note it put
+there while the page was on its way meets the row.
 
 `Sync` is an actor; one sync runs at a time. The app gives it the device's locale and calendar, whose time zone dates
 the undecryptable sentence and the line of a sync's conflict copy. A sync is: keyring check (Flows, A server without
@@ -694,7 +694,9 @@ conflict copy, whether the push wrote it or the pull) is followed by one more ru
 is the sync's.
 
 **What a sync decides**: one decision for a row that a page brought to a note that does not wait, and for a row that a
-409 brought to a note that does; a page's row for a note that waits is skipped, as its push meets it. The row's
+409 brought to a note that does. A page's row for a note that waits is skipped, as its push meets it, but for a note on
+an empty base (one made again by a key typed after another device's delete): deleted before it went up, it would leave
+nothing to push, and the server's note would stay unseen here, so the page's row is decided as a 409's is. The row's
 `versions` against the note's `base` have four answers (`RowStanding`, made there alone): the same; the row covers the
 base (the server is newer); the base covers the row (the server's database went back); neither (two contents made
 apart).
@@ -778,8 +780,8 @@ carried as a value; the pull is their only writer. If `epoch` in the response di
 a full resync: restart from `resume = 0`, and remember every id the pull returns (a walk of one page starts its id
 list afresh before it sweeps). `GET /v1/changes?since=resume` until `more` is false; a page that says `more` without
 advancing `next` ends the sync as a server problem instead of being asked for forever. The
-page's local rows are read in one query (`WHERE id IN (…)`), each with its `revision`; then one local transaction
-per page, saving `resume = next` and `epoch` in it. Per row: "What a sync decides" where the note is here, and else it
+page's local rows are read in one query (`WHERE id IN (…)`), decided and written in one local transaction per page,
+which saves `resume = next` and `epoch` too. Per row: "What a sync decides" where the note is here, and else it
 is inserted, but for a deleted one. A row on the note's own base is this device's own upload come back, so the device's
 `edited_at` stands and a just-edited note does not move in the list by the clock difference. A row taken or inserted has
 `edited_at = row.updated_at`.
