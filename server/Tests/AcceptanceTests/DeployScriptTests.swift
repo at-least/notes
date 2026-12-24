@@ -136,22 +136,26 @@
   }
 
   /// As where the connection it was started over is lost, or its output is piped into a program that has read enough. The
-  /// reader takes the lines of the first two steps and closes the output, then opens a pipe of its own and ends: the stand-in
-  /// of `one-gate` waits for that pipe's end and goes on, so the line of the third step is the first that nobody can read.
+  /// stand-in of `one-gate` says that it was called and waits until the reader has closed the output, so the line of the
+  /// step after it is the first that nobody can read. The signs go by two pipes beside the output, which the outer shell
+  /// holds open: no opening of one waits for its other end. The reader is given its sign at the script's end too, so a
+  /// script that never calls `one-gate` leaves nobody waiting.
   @Test func aDeployWhoseOutputNobodyReadsAnyMoreLeavesItsRow() async throws {
     let commit = try await output(of: "git", "-C", repository.path, "rev-parse", "HEAD")
     let script = repository.appendingPathComponent("scripts/deploy.sh").path
     let deploy = try await deployOfStandIns(
       [
         "/bin/sh", "-c",
-        "mkfifo \"$HOME/closed\" && \"$0\" 2>&1 | { head -n 2; exec <&-; : >\"$HOME/closed\"; }",
+        """
+        cd "$HOME" && mkfifo called closed && exec 3<>called 4<>closed &&
+          { "$0" 2>&1; echo >&3; } | { read -r _ <&3; exec <&-; echo >&4; }
+        """,
         script,
       ],
       standIns: [
         "one-gate":
-          "cat \"$HOME/closed\" && \(shipsTheNewFile(at: try shippedFile()))"
+          "echo >\"$HOME/called\"; read -r _ <\"$HOME/closed\"; \(shipsTheNewFile(at: try shippedFile()))"
       ], commit: commit)
-    #expect(deploy.ended.output.hasPrefix("deploy: prepare: "), "\(deploy.ended.output)")
     #expect(deploy.installed == "old")
     #expect(deploy.programs == ["notes"])
     #expect(deploy.leftInItsTemporaryFolder.isEmpty)
@@ -168,10 +172,12 @@
   }
 
   /// The words that a program which asks or changes the machine's own server may be given: another unit, another port or a
-  /// start before the newest would have the deploy pass over a server that is not the one it installed.
+  /// start before the newest would have the deploy pass over a server that is not the one it installed. `sudo` starts what it
+  /// is given, so a program named by its path would be the machine's own and no stand-in.
   private func wordsItMayBeGiven(_ program: String) throws -> [[String]]? {
     let ofTheNewestStart = ["--unit", "notes", "--invocation=0", "--output", "cat", "--no-pager"]
     switch program {
+    case "sudo": return [["systemctl", "restart", "notes"]]
     case "systemctl": return [["restart", "notes"]]
     case "curl":
       let port = try #require(Words([])).port
