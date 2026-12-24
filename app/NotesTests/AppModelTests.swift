@@ -4160,6 +4160,48 @@ struct AppModelTests {
     #expect(copiedTexts(model) == [])
   }
 
+  enum PressOnANoteLockedElsewhere: CaseIterable {
+    case withNothingTyped
+    case withSomethingTyped
+    case thatCannotLockWhatWasTyped
+  }
+
+  /// The other device locked it under the very password that this session holds, which opens a note that is selected.
+  @Test(arguments: PressOnANoteLockedElsewhere.allCases)
+  func aNoteThatALockPressFindsLockedByAnotherDeviceStaysLockedUntilItsUnlock(
+    press: PressOnANoteLockedElsewhere
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    await model.syncNow()
+    let elsewhere = try NotesCrypto.sealLockedNote(
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in elsewhere }.isSealed)
+    if press == .thatCannotLockWhatWasTyped { try await refuseSeals() }
+    // The read of the list behind the edit would show the lock before the press
+    let release = holdTheActs(of: model)
+    if press != .withNothingTyped { try type("secret, typed on", into: id, of: model) }
+    model.pressLock()
+    release()
+
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    let sentence: Message? =
+      press == .thatCannotLockWhatWasTyped ? .lockedElsewhereFirst : nil
+    for moment in ["the press", "a sync"] {
+      await model.settled()
+      try await waitUntil("the end of what runs beside the acts") { model.besideTheActsLeft == 0 }
+      #expect(model.detail == .lockedLook(LockedLine()), "after \(moment)")
+      #expect(!model.isOpen(id), "\(moment) left an editor over the note")
+      #expect(model.lockPress?.failure == sentence)
+      await model.syncNow()
+    }
+    #expect(try await stored(id)?.blob == elsewhere)
+    await model.settled()
+    await model.openLockedNote(id: id)
+    #expect(model.detail == .copy(text: "from elsewhere"))
+  }
+
   @Test
   func aLockPressThatCannotLockTheCopyItsNotesTypingWentIntoSaysThatItStaysPlain() async throws {
     defer { keychain.delete() }

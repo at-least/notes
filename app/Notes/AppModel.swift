@@ -329,7 +329,8 @@ struct LockedLine: Equatable {
 enum Detail: Equatable {
   case plain(text: String)
   case copy(text: String)
-  /// The "Locked Note" look with Unlock: a note this session sealed, or locked again from its copy.
+  /// The "Locked Note" look with Unlock: a note this session sealed, or locked again from its copy, or one that a Lock
+  /// press found locked by another device.
   case lockedLook(LockedLine)
   /// Opens by itself with the session's password; a failure offers Unlock.
   case opening(LockedLine)
@@ -956,6 +957,14 @@ struct Session {
     recordWhatIsHidden(by: rows)
     let written = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
     notes = notes.map { written[$0.id] ?? $0 }
+  }
+
+  /// A Lock press found `note` locked by another device. Selected still, it has the look of a note locked again: opened by
+  /// itself, under a password that both devices lock with, it would read as a press that did nothing.
+  @MainActor
+  mutating func showFoundLocked(_ note: Note) {
+    showWritten([note])
+    if selected?.id == note.id { selected?.locked = LockedState(isRelocked: true) }
   }
 
   /// Each note this device moved to another password, its row in the list, its seal here, its open copy and what is typed
@@ -2413,7 +2422,7 @@ final class AppModel {
     act {
       guard let locked = await self.noteLockedBesideItsPlainTyping(sheet.noteID) else { return }
       self.land(generation) { session in
-        session.showWritten([locked])
+        session.showFoundLocked(locked)
         guard session.seal == nil, session.selected?.id == sheet.noteID else { return }
         session.seal = .refused(noteID: sheet.noteID, failure: .lockedElsewhereFirst)
         session.showAnotherDevicesLock(of: sheet.noteID)
@@ -2576,7 +2585,7 @@ final class AppModel {
       land(
         generation, password: outcome.password,
         { session in
-          if let foundLocked { session.showWritten([foundLocked]) }
+          if let foundLocked { session.showFoundLocked(foundLocked) }
           if let sealed {
             session.adopt(sealed: sealed.row, from: sealed.text, under: sealed.key)
           }

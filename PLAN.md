@@ -691,7 +691,7 @@ an edit does that meets another device's at a push (Push, the table):
   A Lock press on the note seals the copy that the row names under a key of its own, as its text was meant to be locked,
   and the note the other device locked stays as it is. A press that locked its note, or found it locked by another
   device, leaves no editor over its text: it ends in the landing that shows the note locked in the list
-  (`Session.showWritten`), whatever becomes of the read of the list after it.
+  (`Session.showWritten`), whatever becomes of the read of the list after it, and the note does not open by itself (App).
 - The text was typed into an open locked note, and the row holds another content than the edit was typed over: the note
   takes the typed text, sealed, on the base its row stands on, and a new note, dated by the row and waiting, holds what
   the row did: a locked conflict copy (Crypto) of a blob, a conflict copy of a text. The typed text is sealed under the
@@ -978,12 +978,13 @@ alone. A healthy sync, an offline device and a note waiting to sync show nothing
   again in the same session, a note this session sealed stays on that look: nothing opens it by itself, a sync or a
   finished password change included, while the row is the one this device sealed. A pull that replaces it (another
   device opened the note and locked it again) ends that: the note is no longer one this session sealed, and selected,
-  it opens by itself. An open the session's password starts on its own (a locked note selected from the list) shows
-  no button while it works; when the store will not give up the row or the blob is in a format this build does not
-  read, its sentence stands with this Unlock under it, which tries the open again; a blob that refuses the password
-  asks for the one it was locked with (below).
-  Each time a note becomes locked while it is selected, its locked state starts fresh, with no sentence from an
-  earlier spell.
+  it opens by itself. The one exception is a note that a Lock press found locked by another device: it has this same
+  look from the press on, whichever password it was locked with, and nothing but its Unlock opens it until it is left.
+  An open the session's password starts on its own (a locked note selected from the list) shows no button while it
+  works; when the store will not give up the row or the blob is in a format this build does not read, its sentence
+  stands with this Unlock under it, which tries the open again; a blob that refuses the password asks for the one it was
+  locked with (below). Each time a note becomes locked while it is selected, its locked state starts fresh, with no
+  sentence from an earlier spell.
 - An open locked note's Lock Note button shows the `lock.open` glyph (a press locks it again); a plain note's shows
   `lock`.
 - One Lock press and one Unlock press at a time: the toolbar's Lock Note, the menu's and the locked detail's Unlock
