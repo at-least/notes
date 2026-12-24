@@ -188,7 +188,8 @@ enum Message: Equatable {
   }
 }
 
-/// The lengths of the waits the model keeps, each run by the model's `RunAfter`.
+/// The lengths of the waits the model keeps. Each is run by the model's `RunAfter` but `launchFloor`, which `start()` sleeps
+/// by the system's clock.
 struct Waits {
   /// macOS 27.2, measured 2026-12-01: a scene content swap before the window's first paint drops the window.
   var launchFloor: Duration
