@@ -30,6 +30,8 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-log.git", exact: "1.18.0"),
     // the server's run and stop: a service group takes a signal and shuts every service down gracefully
     .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", exact: "2.13.0"),
+    // the programs that the tests start: Swift's own way to run one, and AcceptanceTests alone takes it
+    .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.3"),
   ],
   targets: [
     .target(
@@ -94,6 +96,7 @@ let package = Package(
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
+        .product(name: "Subprocess", package: "swift-subprocess"),
       ],
       swiftSettings: strict),
   ]

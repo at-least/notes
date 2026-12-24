@@ -184,7 +184,7 @@ private let mebibyte = 1 << 20
       #expect(notes.map(\.id) == sizes.indices.map(noteID))
       #expect(notes.map { $0.blob?.count } == sizes)
       #if os(Linux)
-        let peak = try program.peakMemory()
+        let peak = try await program.peakMemory()
         #expect(peak < sizes.reduce(0, +), "\(peak / mebibyte) MiB")
       #endif
     }

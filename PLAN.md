@@ -38,6 +38,7 @@ These are settled; do not reopen them in code or in questions.
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 | The system's SQLite (3.54.0, `secure_delete` 2) leaves a removed text of 18 KB in the file's free pages, one of 26 bytes not | measured 2026-12-22 on the mini, macOS 27.3.1 |
 | One PUT whose body had one name of U+0301 and U+0316 in turn took the server 0.3 s with 64 KiB of them, 1.8 s with 128 KiB and more than 12 s with 256 KiB, the square of the length; a name of U+0301 alone, marks in their order, 0.17 s with 4,000 KiB, and one of ASCII 0.02 s | measured 2026-12-24 on Linux, a release build of Swift 6.4.3, before such a body was refused undecoded |
+| A PUT of a body of 4 MiB took the server some 26 ms in a release build, of which 3 ms were the look for bytes that are no ASCII, and 1.3 s in a debug build, nearly all of it that look | measured 2026-12-24 on Linux, Swift 6.4.3 |
 | The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 
@@ -115,7 +116,10 @@ checks/                 Swift package of what the gate runs that one-gate.json c
                         built without its server's host
 .github/workflows/gate.yml
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
-scripts/deploy.sh       run on boss: build the release binary, install ~/.local/bin/notes, restart notes.service
+scripts/build-release.sh
+                        the release binary that is deployed, as the gate builds it to test it
+scripts/deploy.sh       run on boss: install that very file as ~/.local/bin/notes, restart notes.service, and record how
+                        it ended
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -874,12 +878,18 @@ a change whose tree is recorded is merged on that record.
    its setup screen, its `PUT /v1/keyring` with `base_version` 0 would set the account's password on a server that has
    none yet.
    At the install the folder `/srv/db/notes` is made on boss, owned by `newlix`, whom the service runs as, and `newlix`
-   makes the database in it with `~/.local/bin/notes make-new-database`, once, before the service's first start: no start
-   makes one. A start that finds none later says so and ends (Schema). The database is then looked for, and once found it is
-   put in place as one that goes back is, below; `make-new-database` is no way out of that.
-   `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as
-   `~/.local/bin/notes` and restarts `notes.service`, a unit in dotfiles `debian/boss/services/system/`
-   (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` in dotfiles `debian/boss/Caddyfile`. The database's
+   makes the database in it, once, before the first deploy, as no start makes one: with the file that deploy will install,
+   `folder=$(mktemp -d) && one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database`. A start
+   that finds none later says so and ends (Schema). The database is then looked for, and once found it is put in place as
+   one that goes back is, below; `make-new-database` is no way out of that.
+   What is deployed is the very file that the gate tested: the step `release` of `one-gate.json` builds it, a static binary
+   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. A run of
+   `one-gate test --all` keeps it for the commit it was built from, on the machine it ran on, so one is run on boss before a
+   deploy: GitHub's run keeps nothing that boss could take. `scripts/deploy.sh` on boss then takes it with
+   `one-gate shipped`, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the server does
+   not answer or its `listening` line names another commit. `notes.service` is a unit in dotfiles
+   `debian/boss/services/system/` (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` is in dotfiles
+   `debian/boss/Caddyfile`. The database's
    backup was the NAS's hourly zrepl pull of the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any
    more (seen 2026-12-22): an install makes a dataset at `/srv/db` and its pull (dotfiles
    `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). Gate: from the mini,
@@ -994,10 +1004,9 @@ What is kept, and the query that reads it:
   minutes or came to the step's bound. Of a test that failed as the app's main thread was busy, XCTest itself puts a
   spindump, every thread's stacks, among the test's attachments in the `.xcresult`: `xcrun xcresulttool export
   attachments --path <the .xcresult> --output-path <folder>`.
-- Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on boss after its health check: UTC
-  time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
-  `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed.
-  `ssh boss cat .local/state/notes/deploys.tsv`
+- Deploys: `scripts/deploy.sh` appends a row to `~/.local/state/notes/deploys.tsv` on boss however it ends, but by a
+  SIGKILL: its first lines say the columns, among them the step it had reached and whether the new file was in place by
+  then. `ssh boss cat .local/state/notes/deploys.tsv`
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
   run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id
   and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy a push wrote.

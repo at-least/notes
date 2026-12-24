@@ -2,7 +2,8 @@ import Foundation
 import ServerTestSupport
 import Testing
 
-/// `notes`, the program that is deployed, through its words, its log, its status and HTTP.
+/// `notes`, the program that is deployed, through its words, its log, its status and HTTP: its debug build, and in the gate's
+/// step release-tests the very file that is deployed.
 @Suite struct DeployedProgramTests {
   /// Its whole life as an install has it, on a database of its own.
   @Test(.timeLimit(.minutes(1)))
@@ -39,7 +40,7 @@ import Testing
         #expect(page?.epoch == program.epoch)
         #expect(page?.notes.map(\.blob) == [blobOf("v1")])
         try #require(try await program.client.putKeyring(base: 0, blob: blobOf("k")).status == 200)
-        let ended = await program.stop()
+        let ended = try await program.stop()
         #expect(ended.status == 0, "\(ended.log)")
         #expect(
           ended.log.contains(" opened the database at \(path): living notes: 0, keyring: none\n"),
@@ -47,19 +48,42 @@ import Testing
         #expect(
           ended.log.contains(/epoch [0-9a-f]{32} listening on 127\.0\.0\.1:\d+, built from \S+\n/),
           "\(ended.log)")
+        let revision =
+          releaseBuild == nil
+          ? "dev" : try await output(of: "git", "-C", repository.path, "rev-parse", "HEAD")
+        #expect(ended.log.contains(", built from \(revision)\n"), "\(ended.log)")
         #expect(
           ended.lines.last?.contains(/stopped after \d+s: the database at \S/) == true,
           "\(ended.log)")
         #expect(ended.lines.last?.hasSuffix(" \(path) is closed") == true, "\(ended.log)")
       }
       try await ServerProgram.run(database: path) { program async throws in
-        let ended = await program.stop()
+        let ended = try await program.stop()
         #expect(
           ended.log.contains(" opened the database at \(path): living notes: 1, keyring: yes\n"),
           "\(ended.log)")
       }
     }
   }
+
+  #if os(Linux)
+    /// The unit has no Swift toolchain at its path, and where the gate runs there is one, so that a file that needs its
+    /// libraries runs there all the same.
+    @Test(
+      .timeLimit(.minutes(1)),
+      .enabled(if: releaseBuild != nil, "the debug build is linked to the toolchain's libraries"))
+    func itNeedsNoLibraryButThoseOfTheSystemsBase() async throws {
+      let file = try #require(releaseBuild)
+      let needed = try await output(of: "ldd", file.path).split(separator: "\n").map {
+        $0.drop { $0 == "\t" }.prefix { $0 != " " }
+      }
+      #expect(
+        Set(needed) == [
+          "linux-vdso.so.1", "libm.so.6", "libstdc++.so.6", "libgcc_s.so.1", "libc.so.6",
+          "/lib64/ld-linux-x86-64.so.2",
+        ])
+    }
+  #endif
 
   /// The deployed database would be served otherwise, whatever was asked.
   @Test(
@@ -90,7 +114,7 @@ func theRehearsalsProgramMakesItsDatabaseWhereNoneIsAndOpensTheOneThatIsThere() 
         "notes-rehearsal", [path, "127.0.0.1", "--until-input-ends"]
       ) { program async throws in
         _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1"))
-        let ended = await program.stop()
+        let ended = try await program.stop()
         #expect(ended.log.contains(" opened the database at \(path): \(opened), "), "\(ended.log)")
         // As the rehearsal finds the port, in all that follows the words on each line that has them
         let listening = ended.lines.compactMap { $0.firstMatch(of: /listening on .*/)?.0 }

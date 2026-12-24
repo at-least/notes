@@ -86,7 +86,7 @@ func aProgramStoppedByItsSignalEndsWithoutAnErrorAndClosesItsDatabase() async th
       #expect(
         try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200)
       #expect(hasAWriteAheadLog(path), "the served database kept no -wal file")
-      #expect(await program.stop().status == 0)
+      #expect(try await program.stop().status == 0)
       #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
     }
   }
@@ -100,7 +100,7 @@ func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
     try await makeNewDatabase(at: path, log: silentLog)
     try await ServerProgram.run(database: path) { program async throws in
       #expect(try await program.client.send("GET", "/healthz").status == 200)
-      #expect(await program.endInput().status == 0)
+      #expect(try await program.endInput().status == 0)
       #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
     }
   }
