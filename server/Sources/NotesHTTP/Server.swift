@@ -19,7 +19,7 @@ public func wallClock() -> Int64 {
 /// What one request's handler answers: its status and body, and for a refusal the reason its log line gives.
 private struct Reply {
   var status: HTTPResponse.Status
-  var body = Data()
+  var body = ByteBuffer()
   var contentType = "application/json"
   /// The methods a 405 names in `Allow`.
   var allow: String?
@@ -29,7 +29,11 @@ private struct Reply {
     -> Reply
   {
     var reply = Reply(status: status)
-    reply.body = Self.encoded(value) + Data([10])
+    let json = Self.encoded(value)
+    // Of its whole size from the start, so that the one copy the framework asks for is the only one
+    reply.body = ByteBufferAllocator().buffer(capacity: json.count + 1)
+    reply.body.writeBytes(json)
+    reply.body.writeInteger(UInt8(ascii: "\n"))
     reply.reason = reason
     return reply
   }
@@ -47,7 +51,7 @@ private struct Reply {
 
   static func text(_ status: HTTPResponse.Status, _ text: String) -> Reply {
     var reply = Reply(status: status)
-    reply.body = Data(text.utf8)
+    reply.body = ByteBuffer(string: text)
     reply.contentType = "text/plain; charset=utf-8"
     return reply
   }
@@ -65,8 +69,7 @@ private struct Reply {
     if let allow {
       fields[.allow] = allow
     }
-    return Response(
-      status: status, headers: fields, body: ResponseBody(byteBuffer: ByteBuffer(bytes: body)))
+    return Response(status: status, headers: fields, body: ResponseBody(byteBuffer: body))
   }
 }
 

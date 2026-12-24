@@ -357,6 +357,27 @@ func placeNote(
   }
 }
 
+/// Puts living notes into the served database, their blobs of random bytes, `sizes` of them long. Their ids are
+/// `noteID`'s of 0 and on, and they were changed in that order.
+func placeNotes(_ served: Served, ofBytes sizes: [Int]) async throws {
+  let db = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
+  do {
+    try await db.write { tx in
+      for (number, size) in sizes.enumerated() {
+        try tx.execute(
+          """
+          INSERT INTO notes (id, save_number, versions, seq, deleted, blob, updated_at)
+            VALUES (\(noteID(number)), 1, '{"e1":1}', \(number + 1), 0, randomblob(\(size)), 1)
+          """)
+      }
+    }
+    await db.close()
+  } catch {
+    await db.close()
+    throw error
+  }
+}
+
 /// Every value of every row of the served database, table by table: what a request that writes nothing leaves as it was.
 func everyRow(of served: Served) async throws -> [String] {
   let db = try SQLiteDatabase(path: served.databasePath, file: .mustExist)

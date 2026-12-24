@@ -42,6 +42,7 @@ public struct ChangesPage: Sendable {
   public var notes: [NoteRow]
   /// The `since` of the page after this one: the seq of the last note, or the `since` asked for where none came.
   public var next: Int64
+  /// Whether the page ended at a bound (`Store.mostRowsOfAPage`, `Store.mostBytesOfAPage`): the page after it may be empty.
   public var more: Bool
 }
 
@@ -131,8 +132,13 @@ nonisolated(nonsending) public func withStore<T: Sendable>(
 /// The server's database: the notes with their change counter, the revisions written beside each change, and the
 /// keyring. Every write is one transaction, so the counter cannot race.
 public final class Store: Sendable {
-  /// Rows in one page of changes.
-  static let changesPageSize: Int64 = 500
+  /// The rows in one page of changes, at most.
+  static let mostRowsOfAPage = 500
+
+  /// The bytes that the blobs and versions of a page of changes come to, at most, but where its one row alone has more:
+  /// the server holds a page whole, as rows and as JSON, for each request it answers side by side. 500 notes of the 2 KB
+  /// a text has are under it, so it cuts only the pages of long ones.
+  static let mostBytesOfAPage: Int64 = 1 << 20
 
   private let database: SQLiteDatabase
 
@@ -219,15 +225,30 @@ public final class Store: Sendable {
     await database.close()
   }
 
-  /// The page of the notes changed after `since`.
+  /// The page of the notes changed after `since`: it ends at a page's bound of rows or of bytes, whichever comes first,
+  /// and has one row at least where there is one.
   public func changes(since: Int64) async throws -> ChangesPage {
     try await database.read { tx in
-      let rows = try tx.rows(
-        "SELECT \(sql: Store.noteColumns), seq FROM notes WHERE seq > \(since) ORDER BY seq LIMIT \(Store.changesPageSize)"
-      )
+      // The sizes first, for which SQLite reads no blob: a row past the bound is never in memory
+      let sizes = try tx.rows(
+        """
+        SELECT seq, octet_length(versions) + COALESCE(octet_length(blob), 0) AS bytes FROM notes
+          WHERE seq > \(since) ORDER BY seq LIMIT \(Store.mostRowsOfAPage)
+        """)
+      var last = since
+      var rows = 0
+      var bytes: Int64 = 0
+      for size in sizes {
+        bytes += try size["bytes"]
+        guard rows == 0 || bytes <= Store.mostBytesOfAPage else { break }
+        last = try size["seq"]
+        rows += 1
+      }
+      let notes = try tx.rows(
+        "SELECT \(sql: Store.noteColumns) FROM notes WHERE seq > \(since) AND seq <= \(last) ORDER BY seq"
+      ).map(Store.readNote)
       return ChangesPage(
-        notes: try rows.map(Store.readNote), next: try rows.last.map { try $0["seq"] } ?? since,
-        more: rows.count == Int(Store.changesPageSize))
+        notes: notes, next: last, more: rows < sizes.count || rows == Store.mostRowsOfAPage)
     }
   }
 

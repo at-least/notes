@@ -38,6 +38,7 @@ These are settled; do not reopen them in code or in questions.
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 | The system's SQLite (3.54.0, `secure_delete` 2) leaves a removed text of 18 KB in the file's free pages, one of 26 bytes not | measured 2026-12-22 on the mini, macOS 27.3.1 |
 | One PUT whose body had one name of U+0301 and U+0316 in turn took the server 0.3 s with 64 KiB of them, 1.8 s with 128 KiB and more than 12 s with 256 KiB, the square of the length; a name of U+0301 alone, marks in their order, 0.17 s with 4,000 KiB, and one of ASCII 0.02 s | measured 2026-12-24 on Linux, a release build of Swift 6.4.3, before such a body was refused undecoded |
+| The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 
 ## Architecture
@@ -243,9 +244,11 @@ anchor, and the client's resume point comes from `next`. The client reads every 
 session keeps no response cache, no cookies and no credentials.
 
 `GET /v1/changes?since=<seq>`: `since` is required, from 0 to 9223372036854775807 in digits alone, with no sign and none
-of them percent-encoded, else 400 with words that name what was sent, as it was sent. There is no `limit` parameter;
-every page is a fixed 500 rows. → 200
+of them percent-encoded, else 400 with words that name what was sent, as it was sent. There is no `limit` parameter. → 200
 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
+A page ends at a number of rows or at a number of bytes, whichever comes first (`mostRowsOfAPage` and `mostBytesOfAPage`
+in Store.swift), and has at least one row where any is left, so that a reader always gets on. `more` is true when the page
+ended at one of the two bounds, and the page after it may be empty.
 
 `PUT /v1/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.

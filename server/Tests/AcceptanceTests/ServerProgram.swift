@@ -60,6 +60,17 @@ struct ServerProgram: Sendable {
     return await ending.value
   }
 
+  #if os(Linux)
+    /// The most memory the program has had at once since it started, in bytes. macOS has no file that says it.
+    func peakMemory() throws -> Int {
+      let status = try String(
+        contentsOfFile: "/proc/\(process.processIdentifier)/status", encoding: .utf8)
+      let said = try #require(
+        status.firstMatch(of: /VmHWM:\s+(\d+) kB/), "the peak in the program's status: \(status)")
+      return try #require(Int(said.1)) * 1024
+    }
+  #endif
+
   private static func port(saidIn parts: AsyncStream<Data>) async throws -> Int {
     var log = ""
     for await part in parts {
