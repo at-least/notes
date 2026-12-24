@@ -6456,6 +6456,47 @@ struct AppModelTests {
       "a change that moved the note kept the earlier attempt's sentence")
   }
 
+  /// Another device locked the note under the password that this device changes to.
+  @Test
+  func aChangeToThePasswordOfTheSelectedNoteEndsItsPromptAndOpensIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    let sealed = try NotesCrypto.sealLockedNote(
+      "secret", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }.isSealed)
+    await model.syncNow()
+    try await waitUntil("the refused open by itself") {
+      model.detail?.lockedLine?.failure == .lockedWithAnotherPassword
+    }
+
+    #expect(await change(model, current: "pw", new: "pw2"))
+    try #require(model.detail?.lockedLine?.failure == nil)
+    try await waitUntil("the note open") { model.isOpen(id) }
+  }
+
+  /// The prompt with its sentence stands, so a password that is being typed under it stays.
+  @Test
+  func aChangeThatLeavesTheSelectedNoteLeavesItsPromptAndWhatItsLastOpenSaid() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let left = try await leftByAChange(model)
+    model.select(left.id)
+    try await waitUntil("the refused open by itself") {
+      model.detail?.lockedLine?.failure == .lockedWithAnotherPassword
+    }
+    await model.openLockedNote(id: left.id, password: "typo")
+    try #require(model.detail?.isPrompt == true)
+    try #require(model.detail?.lockedLine?.failure == .wrongPassword)
+
+    #expect(await change(model, current: "pw2", new: "pw3"))
+    try await waitUntil("the end of an open, where one began") {
+      if case .opening = model.detail { false } else { true }
+    }
+    #expect(model.detail?.isPrompt == true)
+    #expect(model.detail?.lockedLine?.failure == .wrongPassword)
+  }
+
   /// The commit does not know the note, so the open that begins as it landed is refused until the settle moved the note.
   @Test
   func theOpenNoteThatArrivesLockedDuringAChangeOpensOnceTheSettleMovedItWithNoSentence()

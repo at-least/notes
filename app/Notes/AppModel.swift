@@ -1715,7 +1715,9 @@ final class AppModel {
     land(generation) { session in
       session.keptCommit = nil
       session.adopt(written, movedBy: kept.notes)
-      session.endTheLastOpensSentence()
+      if written.contains(where: { $0.id == session.selected?.id }) {
+        session.endTheLastOpensSentence()
+      }
     }
     return (others, written.map(\.id))
   }
@@ -1764,6 +1766,10 @@ final class AppModel {
           }
           guard let current else {
             leftWraps.remove(read.wrap)
+            land(generation) { session in
+              if session.selected?.id == id { session.endTheLastOpensSentence() }
+            }
+            await setUpDetail(generation)
             return
           }
           text = current
