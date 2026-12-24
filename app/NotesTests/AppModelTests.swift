@@ -120,6 +120,17 @@ struct AppModelTests {
     return waits
   }()
 
+  /// No two edits are of one millisecond by it: a trigger tells a write that keeps the edit's date by that alone.
+  private static func clockThatNeverStands() -> @Sendable () -> Int {
+    let last = OSAllocatedUnfairLock(initialState: 0)
+    return {
+      last.withLock {
+        $0 = max($0 + 1, millisecondsSince1970())
+        return $0
+      }
+    }
+  }
+
   private func launched(
     password: String = "pw", waits: Waits = unhurriedWaits,
     now: @escaping @Sendable () -> Int = millisecondsSince1970
@@ -5970,7 +5981,8 @@ struct AppModelTests {
     async throws
   {
     defer { keychain.delete() }
-    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let model = try await launched(
+      waits: Self.waitsWithNoSyncAfterAnEdit, now: Self.clockThatNeverStands())
     let id = try await openLocked(model, "secret")
     await line.holdNextKeyringPutAnswer()
     let attempt = Task { await change(model, current: "pw", new: "pw2") }
@@ -6093,7 +6105,8 @@ struct AppModelTests {
   @Test
   func aLeftNoteTypedIntoOverAnotherDevicesBlobIsNamedAndTheirCopyIsNot() async throws {
     defer { keychain.delete() }
-    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let model = try await launched(
+      waits: Self.waitsWithNoSyncAfterAnEdit, now: Self.clockThatNeverStands())
     let id = try await openLocked(model, "secret")
     await line.holdNextKeyringPutAnswer()
     let attempt = Task { await change(model, current: "pw", new: "pw2") }
