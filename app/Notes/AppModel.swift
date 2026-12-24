@@ -858,14 +858,11 @@ struct Session {
     if change.failure == .serverWithoutTheNotes { change.failure = nil }
   }
 
-  /// Another device changed the password first: what a Lock press or an open said that the record refused meanwhile, and
-  /// that did not say so while this device's own change was out, says it now.
+  /// Another device changed the password first: a Lock press that the record refused meanwhile, and that did not say so
+  /// while this device's own change was out, says it now. An open's own look at the record waits for that by itself.
   mutating func sayWhoWasFirst() {
     if case .refused(let noteID, .couldNotLock) = seal {
       seal = .refused(noteID: noteID, failure: .changedElsewhere)
-    }
-    if selected?.locked?.failure == .lockedWithAnotherPassword {
-      selected?.locked?.failure = .changedElsewhere
     }
   }
 
@@ -2649,16 +2646,21 @@ final class AppModel {
     return Decisions.typedOpenRefusal(keyring: keyring, typed: typed)
   }
 
+  /// A record that refuses `password` as a change of this device's own is out may do so for that change or for another
+  /// device's: the answer tells, and has dropped the session's password where the other device was first.
   private func checkStaleness(of password: String, refusedBy id: String, _ generation: UInt) async {
     let check = await checkRecord(under: password)
-    guard check == .refuses, !isAChangeOfThisDevicesOwn(theRefusalOf: password) else { return }
-    land(generation, password: Decisions.passwordAfterCheck(check, of: .session(password))) {
-      session in
-      if session.selected?.id == id,
+    guard check == .refuses else { return }
+    if isChangeUnanswered {
+      await waitForTheChange()
+    } else {
+      land(generation, password: Decisions.passwordAfterCheck(check, of: .session(password)))
+    }
+    land(generation) { session in
+      guard session.password == nil, session.selected?.id == id,
         session.selected?.locked?.failure == .lockedWithAnotherPassword
-      {
-        session.selected?.locked?.failure = .changedElsewhere
-      }
+      else { return }
+      session.selected?.locked?.failure = .changedElsewhere
     }
   }
 

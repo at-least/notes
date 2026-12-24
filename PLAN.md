@@ -432,8 +432,11 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   database (another keyring by then ends the change as a 409 does, one without this device's notes as below) →
   `PUT /v1/keyring` with the version read → commit the re-wrapped blobs in one transaction.
   On 409: "Your password was changed on another device. Enter that password to continue.", the session's password
-  dropped, and nothing else. Other devices are unaffected: they hold the master key. A forgotten password has no path
-  back; the keyring can only be replaced by wiping the notes (out of v1).
+  dropped, and nothing of the notes changed. A Lock press that the keyring refused while the PUT was out has said that
+  it couldn't lock, and its line takes that sentence. The prompt of an open that it refused meanwhile takes it too, by
+  the open's own look at the keyring, which waits for this answer; a prompt that stood before the change stands as it
+  is, as its note has another password of its own. Other devices are unaffected: they hold the master key. A forgotten
+  password has no path back; the keyring can only be replaced by wiping the notes (out of v1).
   - No keyring on the server, or one of another key: the change changes nothing, its form says the sentence of a server
     without the notes (below), and a sync starts at once, whose attention line has the way out. A lock does the same,
     with the sentence under its note or in the lock sheet. The `keyID` is looked at before any password is tried on a

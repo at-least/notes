@@ -2995,11 +2995,12 @@ struct AppModelTests {
 
   private func log(of category: String, since start: Date) throws -> [String] {
     let log = try OSLogStore(scope: .currentProcessIdentifier)
+    // The position can lie before its date, among the lines of the test before
     return try log.getEntries(
       at: log.position(date: start),
       matching: NSPredicate(
         format: "subsystem == 'com.newlix.notesapp' AND category == %@", category)
-    ).map(\.composedMessage)
+    ).filter { $0.date >= start }.map(\.composedMessage)
   }
 
   @Test
@@ -6823,38 +6824,68 @@ struct AppModelTests {
     try await locked(model, id: id)
   }
 
+  enum SaidBeforeTheAnswer: CaseIterable {
+    case byALockPress
+    case byAnOpen
+    /// The prompt stood as the change was pressed, over a note that has a password of its own.
+    case byAnOpenBeforeTheChange
+  }
+
   /// The answer that this device's change waits for says that another device's came first, and the form is closed.
-  @Test(arguments: [false, true])
-  func theAnswerOfABeatenChangeSaysWhatThePressBeforeItLeftUnsaid(isAnOpen: Bool) async throws {
+  @Test(arguments: SaidBeforeTheAnswer.allCases)
+  func theAnswerOfABeatenChangeSaysWhatThePressBeforeItLeftUnsaid(said: SaidBeforeTheAnswer)
+    async throws
+  {
     defer { keychain.delete() }
     let model = try await launched()
     let left = try await leftByAChange(model)
-    let id = isAnOpen ? left.id : try await noted(model, "plain")
+    let id = said == .byALockPress ? try await noted(model, "plain") : left.id
     let masterKey = try #require(try await keychain.masterKey())
     let theirs = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "theirs 12")
+    let prompt = Detail.prompt(LockedLine(failure: .lockedWithAnotherPassword))
+    if said == .byAnOpenBeforeTheChange {
+      model.select(id)
+      try await waitUntil("the prompt, and the end of its look at the record") {
+        model.detail == prompt && model.looksLeft == 0
+      }
+    }
     await line.beforeNextKeyringPut { try await api.replaceKeyring(with: theirs) }
     await line.holdNextKeyringPutAnswer()
     let attempt = Task { await model.changePassword(current: "pw2", new: "pw3") }
     try await waitUntil("the answer on its way") { await line.heldPutCount == 1 }
-    if isAnOpen {
-      model.select(id)
-      try await waitUntil("the end of the refused open and of its look at the record") {
-        model.detail?.lockedLine?.failure != nil && model.looksLeft == 0
-      }
-      try #require(model.detail?.lockedLine?.failure == .lockedWithAnotherPassword)
-    } else {
+    switch said {
+    case .byALockPress:
       model.pressLock()
       try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
       try #require(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    case .byAnOpen:
+      let start = Date.now
+      model.select(id)
+      try await waitForTheRecordsRefusal(since: start)
+      try #require(model.detail == prompt)
+      try #require(model.hasVerifiedPassword)
+    case .byAnOpenBeforeTheChange:
+      break
     }
 
     await line.releaseHeldPut()
     await attempt.value
+    try await waitUntil("the end of an open's look at the record") { model.looksLeft == 0 }
     #expect(!model.hasVerifiedPassword)
-    if isAnOpen {
-      #expect(model.detail?.lockedLine?.failure == .changedElsewhere)
-    } else {
+    switch said {
+    case .byALockPress:
       #expect(model.lockPress == LockPress(noteID: id, failure: .changedElsewhere))
+    case .byAnOpen:
+      #expect(model.detail == .prompt(LockedLine(failure: .changedElsewhere)))
+    case .byAnOpenBeforeTheChange:
+      #expect(model.detail == prompt, "the prompt asks for a password that the note refuses")
+    }
+  }
+
+  /// The look at the record that an open leaves beside its prompt has the answer that the record refuses the password.
+  private func waitForTheRecordsRefusal(since start: Date) async throws {
+    try await waitUntil("the record's refusal in the log") {
+      try log(of: "session", since: start).contains { $0.hasPrefix("check(_:under:) failed") }
     }
   }
 
@@ -6892,10 +6923,9 @@ struct AppModelTests {
     let attempt = Task { await change(model, current: "pw2", new: "pw3") }
     try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
 
+    let start = Date.now
     model.select(left.id)
-    try await waitUntil("the end of the refused open and of its look at the record") {
-      model.detail?.lockedLine?.failure != nil && model.looksLeft == 0
-    }
+    try await waitForTheRecordsRefusal(since: start)
     #expect(model.detail?.lockedLine?.failure == .lockedWithAnotherPassword)
     #expect(model.hasVerifiedPassword)
     if isTyped {
@@ -6905,6 +6935,12 @@ struct AppModelTests {
     }
     await line.releaseHeldPut()
     #expect(await attempt.value)
+    try await waitUntil("the end of the open's look at the record") { model.looksLeft == 0 }
+    #expect(
+      model.detail
+        == (isTyped
+          ? .copy(text: "sealed elsewhere")
+          : .prompt(LockedLine(failure: .lockedWithAnotherPassword))))
     #expect(model.hasVerifiedPassword)
     #expect(model.attentionLine == (isTyped ? nil : .leftNotes(updatedAt: [left.updatedAt])))
   }
