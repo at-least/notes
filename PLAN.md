@@ -56,9 +56,8 @@ These are settled; do not reopen them in code or in questions.
                                                   NAS (snapshots)
 
 Not installed (since 2026-12-14, on the owner's word): the unit, the binary, the Caddy site and the dataset are gone
-from boss, and the NAS no longer pulls the database. Nothing is carried over: the last copy of the database, on the NAS
-at `/vault/db/notes/notes.db`, is the owner's to delete. The design above is what an install builds again, by the
-numbered steps in Stages, 2. Deploy, and in their order.
+from boss, and the NAS no longer pulls the database. What becomes of its last copy is in Assumptions. The design above is
+what an install builds again, by the numbered steps in Stages, 2. Deploy, and in their order.
 ```
 
 - The server stores opaque blobs plus the metadata it serves: id, versions, deleted, updated_at, and two numbers of its
