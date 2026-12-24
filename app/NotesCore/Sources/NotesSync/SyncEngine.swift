@@ -116,7 +116,7 @@ public actor Sync {
   ) async throws {
     for id in try await store.waitingNoteIDs() {
       // The hash is in the store before the put, as nothing can say afterwards that the server may hold the blob
-      let read = try await store.readToSend(id) { note in
+      let read = try await store.recordSending(of: id) { note in
         try SyncDecisions.wireContent(of: note, key: key)
       }
       guard let (note, content, hash) = read else { continue }

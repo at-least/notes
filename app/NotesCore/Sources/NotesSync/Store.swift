@@ -379,11 +379,12 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// The note `id` as it stands, sealed for its put, with the hash of the blob written into its `sent`; nil where it is gone.
+  /// Writes the hash of the blob that the put of note `id` is about to send into its `sent`, and gives the note as it stands
+  /// and what it was sealed into; nil where it is gone.
   ///
   /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store. Read before,
   /// the note could be typed into since and be left to the next run, and one that is to go up after it would go first.
-  func readToSend(_ id: String, seal: @Sendable (StoredNote) throws -> NoteContent) async throws
+  func recordSending(of id: String, seal: @Sendable (StoredNote) throws -> NoteContent) async throws
     -> (note: StoredNote, content: NoteContent, hash: SentHash?)?
   {
     try await database.write { tx in

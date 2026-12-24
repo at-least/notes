@@ -1256,13 +1256,13 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
 
 /// In one transaction, so a note typed into as its turn came is not left behind the ones that are to go up after it.
 @Test(.temporaryFolder) func aNoteIsReadToBeSentAsItStandsWithTheHashOfItsBlob() async throws {
-  let store = try await openStore(at: tempStoreURL("read-to-send"))
+  let store = try await openStore(at: tempStoreURL("record-sending"))
   let id = testID()
   try await store.createNote(id: id, text: "typed", now: 1)
   let standing = try #require(try await store.storedNote(id: id))
   let given = Mutex<StoredNote?>(nil)
   let read = try #require(
-    try await store.readToSend(id) { note in
+    try await store.recordSending(of: id) { note in
       given.withLock { $0 = note }
       return .live(Data([1]))
     })
@@ -1274,10 +1274,10 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
 
   try await editNote(store, id, to: "typed on", now: 2)
   _ = try #require(try await deleteNote(store, id, now: 3))
-  let delete = try #require(try await store.readToSend(id) { _ in .deleted })
+  let delete = try #require(try await store.recordSending(of: id) { _ in .deleted })
   #expect(delete.hash == nil)
   #expect(try await store.storedNote(id: id) == delete.note)
-  #expect(try await store.readToSend(testID()) { _ in .deleted } == nil)
+  #expect(try await store.recordSending(of: testID()) { _ in .deleted } == nil)
 }
 
 @Test(.temporaryFolder) func theNewestOfTheUnansweredPutsAreRememberedAndNoMore() async throws {
@@ -1285,7 +1285,7 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
   let id = testID()
   try await store.createNote(id: id, text: "typed", now: 1)
   let blobs = (0...sentKept).map { Data("\($0)".utf8) }
-  for blob in blobs { _ = try await store.readToSend(id) { _ in .live(blob) } }
+  for blob in blobs { _ = try await store.recordSending(of: id) { _ in .live(blob) } }
   #expect(
     try await store.storedNote(id: id)?.sent == blobs.dropFirst().map { SentHash(of: $0) })
 }
@@ -1414,7 +1414,7 @@ func aNoteDeletedDuringItsFirstPutLeavesADeleteThatWaitsOnTheAnswer()
   let store = try await openStore(at: tempStoreURL("first-upload-tombstone"))
   let id = testID()
   try await store.createNote(id: id, text: "gone", now: 1)
-  let sent = try #require(try await store.readToSend(id) { _ in .live(Data([1])) }).note
+  let sent = try #require(try await store.recordSending(of: id) { _ in .live(Data([1])) }).note
   _ = try #require(try await deleteNote(store, id, now: 2))
   let deleted = try #require(
     try await store.storedNote(id: id),
@@ -1464,7 +1464,7 @@ func anAcceptedAnswerStandsARowEditedThenDeletedDuringTheUploadOnTheAppliedVersi
   let store = try await openStore(at: tempStoreURL("own-save"))
   let id = testID()
   try await store.createNote(id: id, text: "sent", now: 1)
-  let sent = try #require(try await store.readToSend(id) { _ in .live(Data([1])) }).note
+  let sent = try #require(try await store.recordSending(of: id) { _ in .live(Data([1])) }).note
   try await editNote(store, id, to: "typed on", now: 2)
 
   #expect(try await answer(store, sent, .ownSave(on: v(1))))
@@ -1512,7 +1512,7 @@ func whatTheServerMayHoldIsForgottenAsItAnswers(end: PutEnd, left: [PutBlob]) as
   let id = testID()
   try await store.createNote(id: id, text: "mine", now: 1)
   let earlier = SentHash(of: Data([1]))
-  _ = try await store.readToSend(id) { _ in .live(Data([1])) }
+  _ = try await store.recordSending(of: id) { _ in .live(Data([1])) }
   switch end {
   case .accepted:
     break
