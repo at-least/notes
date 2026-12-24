@@ -1,0 +1,56 @@
+import Foundation
+import OneSQLite
+import ServerTestSupport
+import Testing
+
+/// Rows that contradict themselves: what no put writes, and what a hand that mends the database could.
+@Test(arguments: [
+  ("a living note with no blob", "1", "0", "NULL"),
+  ("a deleted note with a blob", "1", "1", "x'41'"),
+  ("a note that is neither living nor deleted", "1", "2", "NULL"),
+  ("an empty blob", "1", "0", "x''"),
+  ("a save number of 0", "0", "0", "x'41'"),
+  ("a save number below 0", "-1", "1", "NULL"),
+])
+func aRowThatContradictsItselfIsRefusedByTheDatabase(
+  what: String, saveNumber: String, deleted: String, blob: String
+) async throws {
+  for insert in [
+    "INSERT INTO notes VALUES ('a', \(saveNumber), '{}', 1, \(deleted), \(blob), 1)",
+    "INSERT INTO revisions VALUES ('a', \(saveNumber), \(deleted), \(blob), 1)",
+  ] {
+    let refusal = try await refusal(of: insert)
+    guard case .constraint(let failure)? = refusal else {
+      Issue.record("\(what), by \(insert): \(refusal.map { "\($0)" } ?? "it was taken")")
+      continue
+    }
+    #expect(failure.message.hasPrefix("CHECK constraint failed"), "\(what), by \(insert)")
+  }
+}
+
+@Test(arguments: [("0", "x'41'"), ("1", "NULL")])
+func aLivingRowWithItsBlobAndADeletedOneWithNoneAreTaken(deleted: String, blob: String)
+  async throws
+{
+  #expect(
+    try await refusal(of: "INSERT INTO notes VALUES ('a', 1, '{}', 1, \(deleted), \(blob), 1)") == nil)
+  #expect(
+    try await refusal(of: "INSERT INTO revisions VALUES ('a', 1, \(deleted), \(blob), 1)") == nil)
+}
+
+/// What SQLite says to `insert` on a new database of the store's, nil where it is taken.
+private func refusal(of insert: String) async throws -> SQLiteError? {
+  var refusal: SQLiteError?
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withStore(at: path) { _ in }
+    let database = try SQLiteDatabase(path: path, file: .mustExist)
+    do {
+      try await database.write { tx in _ = try tx.execute(SQL(trusted: insert)) }
+    } catch let error as SQLiteError {
+      refusal = error
+    }
+    await database.close()
+  }
+  return refusal
+}
