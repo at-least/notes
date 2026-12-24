@@ -1,5 +1,7 @@
 import Foundation
 import Logging
+import NIOCore
+import NIOPosix
 import NotesHTTP
 import NotesStore
 import OneSQLite
@@ -25,8 +27,8 @@ struct Served: Sendable {
   let client: Client
   let databasePath: String
   private let lines: KeptLines
-  private let listening: Listening
-  /// Ends once `run` did: with nil, or the error `run` threw.
+  let listening: Listening
+  /// Ends once `run` did, with the error `run` threw where it threw one.
   let running: Task<Void, any Error>
 
   init(
@@ -46,9 +48,33 @@ struct Served: Sendable {
     lines.take()
   }
 
-  func stop() async {
+  /// Asks the server to stop and returns once its run has ended. Throws what the run ended with.
+  func stop() async throws {
     await listening.stop()
-    _ = try? await running.value
+    try await running.value
+  }
+
+  /// Runs `test` over this server and stops it once `test` returns or throws. An error that the run ended with fails the
+  /// test: it is thrown where `test` returned, and recorded beside `test`'s own error where that threw one.
+  func stopped<T>(after test: (Served) async throws -> T) async throws -> T {
+    let value: T
+    do {
+      value = try await test(self)
+    } catch {
+      await stopRecordingItsError()
+      throw error
+    }
+    try await stop()
+    return value
+  }
+
+  /// Stops the server where another error is thrown already.
+  fileprivate func stopRecordingItsError() async {
+    do {
+      try await stop()
+    } catch {
+      Issue.record("the server's run ended with an error, beside the test's own: \(error)")
+    }
   }
 }
 
@@ -68,83 +94,68 @@ final class Stamps: Sendable {
   }
 }
 
-/// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens. `epoch` is the server's
-/// own where none is given. Where it throws, the store is closed.
+/// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens. `epoch` is one made
+/// for this start where none is given. The store stays its caller's to close, once this threw or the server is stopped.
 func serve(
-  store: Store, databasePath: String, lines: KeptLines, epoch: String? = nil,
+  store: Store, databasePath: String, lines: KeptLines, epoch: Epoch = .make(),
   now: @escaping @Sendable () -> Int64 = wallClock,
-  signals: [UnixSignal] = []
+  on eventLoops: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
+  bounds: ConnectionBounds = .served, signals: [UnixSignal] = []
 ) async throws -> Served {
   let log = lines.logger(from: .info)
-  let server =
-    if let epoch {
-      Server(store: store, epoch: epoch, now: now, log: log)
-    } else {
-      Server(store: store, now: now, log: log)
-    }
-  let port = Mutex<Int?>(nil)
-  let listening: Listening
-  do {
-    listening = try await listen(
-      server, host: "127.0.0.1", port: 0,
-      // One logger for the server and for the framework, as the notes executable gives them
-      logger: log, signals: signals
-    ) { bound in
-      port.withLock { $0 = bound }
-    }
-  } catch {
-    await store.close()
-    throw error
+  let server = Server(store: store, epoch: epoch, now: now, log: log)
+  let (ports, bound) = AsyncStream.makeStream(of: Int.self)
+  let listening = try await listen(
+    server, host: "127.0.0.1", port: 0, on: eventLoops, bounds: bounds,
+    // One logger for the server and for the framework, as the notes executable gives them
+    logger: log, signals: signals
+  ) { port in
+    bound.yield(port)
   }
-  let running = Task { try await listening.run() }
-  do {
-    try Task.checkCancellation()
-    for _ in 0..<5_000 {
-      if let bound = port.withLock({ $0 }) {
-        let base = try #require(URL(string: "http://127.0.0.1:\(bound)"))
-        return Served(
-          client: Client(baseURL: base), databasePath: databasePath, lines: lines,
-          listening: listening, running: running)
-      }
-      try await Task.sleep(for: .milliseconds(1))
-    }
-    throw DidNot("the server did not listen in 5 s")
-  } catch {
-    // Cancelled, not stopped: `stop` does not return where `run` has not begun. `run` closes the store as it ends.
-    running.cancel()
-    _ = try? await running.value
-    throw error
+  let running = Task {
+    defer { bound.finish() }
+    try await listening.run()
   }
+  // No port comes where the run ended before it listened, or where this task was cancelled
+  for await port in ports where !Task.isCancelled {
+    return Served(
+      client: Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)"))),
+      databasePath: databasePath, lines: lines, listening: listening, running: running)
+  }
+  await listening.stop()
+  try await running.value
+  try Task.checkCancellation()
+  throw DidNot("the server's run ended before it listened, with no error")
 }
 
 /// Runs `test` over a server on a new database. Once `test` returns or throws, the server is stopped and the database
 /// removed.
 func withServer(
-  now: @escaping @Sendable () -> Int64 = wallClock, _ test: (Served) async throws -> Void
+  now: @escaping @Sendable () -> Int64 = wallClock,
+  on eventLoops: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
+  bounds: ConnectionBounds = .served, _ test: (Served) async throws -> Void
 ) async throws {
   try await withTemporaryFolder { folder in
     try await withServer(
-      database: folder.appendingPathComponent("notes.db").path, now: now, test)
+      database: folder.appendingPathComponent("notes.db").path, now: now, on: eventLoops,
+      bounds: bounds, test)
   }
 }
 
-/// Runs `test` over a server on the database at `path`, started for it under `epoch` (one of the server's own where
-/// none is given) and stopped once `test` returns or throws.
-func withServer<T>(
-  database path: String, epoch: String? = nil, now: @escaping @Sendable () -> Int64 = wallClock,
-  signals: [UnixSignal] = [], _ test: (Served) async throws -> T
+/// Runs `test` over a server on the database at `path`, started for it under `epoch` (one made for this start
+/// where none is given) and stopped once `test` returns or throws.
+func withServer<T: Sendable>(
+  database path: String, epoch: Epoch = .make(), now: @escaping @Sendable () -> Int64 = wallClock,
+  on eventLoops: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
+  bounds: ConnectionBounds = .served, signals: [UnixSignal] = [],
+  _ test: (Served) async throws -> T
 ) async throws -> T {
   let lines = KeptLines()
-  let served = try await serve(
-    store: try await Store(path: path, log: lines.logger(from: .info)), databasePath: path,
-    lines: lines, epoch: epoch, now: now, signals: signals)
-  do {
-    let value = try await test(served)
-    await served.stop()
-    return value
-  } catch {
-    await served.stop()
-    throw error
+  return try await withStore(path: path, log: lines.logger(from: .info)) { store in
+    let served = try await serve(
+      store: store, databasePath: path, lines: lines, epoch: epoch, now: now,
+      on: eventLoops, bounds: bounds, signals: signals)
+    return try await served.stopped(after: test)
   }
 }
 
@@ -355,6 +366,27 @@ func placeNote(
   }
 }
 
+/// Puts living notes into the served database, their blobs of random bytes, `sizes` of them long. Their ids are
+/// `noteID`'s of 0 and on, and they were changed in that order.
+func placeNotes(_ served: Served, ofBytes sizes: [Int]) async throws {
+  let db = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
+  do {
+    try await db.write { tx in
+      for (number, size) in sizes.enumerated() {
+        try tx.execute(
+          """
+          INSERT INTO notes (id, save_number, versions, seq, deleted, blob, updated_at)
+            VALUES (\(noteID(number)), 1, '{"e1":1}', \(number + 1), 0, randomblob(\(size)), 1)
+          """)
+      }
+    }
+    await db.close()
+  } catch {
+    await db.close()
+    throw error
+  }
+}
+
 /// Every value of every row of the served database, table by table: what a request that writes nothing leaves as it was.
 func everyRow(of served: Served) async throws -> [String] {
   let db = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
@@ -394,22 +426,86 @@ func refuseCommitsOfRevisions(_ served: Served) async throws {
     ])
 }
 
-/// Runs `test` while another connection holds the served database's writer, for `seconds`: a write the server makes
-/// meanwhile waits for it. Returns once the hold ended, its connection closed.
+/// Runs `test` while another connection holds the served database's writer: a write the server makes meanwhile waits for
+/// it, for ten seconds at most (OneSQLite's wait for a lock). `test` begins once the holder is inside its write, and the
+/// hold ends when `test` calls the function it is given, or returned or threw. Returns once the hold's connection is
+/// closed.
 func withTheWriterHeld(
-  of served: Served, for seconds: Double = 1, _ test: () async throws -> Void
+  of served: Served, _ test: (_ endTheHold: @Sendable () -> Void) async throws -> Void
 ) async throws {
   let holder = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
-  let held = Task { try await holder.write { _ in Thread.sleep(forTimeInterval: seconds) } }
+  let (holds, hold) = AsyncStream.makeStream(of: Void.self)
+  // A write's body is synchronous, on the holder's own thread, so a semaphore is what it can wait for
+  let end = DispatchSemaphore(value: 0)
+  let held = Task {
+    defer { hold.finish() }
+    try await holder.write { _ in
+      hold.yield()
+      end.wait()
+    }
+  }
   do {
-    try await Task.sleep(for: .milliseconds(50))
-    try await test()
+    // None comes where the write threw before it had the writer, which is thrown below
+    for await _ in holds {
+      defer { end.signal() }
+      try await test { end.signal() }
+      break
+    }
+    // Where this task was cancelled first, no `test` ran, and the holder is still to have the writer
+    end.signal()
     try await held.value
+    try Task.checkCancellation()
   } catch {
     await holder.close()
     throw error
   }
   await holder.close()
+}
+
+/// The puts of notes that have reached a server given this one's `clock`: it reads its clock once for each, when the
+/// whole request is read and right before it asks for the write.
+struct PutsReached: Sendable {
+  let clock: @Sendable () -> Int64
+  private let puts: AsyncStream<Void>
+
+  init() {
+    let (puts, put) = AsyncStream.makeStream(of: Void.self)
+    self.puts = puts
+    clock = {
+      put.yield()
+      return wallClock()
+    }
+  }
+
+  /// Returns once `count` more puts have reached the server.
+  func wait(for count: Int) async {
+    for _ in 0..<count {
+      for await _ in puts { break }
+    }
+  }
+}
+
+/// Runs `test` with an event loop of its own, ended once `test` returned or threw: a server on it reads its connections
+/// one after the other, and shares it with no server of another test.
+func withOneEventLoop(_ test: (any EventLoopGroup) async throws -> Void) async throws {
+  let loop = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+  do {
+    try await test(loop)
+  } catch {
+    do {
+      try await loop.shutdownGracefully()
+    } catch let ending {
+      Issue.record("the event loop did not end, beside the test's own error: \(ending)")
+    }
+    throw error
+  }
+  try await loop.shutdownGracefully()
+}
+
+/// Returns once the server, one of `withOneEventLoop`'s, has read what was sent to it before on any connection, a close
+/// too: a client is not told so. The loop that has answered a later connection has read what had come on the others.
+func waitUntilTheServerHasReadWhatWasSent(_ served: Served) async throws {
+  try #require(try await served.client.sendRaw("GET", "/healthz").status == 200)
 }
 
 /// A note's PUT's body with every field of it.
@@ -486,10 +582,25 @@ final class RawConnection: Sendable {
       close(descriptor)
       throw DidNot("connect: errno \(errno)")
     }
+    #if canImport(Darwin)
+      // A write to a connection that the server closed is then an error of the write. Without it the signal ends the
+      // process on macOS; on Linux NIO has the whole process ignore it.
+      var on: Int32 = 1
+      let silent = unsafe setsockopt(
+        descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+      guard silent == 0 else {
+        close(descriptor)
+        throw DidNot("setsockopt, which has a write to a closed connection fail: errno \(errno)")
+      }
+    #endif
     // A read with nothing to read ends in error after this long, never in a wait without end
     var timeout = timeval(tv_sec: 5, tv_usec: 0)
-    _ = unsafe setsockopt(
+    let limited = unsafe setsockopt(
       descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    guard limited == 0 else {
+      close(descriptor)
+      throw DidNot("setsockopt, which gives a read its limit: errno \(errno)")
+    }
   }
 
   func send(_ bytes: Data) async throws {
@@ -536,11 +647,16 @@ final class RawConnection: Sendable {
   /// Reads one response until the server closes the connection: the body is all that came after the head, whatever
   /// `Content-Length` says.
   func readToTheClose() async throws -> Answer {
+    try Self.answer(in: await waitForTheClose())
+  }
+
+  /// Returns once the server closed the connection, with all that came before.
+  func waitForTheClose() async throws -> Data {
     var received = Data()
     while let some = try await readSomeOrTheClose() {
       received += some
     }
-    return try Self.answer(in: received)
+    return received
   }
 
   /// The response whose head `received` begins with, its body all that follows.
@@ -570,7 +686,7 @@ final class RawConnection: Sendable {
   }
 
   /// What there is to read, or nil once the server closed the connection.
-  private func readSomeOrTheClose() async throws -> Data? {
+  func readSomeOrTheClose() async throws -> Data? {
     let (some, error) = await onAThreadOfItsOwn { [descriptor] in
       var buffer = [UInt8](repeating: 0, count: 65_536)
       let count = buffer.withUnsafeMutableBytes {

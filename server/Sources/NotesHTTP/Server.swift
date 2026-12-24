@@ -2,26 +2,10 @@ import Foundation
 import HTTPTypes
 import HummingbirdCore
 public import Logging
-import NIOCore
-import NIOPosix
+public import NIOCore
 public import NotesStore
 import ServiceLifecycle
-import Synchronization
 public import UnixSignals
-
-/// An epoch: one start of the server, 16 random bytes as hex. The rule on versions rests on no two starts having the
-/// same (PLAN.md, "Server contract", Versions).
-public enum Epoch {
-  private static let hexDigits = Array("0123456789abcdef")
-
-  public static func make() -> String {
-    var generator = SystemRandomNumberGenerator()
-    return (0..<16).map { _ in
-      let byte = UInt8.random(in: .min ... .max, using: &generator)
-      return String(Self.hexDigits[Int(byte >> 4)]) + String(Self.hexDigits[Int(byte & 15)])
-    }.joined()
-  }
-}
 
 /// A request body larger than this is refused.
 public let maxBodyBytes = 4 << 20
@@ -34,7 +18,7 @@ public func wallClock() -> Int64 {
 /// What one request's handler answers: its status and body, and for a refusal the reason its log line gives.
 private struct Reply {
   var status: HTTPResponse.Status
-  var body = Data()
+  var body = ByteBuffer()
   var contentType = "application/json"
   /// The methods a 405 names in `Allow`.
   var allow: String?
@@ -44,7 +28,11 @@ private struct Reply {
     -> Reply
   {
     var reply = Reply(status: status)
-    reply.body = Self.encoded(value) + Data([10])
+    let json = Self.encoded(value)
+    // Of its whole size from the start, so that the one copy the framework asks for is the only one
+    reply.body = ByteBufferAllocator().buffer(capacity: json.count + 1)
+    reply.body.writeBytes(json)
+    reply.body.writeInteger(UInt8(ascii: "\n"))
     reply.reason = reason
     return reply
   }
@@ -54,15 +42,16 @@ private struct Reply {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .withoutEscapingSlashes
     // Every answer is a struct of Data, strings and numbers, which JSON holds
-    guard let data = try? encoder.encode(value) else {
-      fatalError("an answer of \(type(of: value)) did not encode as JSON")
+    do {
+      return try encoder.encode(value)
+    } catch {
+      fatalError("an answer of \(type(of: value)) did not encode as JSON: \(error)")
     }
-    return data
   }
 
   static func text(_ status: HTTPResponse.Status, _ text: String) -> Reply {
     var reply = Reply(status: status)
-    reply.body = Data(text.utf8)
+    reply.body = ByteBuffer(string: text)
     reply.contentType = "text/plain; charset=utf-8"
     return reply
   }
@@ -80,8 +69,7 @@ private struct Reply {
     if let allow {
       fields[.allow] = allow
     }
-    return Response(
-      status: status, headers: fields, body: ResponseBody(byteBuffer: ByteBuffer(bytes: body)))
+    return Response(status: status, headers: fields, body: ResponseBody(byteBuffer: body))
   }
 }
 
@@ -119,7 +107,7 @@ private struct KeyringAnswer: Encodable {
 private struct Empty: Encodable {}
 
 private struct ChangesAnswer: Encodable {
-  var epoch: String
+  var epoch: Epoch
   var notes: [NoteRow]
   var next: Int64
   var more: Bool
@@ -155,6 +143,31 @@ private struct KeyringPutBody: Decodable {
     case baseVersion = "base_version"
     case blob
   }
+}
+
+/// Why a PUT's body is refused before it is decoded, or nil where it is not: it holds more than ASCII. To decode it Swift
+/// hashes the names in it, and brings each to one Unicode form for that, which takes the square of the length of a run of
+/// combining marks that are not in their order: minutes for one name in a body of the size that is taken (PLAN.md,
+/// Assumptions). A body with bytes of 0 is one that Foundation takes for UTF-16, whose marks may have no byte past 0x7F.
+private func refusalOfMoreThanASCII(in body: ByteBufferView) -> String? {
+  var isAfterBackslash = false
+  for (offset, byte) in body.enumerated() {
+    let found: String
+    if !(0x01...0x7F).contains(byte) {
+      let hex = String(byte, radix: 16, uppercase: true)
+      found = "the byte at offset \(offset) is 0x\(hex.count == 1 ? "0" : "")\(hex)"
+    } else if isAfterBackslash && byte == UInt8(ascii: "u") {
+      found = #"a \u escape is at offset \#(offset - 1)"#
+    } else {
+      // The second of two backslashes is an escaped one and escapes nothing itself
+      isAfterBackslash = !isAfterBackslash && byte == UInt8(ascii: "\\")
+      continue
+    }
+    return
+      #"the body must be ASCII, each byte from 0x01 to 0x7F, with no character written as a \u escape, and "#
+      + found
+  }
+  return nil
 }
 
 /// Why a PUT's body did not decode, in the names its sender wrote.
@@ -204,14 +217,14 @@ private func conflictReason(_ base: SavedVersions, _ row: SavedVersions) -> Stri
 /// The server's whole API over one database: the routes, their answers, and one log line per request. It never logs
 /// a body: bodies hold blobs.
 public struct Server: Sendable {
-  let store: Store
-  private let epoch: String
+  private let store: Store
+  private let epoch: Epoch
   private let now: @Sendable () -> Int64
   private let log: Logger
 
-  /// `now` is the clock every `updated_at` and `created_at` is stamped by, in unix ms.
+  /// `epoch` is one of this start's own: what is saved from now on is numbered under it. `now` is the clock every `updated_at` and `created_at` is stamped by, in unix ms.
   public init(
-    store: Store, epoch: String = Epoch.make(), now: @escaping @Sendable () -> Int64, log: Logger
+    store: Store, epoch: Epoch, now: @escaping @Sendable () -> Int64, log: Logger
   ) {
     self.store = store
     self.epoch = epoch
@@ -391,19 +404,23 @@ public struct Server: Sendable {
     }
   }
 
-  /// The request's body as `type`, or the refusal of one that is over the limit, unreadable or not of that form.
+  /// The request's body as `type`, or the refusal of one that is over the limit, unreadable, more than ASCII or not of that
+  /// form.
   private func body<Body: Decodable>(of request: Request, as type: Body.Type) async
     -> Result<Body, Refused>
   {
-    await read(request).flatMap { data in
-      Result { try JSONDecoder().decode(type, from: data) }
+    await read(request).flatMap { bytes in
+      if let refusal = refusalOfMoreThanASCII(in: bytes) {
+        return .failure(Refused(reply: .refused(.badRequest, refusal)))
+      }
+      return Result { try JSONDecoder().decode(type, from: Data(bytes)) }
         .mapError { Refused(reply: .refused(.badRequest, refusal(of: $0))) }
     }
   }
 
   /// The request's body, or the refusal of one over the limit or left unread. Reading stops at the first part
   /// past the limit; Hummingbird reads what is left of the body before the connection's next request.
-  private func read(_ request: Request) async -> Result<Data, Refused> {
+  private func read(_ request: Request) async -> Result<ByteBufferView, Refused> {
     var iterator = request.body.makeAsyncIterator()
     var body = ByteBuffer()
     do {
@@ -418,7 +435,7 @@ public struct Server: Sendable {
       return .failure(
         Refused(reply: .refused(.badRequest, "the body could not be read to its end")))
     }
-    return .success(Data(body.readableBytesView))
+    return .success(body.readableBytesView)
   }
 
   private func storeFailed(_ operation: String, _ error: any Error) -> Reply {
@@ -459,90 +476,143 @@ private func isLowercaseUUID(_ id: String) -> Bool {
   }
 }
 
-/// A server listening on `host:port`: `run` serves until it is stopped or sent a signal, then closes the database,
-/// which empties its log file into it.
+/// A server that listens while `run` runs. The store it answers from stays open: whoever opened it closes it, once `run`
+/// has ended.
 public struct Listening: Sendable {
   private let group: ServiceGroup
-  private let database: Store
-  private let ended = Ended()
 
-  init(group: ServiceGroup, database: Store) {
+  init(group: ServiceGroup) {
     self.group = group
-    self.database = database
   }
 
-  /// Serves until `stop` or one of `signals`, then closes the database.
+  /// Serves until `stop` or one of the signals. A connection on which no answer is owed is closed then, and one of an
+  /// answer that its client has not taken whole yet, which is so cut; every other once it is answered, or at the stop's
+  /// longest time. Returns, with no error in that case too, once all are closed.
   public func run() async throws {
-    do {
-      try await group.run()
-    } catch {
-      await close()
-      throw error
-    }
-    await close()
+    try await group.run()
   }
 
-  /// Asks the server to stop and returns once `run` did: every request being answered is answered, and the
-  /// database is closed. Called before `run` began, it does not return.
+  /// Asks `run` to end and does not wait for it. Asked before `run` began, `run` ends as soon as it has.
   public func stop() async {
     await group.triggerGracefulShutdown()
-    await ended.wait()
-  }
-
-  private func close() async {
-    await database.close()
-    ended.signal()
   }
 }
 
-/// Whether `run` ended, and whoever waits for that.
-private final class Ended: Sendable {
-  private let state = Mutex<(ended: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
+/// What bounds a server's connections and its stop.
+public struct ConnectionBounds: Sendable {
+  /// How long a connection is kept on which nothing comes while no answer is owed, and how long an answer may take to be
+  /// taken whole. The second is counted from where the server has the answer ready, and what the client takes meanwhile
+  /// does not start it anew: an answer still being taken by then is cut. It is not where a later request that came whole
+  /// waits on the same connection: such a connection has no longest time but the stop's. A request whose body stopped
+  /// half way leaves its line in the log.
+  public let longestIdle: Duration
 
-  func signal() {
-    let waiting = state.withLock { state in
-      state.ended = true
-      let waiting = state.waiting
-      state.waiting = []
-      return waiting
+  /// How many connections are served at once. At that many, which the log says, no other is taken until one is closed: it
+  /// waits in the system's queue. The system hands over up to four at a time, so there may be three more.
+  public let most: Int
+
+  /// How long a stop waits for the requests that are being read or answered. The connections still open then are closed,
+  /// which the log says: nothing a client does or leaves undone holds a stop for longer.
+  public let longestStop: Duration
+
+  public init(longestIdle: Duration, most: Int, longestStop: Duration) {
+    self.longestIdle = longestIdle
+    self.most = most
+    self.longestStop = longestStop
+  }
+
+  /// A served database's.
+  /// - 15 minutes: the largest answer, one note of `maxBodyBytes`, is taken whole over a line of 56 kbit/s, the slowest
+  ///   that is served, in 12 and a half, a quarter of its bytes added for the line's own (the headers of its packets, of
+  ///   TLS and of the tunnel). What is left is over the 2 minutes for which caddy keeps the connection idle after that,
+  ///   so caddy has given it up before the server closes it, and sends no request on one that is being closed.
+  /// - 64: above the 32 idle connections that caddy keeps, and each may hold a body of `maxBodyBytes` in memory, several
+  ///   times over while it is decoded.
+  /// - 30 seconds: past the 10 for which a write waits for a lock that another process holds, so one such wait does not
+  ///   keep a request from its answer. Writes run one at a time and each may wait so long, so several may: a save that
+  ///   has not begun by then is refused, and one that has runs to its end, which the run waits for. With as long again for
+  ///   that and for the store to close it is below the 90 after which systemd kills a service that has not stopped.
+  public static let served = ConnectionBounds(
+    longestIdle: .seconds(900), most: 64, longestStop: .seconds(30))
+}
+
+/// The framework's server, which a stop that took its longest time cancels: it then closes its connections.
+private struct BoundedByItsStop: Service {
+  let server: any Service
+  let longestStop: Duration
+  let log: Logger
+
+  func run() async throws {
+    try await server.run()
+    if Task.isCancelled {
+      log.warning(
+        "the run was cancelled with requests unanswered, as a stop does after \(longestStop): their connections were closed"
+      )
     }
-    for continuation in waiting {
-      continuation.resume()
+  }
+}
+
+/// The framework asks this before it takes a connection.
+private struct ConnectionsTaken: AvailableConnectionsDelegate {
+  let most: Int
+  let log: Logger
+  var open = 0
+
+  mutating func connectionOpened() {
+    open += 1
+    if open == most {
+      log.warning(
+        "open connections: \(most), the most there may be: another waits until one is closed")
     }
   }
 
-  func wait() async {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      let ended = state.withLock { state in
-        if state.ended { return true }
-        state.waiting.append(continuation)
-        return false
-      }
-      if ended { continuation.resume() }
-    }
+  mutating func connectionClosed() { open -= 1 }
+
+  func isAcceptingNewConnections() -> Bool { open < most }
+}
+
+/// A client's address as a request's log line has it.
+private func named(_ address: SocketAddress?) -> String {
+  guard let address, let ip = address.ipAddress, let port = address.port else {
+    return "an address that is not known"
   }
+  return "\(ip):\(port)"
 }
 
 /// Listens for the app's requests on `host:port` (0 for a port the system picks) and answers them from `server`.
-/// `listening` is told the port once it is bound.
+/// `listening` is told the port once it is bound. The connections are read and written on `eventLoops`, in turn, which
+/// stay their caller's to end.
 public func listen(
-  _ server: Server, host: String, port: Int, logger: Logger,
+  _ server: Server, host: String, port: Int, on eventLoops: any EventLoopGroup,
+  bounds: ConnectionBounds, logger: Logger,
   signals: [UnixSignal] = [.sigterm, .sigint],
   listening: @escaping @Sendable (Int) async -> Void = { _ in }
 ) async throws -> Listening {
-  let responder = try HTTPServerBuilder.http1().buildServer(
-    configuration: ServerConfiguration(address: .hostname(host, port: port)),
-    eventLoopGroup: MultiThreadedEventLoopGroup.singleton,
+  let responder = try HTTPServerBuilder.http1(
+    configuration: .init(idleTimeout: TimeAmount(bounds.longestIdle))
+  ).buildServer(
+    configuration: ServerConfiguration(
+      address: .hostname(host, port: port),
+      availableConnectionsDelegate: ConnectionsTaken(most: bounds.most, log: logger)),
+    eventLoopGroup: eventLoops,
     logger: logger
   ) { request, responseWriter, channel in
-    let peer = channel.remoteAddress.map { "\($0.ipAddress ?? ""):\($0.port ?? 0)" } ?? ""
-    let response = await server.answer(request, from: peer)
+    let response = await server.answer(request, from: named(channel.remoteAddress))
     try await responseWriter.write(response: response.head, body: response.body)
   } onServerRunning: { channel in
-    await listening(channel.localAddress?.port ?? 0)
+    // What is bound to a host has a port, so there is no way on for a caller without one
+    guard let port = channel.localAddress?.port else {
+      fatalError(
+        "the listening socket has no port: its address is \(channel.localAddress.map { "\($0)" } ?? "not known")"
+      )
+    }
+    await listening(port)
   }
-  return Listening(
-    group: ServiceGroup(
-      configuration: .init(services: [responder], gracefulShutdownSignals: signals, logger: logger)),
-    database: server.store)
+  var configuration = ServiceGroupConfiguration(
+    services: [
+      BoundedByItsStop(server: responder, longestStop: bounds.longestStop, log: logger)
+    ],
+    gracefulShutdownSignals: signals, logger: logger)
+  configuration.maximumGracefulShutdownDuration = bounds.longestStop
+  return Listening(group: ServiceGroup(configuration: configuration))
 }

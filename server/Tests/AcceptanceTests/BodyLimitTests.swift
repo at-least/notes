@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 /// A PUT's body of exactly `size` bytes, its blob as long as the room left.
-private func notePutBody(ofSize size: Int) -> Data {
+func notePutBody(ofSize size: Int) -> Data {
   let fixed = Data(#"{"base":{},"same_as_base":false,"deleted":false,"blob":""}"#.utf8).count
   let b64 = size - fixed
   let pad = b64 % 4

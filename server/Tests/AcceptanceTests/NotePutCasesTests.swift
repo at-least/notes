@@ -1,4 +1,5 @@
 import Foundation
+import NotesStore
 import ServerTestSupport
 import Testing
 
@@ -68,9 +69,9 @@ private struct Values: Decodable {
 
   /// Whether `put` is made of such values.
   static func canMake(_ put: Data) -> Bool {
-    // Decoded, a blob that is missing is one that is null
+    // Decoded, a blob that is missing is one that is null, and a field beside the four is left out
     guard let fields = try? JSONSerialization.jsonObject(with: put) as? [String: Any],
-      fields.keys.contains("blob"),
+      Set(fields.keys) == ["base", "same_as_base", "deleted", "blob"],
       let values = try? JSONDecoder().decode(Values.self, from: put)
     else { return false }
     return values.deleted == (values.blob == nil)
@@ -97,7 +98,7 @@ private struct Values: Decodable {
 private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws {
   try await withTemporaryFolder { folder in
     try await withServer(
-      database: folder.appendingPathComponent("notes.db").path, epoch: test.epoch
+      database: folder.appendingPathComponent("notes.db").path, epoch: Epoch(test.epoch)
     ) { s in
       let standing = blobOf("standing")
       if let row = test.row {

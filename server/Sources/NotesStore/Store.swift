@@ -42,6 +42,7 @@ public struct ChangesPage: Sendable {
   public var notes: [NoteRow]
   /// The `since` of the page after this one: the seq of the last note, or the `since` asked for where none came.
   public var next: Int64
+  /// Whether the page ended at a bound (`Store.mostRowsOfAPage`, `Store.mostBytesOfAPage`): the page after it may be empty.
   public var more: Bool
 }
 
@@ -98,22 +99,64 @@ extension StoreError: CustomStringConvertible {
   }
 }
 
+/// A row of `notes` that does not read as a note: the page it is on is read for no device until the row is mended. Its
+/// words go to the log. Beside the id they may quote a name or a number of `versions`, as the decoder does; a blob is in
+/// none, as the database takes a value of its column's type alone and any blob can be read.
+struct UnreadableNote: Error, CustomStringConvertible {
+  /// The note's id, or how it is told where the id is what cannot be read.
+  let note: String
+  let column: String
+  let cause: any Error
+
+  var description: String {
+    "the row of the note \(note) cannot be read, for its column \(column): \(cause)"
+  }
+}
+
+private struct NoUTF8: Error, CustomStringConvertible {
+  var description: String { "it is no UTF-8" }
+}
+
+/// Runs `body` over the store on the database at `path`, closed once `body` returns or throws. It is the one way to open a
+/// store, so that none is left open: its last saves would be in the `-wal` alone.
+nonisolated(nonsending) public func withStore<T: Sendable>(
+  path: String, log: Logger, _ body: (Store) async throws -> T
+) async throws -> T {
+  let store = try await Store(path: path, log: log)
+  let value: T
+  do {
+    value = try await body(store)
+  } catch {
+    await store.close()
+    throw error
+  }
+  await store.close()
+  return value
+}
+
 /// The server's database: the notes with their change counter, the revisions written beside each change, and the
 /// keyring. Every write is one transaction, so the counter cannot race.
 public final class Store: Sendable {
-  /// Rows in one page of changes.
-  static let changesPageSize: Int64 = 500
+  /// The rows in one page of changes, at most.
+  static let mostRowsOfAPage = 500
+
+  /// The bytes that the blobs and versions of a page of changes come to, at most, but where its one row alone has more:
+  /// the server holds a page whole, as rows and as JSON, for each request it answers side by side. It comes to 2,097 for
+  /// each of a page's most rows, so a page of notes whose blobs and versions have more has fewer rows.
+  static let mostBytesOfAPage: Int64 = 1 << 20
 
   private let database: SQLiteDatabase
 
   /// The form of the file this build reads and writes, its `PRAGMA user_version`.
   static let form: Int64 = 1
 
-  private static let noteColumns: SQL = "id, versions, deleted, blob, updated_at"
+  /// The texts as their bytes: one that is no UTF-8 is then refused where its row is read, which names the note.
+  private static let noteColumns: SQL =
+    "CAST(id AS BLOB) AS id, CAST(versions AS BLOB) AS versions, deleted, blob, updated_at"
 
   /// Opens the database at `path`. A file that is not there or has nothing in it is made a new, empty database, which
   /// one line of `log` says; one of another form is refused.
-  public init(path: String, log: Logger) async throws {
+  fileprivate init(path: String, log: Logger) async throws {
     database = try SQLiteDatabase(path: path, file: .madeIfMissing)
     do {
       let started = ContinuousClock.now
@@ -134,30 +177,32 @@ public final class Store: Sendable {
     """
     CREATE TABLE notes (
       id          TEXT PRIMARY KEY,
-      save_number INTEGER NOT NULL,
+      save_number INTEGER NOT NULL CHECK (save_number >= 1),
       versions    TEXT NOT NULL,
       seq         INTEGER NOT NULL UNIQUE,
-      deleted     INTEGER NOT NULL,
-      blob        BLOB,
-      updated_at  INTEGER NOT NULL
-    )
+      deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+      blob        BLOB CHECK (length(blob) > 0),
+      updated_at  INTEGER NOT NULL,
+      CHECK ((blob IS NULL) = (deleted = 1))
+    ) STRICT
     """,
     """
     CREATE TABLE revisions (
       note_id     TEXT NOT NULL,
-      save_number INTEGER NOT NULL,
-      deleted     INTEGER NOT NULL,
-      blob        BLOB,
+      save_number INTEGER NOT NULL CHECK (save_number >= 1),
+      deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+      blob        BLOB CHECK (length(blob) > 0),
       created_at  INTEGER NOT NULL,
-      PRIMARY KEY (note_id, save_number)
-    )
+      PRIMARY KEY (note_id, save_number),
+      CHECK ((blob IS NULL) = (deleted = 1))
+    ) STRICT
     """,
     """
     CREATE TABLE keyring (
       id      INTEGER PRIMARY KEY CHECK (id = 1),
       version INTEGER NOT NULL,
       blob    BLOB NOT NULL
-    )
+    ) STRICT
     """,
     "PRAGMA user_version = \(literal: form)",
   ]
@@ -183,26 +228,41 @@ public final class Store: Sendable {
   }
 
   /// Closes the database: returns once its file is closed and its log file gone, and every later call throws.
-  public func close() async {
+  fileprivate func close() async {
     await database.close()
   }
 
-  /// The page of the notes changed after `since`.
+  /// The page of the notes changed after `since`: it ends at a page's bound of rows or of bytes, whichever comes first,
+  /// and has one row at least where there is one.
   public func changes(since: Int64) async throws -> ChangesPage {
     try await database.read { tx in
-      let rows = try tx.rows(
-        "SELECT \(sql: Store.noteColumns), seq FROM notes WHERE seq > \(since) ORDER BY seq LIMIT \(Store.changesPageSize)"
-      )
+      // The sizes first, for which SQLite reads no blob: a row past the bound is never in memory
+      let sizes = try tx.rows(
+        """
+        SELECT seq, octet_length(versions) + COALESCE(octet_length(blob), 0) AS bytes FROM notes
+          WHERE seq > \(since) ORDER BY seq LIMIT \(Store.mostRowsOfAPage)
+        """)
+      var last = since
+      var rows = 0
+      var bytes: Int64 = 0
+      for size in sizes {
+        bytes += try size["bytes"]
+        guard rows == 0 || bytes <= Store.mostBytesOfAPage else { break }
+        last = try size["seq"]
+        rows += 1
+      }
+      let notes = try tx.rows(
+        "SELECT \(sql: Store.noteColumns) FROM notes WHERE seq > \(since) AND seq <= \(last) ORDER BY seq"
+      ).map(Store.readNote)
       return ChangesPage(
-        notes: try rows.map(Store.readNote), next: try rows.last.map { try $0["seq"] } ?? since,
-        more: rows.count == Int(Store.changesPageSize))
+        notes: notes, next: last, more: rows < sizes.count || rows == Store.mostRowsOfAPage)
     }
   }
 
   /// Writes the note, made from `base`, when there is no row or `base` covers the row's versions. Its versions are then
   /// `base` with its number under `epoch`, or, `sameAsBase`, `base` alone: the very version `base` names, put back.
   public func putNote(
-    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String,
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: Epoch,
     now: Int64
   ) async throws -> WriteResult<SavedVersions, NoteRow> {
     guard content != .living(Data()) else { throw StoreError.emptyBlob }
@@ -274,12 +334,26 @@ public final class Store: Sendable {
   }
 
   private static func readNote(_ row: SQLiteRow) throws -> NoteRow {
-    let id: String = try row["id"]
-    let versionsJSON: String = try row["versions"]
-    let deleted: Bool = try row["deleted"]
-    let updatedAt: Int64 = try row["updated_at"]
-    let content: NoteContent = deleted ? .deleted : .living(try row["blob"])
-    let versions = try JSONDecoder().decode(SavedVersions.self, from: Data(versionsJSON.utf8))
+    let idBytes: Data = try row["id"]
+    guard let id = String(validating: idBytes, as: UTF8.self) else {
+      let hex = idBytes.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
+      throw UnreadableNote(note: "whose id has the bytes \(hex)", column: "id", cause: NoUTF8())
+    }
+    func column<Value>(
+      _ name: String, _ read: (_ name: String) throws -> Value
+    ) throws(UnreadableNote) -> Value {
+      do {
+        return try read(name)
+      } catch {
+        throw UnreadableNote(note: id, column: name, cause: error)
+      }
+    }
+    let versions = try column("versions") { name in
+      try JSONDecoder().decode(SavedVersions.self, from: row[name])
+    }
+    let deleted: Bool = try column("deleted") { try row[$0] }
+    let content: NoteContent = deleted ? .deleted : .living(try column("blob") { try row[$0] })
+    let updatedAt: Int64 = try column("updated_at") { try row[$0] }
     return NoteRow(id: id, versions: versions, content: content, updatedAt: updatedAt)
   }
 

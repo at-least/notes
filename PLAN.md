@@ -36,6 +36,8 @@ These are settled; do not reopen them in code or in questions.
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
+| One PUT whose body had one name of U+0301 and U+0316 in turn took the server 0.3 s with 64 KiB of them, 1.8 s with 128 KiB and more than 12 s with 256 KiB, the square of the length; a name of U+0301 alone, marks in their order, 0.17 s with 4,000 KiB, and one of ASCII 0.02 s | measured 2026-12-24 on Linux, a release build of Swift 6.4.3, before such a body was refused undecoded |
+| The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 
 ## Architecture
@@ -81,16 +83,20 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
-  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite; SavedVersions.swift: what a version
-                        is, and when one covers another
+  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite, and withStore, which opens the store
+                        and closes it; Epoch.swift: the form of an epoch, and how one is made; SavedVersions.swift: what
+                        a version is, and when one covers another
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
                         serves until stopped
   Sources/notes/        the deployed executable: no flags; constants for the listen address and database path
   Sources/RehearsalServer/
-                        the rehearsal's server alone (the app's end-to-end test starts it; no gate runs it)
+                        notes-rehearsal, the server at a port the system picks on a database it is given: the app's
+                        end-to-end test starts it, which no gate runs, and so do tests of AcceptanceTests, on the
+                        loopback alone and until the test process is gone; `usage` in main.swift says its arguments
   Sources/CBuild/       the revision a release binary was built from, which it says when it starts
   Tests/AcceptanceTests/
-                        the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures
+                        the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures,
+                        ServerProgram.swift runs notes-rehearsal, for what only a process of its own shows
   Tests/NotesStoreTests/
                         the store's unit tests
   Tests/ServerTestSupport/
@@ -133,6 +139,24 @@ is the one on the wire. An id not matching `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-
 most 4 MiB; larger is 413, and the rest of it is read before the connection's next request, so that caddy may keep the
 connection.
 
+A request body is JSON in ASCII, as every text the contract has in one is: each byte is from 0x01 to 0x7F, and no
+character is written as a `\u` escape, in a name or a value the contract does not know either. Any other body is 400, with
+words that name the place. The server looks at the bytes before it decodes them, as Swift brings a text to one Unicode
+form to hash or compare it, which takes the square of the length of a run of combining marks (Assumptions). A byte 0x00
+is refused with the rest because a decoder takes a body that has them for UTF-16, in which a mark may have no byte past
+0x7F. `\/`, which the app's encoder writes for the slash of base64, is taken.
+
+The server closes a connection on which nothing came for its longest idle time while no answer was owed, a body that
+stopped half way included. An answer has the same time to be taken whole, counted from where the server has it ready:
+past it the answer is cut, though its client is still reading. So the time is long enough for the largest answer, one
+note's, over the slowest line that is served. Only where a later request that came whole waits on the same connection is
+no answer cut before a stop. The server has a bounded number of connections at once; one past them is not refused, but
+waits until another is closed. A stop closes a connection on which no answer is owed, cuts an answer that is not taken
+whole yet, and has a longest time of its own for the requests that are still being read or answered, whose connections
+it then closes: a client that was cut asks again. A save that has not begun by then is not made, and one that has runs
+to its end, made whole or not at all; neither client gets an answer. The bounds stand in `ConnectionBounds.served`
+(Server.swift) with their reasons, and a test holds them to those.
+
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.
 At each start under its unit the journal also holds one line from the Swift runtime, `Failed to set thread priority for
@@ -164,31 +188,34 @@ devices.
 ```sql
 CREATE TABLE notes (
   id          TEXT PRIMARY KEY,
-  save_number INTEGER NOT NULL,         -- the number of the note's last save: it rises at each accepted put, and is the
+  save_number INTEGER NOT NULL CHECK (save_number >= 1),
+                                        -- the number of the note's last save: it rises at each accepted put, and is the
                                         -- key of revisions. After an ordinary save it is the number versions has under
                                         -- that save's epoch; after one with same_as_base, which leaves versions as
                                         -- base, it belongs to none of them, though it may be equal to one
   versions    TEXT NOT NULL,            -- the JSON object, its keys sorted
   seq         INTEGER NOT NULL UNIQUE,  -- global change counter; max(seq)+1 inside the write transaction
-  deleted     INTEGER NOT NULL,         -- 0/1
-  blob        BLOB,                     -- NULL exactly when deleted = 1
-  updated_at  INTEGER NOT NULL          -- unix ms, server clock
-);
+  deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+  blob        BLOB CHECK (length(blob) > 0),
+  updated_at  INTEGER NOT NULL,         -- unix ms, server clock
+  CHECK ((blob IS NULL) = (deleted = 1))
+) STRICT;
 CREATE TABLE revisions (                -- append-only; write-only in v1, read by hand with sqlite3 (a revision is put
                                         -- back by a PUT, below). Kept because hourly snapshots miss edits made within
                                         -- the hour.
   note_id     TEXT NOT NULL,
-  save_number INTEGER NOT NULL,
-  deleted     INTEGER NOT NULL,
-  blob        BLOB,
+  save_number INTEGER NOT NULL CHECK (save_number >= 1),
+  deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+  blob        BLOB CHECK (length(blob) > 0),
   created_at  INTEGER NOT NULL,
-  PRIMARY KEY (note_id, save_number)
-);
+  PRIMARY KEY (note_id, save_number),
+  CHECK ((blob IS NULL) = (deleted = 1))
+) STRICT;
 CREATE TABLE keyring (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
   version    INTEGER NOT NULL,
   blob       BLOB NOT NULL
-);
+) STRICT;
 ```
 
 The file is stamped `PRAGMA user_version = 1`. A file so stamped is opened as it stands. One with no stamp and
@@ -225,9 +252,11 @@ anchor, and the client's resume point comes from `next`. The client reads every 
 session keeps no response cache, no cookies and no credentials.
 
 `GET /v1/changes?since=<seq>`: `since` is required, from 0 to 9223372036854775807 in digits alone, with no sign and none
-of them percent-encoded, else 400 with words that name what was sent, as it was sent. There is no `limit` parameter;
-every page is a fixed 500 rows. → 200
+of them percent-encoded, else 400 with words that name what was sent, as it was sent. There is no `limit` parameter. → 200
 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
+A page ends at a number of rows or at a number of bytes, whichever comes first (`mostRowsOfAPage` and `mostBytesOfAPage`
+in Store.swift), and has at least one row where any is left, so that a reader always gets on. `more` is true when the page
+ended at one of the two bounds, and the page after it may be empty.
 
 `PUT /v1/notes/{id}` body `{"base":{…}, "same_as_base":<bool>, "deleted":<bool>, "blob":<base64 or null>}`
 - Every field is required: a missing one is 400 and never a create, and a body `null` is 400.
@@ -987,7 +1016,16 @@ What is kept, and the query that reads it:
   number or none, each with both numbers, at most four of them and then how many more there are, and nothing else of
   `base`; for the keyring's, the `base_version` sent and the stored version; for a 404 `no such path` and for a 405 the
   methods the path takes, as the line has the method and the path already). A store failure's cause is its own line
-  before it, in the same journal. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
+  before it, in the same journal; that of a row which cannot be read names the note's id and the column, as one such row
+  makes every page it is on a 500, for every device. Such a row was written by hand, and a text of it is no UTF-8 or
+  `versions` has another form: the database refuses a value of another type than its column's. The line may quote a name
+  or a number of `versions`. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
+- Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
+  at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
+- A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had
+  not come whole its request's own line, a 400. A save that had not begun by then has the line `write note:
+  CancellationError()` and its request's, a 500: no fault of the store. One that had begun has its request's line, a 200
+  after that time, though its client never got the answer. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
   line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.
   `ssh boss "journalctl -u notes -g 'made a new'"`

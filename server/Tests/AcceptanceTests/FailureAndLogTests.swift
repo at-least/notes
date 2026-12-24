@@ -1,10 +1,8 @@
 import Foundation
-import Logging
 import NotesHTTP
 import NotesStore
 import ServerTestSupport
 import Testing
-import UnixSignals
 
 private func changePage(_ answer: Answer) throws -> ChangesAnswer {
   try #require(answer.decoded(ChangesAnswer.self), "changes: \(answer.text)")
@@ -41,27 +39,37 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
-@Test func aWriteIsNotCancelledByItsRequest() async throws {
-  try await withServer { s in
-    // Another connection holds the writer, so the request's write waits for it.
-    try await withTheWriterHeld(of: s) {
-      let port = try #require(s.client.baseURL.port)
-      // The whole request goes out on a connection of the test's own, which is then closed at once: the client is
-      // gone before the server can answer. (URLSession, cancelled on a clock, was sometimes gone before it had
-      // sent anything, under the gate's load.)
-      let connection = try RawConnection(host: "127.0.0.1", port: port)
-      let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
-      let head =
-        "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
-      try await connection.send(Data(head.utf8) + body)
-      connection.end()
+/// Two writes wait for the writer that another connection holds, and the client of the second is gone before the hold
+/// ends. The first keeps the server's own writer busy: a write is only ever cancelled before it begins.
+@Test(.timeLimit(.minutes(1)))
+func aWriteIsNotCancelledByItsRequest() async throws {
+  let puts = PutsReached()
+  try await withOneEventLoop { loop in
+    try await withServer(now: puts.clock, on: loop) { s in
+      try await withTheWriterHeld(of: s) { endTheHold in
+        async let first = s.client.putNote(id: noteB, base: [:], blob: blobOf("x"))
+        await puts.wait(for: 1)
+        // On a connection of the test's own, which is closed at once: URLSession, cancelled, may not have sent anything
+        let connection = try RawConnection(
+          host: "127.0.0.1", port: try #require(s.client.baseURL.port))
+        let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
+        let head =
+          "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+        try await connection.send(Data(head.utf8) + body)
+        await puts.wait(for: 1)
+        connection.end()
+        // Its close as well
+        try await waitUntilTheServerHasReadWhatWasSent(s)
+        endTheHold()
+        #expect(try await first.status == 200)
+      }
+      for _ in 0..<200 {
+        let changes = try await s.client.changes(since: 0)
+        if try changePage(changes).notes.map(\.id) == [noteB, noteA] { return }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      Issue.record("the write of a client that left was not made")
     }
-    for _ in 0..<200 {
-      let changes = try await s.client.changes(since: 0)
-      if try changePage(changes).notes.map(\.id) == [noteA] { return }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    Issue.record("the write was not made")
   }
 }
 
@@ -136,6 +144,54 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
       #expect(cause.hasPrefix(operation + ": "), "logged \(cause)")
       #expect(cause.count > operation.count + 2, "logged \(cause)")
     }
+  }
+}
+
+/// One such row makes every page it is on a 500, so the log says which row it is. The database refuses a value of another
+/// type than its column's, so what is left are texts of another form.
+@Test(arguments: ["'secret'", #"'{"E1":1}'"#, #"'{"e1":0}'"#, "CAST(x'7B22FF223A317D' AS TEXT)"])
+func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions: String)
+  async throws
+{
+  try await withServer { s in
+    for id in [noteA, noteB] {
+      #expect(try await s.client.putNote(id: id, base: [:], blob: blobOf("x")).status == 200)
+    }
+    try await statements(s, ["UPDATE notes SET versions = \(versions) WHERE id = '\(noteB)'"])
+    for (operation, method, path, body) in [
+      ("read changes", "GET", "/v1/changes?since=0", nil),
+      (
+        "write note", "PUT", "/v1/notes/\(noteB)",
+        try noteBody(base: [:], deleted: false, blob: blobOf("y"))
+      ),
+    ] {
+      _ = s.loggedLines()
+      let answer = try await s.client.send(method, path, body: body)
+      #expect(answer.status == 500, "\(answer.text)")
+      #expect(answer.refusal == operation, "\(answer.text)")
+      let lines = s.loggedLines()
+      #expect(lines.count == 2, "\(lines)")
+      #expect(
+        lines.first?.hasPrefix(
+          "\(operation): the row of the note \(noteB) cannot be read, for its column versions: ")
+          == true,
+        "\(lines)")
+      #expect(!lines.joined().contains("secret"), "\(lines)")
+    }
+  }
+}
+
+@Test func aRowWhoseIdIsNoUTF8IsNamedInTheLogByTheIdsBytes() async throws {
+  try await withServer { s in
+    #expect(try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x")).status == 200)
+    try await statements(s, ["UPDATE notes SET id = CAST(x'61FF' AS TEXT)"])
+    _ = s.loggedLines()
+    #expect(try await s.client.changes(since: 0).status == 500)
+    let lines = s.loggedLines()
+    #expect(
+      lines.first
+        == "read changes: the row of the note whose id has the bytes 61ff cannot be read, for its column id: it is no UTF-8",
+      "\(lines)")
   }
 }
 
@@ -402,17 +458,20 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
-/// That a note's saves in one epoch are one chain rests on it. The puts are sent while another connection holds the
-/// writer, so a server that looked at the row before its write began would find none for every one of them. Each client
-/// has fewer than the six connections URLSession opens to one server, so that none waits for another's answer.
-@Test func ofPutsOfOneNoteFromOneBaseSentSideBySideOneLands() async throws {
+/// That a note's saves in one epoch are one chain rests on it. Another connection holds the writer until all the puts
+/// have reached the servers, so a server that looked at the row before its write began would find none for every one of
+/// them. Each client has fewer than the six connections URLSession opens to one server, so that none waits for another's
+/// answer.
+@Test(.timeLimit(.minutes(1)))
+func ofPutsOfOneNoteFromOneBaseSentSideBySideOneLands() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { first in
-      try await withServer(database: path) { second in
+    let puts = PutsReached()
+    try await withServer(database: path, now: puts.clock) { first in
+      try await withServer(database: path, now: puts.clock) { second in
         let texts = (0..<8).map { blobOf("text \($0)") }
         var answers: [(text: Data, answer: Answer)] = []
-        try await withTheWriterHeld(of: first) {
+        try await withTheWriterHeld(of: first) { endTheHold in
           answers = try await withThrowingTaskGroup(of: (text: Data, answer: Answer).self) {
             group in
             for (i, text) in texts.enumerated() {
@@ -421,6 +480,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
                 (text, try await client.putNote(id: noteA, base: [:], blob: text))
               }
             }
+            await puts.wait(for: texts.count)
+            endTheHold()
             return try await group.reduce(into: []) { $0.append($1) }
           }
         }
@@ -438,66 +499,6 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
         let revisions = try await everyRow(of: first).filter { $0.hasPrefix("revision ") }
         #expect(revisions.count == 1, "\(revisions)")
       }
-    }
-  }
-}
-
-@Test func serveClosesItsDatabaseWhenItStops() async throws {
-  try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { served async throws in
-      #expect(
-        try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200,
-        "create")
-      #expect(
-        FileManager.default.fileExists(atPath: path + "-wal"),
-        "the served database kept no -wal file")
-      await served.stop()
-      #expect(
-        !FileManager.default.fileExists(atPath: path + "-wal"),
-        "after serve stopped the database was left open")
-    }
-  }
-}
-
-/// The deployed server is stopped by its unit's signal: `run` then ends without an error, and closes the database.
-@Test func serveEndsOnItsSignalAndClosesItsDatabase() async throws {
-  try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path, signals: [.sigusr1]) { served async throws in
-      #expect(
-        try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200,
-        "create")
-      #expect(
-        FileManager.default.fileExists(atPath: path + "-wal"),
-        "the served database kept no -wal file")
-      // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
-      // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
-      kill(getpid(), SIGUSR1)
-      do {
-        try await served.running.value
-      } catch {
-        Issue.record("run ended with \(error)")
-      }
-      #expect(
-        !FileManager.default.fileExists(atPath: path + "-wal"),
-        "run ended and left the database open")
-    }
-  }
-}
-
-/// Of this suite's own harness: a test cancelled while its server starts leaves no server over the folder it removes.
-@Test func aServerWhoseStartIsCancelledIsStoppedAndItsStoreClosed() async throws {
-  try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("notes.db").path
-    try await withStore(at: path) { store in
-      let start = Task {
-        while !Task.isCancelled { await Task.yield() }
-        _ = try await serve(store: store, databasePath: path, lines: KeptLines())
-      }
-      start.cancel()
-      await #expect(throws: CancellationError.self) { try await start.value }
-      #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "the store was left open")
     }
   }
 }

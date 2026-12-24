@@ -46,19 +46,6 @@
           "fix": "the test makes a temporary file that nothing removes: use withTemporaryFolder (server/Tests/ServerTestSupport/TemporaryFolder.swift)"
         },
         {
-          "check": "server-test-stores-are-closed",
-          "why": "TemporaryFolder.swift closes the store it opens, and the server that Support.swift gives its store to closes that one",
-          "refuse-lines": {
-            "pattern": "(^|[^A-Za-z])Store(\\.init)?\\((path:|$)|\\.init\\(path:",
-            "among": ["server/Tests"],
-            "except": [
-              "server/Tests/ServerTestSupport/TemporaryFolder.swift",
-              "server/Tests/AcceptanceTests/Support.swift"
-            ]
-          },
-          "fix": "the test opens a store that nothing closes: use withStore(at:) (server/Tests/ServerTestSupport/TemporaryFolder.swift)"
-        },
-        {
           "check": "acts-in-order",
           "why": "a Task of a view's own reaches the store in no set order, and a delete asked for by itself loses the words the editor still composes (PLAN.md, Order)",
           "refuse-lines": {

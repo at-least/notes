@@ -133,6 +133,64 @@ func aWrongSinceIsRefusedWithWhatItIsToBeAndWhatWasSent(since: String, named: St
   }
 }
 
+/// Every page from `since` 0 on, until one says that there is no more.
+private func walk(_ client: Client) async throws -> [ChangesAnswer] {
+  var pages: [ChangesAnswer] = []
+  var since: Int64 = 0
+  while true {
+    let page = try changePage(try await client.changes(since: since))
+    pages.append(page)
+    guard page.more else { return pages }
+    try #require(page.next > since, "a page that says more is to come got its reader no further")
+    since = page.next
+  }
+}
+
+private let mebibyte = 1 << 20
+
+/// `more` says that the page ended at its bound, not that a note is left.
+@Test func aPageOfAll500NotesSaysMoreAndThePageAfterItIsEmpty() async throws {
+  try await withServer { s in
+    try await placeNotes(s, ofBytes: Array(repeating: 1, count: 500))
+    let pages = try await walk(s.client)
+    #expect(pages.map(\.notes.count) == [500, 0])
+    #expect(pages.last?.next == 500)
+  }
+}
+
+/// A page is bounded in bytes too, and a note that alone has more than a page's bytes is a page of its own. The sizes
+/// leave room for `versions`, which count as well.
+@Test func aPageEndsBeforeTheNoteThatWouldTakeItOverAMebibyteAndHasOneAtLeast() async throws {
+  try await withServer { s in
+    let half = mebibyte / 2 - 100
+    try await placeNotes(s, ofBytes: [half, half, half, 3 * mebibyte, 2 * mebibyte, 1, 1])
+    let pages = try await walk(s.client)
+    #expect(pages.map(\.notes.count) == [2, 1, 1, 1, 2])
+    #expect(pages.map(\.more) == [true, true, true, true, false])
+    #expect(pages.flatMap(\.notes).map(\.id) == (0..<7).map(noteID))
+  }
+}
+
+/// What the server holds follows a page's bound and not what the notes come to.
+@Test func aWalkOverNotesFarLargerThanAPageGetsEachOnceAndTheServersMemoryStaysThatOfAPage()
+  async throws
+{
+  let sizes = Array(repeating: 300 * 1024, count: 300) + [3 * mebibyte]
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withServer(database: path) { s in try await placeNotes(s, ofBytes: sizes) }
+    try await ServerProgram.run(database: path) { program async throws in
+      let notes = try await walk(program.client).flatMap(\.notes)
+      #expect(notes.map(\.id) == sizes.indices.map(noteID))
+      #expect(notes.map { $0.blob?.count } == sizes)
+      #if os(Linux)
+        let peak = try program.peakMemory()
+        #expect(peak < sizes.reduce(0, +), "\(peak / mebibyte) MiB")
+      #endif
+    }
+  }
+}
+
 @Test func partialPageSaysNoMore() async throws {
   try await withServer { s in
     _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
