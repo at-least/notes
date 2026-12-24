@@ -219,6 +219,8 @@ struct AppModelTests {
     try await waitUntil("the seal") {
       model.selectedNote?.isLocked == true && model.lockPress == nil
     }
+    // The press ends as its note is shown locked, and the sync that follows it is asked for after that
+    await model.settled()
   }
 
   /// The store as a second process would reach it, opened by its first use and held to the test's end: a write it
@@ -553,11 +555,12 @@ struct AppModelTests {
     defer { keychain.delete() }
     let model = try await launched()
     let id = try await noted(model, "secret")
-    keychain.delete()
 
     await derivations.close()
     model.pressLock()
     try await waitUntil("the lock's derivation") { await derivations.heldCount == 1 }
+    // Gone only now: a press that finds no key ends before any derivation
+    keychain.delete()
     await model.syncNow()
     guard screen(model) == "unlock" else {
       throw DidNot("the key that is gone did not bring the unlock screen up")
@@ -4359,6 +4362,8 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await openLocked(model, "secret")
     await model.syncNow()
+    // A sync leaves an act behind it, which closes a copy whose row has moved
+    await model.settled()
     switch row {
     case .isPlain:
       try await exec("UPDATE notes SET blob = NULL, text = 'plain' WHERE id = '\(id)'")
@@ -4867,9 +4872,11 @@ struct AppModelTests {
     await model.settled()
     await model.syncNow()
 
+    await derivations.close()
     model.select(id)
-    await model.settled()
+    try await waitUntil("the open's derivation") { await derivations.heldCount == 1 }
     try await exec("DROP TABLE notes")
+    await derivations.open()
 
     try await waitUntil("the open's failure") { model.detail?.lockedLine?.failure != nil }
     #expect(
@@ -8088,6 +8095,8 @@ struct AppModelTests {
     _ = try await rowLockedByALaterBuild(id, text: "from a newer build")
     model.select(nil)
     await model.settled()
+    // The list is read again, and shows the row locked
+    await model.syncNow()
     model.select(id)
     await model.settled()
 

@@ -87,6 +87,8 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
     and nothing is kept in a static variable or in `UserDefaults`.
   - That a derivation or a sync is still at work is no fact a test can count on, unless the test holds it
     (`DerivationGate`, `TestTime`, `Line`).
+  - `syncNow()` leaves an act behind it, which closes a copy whose row has moved: a test that then moves the row itself
+    writes `await model.settled()` first.
 
 ## Conventions
 
