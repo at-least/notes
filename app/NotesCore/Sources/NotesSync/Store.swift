@@ -1,6 +1,6 @@
 public import Foundation
 import NotesAPI
-import NotesCrypto
+public import NotesCrypto
 import OneSQLite
 import os
 
@@ -89,7 +89,7 @@ extension StoredNote.Body {
       deleted = "\(0)"
     case .living(.locked(let value)):
       text = "\(String?.none)"
-      blob = "\(value)"
+      blob = "\(value.bytes)"
       deleted = "\(0)"
     case .deleted:
       text = "\(String?.none)"
@@ -274,18 +274,17 @@ public final class LocalStore: Sendable {
   /// `clearRemovedTexts`.
   ///
   /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store.
-  public func sealPlainNote(id: String, now: Int, seal: @Sendable (String) throws -> Data)
+  public func sealPlainNote(id: String, now: Int, seal: @Sendable (String) throws -> LockedNote)
     async throws -> PlainNoteSeal
   {
     try await database.write { tx in
       let row = try readNote(id, in: tx)?.note
       guard case .text(let text) = row?.content else { return .notPlain(locked: row) }
       let blob = try seal(text)
-      requireLocked(blob, id: id)
       let revision = try nextRevision(tx)
       try tx.execute(
         """
-        UPDATE notes SET text = NULL, blob = \(blob), waiting = 'edited', revision = \(revision), edited_at = \(now)
+        UPDATE notes SET text = NULL, blob = \(blob.bytes), waiting = 'edited', revision = \(revision), edited_at = \(now)
           WHERE id = \(id)
         """)
       guard let sealed = try readNote(id, in: tx)?.note else {
@@ -311,8 +310,7 @@ public final class LocalStore: Sendable {
   public func rewrapLockedBlobsAnsweringTheOthers(_ changes: [BlobChange]) async throws -> (
     rewrapped: [Note], others: [Note]
   ) {
-    requireLocked(changes)
-    return try await database.write { tx in
+    try await database.write { tx in
       let rewrapped = try writeBlobs(changes, editedAt: nil, in: tx)
       let ids = Set(rewrapped.map(\.id))
       let locked = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE blob IS NOT NULL").map(
@@ -322,8 +320,7 @@ public final class LocalStore: Sendable {
   }
 
   private func writeLockedBlobs(_ changes: [BlobChange], editedAt: Int?) async throws -> [Note] {
-    requireLocked(changes)
-    return try await database.write { tx in try writeBlobs(changes, editedAt: editedAt, in: tx) }
+    try await database.write { tx in try writeBlobs(changes, editedAt: editedAt, in: tx) }
   }
 
   /// Deletes a living note and returns what `restore` brings back; nil when no living note has that id, and then
@@ -453,7 +450,7 @@ private func readNote(_ row: SQLiteRow) throws -> StoredNote {
 
 /// Of a living note's row.
 private func readContent(_ row: SQLiteRow) throws -> Content {
-  if let blob: Data = try row["blob"] { return .locked(blob) }
+  if let blob: Data = try row["blob"] { return .locked(try LockedNote(bytes: blob)) }
   return .text(try row["text"])
 }
 
@@ -642,28 +639,15 @@ private func writeBlobs(_ changes: [BlobChange], editedAt: Int?, in tx: SQLiteWr
       editedAt == nil ? "CASE waiting WHEN 'edited' THEN 'edited' ELSE 'rewrapped' END" : "'edited'"
     let changed = try tx.execute(
       """
-      UPDATE notes SET blob = \(change.blob), waiting = \(sql: waiting), revision = \(revision),
+      UPDATE notes SET blob = \(change.blob.bytes), waiting = \(sql: waiting), revision = \(revision),
         edited_at = COALESCE(\(editedAt), edited_at)
-        WHERE id = \(change.id) AND blob = \(change.expected)
+        WHERE id = \(change.id) AND blob = \(change.expected.bytes)
       """)
     if changed == 1, let row = try readNote(change.id, in: tx)?.note {
       written.append(row)
     }
   }
   return written
-}
-
-private func requireLocked(_ changes: [BlobChange]) {
-  for change in changes {
-    requireLocked(change.blob, id: change.id)
-  }
-}
-
-/// A blob that is not a locked note's would be stored as one and sent as one: the process stops first.
-private func requireLocked(_ blob: Data, id: String) {
-  guard NotesCrypto.isLockedNote(blob) else {
-    fatalError("a locked-blob write on \(id) with a blob without the 0x02 format byte")
-  }
 }
 
 /// What becomes of an edit whose note has no living plain row by the time it is written. One that left no text is written
@@ -715,10 +699,10 @@ public enum PlainNoteSeal: Equatable, Sendable {
 
 public struct BlobChange: Equatable, Sendable {
   let id: String
-  let expected: Data
-  let blob: Data
+  let expected: LockedNote
+  let blob: LockedNote
 
-  public init(id: String, expected: Data, blob: Data) {
+  public init(id: String, expected: LockedNote, blob: LockedNote) {
     self.id = id
     self.expected = expected
     self.blob = blob

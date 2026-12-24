@@ -1,5 +1,7 @@
+public import CryptoKit
 public import Foundation
 public import NotesAPI
+public import NotesCrypto
 
 public actor FakeNotesAPI: NotesAPI {
   private var server = ServerStandIn()
@@ -62,6 +64,17 @@ public actor FakeNotesAPI: NotesAPI {
   /// Another device's save, made from the row that stands: its blob, or nil for its delete.
   public func saveElsewhere(id: String, blob: Data?) {
     server.saveElsewhere(id: id, blob: blob, now: tick())
+  }
+
+  /// Another device's save of a locked note, sealed for the server as that device does.
+  public func saveElsewhere(id: String, lock: LockedNote, key: SymmetricKey) throws {
+    saveElsewhere(id: id, blob: try NotesCrypto.encryptLockedNote(lock, id: id, key: key))
+  }
+
+  /// The locked note that the server holds under `id`; nil where it holds no row or a deleted one.
+  public func lock(id: String, key: SymmetricKey) throws -> LockedNote? {
+    guard let blob = server.notes[id]?.blob else { return nil }
+    return try NotesCrypto.decryptLockedNote(blob, id: id, key: key)
   }
 
   /// A row that no save makes.

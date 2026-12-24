@@ -16,9 +16,17 @@ import NotesSync
       var holdKeyringRead = false
       var holdKeyringPut = false
       var edits: [String: String] = [:]
+      /// The bytes of a locked note that another device locked, by the note's id: the save of them comes with the next
+      /// pull, sealed under this app's master key, as a file that a test writes cannot hold it.
+      var locks: [String: Lock] = [:]
+
+      struct Lock: Codable {
+        let bytes: Data
+        let updatedAt: Int
+      }
 
       enum CodingKeys: String, CodingKey {
-        case holdKeyringRead, holdKeyringPut, edits
+        case holdKeyringRead, holdKeyringPut, edits, locks
       }
 
       init() {}
@@ -29,6 +37,7 @@ import NotesSync
         holdKeyringRead = try container.decode(Bool.self, forKey: .holdKeyringRead)
         holdKeyringPut = try container.decode(Bool.self, forKey: .holdKeyringPut)
         edits = try container.decode([String: String].self, forKey: .edits)
+        locks = try container.decode([String: Lock].self, forKey: .locks)
       }
 
       func encode(to encoder: any Encoder) throws {
@@ -37,6 +46,7 @@ import NotesSync
         try container.encode(holdKeyringRead, forKey: .holdKeyringRead)
         try container.encode(holdKeyringPut, forKey: .holdKeyringPut)
         try container.encode(edits, forKey: .edits)
+        try container.encode(locks, forKey: .locks)
       }
     }
 
@@ -110,15 +120,15 @@ import NotesSync
 
     func changes(since: Int) throws -> ChangesResponse {
       try reloadIfRewritten()
-      try applyEdits()
+      try applyScriptedSaves()
       let page = state.server.changes(since: since, pageSize: changesPageSize)
       // A UI test reads the served seq to know a pull carried its row to the app.
       try Data(String(page.next).utf8).write(to: servedMarkerURL, options: .atomic)
       return page
     }
 
-    private func applyEdits() throws {
-      guard !state.edits.isEmpty else { return }
+    private func applyScriptedSaves() throws {
+      guard !state.edits.isEmpty || !state.locks.isEmpty else { return }
       guard let key = try masterKey() else { throw NotesAPIError.badResponse }
       for (id, text) in state.edits.sorted(by: { $0.key < $1.key }) {
         guard state.server.notes[id] != nil else {
@@ -129,6 +139,13 @@ import NotesSync
           now: millisecondsSince1970())
       }
       state.edits = [:]
+      for (id, lock) in state.locks.sorted(by: { $0.key < $1.key }) {
+        state.server.saveElsewhere(
+          id: id,
+          blob: try NotesCrypto.encryptLockedNote(LockedNote(bytes: lock.bytes), id: id, key: key),
+          now: lock.updatedAt)
+      }
+      state.locks = [:]
       try save()
     }
 
@@ -193,6 +210,16 @@ import NotesSync
       }
       state.server.saveElsewhere(id: id, blob: blob, now: updatedAt)
       try save()
+    }
+
+    /// Another device's lock of the row that stands, or its change of one that is locked, by a device of this app's
+    /// master key.
+    func saveElsewhere(
+      _ id: String, lock: LockedNote, updatedAt: Int = millisecondsSince1970()
+    ) throws {
+      guard let key = try masterKey() else { throw NotesAPIError.badResponse }
+      try saveElsewhere(
+        id, blob: try NotesCrypto.encryptLockedNote(lock, id: id, key: key), updatedAt: updatedAt)
     }
 
     func row(_ id: String) -> ServerStandIn.Row? {

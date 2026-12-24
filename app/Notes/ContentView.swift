@@ -289,7 +289,7 @@ private struct LockedNoteDetailView: View {
     switch layout {
     case .lockedLook:
       VStack(alignment: .center, spacing: 16) {
-        Label(Message.lockedNote.text, systemImage: "lock.fill")
+        Label(model.rowLines(of: note).title, systemImage: "lock.fill")
         unlockButton
         ActionStatus(error: line.failure, isWorking: line.isWorking)
       }

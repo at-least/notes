@@ -1,11 +1,12 @@
 import CryptoKit
 public import Foundation
 import NotesAPI
+public import NotesCrypto
 
 /// What a note that is there holds.
 public enum Content: Equatable, Sendable {
   case text(String)
-  case locked(Data)
+  case locked(LockedNote)
 }
 
 /// A note that is there: one whose delete waits to go up is none, and only the store and the sync know of it.
@@ -21,7 +22,7 @@ public struct Note: Identifiable, Sendable, Equatable {
     return text
   }
 
-  public var blob: Data? {
+  public var blob: LockedNote? {
     guard case .locked(let blob) = content else { return nil }
     return blob
   }

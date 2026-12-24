@@ -105,7 +105,8 @@ enum SyncDecisions {
   static func wireContent(of note: StoredNote, key: SymmetricKey) throws -> NoteContent {
     switch note.body {
     case .deleted: return .deleted
-    case .living(.locked(let blob)): return .live(blob)
+    case .living(.locked(let locked)):
+      return .live(try NotesCrypto.encryptLockedNote(locked, id: note.id, key: key))
     case .living(.text(let text)):
       return .live(try NotesCrypto.encryptNote(text, id: note.id, key: key))
     }
@@ -199,8 +200,8 @@ enum SyncDecisions {
         copying: copyText(of: text, titled: Note.title(of: text)))
     case (.locked, .text(let serverText)):
       return write(keep, copying: copyText(of: serverText, titled: Note.title(of: serverText)))
-    case (.locked, .locked):
-      return write(keep)
+    case (.locked, .locked(let serverLock)):
+      return write(keep, copying: .locked(serverLock.asConflictCopy()))
     }
   }
 
@@ -243,13 +244,10 @@ enum SyncDecisions {
   private static func content(of blob: Data, row: NoteRow, key: SymmetricKey) throws(SyncEnd)
     -> Content
   {
-    NotesCrypto.isLockedNote(blob) ? .locked(blob) : .text(try open(blob, row: row, key: key))
-  }
-
-  private static func open(_ blob: Data, row: NoteRow, key: SymmetricKey) throws(SyncEnd) -> String
-  {
     do {
-      return try NotesCrypto.decryptNote(blob, id: row.id, key: key)
+      return NotesCrypto.isLockedNote(blob)
+        ? .locked(try NotesCrypto.decryptLockedNote(blob, id: row.id, key: key))
+        : .text(try NotesCrypto.decryptNote(blob, id: row.id, key: key))
     } catch {
       throw .undecryptable(id: row.id, versions: row.versions, editedAt: row.updatedAt)
     }

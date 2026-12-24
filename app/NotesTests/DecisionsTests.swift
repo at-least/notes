@@ -574,21 +574,29 @@ struct DecisionsTests {
     let edited = 1_700_000_000_000
     #expect(
       Decisions.rowLines(
-        text: "Plans\n**Hike** with Sam", updatedAt: edited, isLocked: false, now: now,
+        of: .text("Plans\n**Hike** with Sam"), updatedAt: edited, now: now,
         locale: english,
         calendar: utc)
         == .init(title: "Plans", isLocked: false, date: "2 months ago", preview: "Hike with Sam"))
     #expect(
       Decisions.rowLines(
-        text: "Plans", updatedAt: edited, isLocked: false, now: now, locale: german, calendar: utc)
+        of: .text("Plans"), updatedAt: edited, now: now, locale: german, calendar: utc)
         == .init(title: "Plans", isLocked: false, date: "vor 2 Monaten", preview: nil))
   }
 
-  @Test func aLockedRowSaysLockedNoteOverItsGlyphAndDate() {
+  @Test func aLockedRowSaysLockedNoteOverItsGlyphAndDateAndACopyMadeOfAConflictSaysSo() throws {
     let edited = 1_700_000_000_000
+    let locked = try NotesCrypto.sealLockedNote(
+      "secret", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     #expect(
       Decisions.rowLines(
-        text: nil, updatedAt: edited, isLocked: true, now: now, locale: english, calendar: utc)
+        of: .locked(locked), updatedAt: edited, now: now, locale: english, calendar: utc)
         == .init(title: "Locked Note", isLocked: true, date: "2 months ago", preview: nil))
+    #expect(
+      Decisions.rowLines(
+        of: .locked(locked.asConflictCopy()), updatedAt: edited, now: now, locale: english,
+        calendar: utc)
+        == .init(
+          title: "Locked Conflicted Copy", isLocked: true, date: "2 months ago", preview: nil))
   }
 }

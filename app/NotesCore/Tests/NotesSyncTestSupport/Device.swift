@@ -39,7 +39,7 @@ public struct Device: Sendable {
 
   public func lock(_ id: String, under password: String, at now: Int) async throws {
     let sealed = try await store.sealPlainNote(id: id, now: now) { text in
-      try makeLockedNoteData(text, id: id, password: password).blob
+      try makeLockedNote(text, password: password).blob
     }
     guard sealed.isSealed else {
       throw FixtureWriteRefused(description: "the fixture's seal of \(id) did not land")
@@ -51,8 +51,7 @@ public struct Device: Sendable {
   public func changePassword(from old: String, to new: String) async throws {
     for note in try await store.notes() {
       guard let held = note.blob else { continue }
-      let text = try NotesCrypto.unlockLockedNote(held, id: note.id, password: old).text
-      let blob = try makeLockedNoteData(text, id: note.id, password: new).blob
+      let blob = try reseal(held, from: old, to: new)
       guard
         try await store.rewrapLockedBlobs([BlobChange(id: note.id, expected: held, blob: blob)])
           .count == 1
@@ -68,7 +67,7 @@ public struct Device: Sendable {
     guard let held = try await store.note(id: id)?.blob else {
       throw FixtureWriteRefused(description: "the fixture's locked note \(id) is not locked here")
     }
-    let key = try NotesCrypto.unlockLockedNote(held, id: id, password: password).key
+    let key = try NotesCrypto.unlockLockedNote(held, password: password).key
     try await setLockedBlob(
       store, id, from: held, blob: try NotesCrypto.sealLockedNote(text, key: key), now: now)
   }
@@ -80,7 +79,8 @@ public struct Device: Sendable {
   }
 
   /// The text of each living note, sorted: a conflict copy's as `copy: ` and the text it holds, without the line that
-  /// names and dates it, and a locked note's as `locked: ` and what it opens to under `password`.
+  /// names and dates it, and a locked note's as `locked: `, or `locked copy: ` where it is a conflict copy, and what it
+  /// opens to under `password`.
   public func texts(lockedUnder password: String? = nil) async throws -> [String] {
     try await store.notes().map { note in
       if let text = note.text {
@@ -92,8 +92,8 @@ public struct Device: Sendable {
       guard let blob = note.blob, let password else {
         throw FixtureWriteRefused(description: "\(note.id) is locked, and no password was given")
       }
-      return "locked: "
-        + (try NotesCrypto.unlockLockedNote(blob, id: note.id, password: password).text)
+      return (blob.isConflictCopy ? "locked copy: " : "locked: ")
+        + (try NotesCrypto.unlockLockedNote(blob, password: password).text)
     }
     .sorted()
   }

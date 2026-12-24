@@ -1,5 +1,6 @@
 // The goldens are bytes sealed once by the build that wrote each format: a round trip through today's encoder
-// and decoder would pass a change made to both.
+// and decoder would pass a change made to both. They are of the forms of the first release (2026-12): what one of them
+// holds, every later build must still open.
 import CryptoKit
 import Foundation
 import NotesCrypto
@@ -14,7 +15,7 @@ private let fixturePassword = "fixture password 12"
 
 /// The keyring as the format writer stored it, its names written out: a change to a stored name fails here.
 private let fixtureKeyring = #"""
-  {"format":1,"iterations":600000,"kdf":"pbkdf2-sha256","keyID":"98b37657d3248e3d","salt":"Bg2Gwx5Q6AjhkZcTdeKyoA==","sealed":"1zbQ22ehXDjBNvy29MJWbLvPygW+PGj7uXr4nDYRBknnX+zzSbrkMNeZgmbcX2jC8VBEKhfjDrox\/WLZ"}
+  {"format":1,"iterations":600000,"kdf":"pbkdf2-sha256","keyID":"98b37657d3248e3d","salt":"KpCwm+lzFkcNyNB9pJagLg==","sealed":"avMxp3p9QN8R43IMnJusMHZnbUlzk7jdvm48fRxkoMlqCxkjq9sIrvCmGn7x11FQuk5Ht32UkOHDuIa1"}
   """#
 
 private func fixtureBytes(_ base64: String) throws -> Data {
@@ -23,7 +24,7 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 
 @Test func aNoteBlobSealedByTheFormatWriterStillOpens() throws {
   let blob = try fixtureBytes(
-    "AVWFkqD5V6+OrKjyhhOtFwrjAezVZk4Hye9EXuyisl1WmJ2vz3jOuJD7RrJkdvt6+o0QaBb4HyoYQg==")
+    "AYOKxdqcPWnB5rml4sr/3Ig5fCMn8K51HEgowt07fGu+BYWVmhjs8CWJMPuI/aHuqnVJqA9ftro2jA==")
   #expect(
     try NotesCrypto.decryptNote(blob, id: fixtureID, key: fixtureKey)
       == "fixture note text\nsecond line")
@@ -33,24 +34,46 @@ private func fixtureBytes(_ base64: String) throws -> Data {
   #expect(!NotesCrypto.isLockedNote(blob))
 }
 
-@Test func aLockedBlobSealedByTheFormatWriterStillOpens() throws {
+@Test func aLockedNoteSealedByTheFormatWriterStillOpens() throws {
   let blob = try fixtureBytes(
-    "AqMW6iHldj5pgGqMexvGGiMACSfA7K8iMv6T81BheYXjTVg8sn/McsZIY5E84jsmEp4RriaXZuptR5hKt4iWFSxjomOXcjrqhnZZ02PfIvt1t78P37Nrm2ZnQNSvyqvYiamZ+XncXjGQo9WhwhlovlyvH9PuT6TBiwqlU7LBs6A="
+    "Agt2u+EgAhVne65ku8pDSPR10XPxNGi41FWEKQ4mWizxDP7Ks0dcwSsfhFUDZH2G3Mv7IO7eI3VCvaUXGFhMHQ9+GmQAM7ZxyPLiBH5A2aAb0ypWJK4Th+mIZCE0Y+AG/c+1YZsWi+bR2vA0BsbOwmXrZeGZtNjmYsetCQYtjfGv11cPEH0BjFAkCFSLevYiJwErby8i7F7ULkU+NA=="
   )
   #expect(NotesCrypto.isLockedNote(blob))
-  let opened = try NotesCrypto.unlockLockedNote(blob, id: fixtureID, password: fixturePassword)
+  let locked = try NotesCrypto.decryptLockedNote(blob, id: fixtureID, key: fixtureKey)
+  #expect(throws: NotesCrypto.Error.self) {
+    try NotesCrypto.decryptLockedNote(blob, id: testID(), key: fixtureKey)
+  }
+  #expect(!locked.isConflictCopy)
+  let opened = try NotesCrypto.unlockLockedNote(locked, password: fixturePassword)
   #expect(opened.text == "locked fixture text")
   #expect(throws: NotesCrypto.Error.self) {
-    try NotesCrypto.unlockLockedNote(blob, id: testID(), password: fixturePassword)
+    try NotesCrypto.unlockLockedNote(locked, password: "another password 12")
   }
-  #expect(throws: NotesCrypto.Error.self) {
-    try NotesCrypto.unlockLockedNote(blob, id: fixtureID, password: "another password 12")
-  }
-  let editedBlob = try NotesCrypto.sealLockedNote("edited", key: opened.key)
-  #expect(NotesCrypto.isLockedNote(editedBlob))
+  let edited = try NotesCrypto.sealLockedNote("edited", key: opened.key)
   #expect(
-    try NotesCrypto.unlockLockedNote(editedBlob, id: fixtureID, password: fixturePassword).text
-      == "edited")
+    try NotesCrypto.unlockLockedNote(edited, password: fixturePassword).text == "edited")
+}
+
+@Test func aLockedConflictCopySealedByTheFormatWriterStillOpensAsOne() throws {
+  let blob = try fixtureBytes(
+    "AgiY1rPa5QowxVLsKM2tgX/5gTqbMKhYUqg0C7tcpurJEhdLaLWyAc6yTMAW4iCYCSadZ7lA/q4FGbs8qUTF1acBchYevybpXFhtr92/5zW7UyaJhWo1curoixkBm/1I4bTBcHjAkcp5DD65+C2mqn4Phc3Phsv+mXORKumnmn7/IeOTbH4igE0CqQKsOMzB0p8kGTVSZgJvfq2WgQ=="
+  )
+  let locked = try NotesCrypto.decryptLockedNote(blob, id: fixtureID, key: fixtureKey)
+  #expect(locked.isConflictCopy)
+  #expect(
+    try NotesCrypto.unlockLockedNote(locked, password: fixturePassword).text
+      == "locked fixture text")
+}
+
+/// The store's column holds these bytes: a later build is to open the notes that are locked on a device.
+@Test func theBytesOfALockedNoteThatTheFormatWriterStoredStillOpen() throws {
+  let locked = try LockedNote(
+    bytes: fixtureBytes(
+      "AyIFZjVmeKi75Im5C2SITN8ACSfAirLg/fqe9SRuaumlnQDMxK4Y/C51hdyRz9cPMLRsCvZId/Zb9czvqZDM+HGldHCn9rxRGb0ragryBi19T/fnpkgSMoUjYc5yXkDyWKVsA2EVhMepbvPtjru5WGIVrAgJ7IsCrovC/3cybsU="
+    ))
+  #expect(
+    try NotesCrypto.unlockLockedNote(locked, password: fixturePassword).text
+      == "locked fixture text")
 }
 
 @Test func aKeyringSealedByTheFormatWriterStillUnwraps() throws {
@@ -121,27 +144,12 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 
 @Test func aNoteBlobThatStartsWithAnotherFormatsByteIsRefusedAsThat() throws {
   let key = NotesCrypto.makeMasterKey()
-  let (locked, _) = try makeLockedNoteData(
-    "locked elsewhere", id: fixtureID, password: fixturePassword)
   let sealed = try NotesCrypto.encryptNote("plain", id: fixtureID, key: key)
 
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-    try NotesCrypto.decryptNote(locked, id: fixtureID, key: key)
-  }
   #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
     try NotesCrypto.decryptNote(Data([0x00]) + sealed.dropFirst(), id: fixtureID, key: key)
   }
   #expect(try NotesCrypto.decryptNote(sealed, id: fixtureID, key: key) == "plain")
-}
-
-@Test func aLockedBlobShorterThanItsHeaderIsRefusedAsAnotherFormat() throws {
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-    try NotesCrypto.unlockLockedNote(Data(), id: fixtureID, password: fixturePassword)
-  }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
-    try NotesCrypto.unlockLockedNote(
-      Data([0x02, 0x01, 0x02, 0x03]), id: fixtureID, password: fixturePassword)
-  }
 }
 
 @Test func aKeyringWhoseIterationCountPBKDF2CannotTakeIsRefusedAsAnotherFormat() throws {

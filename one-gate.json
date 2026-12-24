@@ -33,7 +33,7 @@
             "among": ["app/NotesTests", "app/NotesCore/Tests"],
             "except": ["app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"]
           },
-          "fix": "the test makes a temporary file or opens a store that nothing removes or closes: write @Test(.temporaryFolder), then tempStoreURL(_:) and openStore(at:), in an exit test openStoreInExitTest(at:) (app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift)"
+          "fix": "the test makes a temporary file or opens a store that nothing removes or closes: write @Test(.temporaryFolder), then tempStoreURL(_:) and openStore(at:) (app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift)"
         },
         {
           "check": "server-test-files-are-removed",

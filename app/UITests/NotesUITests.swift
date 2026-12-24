@@ -297,28 +297,23 @@ final class NotesUITests: XCTestCase {
     }
   }
 
-  /// The acceptance suite's golden: a locked note sealed under another password.
+  /// The acceptance suite's golden of a locked note's bytes on a device, sealed under another password: the fake server
+  /// seals them under the app's master key as they arrive.
   private static let arrivingLockedNoteID = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
-  private static let arrivingLockedNoteBlob =
-    "AqMW6iHldj5pgGqMexvGGiMACSfA7K8iMv6T81BheYXjTVg8sn/McsZIY5E84jsmEp4RriaXZuptR5hKt4iWFSxjomOXcjrqhnZZ02PfIvt1t78P37Nrm2ZnQNSvyqvYiamZ+XncXjGQo9WhwhlovlyvH9PuT6TBiwqlU7LBs6A=="
+  private static let arrivingLockedNoteBytes =
+    "AyIFZjVmeKi75Im5C2SITN8ACSfAirLg/fqe9SRuaumlnQDMxK4Y/C51hdyRz9cPMLRsCvZId/Zb9czvqZDM+HGldHCn9rxRGb0ragryBi19T/fnpkgSMoUjYc5yXkDyWKVsA2EVhMepbvPtjru5WGIVrAgJ7IsCrovC/3cybsU="
 
   private static let arrivingLockedNotePassword = "fixture password 12"
   private static let arrivingLockedNoteText = "locked fixture text"
 
-  /// Another device's write, as the server's changes feed would carry it to this one; answers the row's seq.
+  /// Another device's lock of a note this one does not hold, which the server's changes feed carries to it with the next
+  /// pull; answers the seq its row takes there, as long as the app saves nothing before.
   @discardableResult
-  private func addServerRow(id: String, blob: String, updatedAt: Int) throws -> Int {
-    var state = try XCTUnwrap(readServerState(), "server state unreadable at the arriving row")
-    var notes = state["notes"] as? [String: [String: Any]] ?? [:]
-    let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
-    notes[id] = [
-      "versions": ["e1": 1], "saveNumber": 1, "seq": nextSeq, "deleted": false, "blob": blob,
-      "updatedAt": updatedAt,
-    ]
-    state["notes"] = notes
-    state["nextSeq"] = nextSeq
+  private func addLockedNote(bytes: String, updatedAt: Int) throws -> Int {
+    var state = try XCTUnwrap(readServerState(), "server state unreadable at the arriving note")
+    state["locks"] = [Self.arrivingLockedNoteID: ["bytes": bytes, "updatedAt": updatedAt]]
     try writeServerState(state)
-    return nextSeq
+    return (state["nextSeq"] as? Int ?? 0) + 1
   }
 
   /// `row` as another device's save of it leaves it, but for what that save put in.
@@ -430,7 +425,7 @@ final class NotesUITests: XCTestCase {
     return notes?.values.contains(where: isLocked) == true ? notes : nil
   }
 
-  /// A locked note's blob begins with its format's number (NotesCrypto, LockedNote.swift).
+  /// A locked note's blob on the server begins with its format's number (NotesCrypto, LockedNote.swift).
   private func isLocked(_ serverNote: [String: Any]) -> Bool {
     (serverNote["blob"] as? String).flatMap { Data(base64Encoded: $0) }?.first == 2
   }
@@ -2181,8 +2176,8 @@ final class NotesUITests: XCTestCase {
       try submitChangePassword(changed, current: Self.password, new: "harbor window lamp")
       XCTAssertTrue(waitUntilHeld(.put, timeout: 30), "the keyring PUT was never held")
       // Added once the PUT is held: a row added before it could arrive before the change, not during it.
-      let arrivingSeq = try addServerRow(
-        id: Self.arrivingLockedNoteID, blob: Self.arrivingLockedNoteBlob,
+      let arrivingSeq = try addLockedNote(
+        bytes: Self.arrivingLockedNoteBytes,
         updatedAt: Int(Date.now.timeIntervalSince1970 * 1000))
 
       // Becoming active is the sync that lands the row while the PUT is held.
@@ -2612,17 +2607,9 @@ final class NotesUITests: XCTestCase {
       XCTAssertNotNil(waitForTheLocksPush(), "the locked note never reached the fake server")
 
       // An hour older than the note just locked, so it is the list's second row.
-      var state = try XCTUnwrap(readServerState(), "server state unreadable at the arriving note")
-      var notes = try XCTUnwrap(state["notes"] as? [String: [String: Any]], "server holds no notes")
-      let nextSeq = (state["nextSeq"] as? Int ?? 0) + 1
-      notes[Self.arrivingLockedNoteID] = [
-        "versions": ["e1": 1], "saveNumber": 1, "seq": nextSeq, "deleted": false,
-        "blob": Self.arrivingLockedNoteBlob,
-        "updatedAt": Int(Date.now.timeIntervalSince1970 * 1000) - 3_600_000,
-      ]
-      state["notes"] = notes
-      state["nextSeq"] = nextSeq
-      try writeServerState(state)
+      try addLockedNote(
+        bytes: Self.arrivingLockedNoteBytes,
+        updatedAt: Int(Date.now.timeIntervalSince1970 * 1000) - 3_600_000)
       pressHome(fresh)
       bringToFront(fresh)
       XCTAssertTrue(
@@ -2661,14 +2648,14 @@ final class NotesUITests: XCTestCase {
   #endif
 
   #if os(iOS)
-    /// One byte with the locked format's version: a blob shorter than its header is another format's. The session holds
+    /// One byte with the format of a locked note: bytes shorter than its header are another format's. The session holds
     /// the setup's password: one without it asks for a password before it looks at the note.
     func testANoteLockedInAnotherFormatSaysSoAndOffersItsRetry() throws {
       let (app, setupScreenShown) = try setUpThroughSetupFlow()
       XCTAssertTrue(setupScreenShown, "setup screen did not appear\n\(app.debugDescription)")
       XCTAssertTrue(isListShown(app, timeout: 30), "note list did not appear after setup")
-      try addServerRow(
-        id: Self.arrivingLockedNoteID, blob: Data([2]).base64EncodedString(),
+      try addLockedNote(
+        bytes: Data([3]).base64EncodedString(),
         updatedAt: Int(Date.now.timeIntervalSince1970 * 1000))
       pressHome(app)
       bringToFront(app)
@@ -2703,8 +2690,8 @@ final class NotesUITests: XCTestCase {
     func testATypedPasswordIsAdoptedOnlyOnceTheKeyringTakesIt() throws {
       let app = try launchWithPasswordSetUp()
       app.terminate()
-      try addServerRow(
-        id: Self.arrivingLockedNoteID, blob: Self.arrivingLockedNoteBlob,
+      try addLockedNote(
+        bytes: Self.arrivingLockedNoteBytes,
         updatedAt: Int(Date.now.timeIntervalSince1970 * 1000))
       let keyring = try XCTUnwrap(
         readServerState()?["keyringBlob"] as? String, "the server holds no keyring")

@@ -432,14 +432,23 @@ enum Decisions {
     let preview: String?
   }
 
+  /// What stands for the title of a note whose text is not shown.
+  static func name(of locked: LockedNote) -> Message {
+    locked.isConflictCopy ? .lockedConflictedCopy : .lockedNote
+  }
+
   static func rowLines(
-    text: String?, updatedAt: Int, isLocked: Bool, now: Int, locale: Locale, calendar: Calendar
+    of content: Content, updatedAt: Int, now: Int, locale: Locale, calendar: Calendar
   ) -> RowLines {
     let date = Note.relativeDate(of: updatedAt, now: now, locale: locale, calendar: calendar)
-    if isLocked {
-      return RowLines(title: Message.lockedNote.text, isLocked: true, date: date, preview: nil)
+    let text: String
+    switch content {
+    case .locked(let locked):
+      return RowLines(title: name(of: locked).text, isLocked: true, date: date, preview: nil)
+    case .text(let held):
+      text = held
     }
-    let lines = text?.split(whereSeparator: \.isNewline) ?? []
+    let lines = text.split(whereSeparator: \.isNewline)
     let second =
       lines.count > 1
       ? InlineMarkdown.plain(line: lines[1].trimmingCharacters(in: .whitespaces)) : ""

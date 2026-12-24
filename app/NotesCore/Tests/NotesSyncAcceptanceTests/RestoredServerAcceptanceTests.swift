@@ -101,6 +101,7 @@ struct RestoredServerAcceptanceTests {
     let savedApart = try await phone.write("first", at: 3)
     let lockedApart = try await phone.writeLocked("first secret", under: password, at: 4)
     let editedOnBoth = try await phone.write("both 1", at: 5)
+    let lockedOnBoth = try await phone.writeLocked("both secret 1", under: password, at: 7)
     let deleted = try await phone.write("deleted since", at: 6)
     await phone.sync.syncNow()
     await mac.sync.syncNow()
@@ -117,6 +118,9 @@ struct RestoredServerAcceptanceTests {
     await pushAlone(mac)
     try await phone.edit(editedOnBoth, to: "both, the phone's", at: 23)
     try await mac.edit(editedOnBoth, to: "both, the Mac's", at: 24)
+    try await phone.editLocked(
+      lockedOnBoth, to: "both secret, the phone's", under: password, at: 25)
+    try await mac.editLocked(lockedOnBoth, to: "both secret, the Mac's", under: password, at: 26)
     return copy
   }
 
@@ -124,7 +128,8 @@ struct RestoredServerAcceptanceTests {
     let (own, copied) = first == .phone ? ("Mac", "phone") : ("phone", "Mac")
     return [
       "phone 2", "mac 2", "fourth", "locked: fourth secret", "both, the \(own)'s",
-      "copy: both, the \(copied)'s", "deleted since",
+      "copy: both, the \(copied)'s", "locked: both secret, the \(own)'s",
+      "locked copy: both secret, the \(copied)'s", "deleted since",
     ]
   }
 

@@ -177,7 +177,7 @@ import Testing
   let store = try await openStore(at: tempStoreURL("discard-locked"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 100)
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 200)
 
   #expect(try await !store.discardEmptyNote(id: id, now: 300))
@@ -266,7 +266,7 @@ import Testing
   let store = try await openStore(at: tempStoreURL("text-on-locked"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 100)
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 200)
 
   #expect(
@@ -285,7 +285,7 @@ import Testing
   let store = try await openStore(at: tempStoreURL("seal-latest"))
   let id = testID()
   try await store.createNote(id: id, text: "first", now: 1)
-  let key = try makeLockedNoteData("", id: id, password: "lock password 12").key
+  let key = try makeLockedNote("", password: "lock password 12").key
   try await editNote(store, id, to: "typed since", now: 2)
 
   #expect(
@@ -298,7 +298,7 @@ import Testing
   #expect(note.updatedAt == 3)
   let blob = try #require(note.blob)
   #expect(
-    try NotesCrypto.unlockLockedNote(blob, id: id, password: "lock password 12").text
+    try NotesCrypto.unlockLockedNote(blob, password: "lock password 12").text
       == "typed since")
 }
 
@@ -311,7 +311,7 @@ import Testing
   let deleted = testID()
   try await store.createNote(id: locked, text: "secret", now: 1)
   try await store.createNote(id: deleted, text: "going", now: 1)
-  let (blob, noteKey) = try makeLockedNoteData("secret", id: locked, password: "lock password 12")
+  let (blob, noteKey) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, locked, blob: blob, now: 2)
   // Uploaded first, so its delete leaves a tombstone.
   #expect(await sync.syncNow() == .idle)
@@ -341,7 +341,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 2)
   _ = try #require(try await store.deleteNote(id: id, now: 3))
 
@@ -363,7 +363,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 2)
   await fake.setLoseResponseAfterApply(true)
   #expect(await sync.syncNow() == .idle)
@@ -373,8 +373,7 @@ import Testing
   let note = try #require(try await store.note(id: id))
   #expect(!note.isWaiting)
   #expect(note.blob == blob)
-  let row = try #require(await fake.row(id: id))
-  #expect(row.blob == blob)
+  #expect(try await fake.lock(id: id, key: key) == blob)
   #expect(try await store.notes().count == 1)
 }
 
@@ -389,7 +388,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 2)
   let deleted = try #require(try await store.deleteNote(id: id, now: 3))
   try await store.restore(deleted)
@@ -401,8 +400,7 @@ import Testing
   #expect(restored.isWaiting)
 
   #expect(await sync.syncNow() == .idle)
-  let row = try #require(await fake.row(id: id))
-  #expect(row.blob == blob)
+  #expect(try await fake.lock(id: id, key: key) == blob)
   #expect(try await store.notes().count == 1)
 }
 
@@ -662,15 +660,16 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 2)
 
   #expect(await sync.syncNow() == .idle)
-  let row = try #require(await fake.row(id: id))
-  #expect(row.blob == blob)
+  #expect(try await fake.lock(id: id, key: key) == blob)
   #expect(
-    try NotesCrypto.unlockLockedNote(try #require(row.blob), id: id, password: "lock password 12")
-      .text == "secret")
+    try NotesCrypto.unlockLockedNote(
+      try #require(try await fake.lock(id: id, key: key)), password: "lock password 12"
+    )
+    .text == "secret")
   let note = try #require(try await store.note(id: id))
   #expect(!note.isWaiting)
 }
@@ -773,7 +772,7 @@ private func twoDevicesWithANote(_ id: String) async throws -> (
 func whatWasTypedIntoANoteAPullLockedReachesEveryDeviceInOneCopyAndTheLockStands() async throws {
   let id = testID()
   let (_, mac, phone) = try await twoDevicesWithANote(id)
-  let (blob, _) = try makeLockedNoteData("A, locked", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("A, locked", password: "lock password 12")
   try await lockNote(phone.store, id, blob: blob, now: 2)
   #expect(await phone.sync.syncNow() == .idle)
   #expect(await mac.sync.syncNow() == .idle)
@@ -840,7 +839,7 @@ func whatWasTypedIntoANoteAnotherDeviceDeletedBringsItBackOnEveryDevice() async 
   #expect(try await store.notes() == [])
 
   try await store.createNote(id: locked, text: "A", now: 1)
-  let (blob, _) = try makeLockedNoteData("A", id: locked, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("A", password: "lock password 12")
   try await lockNote(store, locked, blob: blob, now: 2)
   #expect(try await empty(locked, after: nil) == .notWritten(.locked))
   #expect(try await store.notes().map(\.id) == [locked])
@@ -982,7 +981,7 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 2)
   await fake.setEditDuringPut { _ in
     do {
@@ -1123,7 +1122,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   try await store.createNote(id: id, text: "secret", now: 1)
   #expect(await sync.syncNow() == .idle)
   try await editNote(store, id, to: "secret v2", now: 2)
-  let (blob, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret v2", password: "lock password 12")
   await fake.setEditDuringPut { _ in
     do {
       try await lockNote(store, id, blob: blob, now: 3)
@@ -1139,7 +1138,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
 
   await fake.setEditDuringPut(nil)
   #expect(await sync.syncNow() == .idle)
-  #expect(await fake.row(id: id)?.blob == blob)
+  #expect(try await fake.lock(id: id, key: key) == blob)
   #expect(try #require(try await store.note(id: id)).isWaiting == false)
 }
 
@@ -1153,7 +1152,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   try await store.createNote(id: id, text: "secret", now: 1)
   #expect(await sync.syncNow() == .idle)
   _ = try #require(try await store.deleteNote(id: id, now: 2))
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
 
   #expect(
     try await store.sealPlainNote(id: id, now: 3) { _ in blob } == .notPlain(locked: nil))
@@ -1342,7 +1341,7 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
 
   let id = testID()
   try await store.createNote(id: id, text: "secret plans", now: 1)
-  let (blob, _) = try makeLockedNoteData("secret plans", id: id, password: "pw")
+  let (blob, _) = try makeLockedNote("secret plans", password: "pw")
   try await lockNote(store, id, blob: blob, now: FakeNotesAPI.clockStart)
   await fake.setPutError(id: id, error: refusal)
 
@@ -1473,11 +1472,11 @@ private final class ConflictsFirst: NotesAPI {
   let store = try await openStore(at: tempStoreURL("rewrap"))
   let older = testID()
   try await store.createNote(id: older, text: "older", now: 1)
-  let (blob, _) = try makeLockedNoteData("older", id: older, password: "old password 12")
+  let (blob, _) = try makeLockedNote("older", password: "old password 12")
   try await lockNote(store, older, blob: blob, now: 2)
   let newer = testID()
   try await store.createNote(id: newer, text: "newer", now: 3)
-  let (rewrapped, _) = try makeLockedNoteData("older", id: older, password: "new password 12")
+  let (rewrapped, _) = try makeLockedNote("older", password: "new password 12")
 
   #expect(
     try await store.rewrapLockedBlobs([BlobChange(id: older, expected: blob, blob: rewrapped)]).map(
@@ -1502,12 +1501,12 @@ private final class ConflictsFirst: NotesAPI {
 
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
-  let (first, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (first, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: first, now: 2)
   #expect(await sync.syncNow() == .idle)
-  let (second, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
+  let (second, _) = try makeLockedNote("secret v2", password: "lock password 12")
   try await setLockedBlob(store, id, from: first, blob: second, now: 3)
-  let (third, _) = try makeLockedNoteData("secret v3", id: id, password: "lock password 12")
+  let (third, _) = try makeLockedNote("secret v3", password: "lock password 12")
   await fake.setEditDuringPut { _ in
     do {
       try await setLockedBlob(store, id, from: second, blob: third, now: 4)
@@ -1520,27 +1519,12 @@ private final class ConflictsFirst: NotesAPI {
   let note = try #require(try await store.note(id: id))
   #expect(note.blob == third)
   #expect(note.isWaiting)
-  #expect(await fake.row(id: id)?.blob == second)
+  #expect(try await fake.lock(id: id, key: key) == second)
 
   await fake.setEditDuringPut(nil)
   #expect(await sync.syncNow() == .idle)
-  #expect(await fake.row(id: id)?.blob == third)
+  #expect(try await fake.lock(id: id, key: key) == third)
   #expect(try #require(try await store.note(id: id)).isWaiting == false)
-}
-
-@Test(.temporaryFolder) func sealingAPlainNoteWithABlobThatIsNoLockedNotesStopsTheProcess()
-  async throws
-{
-  let path = try tempStoreURL("seal-precondition")
-  let ended = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
-    [path = path as URL] in
-    let store = try await openStoreInExitTest(at: path)
-    try await store.createNote(id: "plain", text: "plain", now: 1)
-    _ = try await store.sealPlainNote(id: "plain", now: 2) { _ in Data([0x01, 0x02, 0x03]) }
-  }
-  // The child can fail before it seals anything: its own words say which failure ended it.
-  let said = String(decoding: try #require(ended).standardErrorContent, as: UTF8.self)
-  #expect(said.contains("without the 0x02 format byte"), "the process ended saying: \(said)")
 }
 
 @Test(.temporaryFolder) func aDeleteMeetingAnotherDevicesEditTakesItsTextInOneRun() async throws {
@@ -1573,15 +1557,15 @@ private final class ConflictsFirst: NotesAPI {
   let id = testID()
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let (theirs, _) = try makeLockedNoteData("sealed elsewhere", id: id, password: "lock password 12")
-  await fake.saveElsewhere(id: id, blob: theirs)
+  let (theirs, _) = try makeLockedNote("sealed elsewhere", password: "lock password 12")
+  try await fake.saveElsewhere(id: id, lock: theirs, key: key)
   _ = try #require(try await store.deleteNote(id: id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
   #expect(
     await fake.row(id: id)?.isDeleted == false,
     "the delete went up over the other device's locked note")
-  #expect(await fake.row(id: id)?.blob == theirs)
+  #expect(try await fake.lock(id: id, key: key) == theirs)
   let note = try #require(
     try await store.note(id: id), "the note the other device locked left this device")
   #expect(note.blob == theirs)

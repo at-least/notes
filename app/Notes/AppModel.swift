@@ -50,6 +50,7 @@ enum Message: Equatable {
   case cantOpenNotesDetail
   case tryAgain
   case lockedNote
+  case lockedConflictedCopy
   case changePasswordNeedsSetup
   case changePasswordNeedsUnlock
   case changePasswordNeedsConnection
@@ -124,6 +125,8 @@ enum Message: Equatable {
       return "Try Again"
     case .lockedNote:
       return "Locked Note"
+    case .lockedConflictedCopy:
+      return "Locked Conflicted Copy"
     case .changePasswordNeedsSetup:
       return "Notes has no password yet. Create one in the Notes window."
     case .changePasswordNeedsUnlock:
@@ -203,7 +206,7 @@ struct FormState: Equatable {
 struct OpenCopy: Equatable {
   var key: LockedNoteKey
   var text: String
-  var blob: Data
+  var blob: LockedNote
 }
 
 enum Seal: Equatable {
@@ -392,7 +395,7 @@ struct UndoOffer: Equatable {
 /// A note a change left on the password it was locked with, named while its row holds the blob the change left.
 struct LeftNote: Equatable {
   let id: String
-  let blob: Data
+  let blob: LockedNote
 }
 
 enum StoreRefusal: Equatable {
@@ -464,14 +467,14 @@ enum AttentionLine: Equatable {
 
 struct RewrappedNote: Equatable, Sendable {
   let id: String
-  let oldBlob: Data
-  let newBlob: Data
+  let oldBlob: LockedNote
+  let newBlob: LockedNote
   let key: LockedNoteKey
 }
 
 /// The blob a row held before it was moved to another password, and the key it is sealed under since.
 struct MovedBlob {
-  let from: Data
+  let from: LockedNote
   let key: LockedNoteKey
 }
 
@@ -700,7 +703,7 @@ struct Session {
     }
   }
 
-  var sealedHere: [String: Data] = [:]
+  var sealedHere: [String: LockedNote] = [:]
   var opening: Set<String> = []
   var seal: Seal?
   /// The edits last typed into the note of the last Lock press, up to the press or before it held the editor. Kept here
@@ -860,9 +863,7 @@ final class AppModel {
 
   func rowLines(of note: Note) -> Decisions.RowLines {
     Decisions.rowLines(
-      text: note.text, updatedAt: note.updatedAt, isLocked: note.isLocked, now: now(),
-      locale: locale,
-      calendar: calendar)
+      of: note.content, updatedAt: note.updatedAt, now: now(), locale: locale, calendar: calendar)
   }
 
   func leftNotesMessage(updatedAt times: [Int]) -> Message {
@@ -1314,7 +1315,7 @@ final class AppModel {
         group.addTask {
           if let copy {
             let key = try await self.runCrypto {
-              try NotesCrypto.makeLockedNoteKey(id: row.id, password: new)
+              try NotesCrypto.makeLockedNoteKey(password: new, toReseal: oldBlob)
             }
             let newBlob = try NotesCrypto.sealLockedNote(copy.text, key: key)
             return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: newBlob, key: key)
@@ -1322,14 +1323,14 @@ final class AppModel {
           let text: String
           do {
             text = try await self.runCrypto {
-              try NotesCrypto.unlockLockedNote(oldBlob, id: row.id, password: current).text
+              try NotesCrypto.unlockLockedNote(oldBlob, password: current).text
             }
           } catch NotesCrypto.Error.authenticationFailed, NotesCrypto.Error.unsupportedBlobFormat {
             // The settle takes the row after the commit.
             return nil
           }
           let key = try await self.runCrypto {
-            try NotesCrypto.makeLockedNoteKey(id: row.id, password: new)
+            try NotesCrypto.makeLockedNoteKey(password: new, toReseal: oldBlob)
           }
           let newBlob = try NotesCrypto.sealLockedNote(text, key: key)
           return RewrappedNote(id: row.id, oldBlob: oldBlob, newBlob: newBlob, key: key)
@@ -1396,17 +1397,17 @@ final class AppModel {
       do {
         let text: String? = try await runCrypto {
           do {
-            return try NotesCrypto.unlockLockedNote(blob, id: row.id, password: kept.current).text
+            return try NotesCrypto.unlockLockedNote(blob, password: kept.current).text
           } catch NotesCrypto.Error.authenticationFailed {
             // Nothing to move where it opens under the new one: locked since a commit the store refused, or elsewhere
-            _ = try NotesCrypto.unlockLockedNote(blob, id: row.id, password: kept.new)
+            _ = try NotesCrypto.unlockLockedNote(blob, password: kept.new)
             return nil
           }
         }
         guard generation == routeGeneration else { return nil }
         guard let text else { continue }
         let key = try await runCrypto {
-          try NotesCrypto.makeLockedNoteKey(id: row.id, password: kept.new)
+          try NotesCrypto.makeLockedNoteKey(password: kept.new, toReseal: blob)
         }
         guard generation == routeGeneration else { return nil }
         let sealed = try NotesCrypto.sealLockedNote(text, key: key)
@@ -1851,7 +1852,7 @@ final class AppModel {
     let key: LockedNoteKey
     do {
       key = try await runCrypto {
-        try NotesCrypto.makeLockedNoteKey(id: id, password: password.text)
+        try NotesCrypto.makeLockedNoteKey(password: password.text)
       }
     } catch {
       logFailure(error)
@@ -2004,7 +2005,7 @@ final class AppModel {
 
   /// The blob an open derives from, or nil when no open begins: one open per note, for the selected note's
   /// locked state alone.
-  private func beginOpen(_ id: String, _ generation: UInt) async -> Data? {
+  private func beginOpen(_ id: String, _ generation: UInt) async -> LockedNote? {
     guard let session, session.selected?.id == id, session.selected?.locked != nil,
       !session.opening.contains(id)
     else { return nil }
@@ -2027,7 +2028,7 @@ final class AppModel {
   /// A row that moved during the derivation is opened once more from the blob it moved to; moved again, the open
   /// ends with a sentence and the Unlock under it tries again.
   private func finishOpen(
-    _ id: String, from first: Data, with password: KeyPassword, _ generation: UInt
+    _ id: String, from first: LockedNote, with password: KeyPassword, _ generation: UInt
   ) async {
     var blob = first
     var end = OpenEnd.moved
@@ -2036,7 +2037,7 @@ final class AppModel {
       do {
         let deriving = blob
         opened = try await runCrypto {
-          try NotesCrypto.unlockLockedNote(deriving, id: id, password: password.text)
+          try NotesCrypto.unlockLockedNote(deriving, password: password.text)
         }
       } catch {
         logFailure(error)
@@ -2050,7 +2051,7 @@ final class AppModel {
         break
       }
       guard generation == routeGeneration else { return }
-      let stored: Data?
+      let stored: LockedNote?
       do {
         stored = try await lockedBlob(of: id)
       } catch {
@@ -2140,7 +2141,7 @@ final class AppModel {
     if keyring == .opens, session?.password == current {
       do {
         let key = try await runCrypto {
-          try NotesCrypto.makeLockedNoteKey(id: id, password: current)
+          try NotesCrypto.makeLockedNoteKey(password: current, toReseal: copy.blob)
         }
         guard generation == routeGeneration else { return nil }
         let sealed = try NotesCrypto.sealLockedNote(copy.text, key: key)
@@ -2176,7 +2177,7 @@ final class AppModel {
     return .opened
   }
 
-  private func lockedBlob(of id: String) async throws -> Data? {
+  private func lockedBlob(of id: String) async throws -> LockedNote? {
     guard let row = try await store.note(id: id), row.isLocked else { return nil }
     return row.blob
   }

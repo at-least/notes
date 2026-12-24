@@ -9,6 +9,10 @@ func cheapKeyring(masterKey: SymmetricKey, password: String) throws -> Data {
   try NotesCrypto.makeKeyring(masterKey: masterKey, password: password, iterations: 100)
 }
 
-func cheapLockedNoteKey(id: String, password: String) throws -> LockedNoteKey {
-  try NotesCrypto.makeLockedNoteKey(id: id, password: password, iterations: 100)
+func cheapLockedNoteKey(password: String) throws -> LockedNoteKey {
+  try NotesCrypto.makeLockedNoteKey(password: password, form: .note, iterations: 100)
+}
+
+func cheapLockedNoteKey(password: String, toReseal locked: LockedNote) throws -> LockedNoteKey {
+  try NotesCrypto.makeLockedNoteKey(password: password, form: locked.form, iterations: 100)
 }

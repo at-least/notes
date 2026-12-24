@@ -35,7 +35,7 @@ private func v(_ number: Int) -> SavedVersions {
 
 extension StoredNote {
   var text: String? { note?.text }
-  var blob: Data? { note?.blob }
+  var blob: LockedNote? { note?.blob }
   var isLocked: Bool { note?.isLocked == true }
   var isDeleted: Bool { body == .deleted }
   var isWaiting: Bool { waiting != .no }
@@ -314,7 +314,8 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 }
 
 @Test func aRefusedNoteIsNamedByItsTitleAndALockedOneByItsEditTime() throws {
-  let locked = makeNote(body: .living(.locked(Data([0x02]))))
+  let locked = makeNote(
+    body: .living(.locked(try makeLockedNote("secret", password: lockPassword).blob)))
   #expect(RefusedNote(makeNote(body: .living(.text("# Trip **plan**")))) == .titled("Trip plan"))
   #expect(RefusedNote(locked) == .locked(editedAt: locked.updatedAt))
   let now = locked.updatedAt + 2 * day
@@ -882,7 +883,7 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   let store = try await openStore(at: tempStoreURL("typed-into-locked"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
-  let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
+  let blob = try makeLockedNote("secret", password: lockPassword).blob
   try await lockNote(store, id, blob: blob, now: 1_700_000_000_000)
   let locked = try #require(try await store.storedNote(id: id))
   func typed(_ text: String, after copy: TypedCopy?) async throws -> TypedCopy {
@@ -944,7 +945,7 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   let sealed = Mutex("")
   let landed = try await store.sealPlainNote(id: id, now: 2) { text in
     sealed.withLock { $0 = text }
-    return try makeLockedNoteData(text, id: id, password: lockPassword).blob
+    return try makeLockedNote(text, password: lockPassword).blob
   }
   #expect(sealed.withLock { $0 } == "secret")
   let note = try #require(try await store.storedNote(id: id))
@@ -962,12 +963,13 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   let store = try await openStore(at: tempStoreURL("double-lock"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 100)
-  let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
+  let blob = try makeLockedNote("secret", password: lockPassword).blob
   try await lockNote(store, id, blob: blob, now: 200)
 
   let locked = try #require(try await store.storedNote(id: id))
+  let another = try makeLockedNote("another", password: lockPassword).blob
   #expect(
-    try await store.sealPlainNote(id: id, now: 300) { _ in Data([2, 9, 9]) }
+    try await store.sealPlainNote(id: id, now: 300) { _ in another }
       == .notPlain(locked: locked.note), "a press does not learn that the note is locked")
   #expect(try await store.storedNote(id: id) == locked)
   #expect(locked.blob == blob)
@@ -978,10 +980,10 @@ func aLockedBlobWriteLandsOnlyAgainstTheBlobTheRowHoldsAndNamesOnlyWhatItWrote()
   let store = try await openStore(at: tempStoreURL("blob-cas"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
-  let held = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
+  let held = try makeLockedNote("secret", password: lockPassword).blob
   try await lockNote(store, id, blob: held, now: 2)
-  let next = try makeLockedNoteData("rewrapped", id: id, password: lockPassword).blob
-  let stale = try makeLockedNoteData("typed before", id: id, password: lockPassword).blob
+  let next = try makeLockedNote("rewrapped", password: lockPassword).blob
+  let stale = try makeLockedNote("typed before", password: lockPassword).blob
 
   #expect(
     try await store.replaceLockedBlobs([BlobChange(id: id, expected: stale, blob: next)], now: 3)
@@ -1006,11 +1008,11 @@ func aRewrapAnswersTheLockedNotesItLeftAsTheyWereAndNoPlainOne() async throws {
   for id in [moved, kept, plain] {
     try await store.createNote(id: id, text: "secret", now: 1)
   }
-  let held = try makeLockedNoteData("secret", id: moved, password: lockPassword).blob
+  let held = try makeLockedNote("secret", password: lockPassword).blob
   try await lockNote(store, moved, blob: held, now: 2)
-  let other = try makeLockedNoteData("secret", id: kept, password: "earlier").blob
+  let other = try makeLockedNote("secret", password: "earlier").blob
   try await lockNote(store, kept, blob: other, now: 2)
-  let next = try makeLockedNoteData("secret", id: moved, password: "another").blob
+  let next = try makeLockedNote("secret", password: "another").blob
 
   let answer = try await store.rewrapLockedBlobsAnsweringTheOthers([
     BlobChange(id: moved, expected: held, blob: next)
@@ -1030,9 +1032,9 @@ func aRewrapAnswersTheLockedNotesItLeftAsTheyWereAndNoPlainOne() async throws {
   let store = try await openStore(at: tempStoreURL("blob-rewrap"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
-  let held = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
+  let held = try makeLockedNote("secret", password: lockPassword).blob
   try await lockNote(store, id, blob: held, now: 2)
-  let next = try makeLockedNoteData("secret", id: id, password: "another").blob
+  let next = try makeLockedNote("secret", password: "another").blob
 
   #expect(try await store.rewrapLockedBlobs([BlobChange(id: id, expected: next, blob: next)]) == [])
   let moved = try await store.rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: next)])
@@ -1101,7 +1103,7 @@ func aRewrapAnswersTheLockedNotesItLeftAsTheyWereAndNoPlainOne() async throws {
   for id in [withText, locked, tombstone] {
     try await store.createNote(id: id, text: "kept", now: 1)
   }
-  let blob = try makeLockedNoteData("kept", id: locked, password: lockPassword).blob
+  let blob = try makeLockedNote("kept", password: lockPassword).blob
   try await lockNote(store, locked, blob: blob, now: 2)
   #expect(
     try await answer(
@@ -1151,12 +1153,12 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
   let store = try await openStore(at: tempStoreURL("rewrap-waits"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
-  let held = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
+  let held = try makeLockedNote("secret", password: lockPassword).blob
   try await lockNote(store, id, blob: held, now: 2)
   let read = try #require(try await store.storedNote(id: id))
   try #require(try await answer(store, read, .keep(on: v(1), as: before)))
 
-  let next = try makeLockedNoteData("secret", id: id, password: "another").blob
+  let next = try makeLockedNote("secret", password: "another").blob
   try #require(
     try await store.rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: next)]).count == 1)
   #expect(try await store.storedNote(id: id)?.waiting == after)
@@ -1450,11 +1452,11 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
     "the note was put on both versions")
 
   var taken = [("a create", created.revision), ("a text write", edited.revision)]
-  let blob = try makeLockedNoteData("sealed", id: id, password: lockPassword).blob
+  let blob = try makeLockedNote("sealed", password: lockPassword).blob
   try await lockNote(store, id, blob: blob, now: 4)
   let locked = try #require(try await store.storedNote(id: id))
   taken.append(("a seal", locked.revision))
-  let next = try makeLockedNoteData("resealed", id: id, password: lockPassword).blob
+  let next = try makeLockedNote("resealed", password: lockPassword).blob
   try await setLockedBlob(store, id, from: blob, blob: next, now: 5)
   taken.append(("a new blob", try #require(try await store.storedNote(id: id)).revision))
   let deleted = try #require(try await store.deleteNote(id: id, now: 6))
@@ -1530,7 +1532,7 @@ func aPulledNoteTheStoreLacksIsInsertedOnTheRowsVersionAndEditTimeWithNothingWai
   let store = try await openStore(at: tempStoreURL("pulled-locked"))
   let fresh = testID()
   let known = try #require(try await store.storedNote(id: try uploadedNote(store, "known")))
-  let held = Data([2, 5])
+  let held = try makeLockedNote("secret", password: lockPassword).blob
 
   try await page(
     store,
@@ -1547,7 +1549,7 @@ func aPulledNoteTheStoreLacksIsInsertedOnTheRowsVersionAndEditTimeWithNothingWai
   let store = try await openStore(at: tempStoreURL("pulled-unlock"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
-  let blob = try makeLockedNoteData("secret", id: id, password: lockPassword).blob
+  let blob = try makeLockedNote("secret", password: lockPassword).blob
   try await lockNote(store, id, blob: blob, now: 2)
   #expect(
     try await answer(store, try #require(try await store.storedNote(id: id)), .accepted(on: v(2))))
@@ -1832,14 +1834,6 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
   #expect(
     "\(refusal)".contains("\(url.path) is of form \(form)"), "the open threw \(refusal)")
   #expect(try Data(contentsOf: url) == before)
-}
-
-@Test(.temporaryFolder) func aStoreNothingClosesIsRefusedOutsideAnExitTest() async throws {
-  let url = try tempStoreURL("no-exit-test")
-  let refusal = try await #require(throws: (any Error).self) {
-    _ = try await openStoreInExitTest(at: url)
-  }
-  #expect("\(refusal)".contains("write openStore(at:)"), "the open threw \(refusal)")
 }
 
 @Test func whatATestOpenedIsClosedBeforeItsFolderIsRemoved() async throws {

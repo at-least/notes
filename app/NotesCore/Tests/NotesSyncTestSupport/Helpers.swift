@@ -20,11 +20,18 @@ public func makeKeyringData(key: SymmetricKey, password: String) throws -> Data 
   try cheapKeyring(masterKey: key, password: password)
 }
 
-public func makeLockedNoteData(
-  _ text: String, id: String, password: String
-) throws -> (blob: Data, key: LockedNoteKey) {
-  let key = try cheapLockedNoteKey(id: id, password: password)
+public func makeLockedNote(_ text: String, password: String) throws -> (
+  blob: LockedNote, key: LockedNoteKey
+) {
+  let key = try cheapLockedNoteKey(password: password)
   return (try NotesCrypto.sealLockedNote(text, key: key), key)
+}
+
+/// The text of `locked` sealed anew under another password, as a password change does.
+public func reseal(_ locked: LockedNote, from old: String, to new: String) throws -> LockedNote {
+  try NotesCrypto.sealLockedNote(
+    NotesCrypto.unlockLockedNote(locked, password: old).text,
+    key: cheapLockedNoteKey(password: new, toReseal: locked))
 }
 
 /// The client's settings are fixed ones, so no sentence it makes depends on the machine's.
@@ -68,13 +75,15 @@ public func editNote(_ store: LocalStore, _ id: String, to text: String, now: In
   }
 }
 
-public func lockNote(_ store: LocalStore, _ id: String, blob: Data, now: Int) async throws {
+public func lockNote(_ store: LocalStore, _ id: String, blob: LockedNote, now: Int) async throws {
   guard try await store.sealPlainNote(id: id, now: now, seal: { _ in blob }).isSealed else {
     throw FixtureWriteRefused(description: "the fixture's seal of \(id) did not land")
   }
 }
 
-public func setLockedBlob(_ store: LocalStore, _ id: String, from old: Data, blob: Data, now: Int)
+public func setLockedBlob(
+  _ store: LocalStore, _ id: String, from old: LockedNote, blob: LockedNote, now: Int
+)
   async throws
 {
   guard

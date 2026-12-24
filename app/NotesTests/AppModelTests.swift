@@ -83,6 +83,7 @@ struct AppModelTests {
       "notes": notes, "keyringVersion": 0, "nextSeq": ids.count, "holdKeyringRead": false,
       "holdKeyringPut": false,
       "edits": Dictionary(uniqueKeysWithValues: ids.map { ($0, "edited") }),
+      "locks": [String: Any](),
     ]
     try JSONSerialization.data(withJSONObject: state).write(
       to: directory.appendingPathComponent("fake-server.json"))
@@ -352,7 +353,7 @@ struct AppModelTests {
     try await edit("typed more", into: id, of: model)
     try await allowWrites()
     let sealed = try NotesCrypto.sealLockedNote(
-      "typed", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "typed", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }.isSealed)
 
     try await edit("typed more!", into: id, of: model)
@@ -510,7 +511,7 @@ struct AppModelTests {
     }
     try await waitUntil("the press's end") { model.lockPress == nil }
     let blob = try #require(try await stored(id)?.blob, "the lock sealed nothing")
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw").text == landed)
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw").text == landed)
   }
 
   /// The moved keyring keeps the password, so the lock's own check passes and only the stale key stands before the seal.
@@ -827,7 +828,7 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await noted(model, "secret")
     let blob = try NotesCrypto.sealLockedNote(
-      "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "secret", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob }.isSealed)
 
     try await edit("secret, typed over the lock", into: id, of: model)
@@ -849,7 +850,7 @@ struct AppModelTests {
     let stubborn = try await noted(model, "sealed elsewhere")
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
       "sealed elsewhere",
-      key: NotesCrypto.makeLockedNoteKey(id: stubborn, password: "another password 12"))
+      key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
     try #require(
       try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere }.isSealed)
     let id = try await noted(model, "secret")
@@ -870,7 +871,7 @@ struct AppModelTests {
       try await stored(stubborn)?.blob == sealedElsewhere, "the note that does not open was written"
     )
     let moved = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(moved, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(moved, password: "pw2").text == "secret")
   }
 
   @Test
@@ -893,7 +894,7 @@ struct AppModelTests {
     #expect(model.attentionLine == named, "a change that left the note again named nothing")
 
     let sealedUnder = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: left.id, password: "pw3"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw3"))
     let sealedBefore = try #require(try await stored(left.id)?.blob)
     _ = try await otherStore().replaceLockedBlobs(
       [BlobChange(id: left.id, expected: sealedBefore, blob: sealedUnder)], now: left.updatedAt)
@@ -927,8 +928,8 @@ struct AppModelTests {
 
     let editedElsewhere = try NotesCrypto.sealLockedNote(
       "edited elsewhere",
-      key: NotesCrypto.makeLockedNoteKey(id: left.id, password: "another password 12"))
-    try await api.saveElsewhere(left.id, blob: editedElsewhere, updatedAt: left.updatedAt + 60_000)
+      key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
+    try await api.saveElsewhere(left.id, lock: editedElsewhere, updatedAt: left.updatedAt + 60_000)
 
     await model.syncNow()
     #expect(
@@ -957,7 +958,7 @@ struct AppModelTests {
     let stubborn = try await noted(model, "sealed elsewhere")
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
       "sealed elsewhere",
-      key: NotesCrypto.makeLockedNoteKey(id: stubborn, password: "another password 12"))
+      key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
     try #require(
       try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere }.isSealed)
     let id = try await noted(model, "secret")
@@ -1003,9 +1004,9 @@ struct AppModelTests {
     let blob = try #require(try await stored(id)?.blob)
     #expect(blob != sealedUnderOld)
     #expect(throws: (any Error).self) {
-      try NotesCrypto.unlockLockedNote(sealedUnderOld, id: id, password: "pw2")
+      try NotesCrypto.unlockLockedNote(sealedUnderOld, password: "pw2")
     }
-    _ = try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2")
+    _ = try NotesCrypto.unlockLockedNote(blob, password: "pw2")
   }
 
   @Test
@@ -1023,7 +1024,7 @@ struct AppModelTests {
 
     try await waitUntil("the kept commit's landing") { !model.hasPendingCommit }
     let blob = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
   }
 
   @Test
@@ -1040,7 +1041,7 @@ struct AppModelTests {
     await model.appBecameActive()
     try await waitUntil("the kept commit's landing") { !model.hasPendingCommit }
     let blob = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
   }
 
   @Test
@@ -1074,7 +1075,7 @@ struct AppModelTests {
     #expect(!model.hasPendingCommit)
     #expect(try await keyringVersion() == 3)
     let blob = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw3").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw3").text == "secret")
   }
 
   @Test
@@ -1086,7 +1087,7 @@ struct AppModelTests {
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
-      "arrives sealed", key: NotesCrypto.makeLockedNoteKey(id: arriving, password: "pw"))
+      "arrives sealed", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     await line.beforeNextKeyringPut {
       _ = try await otherStore().sealPlainNote(id: arriving, now: 1) { _ in sealedElsewhere }
     }
@@ -1113,7 +1114,7 @@ struct AppModelTests {
     let stubborn = try await noted(model, "sealed elsewhere")
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
       "sealed elsewhere",
-      key: NotesCrypto.makeLockedNoteKey(id: stubborn, password: "another password 12"))
+      key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
     try #require(
       try await otherStore().sealPlainNote(id: stubborn, now: 1) { _ in sealedElsewhere }.isSealed)
     let id = try await noted(model, "secret")
@@ -1415,7 +1416,7 @@ struct AppModelTests {
     try await locked(model, id: id)
     let sealed = try #require(try await stored(id)?.blob)
     let elsewhere = try NotesCrypto.sealLockedNote(
-      "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "another password 12"))
+      "secret", key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
     await model.openLockedNote(id: id)
     #expect(model.isOpen(id))
     _ = try await otherStore().replaceLockedBlobs(
@@ -1445,7 +1446,7 @@ struct AppModelTests {
     try await locked(model, id: id)
     let sealed = try #require(try await stored(id)?.blob)
     let elsewhere = try NotesCrypto.sealLockedNote(
-      "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "another password 12"))
+      "secret", key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
     await model.openLockedNote(id: id)
     #expect(model.isOpen(id))
     _ = try await otherStore().replaceLockedBlobs(
@@ -1522,7 +1523,7 @@ struct AppModelTests {
     try await waitUntil("the press's end") { model.lockPress == nil }
     #expect(model.lockSheet == nil, "the password that opened one note stood in for the session's")
     let blob = try #require(try await stored(plain)?.blob, "the press sealed nothing")
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: plain, password: "pw2").text == "plain")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "plain")
   }
 
   @Test
@@ -1538,7 +1539,7 @@ struct AppModelTests {
     #expect(model.isOpen(left.id))
     let moved = try #require(try await stored(left.id)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(moved, id: left.id, password: "pw2").text
+      try NotesCrypto.unlockLockedNote(moved, password: "pw2").text
         == "sealed elsewhere")
     #expect(model.attentionLine == nil, "the left-notes sentence outlived the last left note")
     #expect(model.isOpen(left.id))
@@ -1549,7 +1550,7 @@ struct AppModelTests {
     try await edit("edited after the move", into: left.id, of: model)
     let edited = try #require(try await stored(left.id)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(edited, id: left.id, password: "pw2").text
+      try NotesCrypto.unlockLockedNote(edited, password: "pw2").text
         == "edited after the move",
       "the open copy went on sealing under the old password")
   }
@@ -1589,7 +1590,7 @@ struct AppModelTests {
     let masterKey = try #require(try keychain.masterKey())
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
       "sealed elsewhere",
-      key: NotesCrypto.makeLockedNoteKey(id: id, password: "another password 12"))
+      key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
     try #require(
       try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedElsewhere }.isSealed)
     // Made before the open starts: each derivation here would hold the main actor past the open's.
@@ -1632,7 +1633,7 @@ struct AppModelTests {
     try await api.replaceKeyring(
       with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw2"))
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw2"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
     try #require(
       try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedElsewhere }.isSealed)
     model.select(nil)
@@ -1677,7 +1678,7 @@ struct AppModelTests {
     try await locked(model, id: id)
     let sealedAt = try #require(try await stored(id)?.updatedAt)
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
-      "arrives sealed", key: NotesCrypto.makeLockedNoteKey(id: arriving, password: "pw"))
+      "arrives sealed", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     await line.beforeNextKeyringPut {
       _ = try await otherStore().sealPlainNote(id: arriving, now: 1) { _ in sealedElsewhere }
     }
@@ -2253,7 +2254,7 @@ struct AppModelTests {
     #expect(model.noteStoreFailure == nil)
     #expect(model.detail?.text == "typed more!")
     let written = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(written, id: id, password: "pw").text == "typed more!")
+    #expect(try NotesCrypto.unlockLockedNote(written, password: "pw").text == "typed more!")
   }
 
   @Test
@@ -2269,7 +2270,7 @@ struct AppModelTests {
     try await edit("typed more", into: id, of: model)
     try await allowWrites()
     let elsewhere = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(
       try await otherStore().replaceLockedBlobs(
         [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
@@ -2292,13 +2293,13 @@ struct AppModelTests {
     let id = UUID().uuidString.lowercased()
     try await otherStore().createNote(id: id, text: "secret", now: 1)
     let before = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in before }.isSealed)
     await model.syncNow()
     try #require(model.notes.map(\.id) == [id])
 
     let moved = try NotesCrypto.sealLockedNote(
-      "moved meanwhile", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "moved meanwhile", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
 
     // The selection reads the row in its own step; the derivation waits for the main actor, which this test holds
     // until the row has moved.
@@ -2618,11 +2619,18 @@ struct AppModelTests {
     #expect(copiedTexts(model) == ["A, phone"])
   }
 
+  /// What the server's row of `id` holds of a locked note, nil where it holds none.
+  private func uploadedLock(_ id: String) async throws -> LockedNote? {
+    guard let blob = await api.row(id)?.blob, NotesCrypto.isLockedNote(blob) else { return nil }
+    return try NotesCrypto.decryptLockedNote(
+      blob, id: id, key: try #require(try keychain.masterKey()))
+  }
+
   /// Locks `id` on the server under this account's password with `text` in it, as another device does.
-  private func lockElsewhere(_ id: String, _ text: String) async throws -> Data {
+  private func lockElsewhere(_ id: String, _ text: String) async throws -> LockedNote {
     let blob = try NotesCrypto.sealLockedNote(
-      text, key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try await api.saveElsewhere(id, blob: blob, updatedAt: millisecondsSince1970())
+      text, key: NotesCrypto.makeLockedNoteKey(password: "pw"))
+    try await api.saveElsewhere(id, lock: blob, updatedAt: millisecondsSince1970())
     return blob
   }
 
@@ -2674,7 +2682,7 @@ struct AppModelTests {
     let other = try await noted(model, "other")
     let id = try await noted(model, "A")
     let blob = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob }.isSealed)
     try await refuseReadsOfTheListOnceARowIsMade(spoiling: other)
 
@@ -2727,7 +2735,7 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await noted(model, "A")
     await model.syncNow()
-    var blob: Data?
+    var blob: LockedNote?
     switch lost {
     case .locked:
       blob = try await lockElsewhere(id, "from elsewhere")
@@ -2860,7 +2868,7 @@ struct AppModelTests {
     // Sent, or the press would tell of a copy a push may have made
     await model.syncNow()
     let blob = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw2"))
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
     try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob }.isSealed)
     if isTypedInto { try await edit("secret, typed on", into: id, of: model) }
@@ -2888,7 +2896,7 @@ struct AppModelTests {
     guard let blob = try await stored(id)?.blob else {
       throw DidNot("the row of \(id) is not locked")
     }
-    return try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw").text
+    return try NotesCrypto.unlockLockedNote(blob, password: "pw").text
   }
 
   private func openLocked(_ model: AppModel, _ text: String) async throws -> String {
@@ -2982,7 +2990,8 @@ struct AppModelTests {
   /// answered act lets the edit and the press go on.
   private func pressLockAsAnotherDevicesLockArrives(
     _ press: LockOfTypedText = .pressedAfterTheKey
-  ) async throws -> (model: AppModel, id: String, lockedElsewhere: Data, release: () -> Void) {
+  ) async throws -> (model: AppModel, id: String, lockedElsewhere: LockedNote, release: () -> Void)
+  {
     var model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let id = try await noted(model, "A")
     await model.syncNow()
@@ -3262,7 +3271,7 @@ struct AppModelTests {
     switch row {
     case .holdsAnotherBlob:
       let elsewhere = try NotesCrypto.sealLockedNote(
-        "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+        "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
       let sealed = try #require(try await stored(id)?.blob)
       _ = try await otherStore().replaceLockedBlobs(
         [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
@@ -3291,7 +3300,7 @@ struct AppModelTests {
     let id = try await openLocked(model, "secret")
     let sealed = try #require(try await stored(id)?.blob)
     let elsewhere = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(
       try await otherStore().replaceLockedBlobs(
         [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
@@ -3397,11 +3406,14 @@ struct AppModelTests {
     let key = try #require(try keychain.masterKey())
     try await api.saveElsewhere(
       other, blob: NotesCrypto.encryptNote("other, phone", id: other, key: key), updatedAt: 1)
-    try await api.saveElsewhere(
-      id,
-      blob: isOpenLockedNote
-        ? try #require(try await stored(id)?.blob) : NotesCrypto.encryptNote("A", id: id, key: key),
-      updatedAt: millisecondsSince1970())
+    if isOpenLockedNote {
+      try await api.saveElsewhere(
+        id, lock: try #require(try await stored(id)?.blob), updatedAt: millisecondsSince1970())
+    } else {
+      try await api.saveElsewhere(
+        id, blob: NotesCrypto.encryptNote("A", id: id, key: key),
+        updatedAt: millisecondsSince1970())
+    }
     await model.syncNow()
     try #require(try await stored(other)?.text == "other, phone")
     #expect(editor.words != nil, "a sync that leaves the editor in place broke off the composing")
@@ -3644,14 +3656,14 @@ struct AppModelTests {
     defer { keychain.delete() }
     let id = try await noted(try await launched(), "secret")
     let before = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in before }.isSealed)
     let model = try await relaunched()
     model.select(id)
     await model.settled()
     try #require(model.detail?.lockedLine?.isWorking == false, "the detail is no prompt")
     let moved = try NotesCrypto.sealLockedNote(
-      "moved meanwhile", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "moved meanwhile", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
 
     let other = try await otherStore()
     let open = Task { await model.openLockedNote(id: id, password: "pw") }
@@ -3688,7 +3700,7 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await noted(model, "secret")
     let sealed = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }.isSealed)
     model.select(nil)
     await model.settled()
@@ -3711,7 +3723,7 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await noted(model, "secret")
     let sealed = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }.isSealed)
     model.select(nil)
     await model.settled()
@@ -3836,8 +3848,8 @@ struct AppModelTests {
     try #require(try await stored(id)?.isLocked == false, "the pull did not unlock the row")
     try await api.saveElsewhere(
       id,
-      blob: NotesCrypto.sealLockedNote(
-        "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw")),
+      lock: NotesCrypto.sealLockedNote(
+        "secret", key: NotesCrypto.makeLockedNoteKey(password: "pw")),
       updatedAt: millisecondsSince1970() + 120_000)
     await model.syncNow()
 
@@ -3878,7 +3890,7 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await noted(model, "secret")
     let sealed = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }.isSealed)
     model.select(nil)
     await model.settled()
@@ -3960,7 +3972,7 @@ struct AppModelTests {
     #expect(model.isOpen(left.id))
     let sealedBefore = try #require(try await stored(left.id)?.blob)
     let moved = try NotesCrypto.sealLockedNote(
-      "moved elsewhere", key: NotesCrypto.makeLockedNoteKey(id: left.id, password: "pw2"))
+      "moved elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
     _ = try await otherStore().replaceLockedBlobs(
       [BlobChange(id: left.id, expected: sealedBefore, blob: moved)], now: 1)
 
@@ -4171,7 +4183,7 @@ struct AppModelTests {
     let row = try #require(try await stored(id))
     #expect(row.text == nil, "an open copy's edit was stored as text")
     let blob = try #require(row.blob, "the open copy's edit left no blob")
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw").text == "two")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw").text == "two")
   }
 
   @Test
@@ -4184,7 +4196,7 @@ struct AppModelTests {
     #expect(model.isOpen(id))
     let sealed = try #require(try await stored(id)?.blob)
     let elsewhere = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     #expect(
       try await otherStore().replaceLockedBlobs(
         [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
@@ -4214,7 +4226,7 @@ struct AppModelTests {
     #expect(model.isOpen(kept))
     let sealed = try #require(try await stored(replaced)?.blob)
     let elsewhere = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(id: replaced, password: "pw"))
+      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     _ = try await otherStore().replaceLockedBlobs(
       [BlobChange(id: replaced, expected: sealed, blob: elsewhere)], now: 1)
 
@@ -4229,7 +4241,7 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await noted(model, "secret")
     let blob = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in blob }.isSealed)
 
     await model.syncNow()
@@ -4386,7 +4398,7 @@ struct AppModelTests {
     #expect(model.changeForm?.failure == nil)
     #expect(try await keyringVersion() == 2)
     let blob = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
   }
 
   @Test
@@ -4421,7 +4433,7 @@ struct AppModelTests {
     #expect(model.isOpen(id), "the first edit after the change closed the copy")
     let blob = try #require(try await stored(id)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text
+      try NotesCrypto.unlockLockedNote(blob, password: "pw2").text
         == "edited after the change")
   }
 
@@ -4466,7 +4478,7 @@ struct AppModelTests {
     try await waitUntil("the second press's end") { try await stored(id)?.isLocked == true }
     let blob = try #require(try await stored(id)?.blob)
     #expect(
-      (try? NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text) == "secret",
+      (try? NotesCrypto.unlockLockedNote(blob, password: "pw2").text) == "secret",
       "the press before put the old password back")
   }
 
@@ -4486,7 +4498,7 @@ struct AppModelTests {
     await model.syncNow()
     #expect(model.detail == .lockedLook(LockedLine()))
     let blob = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
   }
 
   /// The seal's write waits for the store as the record takes the new password.
@@ -4510,7 +4522,7 @@ struct AppModelTests {
     try await readTheListAgain(spoiled: other)
     let blob = try #require(try await stored(id)?.blob, "the press sealed nothing")
     #expect(
-      (try? NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text) == "secret",
+      (try? NotesCrypto.unlockLockedNote(blob, password: "pw2").text) == "secret",
       "the note stays locked under the old password")
     #expect(model.attentionLine == nil)
     #expect(model.lockPress == nil)
@@ -4533,7 +4545,7 @@ struct AppModelTests {
     let elsewhere = try await noted(model, "sealed elsewhere")
     let id = try await noted(model, "secret")
     let sealed = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: elsewhere, password: "pw2"))
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
     let masterKey = try #require(try keychain.masterKey())
     let changed = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "pw2")
     if dropped == .asStale {
@@ -4581,7 +4593,7 @@ struct AppModelTests {
     try await waitUntil("the press's end") { model.lockPress == nil }
     #expect(model.lockSheet == nil, "the session went on holding the old password")
     let blob = try #require(try await stored(id)?.blob, "the press sealed nothing")
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
   }
 
   @Test
@@ -4600,7 +4612,7 @@ struct AppModelTests {
     try await waitUntil("the press's end") { model.lockPress == nil }
     #expect(model.lockSheet == nil, "the session went on holding the old password")
     let blob = try #require(try await stored(id)?.blob, "the press sealed nothing")
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
   }
 
   @Test
@@ -4620,7 +4632,7 @@ struct AppModelTests {
     try #require(!model.hasPendingCommit)
     for note in [sealedBefore, id] {
       let blob = try #require(try await stored(note)?.blob)
-      #expect((try? NotesCrypto.unlockLockedNote(blob, id: note, password: "pw2")) != nil)
+      #expect((try? NotesCrypto.unlockLockedNote(blob, password: "pw2")) != nil)
     }
     #expect(model.attentionLine == nil, "a note on the new password is named as left on another")
   }
@@ -4633,7 +4645,7 @@ struct AppModelTests {
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
     let sealedElsewhere = try NotesCrypto.sealLockedNote(
-      "arrives sealed", key: NotesCrypto.makeLockedNoteKey(id: arriving, password: "pw"))
+      "arrives sealed", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     await line.beforeNextKeyringPut {
       _ = try await otherStore().sealPlainNote(id: arriving, now: 1) { _ in sealedElsewhere }
     }
@@ -4642,7 +4654,7 @@ struct AppModelTests {
     #expect(model.changeForm?.failure == nil)
     let moved = try #require(try await stored(arriving)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(moved, id: arriving, password: "pw2").text
+      try NotesCrypto.unlockLockedNote(moved, password: "pw2").text
         == "arrives sealed")
   }
 
@@ -4676,7 +4688,7 @@ struct AppModelTests {
     try #require(await api.row(neverUploaded) == nil, "the row reached the server")
     #expect(!model.isOpen(uploaded), "the lock left a copy open")
     #expect(!model.isOpen(neverUploaded), "the lock left a copy open")
-    var blobs: [Data] = []
+    var blobs: [LockedNote] = []
     for id in [uploaded, neverUploaded] {
       blobs.append(try #require(try await stored(id)?.blob))
     }
@@ -5092,7 +5104,7 @@ struct AppModelTests {
     await first.value
     #expect(model.changeForm?.isShown == false, "the first change did not finish")
     let blob = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
   }
 
   @Test
@@ -5111,7 +5123,7 @@ struct AppModelTests {
     #expect(model.attentionLine == nil, "a change of the ended session named a note in the new one")
     let blob = try #require(try await stored(id)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw").text == "secret",
+      try NotesCrypto.unlockLockedNote(blob, password: "pw").text == "secret",
       "a change of the ended session re-wrapped the note")
   }
 
@@ -5132,7 +5144,7 @@ struct AppModelTests {
     #expect(
       try await stored(future)?.blob == unreadable, "the row this build cannot read was written")
     let moved = try #require(try await stored(id)?.blob)
-    #expect(try NotesCrypto.unlockLockedNote(moved, id: id, password: "pw2").text == "secret")
+    #expect(try NotesCrypto.unlockLockedNote(moved, password: "pw2").text == "secret")
   }
 
   @Test
@@ -5145,7 +5157,7 @@ struct AppModelTests {
     #expect(model.isOpen(id))
     let sealed = try #require(try await stored(id)?.blob)
     let elsewhere = try NotesCrypto.sealLockedNote(
-      "edited elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "edited elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(
       try await otherStore().replaceLockedBlobs(
         [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
@@ -5154,7 +5166,7 @@ struct AppModelTests {
     #expect(await change(model, current: "pw", new: "pw2"))
     let moved = try #require(try await stored(id)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(moved, id: id, password: "pw2").text == "edited elsewhere",
+      try NotesCrypto.unlockLockedNote(moved, password: "pw2").text == "edited elsewhere",
       "the change sealed a stale copy's text over another device's edit")
   }
 
@@ -5166,7 +5178,7 @@ struct AppModelTests {
     let id = try await openLocked(model, "typed here")
     let sealed = try #require(try await stored(id)?.blob)
     let elsewhere = try NotesCrypto.sealLockedNote(
-      "edited elsewhere", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "edited elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     await line.beforeNextKeyringPut {
       _ = try await otherStore().replaceLockedBlobs(
         [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
@@ -5177,7 +5189,7 @@ struct AppModelTests {
     try await edit("typed here, and on", into: id, of: model)
     let blob = try #require(try await stored(id)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "edited elsewhere")
+      try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "edited elsewhere")
   }
 
   @Test
@@ -5198,7 +5210,7 @@ struct AppModelTests {
     #expect(model.isOpen(id), "the first edit after the change closed the note")
     let blob = try #require(try await stored(id)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(blob, id: id, password: "pw2").text == "secret, typed on")
+      try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret, typed on")
   }
 
   @Test
@@ -5258,7 +5270,7 @@ struct AppModelTests {
     try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
     for row in arriving {
       let sealed = try NotesCrypto.sealLockedNote(
-        "arrives", key: NotesCrypto.makeLockedNoteKey(id: row, password: "pw"))
+        "arrives", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
       try #require(try await otherStore().sealPlainNote(id: row, now: 1) { _ in sealed }.isSealed)
     }
     try await api.replaceKeyring(
@@ -5272,7 +5284,7 @@ struct AppModelTests {
     for row in arriving {
       let blob = try #require(try await stored(row)?.blob)
       do {
-        _ = try NotesCrypto.unlockLockedNote(blob, id: row, password: "pw")
+        _ = try NotesCrypto.unlockLockedNote(blob, password: "pw")
         underOld += 1
       } catch NotesCrypto.Error.authenticationFailed {}
     }
@@ -5696,6 +5708,7 @@ struct AppModelTests {
     ),
     (Message.tryAgain, "Try Again"),
     (Message.lockedNote, "Locked Note"),
+    (Message.lockedConflictedCopy, "Locked Conflicted Copy"),
     (
       Message.changePasswordNeedsSetup, "Notes has no password yet. Create one in the Notes window."
     ),
@@ -5716,7 +5729,7 @@ struct AppModelTests {
     let id = UUID().uuidString.lowercased()
     try await otherStore().createNote(id: id, text: "secret", now: 1)
     let sealedUnderOld = try NotesCrypto.sealLockedNote(
-      "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "secret", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(
       try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealedUnderOld }.isSealed)
     var arriving: [String] = []
@@ -5730,7 +5743,7 @@ struct AppModelTests {
     await line.beforeNextKeyringPut {
       for row in arrivals {
         let sealed = try NotesCrypto.sealLockedNote(
-          "arrives", key: NotesCrypto.makeLockedNoteKey(id: row, password: "pw"))
+          "arrives", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
         _ = try await otherStore().sealPlainNote(id: row, now: 1) { _ in sealed }
       }
     }
@@ -5750,7 +5763,7 @@ struct AppModelTests {
     for row in [id] + arriving {
       let blob = try #require(try await stored(row)?.blob)
       #expect(
-        (try? NotesCrypto.unlockLockedNote(blob, id: row, password: "pw3")) != nil,
+        (try? NotesCrypto.unlockLockedNote(blob, password: "pw3")) != nil,
         "a note the landing moved was left behind by the change pressed meanwhile")
     }
     #expect(model.attentionLine == nil)
@@ -5763,14 +5776,14 @@ struct AppModelTests {
     let id = UUID().uuidString.lowercased()
     try await otherStore().createNote(id: id, text: "secret", now: 1)
     let sealed = try NotesCrypto.sealLockedNote(
-      "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      "secret", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }.isSealed)
     let arriving = UUID().uuidString.lowercased()
     try await otherStore().createNote(id: arriving, text: "arrives sealed", now: 1)
     await model.syncNow()
-    try #require(await api.row(id)?.blob == sealed, "the locked note never reached the server")
+    try #require(try await uploadedLock(id) == sealed, "the locked note never reached the server")
     let arrivingSealed = try NotesCrypto.sealLockedNote(
-      "arrives sealed", key: NotesCrypto.makeLockedNoteKey(id: arriving, password: "pw"))
+      "arrives sealed", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     await line.beforeNextKeyringPut {
       _ = try await otherStore().sealPlainNote(id: arriving, now: 1) { _ in arrivingSealed }
     }
@@ -5779,11 +5792,11 @@ struct AppModelTests {
     let moved = try #require(try await stored(id)?.blob)
     let settled = try #require(try await stored(arriving)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(settled, id: arriving, password: "pw2").text
+      try NotesCrypto.unlockLockedNote(settled, password: "pw2").text
         == "arrives sealed")
     try await waitUntil("the moved notes' push") {
-      let pushed = await api.row(id)?.blob
-      let pushedArrival = await api.row(arriving)?.blob
+      let pushed = try await uploadedLock(id)
+      let pushedArrival = try await uploadedLock(arriving)
       return pushed == moved && pushedArrival == settled
     }
   }
@@ -5849,8 +5862,8 @@ struct AppModelTests {
     let left = try await leftByAChange(model)
     await model.syncNow()
     let rewrapped = try NotesCrypto.sealLockedNote(
-      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: left.id, password: "pw2"))
-    try await api.saveElsewhere(left.id, blob: rewrapped, updatedAt: left.updatedAt)
+      "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
+    try await api.saveElsewhere(left.id, lock: rewrapped, updatedAt: left.updatedAt)
 
     await model.syncNow()
     #expect(try await stored(left.id)?.blob == rewrapped, "the pull did not take the rewrap")
@@ -5866,14 +5879,14 @@ struct AppModelTests {
     case damaged
   }
 
-  private func rowLockedByALaterBuild(_ id: String, text: String) async throws -> Data {
+  private func rowLockedByALaterBuild(_ id: String, text: String) async throws -> LockedNote {
     let sealed = try NotesCrypto.sealLockedNote(
-      text, key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
+      text, key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     let sealedByStore = try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }
     guard sealedByStore.isSealed else { throw DidNot("the store did not seal the row") }
-    let unreadable = sealed.prefix(60)
+    let unreadable = try LockedNote(bytes: sealed.bytes.prefix(60))
     try await exec(
-      "UPDATE notes SET blob = X'\(unreadable.map { paddedHex(Int($0), 2) }.joined())' WHERE id = '\(id)'"
+      "UPDATE notes SET blob = X'\(unreadable.bytes.map { paddedHex(Int($0), 2) }.joined())' WHERE id = '\(id)'"
     )
     return unreadable
   }

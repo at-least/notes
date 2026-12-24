@@ -9,13 +9,23 @@ import Testing
 
 private let key = NotesCrypto.makeMasterKey()
 private let noteID = "aaaaaaaa-0000-4000-8000-000000000000"
-private let lockHere = Data([2, 9, 9])
-private let lockThere = Data([2, 8, 8])
+private var lockHere: LockedNote {
+  get throws { try LockedNote(bytes: Data([0x03, 9])) }
+}
+private var lockThere: LockedNote {
+  get throws { try LockedNote(bytes: Data([0x03, 8])) }
+}
 
 private func sealed(_ text: String, id: String = noteID, under key: SymmetricKey = key) throws
   -> NoteContent
 {
   .live(try NotesCrypto.encryptNote(text, id: id, key: key))
+}
+
+private func sealed(_ locked: LockedNote, id: String = noteID, under key: SymmetricKey = key) throws
+  -> NoteContent
+{
+  .live(try NotesCrypto.encryptLockedNote(locked, id: id, key: key))
 }
 
 private func note(
@@ -85,13 +95,13 @@ func aRowStandsToABaseByEachEpochsNumber(
 
 @Test(arguments: [Waiting.no, .lost, .rewrapped])
 func aNoteWithNoEditTakesANewerRowAndGoesWithADeletedOne(_ waiting: Waiting) throws {
-  for body: StoredNote.Body in [.living(.text("here")), .living(.locked(lockHere))] {
+  for body: StoredNote.Body in try [.living(.text("here")), .living(.locked(lockHere))] {
     let read = note(body, waiting)
     #expect(
       try met(read, by: row(newer, sealed("there")))
         == Decided(edit: .take(.text("there"), on: newer, editedAt: 55)))
     #expect(
-      try met(read, by: row(newer, .live(lockThere)))
+      try met(read, by: row(newer, sealed(lockThere)))
         == Decided(edit: .take(.locked(lockThere), on: newer, editedAt: 55)))
     #expect(try met(read, by: row(newer, .deleted)) == Decided(edit: .remove))
   }
@@ -99,7 +109,7 @@ func aNoteWithNoEditTakesANewerRowAndGoesWithADeletedOne(_ waiting: Waiting) thr
 
 /// It goes up as the version it is. The text sealed under another password is none, so it goes up as a save.
 @Test func aNoteWithNoEditStaysAndGoesUpAgainWhereTheServerWentBack() throws {
-  for content in [try sealed("an older text"), .deleted, .live(lockThere)] {
+  for content in [try sealed("an older text"), .deleted, try sealed(lockThere)] {
     for waiting: Waiting in [.no, .lost] {
       #expect(
         try met(note(waiting), by: row(older, content))
@@ -132,7 +142,7 @@ func theSameContentOnBothSidesStandsOnTheRowsVersions(
     try met(note(waiting), by: row(versions, sealed("here")))
       == Decided(edit: .stand(on: versions)))
   #expect(
-    try met(note(.living(.locked(lockHere)), waiting), by: row(versions, .live(lockHere)))
+    try met(note(.living(.locked(lockHere)), waiting), by: row(versions, sealed(lockHere)))
       == Decided(edit: .stand(on: versions)))
 }
 
@@ -154,7 +164,7 @@ func twoTextsStayTheRowsInACopyDatedByIt(
 func aLivingNoteStaysOverADeletedRow(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
-  for body: StoredNote.Body in [.living(.text("here")), .living(.locked(lockHere))] {
+  for body: StoredNote.Body in try [.living(.text("here")), .living(.locked(lockHere))] {
     #expect(
       try met(note(body, waiting), by: row(versions, .deleted))
         == Decided(edit: .keep(on: both, as: .edited)))
@@ -170,7 +180,7 @@ func aWaitingDeleteTakesALivingRowAndEndsAtADeletedOne(
     try met(read, by: row(versions, sealed("there")))
       == Decided(edit: .take(.text("there"), on: versions, editedAt: 55)))
   #expect(
-    try met(read, by: row(versions, .live(lockThere)))
+    try met(read, by: row(versions, sealed(lockThere)))
       == Decided(edit: .take(.locked(lockThere), on: versions, editedAt: 55)))
   #expect(try met(read, by: row(versions, .deleted)) == Decided(edit: .remove))
 }
@@ -180,7 +190,7 @@ func aTextMeetingALockTakesItAndGoesIntoACopy(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
   #expect(
-    try met(note(.living(.text("# Trip\nhere")), waiting), by: row(versions, .live(lockThere)))
+    try met(note(.living(.text("# Trip\nhere")), waiting), by: row(versions, sealed(lockThere)))
       == Decided(
         edit: .take(.locked(lockThere), on: versions, editedAt: 55),
         copy: ConflictCopy(
@@ -204,12 +214,24 @@ func aLockMeetingATextStaysAndTheTextGoesIntoACopyNamedByItself(
           editedAt: 55, met: versions)))
 }
 
+@Test(arguments: meetings)
+func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
+  waiting: Waiting, versions: SavedVersions, both: SavedVersions
+) throws {
+  #expect(
+    try met(note(.living(.locked(lockHere)), waiting), by: row(versions, sealed(lockThere)))
+      == Decided(
+        edit: .keep(on: both, as: .edited),
+        copy: ConflictCopy(
+          id: "copy", content: .locked(lockThere.asConflictCopy()), editedAt: 55, met: versions)))
+}
+
 /// Read before what the row's content or its versions say: the text may have been typed on since.
 @Test func aRowThatHoldsABlobThisDeviceSentIsItsOwnSave() throws {
   let blob = try NotesCrypto.encryptNote("typed first", id: noteID, key: key)
   let sent = [SentHash(of: Data([1])), SentHash(of: blob)]
   let bodies: [StoredNote.Body] = [
-    .living(.text("typed on")), .living(.locked(lockHere)), .deleted,
+    .living(.text("typed on")), try .living(.locked(lockHere)), .deleted,
   ]
   for body in bodies {
     for waiting: Waiting in [.edited, .rewrapped, .lost] {
@@ -254,10 +276,13 @@ func aLockMeetingATextStaysAndTheTextGoesIntoACopyNamedByItself(
 
 @Test func aRowTheKeyCannotOpenEndsTheSyncWhereItsContentIsTakenOrCompared() throws {
   let refusal = SyncEnd.undecryptable(id: noteID, versions: newer, editedAt: 55)
+  let ofAnotherKind = try NotesCrypto.encryptNote("there", id: noteID, key: key).dropFirst()
   for unreadable in [
     try sealed("there", under: NotesCrypto.makeMasterKey()), try sealed("there", id: "another-id"),
+    try sealed(lockThere, under: NotesCrypto.makeMasterKey()),
+    try sealed(lockThere, id: "another-id"), .live(Data([0x02]) + ofAnotherKind),
   ] {
-    for read in [note(), note(.deleted), note(.no), note(.living(.locked(lockHere)))] {
+    for read in try [note(), note(.deleted), note(.no), note(.living(.locked(lockHere)))] {
       #expect(throws: refusal) { try met(read, by: row(newer, unreadable)) }
     }
     #expect(throws: refusal) { try pulled([], row(newer, unreadable)) }
@@ -278,7 +303,7 @@ func aLockMeetingATextStaysAndTheTextGoesIntoACopyNamedByItself(
     try pulled([], row(newer, sealed("there")))
       == [.insert(id: noteID, .text("there"), base: newer, editedAt: 55)])
   #expect(
-    try pulled([], row(newer, .live(lockThere)))
+    try pulled([], row(newer, sealed(lockThere)))
       == [.insert(id: noteID, .locked(lockThere), base: newer, editedAt: 55)])
 }
 
@@ -308,9 +333,11 @@ func aLockMeetingATextStaysAndTheTextGoesIntoACopyNamedByItself(
 
 @Test func aNoteGoesUpAsWhatItIs() throws {
   #expect(try SyncDecisions.wireContent(of: note(.deleted), key: key) == .deleted)
-  #expect(
-    try SyncDecisions.wireContent(of: note(.living(.locked(lockHere))), key: key)
-      == .live(lockHere))
+  guard
+    case .live(let lockedBlob) = try SyncDecisions.wireContent(
+      of: note(.living(.locked(lockHere))), key: key)
+  else { throw DidNot("a locked note's push sent no blob") }
+  #expect(try NotesCrypto.decryptLockedNote(lockedBlob, id: noteID, key: key) == lockHere)
   guard case .live(let blob) = try SyncDecisions.wireContent(of: note(), key: key) else {
     throw DidNot("a plain note's push sent no blob")
   }

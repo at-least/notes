@@ -198,8 +198,8 @@ import Testing
   let (store, sync) = try await makeClient(fake: fake, key: key)
 
   let id = testID()
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-  await fake.saveElsewhere(id: id, blob: blob)
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
+  try await fake.saveElsewhere(id: id, lock: blob, key: key)
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
@@ -211,7 +211,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   #expect(await fake.putCalls().isEmpty)
   let row = try #require(await fake.row(id: id))
-  #expect(row.blob == blob)
+  #expect(try await fake.lock(id: id, key: key) == blob)
   #expect(row.saveNumber == 1)
 }
 
@@ -223,10 +223,10 @@ import Testing
   try await store.createNote(id: id, text: "secret", now: 1)
   try await store.createNote(id: other, text: "plain", now: 2)
   try await store.createNote(id: third, text: "third", now: 2)
-  let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 3)
 
-  let (relock, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (relock, _) = try makeLockedNote("secret", password: "lock password 12")
   #expect(try await !store.sealPlainNote(id: id, now: 4) { _ in relock }.isSealed)
   #expect(
     try await store.replaceLockedBlobs(
@@ -234,10 +234,10 @@ import Testing
     ).isEmpty)
   #expect(try await store.note(id: other)?.text == "plain")
 
-  let (thirdBlob, _) = try makeLockedNoteData("third", id: third, password: "lock password 12")
+  let (thirdBlob, _) = try makeLockedNote("third", password: "lock password 12")
   try await lockNote(store, third, blob: thirdBlob, now: 3)
-  let (rewrapped, _) = try makeLockedNoteData("rewrapped", id: id, password: "lock password 12")
-  let (seal, _) = try makeLockedNoteData("third", id: third, password: "lock password 12")
+  let (rewrapped, _) = try makeLockedNote("rewrapped", password: "lock password 12")
+  let (seal, _) = try makeLockedNote("third", password: "lock password 12")
   #expect(
     try await store.replaceLockedBlobs(
       [
@@ -322,41 +322,6 @@ private final class ChangesDrop: NotesAPI {
   }
 }
 
-@Test(.temporaryFolder) func aLockedDirtyNoteRebasesOntoTheMovedServerRowWithoutACopy() async throws
-{
-  let key = NotesCrypto.makeMasterKey()
-  let fake = FakeNotesAPI()
-  await fake.setKeyring(try makeKeyringData(key: key))
-  let (store, sync) = try await makeClient(fake: fake, key: key)
-
-  let id = testID()
-  try await store.createNote(id: id, text: "secret", now: 1)
-  let (seal, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-  try await lockNote(store, id, blob: seal, now: 2)
-  #expect(await sync.syncNow() == .idle)
-  #expect(await fake.row(id: id)?.saveNumber == 1)
-
-  let (moved, _) = try makeLockedNoteData("moved", id: id, password: "lock password 12")
-  await fake.saveElsewhere(id: id, blob: moved)
-  let (resealed, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
-  try await setLockedBlob(store, id, from: seal, blob: resealed, now: 3)
-
-  #expect(await sync.syncNow() == .idle)
-  let note = try #require(try await store.note(id: id))
-  #expect(note.blob == resealed)
-  #expect(!note.isWaiting)
-  #expect(try await store.notes().count == 1)
-  #expect(await fake.row(id: id)?.saveNumber == 3)
-  #expect(await fake.row(id: id)?.blob == resealed)
-
-  #expect(await sync.syncNow() == .idle)
-  let row = try #require(await fake.row(id: id))
-  #expect(row.saveNumber == 3)
-  #expect(row.blob == resealed)
-  #expect(try #require(try await store.note(id: id)).isWaiting == false)
-  #expect(try await store.notes().count == 1)
-}
-
 @Test(.temporaryFolder)
 func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOneSync()
   async throws
@@ -369,8 +334,8 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let id = testID()
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let (lock, _) = try makeLockedNoteData("locked elsewhere", id: id, password: "lock password 12")
-  await fake.saveElsewhere(id: id, blob: lock)
+  let (lock, _) = try makeLockedNote("locked elsewhere", password: "lock password 12")
+  try await fake.saveElsewhere(id: id, lock: lock, key: key)
   let lockedAt = try #require(await fake.row(id: id)).updatedAt
   try await editNote(store, id, to: "mine v2", now: 2)
 
@@ -380,7 +345,9 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(!note.isWaiting)
   #expect(note.updatedAt == lockedAt)
   let row = try #require(await fake.row(id: id))
-  #expect(row.blob == lock, "the plain edit replaced the other device's lock on the server")
+  #expect(
+    try await fake.lock(id: id, key: key) == lock,
+    "the plain edit replaced the other device's lock on the server")
   #expect(row.saveNumber == 2)
 
   let copy = try #require(try await store.notes().first { $0.id != id })
@@ -855,10 +822,10 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let store = try await openStore(at: tempStoreURL("lock-stale-blob"))
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
-  let (held, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
+  let (held, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: held, now: 2)
-  let (stale, _) = try makeLockedNoteData("an older seal", id: id, password: "lock password 12")
-  let (relocked, _) = try makeLockedNoteData("relocked", id: id, password: "lock password 12")
+  let (stale, _) = try makeLockedNote("an older seal", password: "lock password 12")
+  let (relocked, _) = try makeLockedNote("relocked", password: "lock password 12")
 
   #expect(
     try await store.replaceLockedBlobs(

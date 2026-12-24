@@ -13,8 +13,8 @@ private let words = "words nobody is to read, "
 private let longText = String(repeating: words, count: longTextWords)
 private let longTextWords = 1_000
 
-private func lockedBlob(_ text: String, id: String) throws -> Data {
-  try makeLockedNoteData(text, id: id, password: "lock password 12").blob
+private func lockedBlob(_ text: String) throws -> LockedNote {
+  try makeLockedNote(text, password: "lock password 12").blob
 }
 
 private func makeSync(_ store: LocalStore, _ server: FakeNotesAPI, key: SymmetricKey) -> Sync {
@@ -37,7 +37,7 @@ func aSealedNotesTextIsInNoFileOnceItIsCleared(timesTheWords: Int) async throws 
   let id = testID()
   let text = String(repeating: words, count: timesTheWords)
   try await store.createNote(id: id, text: text, now: 1)
-  try await lockNote(store, id, blob: lockedBlob(text, id: id), now: 2)
+  try await lockNote(store, id, blob: lockedBlob(text), now: 2)
   try #require(try storeFiles(at: url, holding: words) != [], "nothing was left to clear")
 
   await store.clearRemovedTexts()
@@ -59,8 +59,7 @@ func aSyncThatPullsAnotherDevicesLockTakesTheNotesTextOutOfTheStoresFiles() asyn
   #expect(await sync.syncNow() == .idle)
   try #require(try storeFiles(at: url, holding: words) != [], "no file held the text before")
 
-  await server.saveElsewhere(
-    id: id, blob: try lockedBlob(longText, id: id))
+  try await server.saveElsewhere(id: id, lock: try lockedBlob(longText), key: key)
   #expect(await sync.syncNow() == .idle)
 
   #expect(try await store.note(id: id)?.isLocked == true)
@@ -89,7 +88,7 @@ func anOpenTakesOutTheTextThatAProgramEndedRightAfterALockLeftInTheLog() async t
   let store = try await openStore(at: running)
   let id = testID()
   try await store.createNote(id: id, text: longText, now: 1)
-  let blob = try lockedBlob(longText, id: id)
+  let blob = try lockedBlob(longText)
   try await lockNote(store, id, blob: blob, now: 2)
   // What such a program leaves is the files as they stand while it runs
   let left = try tempStoreURL("left")
@@ -127,7 +126,7 @@ func aTextThatAReadKeptInTheLogIsSaidInTheLogOfTheAppAndTakenOutByTheNextSync() 
     }
   }
   for await _ in reading {}
-  try await lockNote(store, id, blob: lockedBlob(longText, id: id), now: 2)
+  try await lockNote(store, id, blob: lockedBlob(longText), now: 2)
   let calledAt = Date.now
 
   await store.clearRemovedTexts()
