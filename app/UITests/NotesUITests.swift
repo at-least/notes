@@ -1692,40 +1692,47 @@ final class NotesUITests: XCTestCase {
     }
   #endif
 
-  #if os(iOS)
-    /// The app's store holds the other device's text while its list shows the one before: the sync waits at its second page.
-    func testADeleteOfANoteChangedElsewhereLeavesItShowsItsNewTextAndSaysSo() throws {
-      let app = try launchWithPasswordSetUp()
-      createNote(app, text: "Shown here")
-      XCTAssertTrue(showList(app), "list did not reappear")
-      let pushedNotes = try XCTUnwrap(
-        waitForServerPush(), "the pushed note never reached the fake server")
-      let id = try XCTUnwrap(pushedNotes.keys.first, "no note id on the server")
+  /// The app's store holds the other device's text while its list shows the one before: a launch reads its list, then
+  /// syncs, and the sync waits at its second page.
+  func testADeleteOfANoteChangedElsewhereLeavesItShowsItsNewTextAndSaysSo() throws {
+    let app = try launchWithPasswordSetUp()
+    createNote(app, text: "Shown here")
+    XCTAssertTrue(showList(app), "list did not reappear")
+    let pushedNotes = try XCTUnwrap(
+      waitForServerPush(), "the pushed note never reached the fake server")
+    let id = try XCTUnwrap(pushedNotes.keys.first, "no note id on the server")
 
-      pressHome(app)
-      var state = try XCTUnwrap(readServerState(), "server state unreadable at the edit")
-      state["edits"] = [id: "Changed elsewhere"]
-      state["locks"] = [
-        Self.arrivingLockedNoteID: ["bytes": Self.arrivingLockedNoteBytes, "updatedAt": 1]
-      ]
-      state[Hold.secondPage.rawValue] = true
-      try writeServerState(state)
-      bringToFront(app)
-      XCTAssertTrue(
-        waitUntilHeld(.secondPage, timeout: 30), "the app never read the page behind the edit")
-      let shown = app.staticTexts["Shown here"]
-      XCTAssertTrue(shown.appears(within: 30), "the list shows the new text already")
+    terminateRunningApp()
+    var state = try XCTUnwrap(readServerState(), "server state unreadable at the edit")
+    state["edits"] = [id: "Changed elsewhere"]
+    state["locks"] = [
+      Self.arrivingLockedNoteID: ["bytes": Self.arrivingLockedNoteBytes, "updatedAt": 1]
+    ]
+    state[Hold.secondPage.rawValue] = true
+    try writeServerState(state)
+    let relaunched = try launchApp()
+    XCTAssertTrue(
+      waitUntilHeld(.secondPage, timeout: 30), "the app never read the page behind the edit")
+    let shown = rowTextElement(relaunched, "Shown here")
+    XCTAssertTrue(shown.appears(within: 30), "the list shows the new text already")
 
-      XCTAssertTrue(deleteInTheList(app, row: shown), "the list offered no Delete for the row")
-      XCTAssertTrue(
-        app.staticTexts[
-          "This note was changed on another device. To delete it anyway, delete it again."
-        ].appears(within: 30), "the delete did not say why the note stays\n\(app.debugDescription)")
-      XCTAssertTrue(
-        app.staticTexts["Changed elsewhere"].appears(within: 30),
-        "the list does not show the text that stays\n\(app.debugDescription)")
-    }
-  #endif
+    XCTAssertTrue(deleteInTheList(relaunched, row: shown), "the list offered no Delete for the row")
+    XCTAssertTrue(
+      relaunched.staticTexts[
+        "This note was changed on another device. To delete it anyway, delete it again."
+      ].appears(within: 30),
+      "the delete did not say why the note stays\n\(relaunched.debugDescription)")
+    let left = rowTextElement(relaunched, "Changed elsewhere")
+    XCTAssertTrue(
+      left.appears(within: 30),
+      "the list does not show the text that stays\n\(relaunched.debugDescription)")
+
+    XCTAssertTrue(
+      deleteInTheList(relaunched, row: left), "the list offered no Delete for the row that stayed")
+    XCTAssertTrue(
+      left.leaves(within: 30),
+      "the second delete left the note in the list\n\(relaunched.debugDescription)")
+  }
 
   #if os(iOS)
     func testAPulledDeleteClosesTheOpenNote() throws {

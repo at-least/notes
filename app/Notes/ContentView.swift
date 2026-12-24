@@ -11,25 +11,20 @@ struct ContentView: View {
       List(selection: Binding(get: { model.selectedNoteID }, set: { model.select($0) })) {
         ForEach(model.visibleNotes) { note in
           NoteRowView(model: model, note: note)
-            #if os(iOS)
-              // Not onDelete: the list takes the row out as it is pressed, and the row of a note that stays does not come
-              // back (iOS 27.2 simulator, measured 2026-12-24).
-              .swipeActions {
-                Button("Delete", systemImage: "trash") { model.pressDelete(note) }.tint(.red)
-              }
-            #endif
+            // Not onDelete: the list takes the row out as it is pressed, and the row of a note that stays does not come
+            // back (iOS 27.2 simulator, measured 2026-12-24).
+            .swipeActions {
+              Button("Delete", systemImage: "trash") { model.pressDelete(note) }.tint(.red)
+            }
         }
-        #if os(macOS)
-          // The Edit menu's Delete too
-          .onDelete { offsets in
-            guard let offset = offsets.first,
-              let note = model.visibleNotes.indices.contains(offset)
-                ? model.visibleNotes[offset] : nil
-            else { return }
-            model.pressDelete(note)
-          }
-        #endif
       }
+      #if os(macOS)
+        // The Edit menu's Delete and the key, on the row that is selected
+        .onDeleteCommand(
+          perform: model.visibleNotes.first { $0.id == model.selectedNoteID }.map { note in
+            { model.pressDelete(note) }
+          })
+      #endif
       .searchable(text: $model.searchQuery)
       .navigationTitle("Notes")
       .overlay {
