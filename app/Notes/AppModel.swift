@@ -447,14 +447,16 @@ struct Selected {
 struct UndoOffer: Equatable {
   let note: DeletedNote
   let clearedSelection: Bool
-  /// Its timer ends this offer only: a later delete's offer has another.
+  /// Its Undo was refused: the sentence that says to try again stands with it.
+  var isRefused = false
+  /// Its timer ends this offer only: a later delete's offer has another, and one made again as its Undo was refused.
   let token = UUID()
 }
 
+/// An Undo that the store refuses is said by its offer (`UndoOffer.isRefused`).
 enum StoreRefusal: Equatable {
   case create
   case delete
-  case undo
   case read
 
   var message: Message {
@@ -463,8 +465,6 @@ enum StoreRefusal: Equatable {
       return .couldNotCreate
     case .delete:
       return .couldNotDelete
-    case .undo:
-      return .couldNotUndo
     case .read:
       return .couldNotRead
     }
@@ -1023,10 +1023,12 @@ final class AppModel {
 
   var attentionLine: AttentionLine? {
     guard let session else { return nil }
-    let underNote = session.storeRefusal == .read && session.selected != nil
+    let isUnderNote = session.storeRefusal == .read && session.selected != nil
+    // The refused Undo's first: the button beside the line is its own
+    let refusal = isUnderNote ? nil : session.storeRefusal?.message
     return AttentionLine(
       status: session.status,
-      listFailure: underNote ? nil : session.storeRefusal?.message,
+      listFailure: session.undoOffer?.isRefused == true ? .couldNotUndo : refusal,
       changeNotFinished: session.keptCommit != nil,
       leftNotesUpdatedAt: leftNotesStillInList(session.notes),
       isUndoOffered: session.undoOffer != nil)
@@ -2453,7 +2455,9 @@ final class AppModel {
     }
     endRefusal(of: .delete, generation)
     let clearedSelection = selectedNoteID == row.id
-    offerUndo(UndoOffer(note: deleted, clearedSelection: clearedSelection), generation)
+    let offer = UndoOffer(note: deleted, clearedSelection: clearedSelection)
+    land(generation) { $0.undoOffer = offer }
+    endUndoOffer(offer, after: waits.undoOffer, generation)
     land(generation) { $0.closeCopy(row.id) }
     await readList(generation)
     await setUpDetail(generation)
@@ -2463,22 +2467,12 @@ final class AppModel {
     scheduleSync(generation)
   }
 
-  private func offerUndo(_ offer: UndoOffer, _ generation: UInt) {
-    land(generation) { session in
-      session.undoOffer = offer
-      if session.storeRefusal == .undo {
-        session.storeRefusal = nil
-      }
-    }
-    let wait = waits.undoOffer
+  private func endUndoOffer(_ offer: UndoOffer, after wait: Duration, _ generation: UInt) {
     Task { [weak self] in
       try? await Task.sleep(for: wait)
       self?.land(generation) { session in
         guard session.undoOffer?.token == offer.token else { return }
         session.undoOffer = nil
-        if session.storeRefusal == .undo {
-          session.storeRefusal = nil
-        }
       }
     }
   }
@@ -2487,12 +2481,7 @@ final class AppModel {
   /// while the act waits for its turn, takes nothing from it.
   func undoDelete() {
     guard let offer = session?.undoOffer else { return }
-    land(routeGeneration) { session in
-      session.undoOffer = nil
-      if session.storeRefusal == .undo {
-        session.storeRefusal = nil
-      }
-    }
+    land(routeGeneration) { $0.undoOffer = nil }
     act { await self.undo(offer) }
   }
 
@@ -2502,12 +2491,13 @@ final class AppModel {
     do {
       answer = try await store.restore(offer.note, timeZone: calendar.timeZone)
     } catch {
-      if session?.undoOffer == nil {
-        // An offer of its own: the timer of the one pressed runs still
-        offerUndo(
-          UndoOffer(note: offer.note, clearedSelection: offer.clearedSelection), generation)
-      }
-      recordRefusal(.undo, error, generation)
+      // An offer of its own, as the timer of the one pressed runs still, and none ends it: until it is taken, or a delete
+      // makes another, the sentence beside it says to try again. An offer that stands by now is of a delete whose turn
+      // came before the Undo's, which the person pressed last
+      let refused = UndoOffer(
+        note: offer.note, clearedSelection: offer.clearedSelection, isRefused: true)
+      land(generation) { $0.undoOffer = refused }
+      storeLog.error("the store refused an undo: \(String(describing: error), privacy: .public)")
       return
     }
     let id = if case .keptInCopy(let copy) = answer { copy } else { offer.note.id }

@@ -411,7 +411,6 @@ struct DecisionsTests {
 
   @Test(arguments: [
     (StoreRefusal.create, Message.couldNotCreate), (.delete, .couldNotDelete),
-    (.undo, .couldNotUndo),
     (.read, .couldNotRead),
   ])
   func aStoreRefusalsSentenceFollowsItsKind(refusal: StoreRefusal, message: Message) {

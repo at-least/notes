@@ -802,22 +802,22 @@ a discarded empty note, a lock and an edit to an open locked note included; a lo
 writes nothing and schedules nothing; creating a note is not a trigger, its first edit is. Pull-to-refresh is not
 offered: it would duplicate the automatic triggers and has no gesture on macOS.
 
-**Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its
-words are the first of these that stands: a sync failure's message (red where the user must act or the sync stopped,
-secondary where the next sync heals it), that of a server without this device's notes among them, red, with "Use This
-Server…" at the row's trailing edge (Flows), the store's refusal of a create, delete or undo, or of a read while no note
-is open (red; a refused restore's sentence stands where "Note deleted." stood, the button kept), a kept commit's
-sentence (Crypto, Change Password; secondary: it lands with no action of the user's), the sentence naming the locked
-notes a password change left on the old password (red; it names each locked note in the list whose blob has the wrap of
-a left one: what is typed into it, a conflict copy of it and an undone delete keep the wrap, and a move to another
-password, here or on another device, makes another; so a delete, an undo and a pull change it with no action of their
-own; a change that fails leaves it, a relaunch ends it, and it yields to every line above), and — for the five seconds
-after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo button sits at the row's trailing
-edge whatever the words: a sync message that stays up never takes a delete's five seconds back with it. On iPhone its
-target is 44 pt high and 44 pt wide, and the list's row lines up left and right with the search field. On a compact
-width, where the open note covers the list, the same row stands under the open note while that shows no lock failure and
-no store refusal; a regular width has the list's row alone. A healthy sync, an offline device and a note waiting to sync
-show nothing; they resolve on their own.
+**Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its words are
+the first of these that stands: a sync failure's message (red where the user must act or the sync stopped, secondary
+where the next sync heals it), that of a server without this device's notes among them, red, with "Use This Server…" at
+the row's trailing edge (Flows), the store's refusal of a create, delete or undo, or of a read while no note is open
+(red; a refused restore's sentence stands where "Note deleted." stood, ahead of any other refusal of the store, with the
+button and as long as it: until the next Undo or delete), a kept commit's sentence (Crypto, Change Password; secondary:
+it lands with no action of the user's), the sentence naming the locked notes a password change left on the old password
+(red; it names each locked note in the list whose blob has the wrap of a left one: what is typed into it, a conflict
+copy of it and an undone delete keep the wrap, and a move to another password, here or on another device, makes another;
+so a delete, an undo and a pull change it with no action of their own; a change that fails leaves it, a relaunch ends
+it, and it yields to every line above), and — for the five seconds after a delete — "Note deleted." (secondary). While
+an undo offer stands, the Undo button sits at the row's trailing edge whatever the words: a sync message that stays up
+never takes a delete's five seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row
+lines up left and right with the search field. On a compact width, where the open note covers the list, the same row
+stands under the open note while that shows no lock failure and no store refusal; a regular width has the list's row
+alone. A healthy sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
@@ -832,7 +832,8 @@ show nothing; they resolve on their own.
   that opens the notes afresh; no loop — a store does not heal by itself.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the Edit menu's Delete too, with a
-  five-second Undo offer, which ends as Undo is pressed and stands again where the store refuses it — a locked note
+  five-second Undo offer, which ends as Undo is pressed and stands again where the store refuses it, with no end but
+  the next Undo or delete, as its sentence says to try again — a locked note
   like any other, whether the session holds a copy open or not (the delete closes the copy); the Undo brings it back
   (Editing) and selects it at once when the delete had cleared the selection: a locked one shows its locked state, the
   prompt or the automatic open, with no wait for a sync) and a

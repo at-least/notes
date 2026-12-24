@@ -409,7 +409,7 @@ struct AppModelTests {
 
     model.undoDelete()
     await model.settled()
-    #expect(model.storeFailure == .undo, "the store's refusal lost the attempt it refused")
+    #expect(model.undoOffer?.isRefused == true)
     #expect(model.attentionLine == .storeFailure(Message.couldNotUndo))
     let again = try #require(model.undoOffer, "the refused restore withdrew the offer")
     #expect(again.token != offer.token, "the first offer's timer ends the one made again")
@@ -421,6 +421,40 @@ struct AppModelTests {
     #expect(model.undoOffer == nil)
     #expect(model.storeFailure == nil)
     #expect(try await stored(id)?.text == "one")
+  }
+
+  /// Undo was pressed before the turn of another note's delete, which makes an offer of its own.
+  @Test
+  func aRefusedUndoStandsInThePlaceOfAnotherNotesOfferAndEndsByNoTimer() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.shortWaits)
+    let one = try await noted(model, "one")
+    let two = try await noted(model, "two")
+    await model.delete(try #require(model.notes.first { $0.id == one }))
+    let release = holdTheActs(of: model)
+    model.pressDelete(try #require(model.notes.first { $0.id == two }))
+    model.undoDelete()
+    try await exec(
+      "CREATE TRIGGER refuse_insert BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT, 'refused'); END"
+    )
+    release()
+    await model.settled()
+    try #require(try await stored(two) == nil, "the other note was not deleted")
+    #expect(model.attentionLine == .storeFailure(.couldNotUndo))
+    #expect(model.undoOffer?.note.id == one, "Try again is said beside another note's Undo")
+
+    await model.openNewNote()
+    #expect(model.storeFailure == .create)
+    #expect(
+      model.attentionLine == .storeFailure(.couldNotUndo),
+      "a refused New Note is said beside the Undo of a delete")
+    try await Task.sleep(for: Self.shortWaits.undoOffer * 2)
+    #expect(model.attentionLine == .storeFailure(.couldNotUndo))
+    try await exec("DROP TRIGGER refuse_insert")
+    model.undoDelete()
+    await model.settled()
+    #expect(try await stored(one)?.text == "one")
+    #expect(model.attentionLine == .storeFailure(.couldNotCreate))
   }
 
   @Test
@@ -2032,7 +2066,7 @@ struct AppModelTests {
     try await refuseWrites()
     model.undoDelete()
     await model.settled()
-    #expect(model.storeFailure == .undo)
+    #expect(model.undoOffer?.isRefused == true)
     model.select(nil)
     await model.settled()
     #expect(model.undoOffer != nil)
