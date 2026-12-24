@@ -19,8 +19,7 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
     try await withStore(at: folder.appendingPathComponent("notes.db").path) { store in
       let listening = try await listen(
         Server(store: store, epoch: .make(), now: wallClock, log: log), host: "127.0.0.1", port: 0,
-        logger: log,
-        signals: [])
+        bounds: .served, logger: log, signals: [])
       await listening.stop()
       try await listening.run()
     }

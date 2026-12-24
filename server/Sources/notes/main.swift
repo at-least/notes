@@ -18,8 +18,9 @@ struct Notes {
         let server = Server(store: store, epoch: .make(), now: wallClock, log: log)
         // notes_revision answers a pointer to a string constant of the binary, which outlives every read of it
         let revision = unsafe String(cString: notes_revision())
-        let listening = try await listen(server, host: listenHost, port: listenPort, logger: log) {
-          port in
+        let listening = try await listen(
+          server, host: listenHost, port: listenPort, bounds: .served, logger: log
+        ) { port in
           log.info("listening on \(listenHost):\(port), built from \(revision)")
         }
         try await listening.run()

@@ -149,6 +149,11 @@ form to hash or compare it, which takes the square of the length of a run of com
 is refused with the rest because a decoder takes a body that has them for UTF-16, in which a mark may have no byte past
 0x7F. `\/`, which the app's encoder writes for the slash of base64, is taken.
 
+The server closes a connection that stands still: one on which nothing came for its longest idle time, a body that stopped
+half way included, or whose last answer was not taken whole within that time. So a stop ends though a client went silent.
+It serves a bounded number of connections at once; one past them is not refused, but waits until another is closed. Both
+bounds stand in `ConnectionBounds.served` (Server.swift) with their reasons.
+
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.
 At each start under its unit the journal also holds one line from the Swift runtime, `Failed to set thread priority for
@@ -861,7 +866,10 @@ a change whose tree is recorded is merged on that record.
    goes back is, below.
    `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as
    `~/.local/bin/notes` and restarts `notes.service`, a unit in dotfiles `debian/boss/services/system/`
-   (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` in dotfiles `debian/boss/Caddyfile`. The database's
+   (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` in dotfiles `debian/boss/Caddyfile`, whose `reverse_proxy`
+   has `transport http { keepalive 30s }`: caddy keeps an idle connection for two minutes where it is told nothing, longer
+   than the server does (`ConnectionBounds.served`), and answers 502 to a `PUT` it sends on one that the server is just
+   closing. The database's
    backup was the NAS's hourly zrepl pull of the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any
    more (seen 2026-12-22): an install makes a dataset at `/srv/db` and its pull (dotfiles
    `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). Gate: from the mini,
@@ -948,6 +956,8 @@ What is kept, and the query that reads it:
   methods the path takes, as the line has the method and the path already). A store failure's cause is its own line
   before it, in the same journal; that of a row which cannot be read names the note's id and the column, as one such row
   makes every page it is on a 500, for every device. No body, blob or key. `ssh boss journalctl -u notes --since -7d`
+- Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
+  at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
 - A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
   line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.
   `ssh boss "journalctl -u notes -g 'made a new'"`

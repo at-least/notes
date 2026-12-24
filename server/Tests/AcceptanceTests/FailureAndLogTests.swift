@@ -57,11 +57,8 @@ func aWriteIsNotCancelledByItsRequest() async throws {
       try await connection.send(Data(head.utf8) + body)
       await puts.wait(for: 1)
       connection.end()
-      // The server says nothing of a client that left. Its connections take its event loops in turn, one for each
-      // processor: once each loop has answered another connection, it has read the close as well.
-      for _ in 0..<2 * ProcessInfo.processInfo.activeProcessorCount {
-        #expect(try await s.client.sendRaw("GET", "/healthz").status == 200)
-      }
+      // Its close as well
+      try await waitUntilTheServerHasReadWhatWasSent(s)
       endTheHold()
       #expect(try await first.status == 200)
     }

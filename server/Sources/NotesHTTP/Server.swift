@@ -496,15 +496,60 @@ public struct Listening: Sendable {
   }
 }
 
+/// What bounds a server's connections, so that no client, by what it leaves undone, holds the server's memory or its stop.
+public struct ConnectionBounds: Sendable {
+  /// How long a connection may stand still. One on which that long nothing was read, or whose last answer was not taken
+  /// whole that long after it was given, is closed. A request whose body stopped half way leaves its line in the log. One
+  /// that sends a byte now and then does not stand still, and only `most` bounds it.
+  public let longestIdle: Duration
+
+  /// How many connections are served at once. At that many, which the log says, no other is taken until one is closed: it
+  /// waits in the system's queue. The system hands over up to four at a time, so there may be three more.
+  public let most: Int
+
+  public init(longestIdle: Duration, most: Int) {
+    self.longestIdle = longestIdle
+    self.most = most
+  }
+
+  /// A served database's. 60 seconds: a stop waits for a request that stands still, and systemd kills a service that has
+  /// not stopped after 90; the app itself gives up sooner. 64: above the 32 that caddy keeps open while they are idle,
+  /// and each may hold a body of `maxBodyBytes` in memory, several times over while it is decoded.
+  public static let served = ConnectionBounds(longestIdle: .seconds(60), most: 64)
+}
+
+/// The framework asks this before it takes a connection.
+private struct ConnectionsTaken: AvailableConnectionsDelegate {
+  let most: Int
+  let log: Logger
+  var open = 0
+
+  mutating func connectionOpened() {
+    open += 1
+    if open == most {
+      log.warning(
+        "open connections: \(most), the most there may be: another waits until one is closed")
+    }
+  }
+
+  mutating func connectionClosed() { open -= 1 }
+
+  func isAcceptingNewConnections() -> Bool { open < most }
+}
+
 /// Listens for the app's requests on `host:port` (0 for a port the system picks) and answers them from `server`.
 /// `listening` is told the port once it is bound.
 public func listen(
-  _ server: Server, host: String, port: Int, logger: Logger,
+  _ server: Server, host: String, port: Int, bounds: ConnectionBounds, logger: Logger,
   signals: [UnixSignal] = [.sigterm, .sigint],
   listening: @escaping @Sendable (Int) async -> Void = { _ in }
 ) async throws -> Listening {
-  let responder = try HTTPServerBuilder.http1().buildServer(
-    configuration: ServerConfiguration(address: .hostname(host, port: port)),
+  let responder = try HTTPServerBuilder.http1(
+    configuration: .init(idleTimeout: TimeAmount(bounds.longestIdle))
+  ).buildServer(
+    configuration: ServerConfiguration(
+      address: .hostname(host, port: port),
+      availableConnectionsDelegate: ConnectionsTaken(most: bounds.most, log: logger)),
     eventLoopGroup: MultiThreadedEventLoopGroup.singleton,
     logger: logger
   ) { request, responseWriter, channel in
