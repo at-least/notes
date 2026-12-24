@@ -89,10 +89,11 @@ mv "$unfinished" "$installed"
 begin restart "the unit notes"
 sudo systemctl restart notes
 
-# The restart returns before the server listens: curl asks a refused connection again for up to 10 s. A server that found no
-# database does not listen
+# The restart returns before the server listens, which may take the ten seconds that its store waits for a lock. A try that
+# is refused or gets no answer in 5 s is made again after a second, and none is begun once 20 s are over: this ends within
+# 25 s, whatever the server does. --max-time alone would bound each try anew. A server that found no database does not listen
 begin health "http://127.0.0.1:8790/healthz"
-curl -fsS --max-time 30 --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8790/healthz ||
+curl -fsS --max-time 5 --retry 20 --retry-connrefused --retry-delay 1 --retry-max-time 20 http://127.0.0.1:8790/healthz ||
   fail "the server did not answer"
 
 begin commit "the start's listening line is to name $revision"
