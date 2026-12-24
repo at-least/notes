@@ -3371,9 +3371,58 @@ struct AppModelTests {
 
     release()
     try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
-    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    #expect(model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst))
     #expect(try await stored(id)?.blob == blob)
     #expect(copiedTexts(model) == ["Ax"])
+  }
+
+  /// The press failed before its seal, and the note that it can be tried on again is locked by then.
+  @Test
+  func aLockPressThatCannotReachTheServerOverAnotherDevicesLockSaysThatWhatWasTypedStaysPlain()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    try await edit("Ax", into: id, of: model)
+    await line.holdNextKeyringRead()
+    model.pressLock()
+    try await waitUntil("the press at its read of the record") { await line.heldReadCount == 1 }
+    await model.syncNow()
+    try #require(model.selectedNote?.isLocked == true, "the sync did not bring the lock")
+    await line.set(.keyringReadsFail)
+
+    await line.releaseHeldRead()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    #expect(model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst))
+    #expect(copiedTexts(model) == ["Ax"])
+  }
+
+  @Test
+  func aLockSheetThatCannotReachTheServerOverAnotherDevicesLockSaysSoAndLocksTheCopyAtTheNextTry()
+    async throws
+  {
+    defer { keychain.delete() }
+    _ = try await noted(try await launched(), "other")
+    let model = try await relaunched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    try await edit("Ax", into: id, of: model)
+    model.pressLock()
+    try #require(model.lockSheet == LockSheet(noteID: id))
+    await model.syncNow()
+    try #require(copiedTexts(model) == ["Ax"], "the sync made no copy")
+    await line.set(.keyringReadsFail)
+
+    await model.submitLockSheet(noteID: id, password: "pw")
+    #expect(model.lockSheet == LockSheet(noteID: id, failure: .noConnectionToLock))
+    await line.set(.none)
+    await model.submitLockSheet(noteID: id, password: "pw")
+    #expect(model.lockSheet == nil)
+    #expect(copiedTexts(model) == [], "the copy stays plain")
   }
 
   @Test
@@ -6588,6 +6637,10 @@ struct AppModelTests {
     (Message.couldNotSetUp, "Notes couldn't set your password. Try again."),
     (Message.couldNotChangePassword, "Notes couldn't change the password. Try again."),
     (Message.couldNotLock, "Notes couldn't lock the note. Try again."),
+    (
+      Message.lockedElsewhereFirst,
+      "Another device locked this note first. What you typed here is in a conflicted copy that isn't locked."
+    ),
     (Message.couldNotUnlock, "Notes couldn't unlock the note. Try again."),
     (
       Message.noConnectionToLock,

@@ -263,6 +263,15 @@ enum Decisions {
     }
   }
 
+  /// Whether a seal that ended so left what it was to lock as it was, for a cause that says nothing of the note: another
+  /// device's lock may be in it by then.
+  static func canStandOverAnotherLock(_ end: SealEnd) -> Bool {
+    switch end {
+    case .unreachable, .otherForm, .damaged, .failed: true
+    case .sealed, .gone, .serverWithoutTheNotes, .refused, .failedOverAnotherLock: false
+    }
+  }
+
   struct SealOutcome: Equatable {
     var password: PasswordEdit
     /// What stands after the seal: nothing, the sheet with its sentence, or the press's line under the note.
@@ -307,6 +316,8 @@ enum Decisions {
       failure = .keyringUnusable
     case .failed:
       failure = .couldNotLock
+    case .failedOverAnotherLock:
+      failure = .lockedElsewhereFirst
     }
     switch password {
     case .typed:

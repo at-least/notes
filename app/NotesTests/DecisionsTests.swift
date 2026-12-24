@@ -149,6 +149,15 @@ struct DecisionsTests {
     }
   }
 
+  @Test func aSealThatFailsOverAnotherDevicesLockSaysWhereTheTextStands() {
+    #expect(
+      Decisions.sealOutcome(
+        .failedOverAnotherLock, of: "a", password: .session("held"), selectedID: "a")
+        == .init(
+          password: .keep, seal: .refused(noteID: "a", failure: .lockedElsewhereFirst), sync: .none)
+    )
+  }
+
   @Test func aRecordRefusingATypedPasswordSaysItInTheSheetAndKeepsTheSessionsPassword() {
     #expect(
       Decisions.sealOutcome(.refused, of: "a", password: .typed("typed"), selectedID: "a")
@@ -428,7 +437,7 @@ struct DecisionsTests {
     #expect(Message.lockedWithAnotherPassword.clearsTypedPassword)
     for kept: Message in [
       .changedElsewhere, .noConnection, .otherForm, .noConnectionToLock, .couldNotLock,
-      .couldNotChangePassword,
+      .lockedElsewhereFirst, .couldNotChangePassword,
       .couldNotSetUp, .keyringUnusable, .unlockNoteUnreadable, .changeNotFinished,
       .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock,
       .changedLeftNotes(updatedAt: [1], now: 2, locale: english, calendar: utc),

@@ -271,9 +271,21 @@ public final class LocalStore: Sendable {
       guard note.isLocked else {
         return try writeSeal(tx, of: note, now: now, beside: nil, seal: seal)
       }
-      guard let copy = try row.typedCopy.flatMap({ try readNote($0, in: tx) })?.note, !copy.isLocked
-      else { return .nothingToSeal(locked: note) }
+      guard let copy = try plainTypedCopy(of: row, in: tx) else {
+        return .nothingToSeal(locked: note)
+      }
       return try writeSeal(tx, of: copy, now: now, beside: note, seal: seal)
+    }
+  }
+
+  /// The note `id` where it is locked and a copy of what was typed into it here stands plain: what a `sealPlainNote` that
+  /// did not land leaves over another device's lock.
+  public func noteLockedBesideItsPlainTyping(id: String) async throws -> Note? {
+    try await database.read { tx in
+      guard let row = try readNote(id, in: tx), let note = row.note, note.isLocked,
+        try plainTypedCopy(of: row, in: tx) != nil
+      else { return nil }
+      return note
     }
   }
 
@@ -596,6 +608,13 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
       waiting: .edited, sent: [], revision: StoredNote.syncInsertRevision)
   }
   return true
+}
+
+/// The copy that holds what was typed into the locked note of `row`, where it is not locked itself.
+private func plainTypedCopy(of row: StoredNote, in tx: SQLiteReadTx) throws -> Note? {
+  guard let copy = try row.typedCopy.flatMap({ try readNote($0, in: tx) })?.note, !copy.isLocked
+  else { return nil }
+  return copy
 }
 
 private func writeSeal(

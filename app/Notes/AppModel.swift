@@ -24,6 +24,8 @@ enum Message: Equatable {
   case couldNotSetUp
   case couldNotChangePassword
   case couldNotLock
+  /// Another device's lock is in the note, and the copy of what was typed into it here could not be locked.
+  case lockedElsewhereFirst
   case couldNotUnlock
   case noConnectionToLock
   /// Sync says the same sentence (SyncMessages.keyringUnusable).
@@ -76,6 +78,9 @@ enum Message: Equatable {
       return "Notes couldn't change the password. Try again."
     case .couldNotLock:
       return "Notes couldn't lock the note. Try again."
+    case .lockedElsewhereFirst:
+      return "Another device locked this note first. "
+        + "What you typed here is in a conflicted copy that isn't locked."
     case .couldNotUnlock:
       return "Notes couldn't unlock the note. Try again."
     case .noConnectionToLock:
@@ -568,6 +573,8 @@ enum SealEnd: Equatable {
   case otherForm
   case damaged
   case failed
+  /// It failed, and another device's lock is in the note: a copy of what was typed into it here stands plain.
+  case failedOverAnotherLock
 }
 
 enum OpenEnd: Equatable {
@@ -2127,10 +2134,21 @@ final class AppModel {
     _ end: SealEnd, sealed: SealedNote? = nil, foundLocked: Note? = nil, of id: String,
     with password: KeyPassword, _ generation: UInt
   ) async {
+    var (end, foundLocked) = (end, foundLocked)
+    // A lock sheet stands with the failure's own sentence, and its next try locks the copy
+    if case .session = password, Decisions.canStandOverAnotherLock(end),
+      let locked = await noteLockedBesideItsPlainTyping(id)
+    {
+      (end, foundLocked) = (.failedOverAnotherLock, locked)
+    }
     guard generation == routeGeneration else { return }
     let outcome = Decisions.sealOutcome(
       end, of: id, password: password, selectedID: selectedNoteID)
-    if foundLocked != nil {
+    if end == .failedOverAnotherLock {
+      storeLog.error(
+        "a Lock press on note \(id, privacy: .public) found it locked by another device, and did not lock the copy of what was typed into it here"
+      )
+    } else if foundLocked != nil {
       let locked = sealed.map { "the copy \($0.row.id) of what was typed into it here is locked" }
       storeLog.log(
         "a Lock press on note \(id, privacy: .public) found it locked by another device: \(locked ?? "nothing typed into it here stands plain", privacy: .public)"
@@ -2151,6 +2169,16 @@ final class AppModel {
     await readList(generation)
     await setUpDetail(generation)
     trigger(outcome.sync, generation)
+  }
+
+  /// A read that fails says nothing of the note, and the press keeps the sentence it has.
+  private func noteLockedBesideItsPlainTyping(_ id: String) async -> Note? {
+    do {
+      return try await store.noteLockedBesideItsPlainTyping(id: id)
+    } catch {
+      logFailure(error)
+      return nil
+    }
   }
 
   // MARK: Open a locked note
