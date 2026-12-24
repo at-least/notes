@@ -174,8 +174,26 @@ func aStopCutsAnAnswerThatItsClientHasNotTakenWhole() async throws {
   )
 }
 
-/// The one connection there may be stands still, and the next is answered once it was closed for that. The next begins once
-/// the first was taken, as the system may hand over both at once.
+/// Sends `sent` on the one connection there may be, waits until `isThere` holds for the lines logged since, and returns the
+/// status of the next connection's answer, which comes once the first was closed. The next begins once the first was
+/// taken, as the system may hand over both at once.
+private func statusOfTheNext(
+  _ s: Served, after sent: Data, once isThere: ([String]) -> Bool = { _ in true }
+) async throws -> Int {
+  let still = try connection(to: s)
+  defer { still.end() }
+  _ = try await lines(of: s) { $0.contains(oneIsTheMost) }
+  try await still.send(sent)
+  _ = try await lines(of: s, once: isThere)
+  let next = try connection(to: s)
+  defer { next.end() }
+  try await next.send(healthz)
+  return try await next.readResponse().status
+}
+
+private let aSecondIdleAndOneConnection = ConnectionBounds(
+  longestIdle: .seconds(1), most: 1, longestStop: .seconds(30))
+
 @Test(
   .timeLimit(.minutes(1)),
   arguments: [
@@ -183,26 +201,24 @@ func aStopCutsAnAnswerThatItsClientHasNotTakenWhole() async throws {
     ("half a head was sent", Data("GET /healthz HT".utf8)),
     ("half a body was sent", halfAPut),
     ("a request was answered and none came after it", healthz),
-    (
-      "an answer larger than the system's buffers is not taken",
-      Data("GET /v1/changes?since=0 HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8)
-    ),
   ])
-func aConnectionThatStandsStillIsClosedAfterTheLongestIdleTime(what: String, sent: Data)
+func aConnectionOnWhichNothingComesIsClosedAfterTheLongestIdleTime(what: String, sent: Data)
   async throws
 {
-  try await withServer(
-    bounds: ConnectionBounds(longestIdle: .seconds(1), most: 1, longestStop: .seconds(30))
-  ) { s in
-    try await placeNotes(s, ofBytes: [40 << 20])
-    let still = try connection(to: s)
-    defer { still.end() }
-    while !s.loggedLines().contains(oneIsTheMost) { try await Task.sleep(for: .milliseconds(5)) }
-    try await still.send(sent)
-    let next = try connection(to: s)
-    defer { next.end() }
-    try await next.send(healthz)
-    #expect(try await next.readResponse().status == 200, "\(what)")
+  try await withServer(bounds: aSecondIdleAndOneConnection) { s in
+    let status = try await statusOfTheNext(s, after: sent)
+    #expect(status == 200, "\(what)")
+  }
+}
+
+/// The idle time counts from where the server has the answer ready, which the request's line in the log tells: the read of
+/// a large blob before it is no part of what the next connection waits for.
+@Test(.timeLimit(.minutes(1)))
+func aConnectionWhoseAnswerIsNotTakenIsClosedAfterTheLongestIdleTime() async throws {
+  try await withServer(bounds: aSecondIdleAndOneConnection) { s in
+    try await placeNotes(s, ofBytes: [moreThanTheBuffers])
+    let status = try await statusOfTheNext(s, after: changes) { answeredChanges($0) == 1 }
+    #expect(status == 200)
   }
 }
 
