@@ -276,11 +276,11 @@ commit SQLite refuses answers 500 and is rolled back, so the next write succeeds
 
 `GET /healthz` → 200 `ok`.
 
-The paths begin with `/v1`, which names the form of the wire. No server of that form is installed yet (Deploy), so until
-one is the form may change under `/v1`. A change after that gets paths of its own, `/v2/…`, and those before it go: an
-app of the other form then reads a 404, which no path of its own form answers, and says that the versions differ. That
-is why a keyring not set up is no 404 (below). The app from before this server asks under `/v1` too, so no 404 stops it:
-Deploy says what does.
+The paths begin with `/v1`, which names the form of the wire. While no server of a form is installed, that form may
+change under its own path; Deploy says whether one is. While one is, a change gets paths of its own, `/v2/…` after
+`/v1/…`, and those before it go: an app of the other form then reads a 404, which no path of its own form answers, and
+says that the versions differ. That is why a keyring not set up is no 404 (below). The app from before this server asks
+under `/v1` too, so no 404 stops it: Deploy says what does.
 
 A note row in responses is `{"id","versions","deleted","blob","updated_at"}`; a deleted one has `"blob": null`.
 Responses carry no `seq`: the server keeps the global `seq` column internally as its change counter and the paging
