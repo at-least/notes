@@ -12,19 +12,19 @@ session and cannot read out of the code.
 
 ## Gates
 
-- `onegate test` runs the gate that `onegate.json` describes, before each stage's commit: OneGate's standard, every
+- `one-gate test` runs the gate that `one-gate.json` describes, before each stage's commit: OneGate's standard, every
   check, and the test steps whose `reads` hold a change. The app builds on macOS alone, so a change to it is gated there
-  too ("On macOS", below), any other on boss alone. `onegate test --all`, every step of the system it runs on, runs at a
-  push to main: Linux's on GitHub's machine (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a tip
-  that failed for no fault of its own), macOS's on the mini, by its `onegate test-main`; by hand it runs once, before an
-  app release.
-- `onegate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
+  too ("On macOS", below), any other on boss alone. `one-gate test --all`, every step of the system it runs on, runs at
+  a push to main: Linux's on GitHub's machine (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a
+  tip that failed for no fault of its own), macOS's on the mini, by its `one-gate test-main`; by hand it runs once,
+  before an app release.
+- `one-gate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
   a commit that has both is not gated again, and an app release asks it first. A run that failed on GitHub leaves a note
   on its commit in `refs/notes/gate-failed`.
 - A check that fails ends the gate at once; a failing test step is named and the other test steps run.
-- A rule of this repository's own is a `refuse-lines` check of the part `rules` in `onegate.json`. A new or changed one is
+- A rule of this repository's own is a `refuse-lines` check of the part `rules` in `one-gate.json`. A new or changed one is
   tried before its commit: a line for each thing its pattern names is written into a file it reads, and
-  `onegate test rules` is to name every one. What the gate checks that no pattern says is a program in `checks/`, with
+  `one-gate test rules` is to name every one. What the gate checks that no pattern says is a program in `checks/`, with
   its tests.
 - A pass says so in the gate's last line, and a failed run's last line names the check it stopped at or the steps that
   failed. What a failed program printed is in the file the log names, on the machine that ran it, kept for some days
@@ -38,9 +38,9 @@ session and cannot read out of the code.
 What the mini alone can do. Each command is run in the checkout on boss, in the folder named, and `on-mini` (dotfiles
 `bin/on-mini`) runs it on the mini on what the checkout holds, committed or not.
 
-- The app's half of the gate: `on-mini onegate test`. The iOS UI tests in it take about 15 minutes; run nothing heavy on
-  the mini beside them, as a UI test fails under load. The gate outlives a 10-minute background shell:
-  `nohup on-mini onegate test > gate.log 2>&1 &`, then wait for that process to end and read the log's last lines.
+- The app's half of the gate: `on-mini one-gate test`. The iOS UI tests in it take about 15 minutes; run nothing heavy
+  on the mini beside them, as a UI test fails under load. The gate outlives a 10-minute background shell:
+  `nohup on-mini one-gate test > gate.log 2>&1 &`, then wait for that process to end and read the log's last lines.
 - The rehearsal, `EndToEndTests`: two devices against the checkout's server, which the test builds and starts on boss
   over ssh. No gate runs it. In `app/NotesCore`:
   `on-mini env NOTES_E2E=1 swift test --filter twoDevicesSyncThroughBossServer`.

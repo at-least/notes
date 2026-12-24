@@ -110,7 +110,7 @@ private func builtApp(_ words: [String]) throws -> String {
 /// put in the app: the tests name what they test.
 private func files(of app: String, holding text: String) throws -> [String] {
   guard FileManager.default.fileExists(atPath: app) else {
-    throw Refused("there is no app at \(app): run `onegate test`, whose checks build it")
+    throw Refused("there is no app at \(app): run `one-gate test`, whose checks build it")
   }
   return try FileManager.default.subpathsOfDirectory(atPath: app).sorted().filter { path in
     let file = URL(filePath: "\(app)/\(path)")

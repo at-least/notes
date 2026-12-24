@@ -98,9 +98,9 @@ server/                 Swift package `notes-server`, built and tested on the mi
                         the temporary folder a test is given, removed once the test ends, the store it is given,
                         closed then, and the log whose lines it reads
 note-put-cases.json     what a put of a note answers, case by case (Server contract, Endpoints)
-onegate.json            the gate, which `onegate test` runs: its parts, and the rules of this repository's own
-onegate.Dockerfile      the system and the packages Linux's whole gate runs on
-checks/                 Swift package of what the gate runs that onegate.json cannot say
+one-gate.json           the gate, which `one-gate test` runs: its parts, and the rules of this repository's own
+one-gate.Dockerfile     the system and the packages Linux's whole gate runs on
+checks/                 Swift package of what the gate runs that one-gate.json cannot say
   Sources/release-builds/
                         refuses a Release build of the app that holds what only a UI test is to reach, or that is
                         built without its server's host
@@ -818,9 +818,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 
 Each stage ends with its gate passing, then a commit. Stage 2 runs on boss, 3–6 on the mini.
 
-The gate is `onegate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
-(`.github/workflows/gate.yml`), macOS's on the mini, by its `onegate test-main`. Nobody else runs the whole suite: a
-builder runs `onegate test`, every check and the test steps whose files changed. A format, build or rule check that
+The gate is `one-gate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
+(`.github/workflows/gate.yml`), macOS's on the mini, by its `one-gate test-main`. Nobody else runs the whole suite: a
+builder runs `one-gate test`, every check and the test steps whose files changed. A format, build or rule check that
 fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows every
 failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree, and
 a change whose tree is recorded is merged on that record.
@@ -829,7 +829,7 @@ a change whose tree is recorded is merged on that record.
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
-   `onegate test` on boss.
+   `one-gate test` on boss.
 2. **Deploy**. Before the server is deployed the app's half of the Server contract is in the app, every device has that
    app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it: left at
    its setup screen, its `PUT /v1/keyring` with `base_version` 0 would set the account's password on a server that has
@@ -910,7 +910,7 @@ a change whose tree is recorded is merged on that record.
    (`app/Notes/DebugLaunch.swift`). A test that reaches the store's file from outside the
    store does so through OneSQLite too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
-   The gate's part `app` (`onegate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs
+   The gate's part `app` (`one-gate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs
    NotesCore's tests, a build of both apps in the Release configuration, which is refused when it holds what only a UI
    test is to reach (its flags, the fake server, the password set up for it) or goes through without its server's host,
    the iOS unit tests and the iOS UI tests, each a step of its own. The macOS UI tests stay out, for the reason in
@@ -938,16 +938,16 @@ What is kept, and the query that reads it:
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh boss journalctl -u notes -g listening`).
 - Gate passes: the full run on each system (Linux's on GitHub's machine, by `.github/workflows/gate.yml`; macOS's on the
-  mini, by its `onegate test-main`) writes a git note of its pass on the commit and pushes it (`refs/notes/gate/linux`
-  and `refs/notes/gate/macos`). `onegate passed [<commit>]` refuses until both are there. A run that failed on GitHub
+  mini, by its `one-gate test-main`) writes a git note of its pass on the commit and pushes it (`refs/notes/gate/linux`
+  and `refs/notes/gate/macos`). `one-gate passed [<commit>]` refuses until both are there. A run that failed on GitHub
   writes `refs/notes/gate-failed` instead, with the run's address and the end of what it printed: `gh run list --workflow
   gate`.
 - The iOS test runs' output: of a run that failed, what xcodebuild printed and the run's `.xcresult`, its screenshots
-  with it, in `~/.cache/onegate/failures` on the mini, for some days. The tests that took longest in the newest whole run:
-  `onegate times`. The gate takes the app's stacks (`sample`) when it ends a run that printed nothing for ten minutes or
-  came to the step's bound. Of a test that failed as the app's main thread was busy, XCTest itself puts a spindump, every
-  thread's stacks, among the test's attachments in the `.xcresult`: `xcrun xcresulttool export attachments --path <the
-  .xcresult> --output-path <folder>`.
+  with it, in `~/.cache/one-gate/failures` on the mini, for some days. The tests that took longest in the newest whole
+  run: `one-gate times`. The gate takes the app's stacks (`sample`) when it ends a run that printed nothing for ten
+  minutes or came to the step's bound. Of a test that failed as the app's main thread was busy, XCTest itself puts a
+  spindump, every thread's stacks, among the test's attachments in the `.xcresult`: `xcrun xcresulttool export
+  attachments --path <the .xcresult> --output-path <folder>`.
 - Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on boss after its health check: UTC
   time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed.

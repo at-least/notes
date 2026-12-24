@@ -5,7 +5,7 @@ import Foundation
 let words = CommandLine.arguments.dropFirst()
 guard words.count == 2, let project = words.first, let derivedData = words.last else {
   print(
-    "release-builds takes the Xcode project and its derived data folder: onegate.json gives both")
+    "release-builds takes the Xcode project and its derived data folder: one-gate.json gives both")
   exit(2)
 }
 do {

@@ -1,5 +1,5 @@
 // swift-tools-version: 6.2
-// What the gate runs of this repository's own that onegate.json cannot say. Its own package: neither the app nor the
+// What the gate runs of this repository's own that one-gate.json cannot say. Its own package: neither the app nor the
 // server resolves what this depends on.
 import PackageDescription
 

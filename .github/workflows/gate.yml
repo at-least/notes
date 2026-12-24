@@ -1,4 +1,4 @@
-# Linux's whole gate, onegate test --all, on GitHub's machine at each push to main (AGENTS.md, Gates). Never on a pull
+# Linux's whole gate, one-gate test --all, on GitHub's machine at each push to main (AGENTS.md, Gates). Never on a pull
 # request: its code is a stranger's, and this job's token writes.
 name: gate
 on:
@@ -9,6 +9,6 @@ permissions:
   contents: write
 jobs:
   gate:
-    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@released
+    uses: at-least/one-gate/.github/workflows/gate-on-github.yml@released
     with:
       systems: '["Linux"]'
