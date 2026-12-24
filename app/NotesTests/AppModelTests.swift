@@ -550,6 +550,20 @@ struct AppModelTests {
     #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw").text == "edited elsewhere")
   }
 
+  /// Without its key the device cannot tell whose record the server holds, and tries no password on it.
+  @Test
+  func aLockPressedOnceTheKeyIsGoneSealsNothingAndSaysSo() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    keychain.delete()
+
+    model.pressLock()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    #expect(try await stored(id)?.text == "secret", "a lock with no key to tell the record by")
+  }
+
   @Test
   func aLockStillWorkingWhenTheKeyIsGoneSealsNothing() async throws {
     defer { keychain.delete() }
