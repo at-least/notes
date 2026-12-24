@@ -90,6 +90,12 @@ private struct Start: Sendable {
   private struct Course {
     let process: Int32
     let log: String
+
+    /// Its whole lines that say it listens: the framework's own, which comes first, and the program's.
+    var linesOfListening: [Substring] {
+      log.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+        .filter { $0.contains("listening on") }
+    }
   }
 
   let name: String
@@ -141,7 +147,8 @@ private struct Start: Sendable {
     }
   }
 
-  /// Returns what the program says of itself once it listens. `started` is given its process once it has one.
+  /// Returns what the program says of itself once it listens. `started` is given its process once it has one. A line of its
+  /// own that says so in other words than wanted is thrown with the log: the program serves on, and no other would come.
   func untilItListens(_ started: (_ process: Int32) async -> Void) async throws
     -> (process: Int32, epoch: String, port: Int)
   {
@@ -149,11 +156,17 @@ private struct Start: Sendable {
     for await course in courses {
       if !isStarted { await started(course.process) }
       isStarted = true
-      if let line = course.log.firstMatch(
-        of: /epoch ([0-9a-f]{32}) listening on 127\.0\.0\.1:(\d+)[,\n]/)
-      {
-        let port = try #require(Int(line.2), "the port in \(line.0)")
-        return (course.process, String(line.1), port)
+      if let line = course.linesOfListening.first(where: { !$0.contains("[HummingbirdCore]") }) {
+        guard
+          let said = line.firstMatch(
+            of: /epoch ([0-9a-f]{32}) listening on 127\.0\.0\.1:(\d+)(,|$)/),
+          let port = Int(said.2)
+        else {
+          throw DidNot(
+            "say \"epoch <32 hex> listening on 127.0.0.1:<port>\" in the line by which \(name) listens: \(line); its log: \(course.log)"
+          )
+        }
+        return (course.process, String(said.1), port)
       }
     }
     try Task.checkCancellation()
@@ -163,13 +176,14 @@ private struct Start: Sendable {
 
   /// Returns the log once the program listens, or nil once it closed its log and never did.
   func logOnceItListens() async -> String? {
-    for await course in courses where course.log.contains(/epoch \S+ listening on/) {
+    for await course in courses where !course.linesOfListening.isEmpty {
       return course.log
     }
     return nil
   }
 
-  /// Returns once the program ended. Where it goes on, a test's time limit ends it, which is thrown.
+  /// Returns once the program ended. Where it goes on, the cancellation of the test ends it, which is thrown: a test with a
+  /// time limit is cancelled at that, and one with none has the bound of the whole run alone.
   func ended() async throws -> Ended {
     let ended = try await withTaskCancellationHandler {
       try await running.value
