@@ -886,29 +886,33 @@ and a change whose tree is recorded is merged on that record.
    its setup screen, its `PUT /v1/keyring` with `base_version` 0 would set the account's password on a server that has
    none yet.
    An install is these steps, in this order, on boss and as `newlix`, whom the service runs as:
-   1. A pool for the database, where boss has none: the one it lay on, `rpool/db`, is gone (seen 2026-12-22). Which disks a
-      pool takes is the owner's choice, and the install waits for it. On the pool a dataset is made and mounted at
-      `/srv/db`, and the NAS's hourly zrepl pull of it is set up (dotfiles `debian/boss/etc/zrepl/zrepl.yml` and
-      `debian/nas/etc/zrepl/zrepl.yml`). The next step waits until `findmnt /srv/db` names the dataset: mounted later, it
-      would cover the folder and the database made below, and the next start would find none.
+   1. A pool for the database, where boss has none: the one it lay on, `rpool`, is gone with its dataset `rpool/db` (seen
+      2026-12-22). Which disks a pool takes is the owner's choice, and the install waits for it. On the pool a dataset is
+      made and mounted at `/srv/db`, and the NAS's hourly zrepl pull of it is set up (dotfiles
+      `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). The next step waits until `findmnt /srv/db`
+      names the dataset: mounted later, it would cover the folder and the database made below, and the next start would
+      find none.
    2. The folder of the database: `sudo install -d -o newlix /srv/db/notes`.
    3. `notes.service`, a unit (`User = newlix`), is put into dotfiles `debian/boss/services/system/`, and a block for the
       host of `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
       folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit is
       enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
       - `systemctl is-enabled notes` prints `enabled`;
-      - `systemctl is-active notes` prints `inactive`. Where it prints `failed`, something started it before its time, which
-        did no harm: `sudo systemctl reset-failed notes`, and it prints `inactive`;
+      - `systemctl is-active notes` prints `inactive`. Where it prints anything else, as `failed`, or `activating` between
+        two tries of a unit with a `Restart=`, something started it before its time, which did no harm:
+        `sudo systemctl stop notes`, then `sudo systemctl reset-failed notes`, and it prints `inactive`;
       - `curl -sS -o /dev/null -w '%{http_code}\n' https://notes.example.com/healthz`, with the real host in its place, prints
         `502`: Caddy has read the block, and no server is behind it yet.
    4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted: `one-gate test
       --all`. It keeps the file that steps 5 and 6 take, for that commit and on this machine alone, so the checkout stays at
       that commit until step 6 is done, and a pass of GitHub's or of another machine's does not do.
    5. In the same checkout the database is made, with the file that step 6 installs, as no start makes one:
-      `(trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && trap 'rm -rf "$folder"' EXIT && one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database)`.
-      It ends with status 0 once the database is made. Another status made none, and the lines above say why; only an
-      interrupt may have come after something was made, so the line is run again after one, and says what is there and what
-      to do with it. The temporary folder is gone however it ends.
+      `(folder=; trap 'rm -rf "$folder"' EXIT; trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database)`.
+      It ends with status 0 once the database is made. After any other status something may be at its path all the same, as
+      where an interrupt came late or the disk was full once the file was opened. Once what the lines above name is
+      mended, the line is run again: where nothing is there it makes the database, and where something is, it changes
+      nothing, and says so and what to do with it. The temporary folder is gone however the line ends, but by a SIGKILL
+      or a SIGQUIT.
    6. In the same checkout: `scripts/deploy.sh`. Its last line says that the commit is deployed, or at which step it failed.
    7. Gate: from the mini, `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
       `systemctl is-active notes` on boss prints `active`.
