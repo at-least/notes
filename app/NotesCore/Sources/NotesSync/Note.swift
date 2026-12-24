@@ -31,30 +31,53 @@ public struct Note: Identifiable, Sendable, Equatable {
 
   /// The first non-empty line as the list shows it, read without its Markdown markers.
   ///
-  /// A line that reads blank that way (`[](url)`) stays as written. Sync's sentences and the conflict copy's line
-  /// quote this same name.
+  /// A line that reads blank that way (`[](url)`) stays as written. The conflict copy's line quotes this same name, and
+  /// sync's sentences its beginning (`beginningOfTitle`).
   ///
   /// - Complexity: O(n) in the length of the text up to the end of that line.
   public static func title(of text: String?) -> String {
-    title(of: text, readingOfItsLine: .max)
+    beginningOfTitle(of: text, readingOfItsLine: .max).title
   }
 
-  /// The title as the first `most` characters of its line give it. A marker whose other end is past them stays as written.
-  static func title(of text: String?, readingOfItsLine most: Int) -> String {
+  /// The title as the first `most` Unicode scalars of its line give it, and whether the line goes on after them: a single
+  /// character has no greatest length.
+  ///
+  /// A link or an image whose address goes on past them is read by the text in its brackets, as in the whole line. Any
+  /// other marker that ends past them stays as written, where `title(of:)` leaves it out.
+  static func beginningOfTitle(of text: String?, readingOfItsLine most: Int)
+    -> (title: String, lineGoesOn: Bool)
+  {
     guard let text,
       // Every newline is one of the set
       let start = text.unicodeScalars.firstIndex(where: {
         !CharacterSet.whitespacesAndNewlines.contains($0)
       })
-    else { return "New Note" }
+    else { return ("New Note", false) }
     var read = 0
-    let line = text[start...].prefix { character in
+    let line = text.unicodeScalars[start...].prefix { scalar in
       read += 1
-      return read <= most && !character.isNewline
+      return read <= most && !CharacterSet.newlines.contains(scalar)
     }
-    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-    let plain = InlineMarkdown.plain(line: trimmed)
-    return plain.isEmpty ? trimmed : plain
+    let lineGoesOn =
+      line.endIndex < text.endIndex
+      && !CharacterSet.newlines.contains(text.unicodeScalars[line.endIndex])
+    let trimmed = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
+    let plain =
+      (lineGoesOn ? plainEndingItsAddress(line: trimmed) : nil)
+      ?? InlineMarkdown.plain(line: trimmed)
+    return (plain.isEmpty ? trimmed : plain, lineGoesOn)
+  }
+
+  /// The line's text where it ends within the address of a link or an image, read as if the address ended; nil for any
+  /// other line.
+  private static func plainEndingItsAddress(line: String) -> String? {
+    guard let opening = line.range(of: "](", options: [.backwards, .literal]),
+      !line[opening.upperBound...].contains(")")
+    else { return nil }
+    let ended = "address)"
+    let plain = InlineMarkdown.plain(line: line[..<opening.upperBound] + ended)
+    // Brackets that make no link stay as written
+    return plain.hasSuffix("](" + ended) ? nil : plain
   }
 
   /// The one way a note's edit date is written: the list's row, the left-notes sentence and sync's sentences name

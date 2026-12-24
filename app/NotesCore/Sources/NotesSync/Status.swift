@@ -50,18 +50,21 @@ enum SyncEnd: Error, Equatable {
 /// How a refusal's sentence names its note: a locked note's title is unreadable, so it is named by its edit time, the
 /// time the list gives it.
 enum RefusedNote: Equatable {
-  /// How much of a title's line is read, in characters: far more than a sentence shows, as the markers in it are not shown,
-  /// and far less than the line that a note too large to sync may be.
+  /// How much of a title's line is read, in Unicode scalars: far more than a sentence shows, as the markers in it are not
+  /// shown, and far less than the line that a note too large to sync may be.
   static let mostReadOfALine = 10_000
 
-  case titled(String)
+  /// `lineGoesOn` where the title's line has more than was read of it.
+  case titled(String, lineGoesOn: Bool = false)
   case locked(editedAt: Int)
 
   init(_ note: StoredNote) {
     switch note.body {
     case .living(.locked): self = .locked(editedAt: note.updatedAt)
     case .living(.text(let text)):
-      self = .titled(Note.title(of: text, readingOfItsLine: Self.mostReadOfALine))
+      let (title, lineGoesOn) = Note.beginningOfTitle(
+        of: text, readingOfItsLine: Self.mostReadOfALine)
+      self = .titled(title, lineGoesOn: lineGoesOn)
     case .deleted: self = .titled(Note.title(of: nil))
     }
   }
@@ -151,18 +154,18 @@ enum SyncMessages {
 
   /// The most characters of a title that a sentence shows: past them, what the person is to do would be out of sight.
   static let mostShownOfATitle = 60
+  /// The most Unicode scalars of it, as a single character has no greatest length: ten for each, about what the
+  /// longest emoji takes.
+  static let mostScalarsShownOfATitle = 600
 
   private static func name(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar)
     -> String
   {
     switch note {
-    case .titled(let title):
-      guard
-        let cut = title.index(
-          title.startIndex, offsetBy: mostShownOfATitle, limitedBy: title.endIndex),
-        cut < title.endIndex
-      else { return "“\(title)”" }
-      return "“\(title[..<cut])…”"
+    case .titled(let title, let lineGoesOn):
+      let shown = title.prefix(mostShownOfATitle).unicodeScalars.prefix(mostScalarsShownOfATitle)
+      let isCut = shown.endIndex < title.endIndex || lineGoesOn
+      return "“\(String(shown))\(isCut ? "…" : "")”"
     case .locked(let editedAt):
       return "A locked note last edited "
         + Note.relativeDate(of: editedAt, now: now, locale: locale, calendar: calendar)

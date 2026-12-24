@@ -784,8 +784,11 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   `sentKept` stay: a save forgotten that way would be met as another device's text, at the cost of a conflict copy, a
   plain one where the note was locked since that save.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
-  continue with the next note. A sentence names a note by its title, by at most `mostShownOfATitle` characters of it
-  with "…" after a cut: the first line of a note too large to sync may be all of it.
+  continue with the next note. A sentence names a note by the beginning of its title: at most `mostShownOfATitle`
+  characters and `mostScalarsShownOfATitle` Unicode scalars, read from the first `mostReadOfALine` Unicode scalars of
+  its line, with "…" where either leaves something out, as the first line of a note too large to sync may be all of it.
+  Such a name can differ from the list's row: a marker that ends past what is read stays as written, but for a link or
+  an image, which goes by the text in its brackets.
 - 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. Copy its text into a new note.", continue
   with the next note. A 413 anywhere in the sync makes its message win. A locked note's title is unreadable, so both
   name it by its edit time, as the undecryptable sentence does: "A locked note last edited <relative date> is too large

@@ -1425,14 +1425,47 @@ private final class ConflictsFirst: NotesAPI {
   #expect(try #require(try await store.note(id: id)).isWaiting)
 }
 
-/// What the person is to do stands after the name, and would be out of sight behind a whole line of such a note. The
-/// second character is written as two.
-@Test(.temporaryFolder, arguments: [("x", 3_000_000), ("x", 61), ("e\u{301}", 61), ("x", 60)])
-func aRefusedNoteWithALongFirstLineIsNamedByItsBeginning(character: String, length: Int)
-  async throws
-{
-  let text = String(repeating: character, count: length) + "\nbody"
-  let name = String(repeating: character, count: 60) + (length > 60 ? "…" : "")
+private struct LongLine: Sendable, CustomTestStringConvertible {
+  let testDescription: String
+  let line: String
+  let name: String
+
+  init(_ testDescription: String, _ line: String, namedAs name: String) {
+    (self.testDescription, self.line, self.name) = (testDescription, line, name)
+  }
+
+  static let all = [
+    LongLine("of 3 MB", x(3_000_000), namedAs: x(60) + "…"),
+    LongLine("one character past the name", x(61), namedAs: x(60) + "…"),
+    LongLine("as long as the name", x(60), namedAs: x(60)),
+    LongLine(
+      "of characters written as two", many("e\u{301}", 61), namedAs: many("e\u{301}", 60) + "…"),
+    LongLine(
+      "of one character without end", "e" + many("\u{301}", 1_500_000),
+      namedAs: "e" + many("\u{301}", 599) + "…"),
+    LongLine(
+      "that goes on where its reading ends", "[plan](\(x(9_980))) of a long trip",
+      namedAs: "plan of a long t…"),
+    LongLine(
+      "that goes on behind spaces", "plan" + many(" ", 10_000) + "of a trip", namedAs: "plan…"),
+    LongLine("of an image", "![photo](data:\(x(3_000_000)))", namedAs: "photo…"),
+    LongLine("of a link", "the **big** [plan](\(x(10_000))) of it", namedAs: "the big plan…"),
+    LongLine(
+      "with brackets of no link", "a](\(x(10_000)))", namedAs: "a](\(x(57))…"),
+    LongLine("that ends where its reading ends", "**\(x(5))**\(many(" ", 9_991))", namedAs: x(5)),
+  ]
+
+  private static func many(_ text: String, _ count: Int) -> String {
+    String(repeating: text, count: count)
+  }
+
+  private static func x(_ count: Int) -> String { many("x", count) }
+}
+
+/// What the person is to do stands after the name, and would be out of sight behind a whole line of such a note.
+@Test(.temporaryFolder, arguments: LongLine.all)
+private func aRefusedNoteWithALongFirstLineIsNamedByItsBeginning(_ long: LongLine) async throws {
+  let (text, name) = (long.line + "\nbody", long.name)
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
