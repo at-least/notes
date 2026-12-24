@@ -2048,29 +2048,61 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
     await fake.setKeyring(try makeKeyringData(key: key))
     let sync = Sync(
       store: try await openStore(at: tempStoreURL("ruled-out-\(index)")),
-      api: AnswersEachPageAlike(server: fake, page: page), locale: english,
+      api: AnswersAsGiven(server: fake, page: page), locale: english,
       calendar: Calendar(identifier: .gregorian), now: { testNow }, masterKey: { key })
     let run = await sync.run()
     #expect(run.end == .serverProblem)
     #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line) after ") == true)
   }
-  #expect(
-    String(
-      describing: RuledOutAnswer.rowCoveredByTheBaseOfAWaitingNote(note: id, base: v(2), row: v(1)))
-      == "a row on versions \(v(1).json) that met note \(id), which waits and whose base \(v(2).json) covers them"
-  )
 }
 
-private struct AnswersEachPageAlike: NotesAPI {
-  let server: FakeNotesAPI
-  let page: ChangesResponse
+/// The server takes a put whose base covers its row. Met as another device's save, the row would leave one more copy of
+/// its text at each sync.
+@Test(.temporaryFolder) func aRefusedPutWhoseBaseCoversTheRowIsInTheRunsLineAndWritesNoCopy()
+  async throws
+{
+  let (store, honest, fake) = try await makeUnlockedClient()
+  let id = testID()
+  try await store.createNote(id: id, text: "mine", now: 1)
+  try #require(await honest.syncNow() == .idle)
+  try await editNote(store, id, to: "mine, typed on", now: 2)
+  let row = NoteRow(
+    id: id, versions: v(1), content: .live(try sealed("from elsewhere", id: id)), updatedAt: 5)
+  let sync = Sync(
+    store: store, api: AnswersAsGiven(server: fake, refusal: row), locale: english,
+    calendar: Calendar(identifier: .gregorian), now: { testNow }, masterKey: { key })
 
-  func changes(since: Int) async throws -> ChangesResponse { page }
+  let run = await sync.run()
+  #expect(run.end == .serverProblem)
+  let line =
+    "a row on versions \(v(1).json) that met note \(id), which waits and whose base \(v(1).json) covers them"
+  #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line) after ") == true)
+  #expect(run.copies == [])
+  #expect(try await store.notes().map(\.text) == ["mine, typed on"])
+  let note = try #require(try await store.storedNote(id: id))
+  #expect(note.waiting == .edited)
+  #expect(note.base == v(1))
+
+  #expect(await honest.syncNow() == .idle)
+  #expect(try await store.storedNote(id: id)?.waiting == .no)
+}
+
+/// The server, but for the page or the refusal it is given to answer with.
+private struct AnswersAsGiven: NotesAPI {
+  let server: FakeNotesAPI
+  var page: ChangesResponse?
+  var refusal: NoteRow?
+
+  func changes(since: Int) async throws -> ChangesResponse {
+    if let page { return page }
+    return try await server.changes(since: since)
+  }
 
   func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
     async throws -> PutNoteOutcome
   {
-    try await server.putNote(id: id, base: base, sameAsBase: sameAsBase, content: content)
+    if let refusal { return .conflict(current: refusal) }
+    return try await server.putNote(id: id, base: base, sameAsBase: sameAsBase, content: content)
   }
 
   func keyring() async throws -> KeyringState { try await server.keyring() }
