@@ -28,7 +28,8 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
 }
 
 /// What swift-nio says of it names neither the address nor the port.
-@Test func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async throws {
+@Test(.timeLimit(.minutes(1)))
+func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async throws {
   try await withServer { served in
     let taken = try #require(served.client.baseURL.port)
     try await withTemporaryFolder { folder in
@@ -50,7 +51,7 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
 }
 
 /// The store is given to the server, and whoever opened it may still have a use for it.
-@Test func aRunThatEndedLeavesTheStoreItWasGivenOpen() async throws {
+@Test(.timeLimit(.minutes(1))) func aRunThatEndedLeavesTheStoreItWasGivenOpen() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     try await withServer(newDatabase: path) { served in
@@ -63,7 +64,7 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
   }
 }
 
-@Test func aRunEndsWithoutAnErrorOnItsSignal() async throws {
+@Test(.timeLimit(.minutes(1))) func aRunEndsWithoutAnErrorOnItsSignal() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     try await withServer(newDatabase: path, signals: [.sigusr1]) { served in
@@ -135,7 +136,7 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
 
 /// Of this suite's own harness, as the two below: a test cancelled while its server starts leaves no server over the
 /// folder it removes.
-@Test func aServerWhoseStartIsCancelledIsStopped() async throws {
+@Test(.timeLimit(.minutes(1))) func aServerWhoseStartIsCancelledIsStopped() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let lines = KeptLines()
@@ -199,7 +200,7 @@ private func withARunThatFailed(_ served: Served) -> Served {
     listening: served.listening, running: Task { throw RunEnded() })
 }
 
-@Test func aTestWhoseServersRunEndedInAnErrorFailsWithIt() async throws {
+@Test(.timeLimit(.minutes(1))) func aTestWhoseServersRunEndedInAnErrorFailsWithIt() async throws {
   try await withServer { served in
     await #expect(throws: RunEnded.self) {
       try await withARunThatFailed(served).stopped { _ in }
@@ -207,7 +208,9 @@ private func withARunThatFailed(_ served: Served) -> Served {
   }
 }
 
-@Test func aTestsOwnErrorIsThrownAndItsServersIsRecordedBesideIt() async throws {
+@Test(.timeLimit(.minutes(1))) func aTestsOwnErrorIsThrownAndItsServersIsRecordedBesideIt()
+  async throws
+{
   struct OfTheTest: Error {}
   try await withServer { served in
     await withKnownIssue {

@@ -83,7 +83,7 @@ private struct Values: Decodable {
 
 /// A stand-in runs `cases` whole, so none of them may be a body it cannot be given; and one it can be given, put among
 /// the `bodies`, it would never run.
-@Test func theTablesCasesAreMadeOfValuesAndItsBodiesAreNot() throws {
+@Test(.timeLimit(.minutes(1))) func theTablesCasesAreMadeOfValuesAndItsBodiesAreNot() throws {
   for test in try Case.all(of: ["cases"]) {
     #expect(Values.canMake(test.put), "\(test.name): it belongs to bodies")
   }
@@ -94,7 +94,7 @@ private struct Values: Decodable {
 
 /// Both lists, whole, as this server reads JSON. A stand-in for it in the app's tests takes values, and runs `cases`
 /// whole.
-@Test(arguments: try Case.all(of: ["cases", "bodies"]))
+@Test(.timeLimit(.minutes(1)), arguments: try Case.all(of: ["cases", "bodies"]))
 private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws {
   try await withTemporaryFolder { folder in
     try await withServer(

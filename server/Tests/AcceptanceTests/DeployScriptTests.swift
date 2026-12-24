@@ -21,7 +21,7 @@
     }
   }
 
-  @Test func theFileThatIsShippedIsTheOneThatIsTested() throws {
+  @Test(.timeLimit(.minutes(1))) func theFileThatIsShippedIsTheOneThatIsTested() throws {
     let tested = try #require(try Gate.step("release-tests").environment?["NOTES_PROGRAM"])
     #expect(try Gate.step("release").ships?.files == [tested])
   }

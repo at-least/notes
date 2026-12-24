@@ -13,7 +13,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
     "not a JSON object: \(answer.text)")
 }
 
-@Test func emptyBlobWithLiveNoteIs400() async throws {
+@Test(.timeLimit(.minutes(1))) func emptyBlobWithLiveNoteIs400() async throws {
   try await withServer { s in
     let answer = try await s.client.putNote(id: noteA, base: [:], blob: Data())
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
@@ -21,7 +21,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
-@Test func blobDeletedMismatchIs400() async throws {
+@Test(.timeLimit(.minutes(1))) func blobDeletedMismatchIs400() async throws {
   try await withServer { s in
     for body in [
       try noteBody(base: [:], deleted: false, blob: nil),
@@ -36,7 +36,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
-@Test func badIDsAre400() async throws {
+@Test(.timeLimit(.minutes(1))) func badIDsAre400() async throws {
   try await withServer { s in
     let upper = noteA.uppercased()
     for id in [
@@ -52,7 +52,7 @@ private func object(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
-@Test func changesRequiresSince() async throws {
+@Test(.timeLimit(.minutes(1))) func changesRequiresSince() async throws {
   try await withServer { s in
     let answer = try await s.client.send("GET", "/v1/changes")
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
@@ -82,7 +82,7 @@ private let wrongSinces: [(since: String, named: String)] = [
   ("\(sixtyNines)9", "\(sixtyNines)… (61 characters)"),
 ]
 
-@Test(arguments: wrongSinces)
+@Test(.timeLimit(.minutes(1)), arguments: wrongSinces)
 func aWrongSinceIsRefusedWithWhatItIsToBeAndWhatWasSent(since: String, named: String) async throws {
   try await withServer { s in
     // On a connection of the test's own: URLSession sends no `5%` as it is written
@@ -95,14 +95,14 @@ func aWrongSinceIsRefusedWithWhatItIsToBeAndWhatWasSent(since: String, named: St
   }
 }
 
-@Test func theLargestSinceThereIsIsTaken() async throws {
+@Test(.timeLimit(.minutes(1))) func theLargestSinceThereIsIsTaken() async throws {
   try await withServer { s in
     let page = try changePage(try await s.client.changes(since: Int64.max))
     #expect(page.next == Int64.max)
   }
 }
 
-@Test func changesPaging() async throws {
+@Test(.timeLimit(.minutes(1))) func changesPaging() async throws {
   try await withServer { s in
     let c = s.client
     for i in 0..<1200 {
@@ -149,7 +149,9 @@ private func walk(_ client: Client) async throws -> [ChangesAnswer] {
 private let mebibyte = 1 << 20
 
 /// `more` says that the page ended at its bound, not that a note is left.
-@Test func aPageOfAll500NotesSaysMoreAndThePageAfterItIsEmpty() async throws {
+@Test(.timeLimit(.minutes(1))) func aPageOfAll500NotesSaysMoreAndThePageAfterItIsEmpty()
+  async throws
+{
   try await withServer { s in
     try await placeNotes(s, ofBytes: Array(repeating: 1, count: 500))
     let pages = try await walk(s.client)
@@ -160,7 +162,8 @@ private let mebibyte = 1 << 20
 
 /// A page is bounded in bytes too, and a note that alone has more than a page's bytes is a page of its own. The sizes
 /// leave room for `versions`, which count as well.
-@Test func aPageEndsBeforeTheNoteThatWouldTakeItOverAMebibyteAndHasOneAtLeast() async throws {
+@Test(.timeLimit(.minutes(1)))
+func aPageEndsBeforeTheNoteThatWouldTakeItOverAMebibyteAndHasOneAtLeast() async throws {
   try await withServer { s in
     let half = mebibyte / 2 - 100
     try await placeNotes(s, ofBytes: [half, half, half, 3 * mebibyte, 2 * mebibyte, 1, 1])
@@ -172,7 +175,8 @@ private let mebibyte = 1 << 20
 }
 
 /// What the server holds follows a page's bound and not what the notes come to.
-@Test func aWalkOverNotesFarLargerThanAPageGetsEachOnceAndTheServersMemoryStaysThatOfAPage()
+@Test(.timeLimit(.minutes(1)))
+func aWalkOverNotesFarLargerThanAPageGetsEachOnceAndTheServersMemoryStaysThatOfAPage()
   async throws
 {
   let sizes = Array(repeating: 300 * 1024, count: 300) + [3 * mebibyte]
@@ -184,14 +188,14 @@ private let mebibyte = 1 << 20
       #expect(notes.map(\.id) == sizes.indices.map(noteID))
       #expect(notes.map { $0.blob?.count } == sizes)
       #if os(Linux)
-        let peak = try await program.peakMemory()
+        let peak = try program.peakMemory()
         #expect(peak < sizes.reduce(0, +), "\(peak / mebibyte) MiB")
       #endif
     }
   }
 }
 
-@Test func partialPageSaysNoMore() async throws {
+@Test(.timeLimit(.minutes(1))) func partialPageSaysNoMore() async throws {
   try await withServer { s in
     _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     _ = try await s.client.putNote(id: noteB, base: [:], blob: blobOf("x"))
@@ -199,7 +203,7 @@ private let mebibyte = 1 << 20
   }
 }
 
-@Test func emptyChangesPageKeepsSince() async throws {
+@Test(.timeLimit(.minutes(1))) func emptyChangesPageKeepsSince() async throws {
   try await withServer { s in
     _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     let page = try changePage(try await s.client.changes(since: 50))
@@ -214,7 +218,7 @@ private let mebibyte = 1 << 20
   }
 }
 
-@Test func changesRowsCarryNoSeq() async throws {
+@Test(.timeLimit(.minutes(1))) func changesRowsCarryNoSeq() async throws {
   try await withServer { s in
     _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     let body = try object(try await s.client.changes(since: 0))
@@ -225,7 +229,7 @@ private let mebibyte = 1 << 20
   }
 }
 
-@Test func epochIsSixteenBytesAsHex() async throws {
+@Test(.timeLimit(.minutes(1))) func epochIsSixteenBytesAsHex() async throws {
   try await withServer { s in
     let epoch = try changePage(try await s.client.changes(since: 0)).epoch
     #expect(epoch.count == 32, "\(epoch) is \(epoch.count) chars")
@@ -233,7 +237,7 @@ private let mebibyte = 1 << 20
   }
 }
 
-@Test func epochChangesOnRestart() async throws {
+@Test(.timeLimit(.minutes(1))) func epochChangesOnRestart() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let firstEpoch = try await withServer(newDatabase: path) { s in

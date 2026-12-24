@@ -1,6 +1,5 @@
 import Foundation
 import Subprocess
-import Synchronization
 import Testing
 
 /// How a program ended: its exit status, or the signal that ended it as a number below 0, and all it logged.
@@ -17,6 +16,7 @@ struct ServerProgram: Sendable {
   let client: Client
   /// The epoch of this start, as the log says it.
   let epoch: String
+  private let process: Int32
   private let start: Start
 
   /// The deployed server on trial, on the database at `path`, which is to be there. Otherwise as the `run` below.
@@ -35,12 +35,11 @@ struct ServerProgram: Sendable {
   ) async throws {
     let start = try Start(name, words)
     do {
-      await started(try await start.process())
-      let (epoch, port) = try await start.epochAndPort()
+      let (process, epoch, port) = try await start.untilItListens(started)
       // What the program said before the cancellation is read all the same
       try Task.checkCancellation()
       let client = Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)")))
-      try await test(ServerProgram(client: client, epoch: epoch, start: start))
+      try await test(ServerProgram(client: client, epoch: epoch, process: process, start: start))
     } catch {
       await start.end()
       throw error
@@ -67,9 +66,8 @@ struct ServerProgram: Sendable {
 
   #if os(Linux)
     /// The most memory the program has had at once since it started, in bytes. macOS has no file that says it.
-    func peakMemory() async throws -> Int {
-      let status = try String(
-        contentsOfFile: "/proc/\(try await start.process())/status", encoding: .utf8)
+    func peakMemory() throws -> Int {
+      let status = try String(contentsOfFile: "/proc/\(process)/status", encoding: .utf8)
       let said = try #require(
         status.firstMatch(of: /VmHWM:\s+(\d+) kB/), "the peak in the program's status: \(status)")
       return try #require(Int(said.1)) * 1024
@@ -81,18 +79,17 @@ struct ServerProgram: Sendable {
 private struct Start: Sendable {
   enum Order { case sendSIGTERM, endInput }
 
-  /// What the program has come to so far. Each wait for a part of it looks again at every change.
-  private final class Course: Sendable {
-    let process = Mutex<Int32?>(nil)
-    let bytes = Mutex(Data())
-    var log: String { bytes.withLock { String(decoding: $0, as: UTF8.self) } }
+  /// What the program has come to so far: its process, and all it logged.
+  private struct Course {
+    let process: Int32
+    let log: String
   }
 
   let name: String
   let orders: AsyncStream<Order>.Continuation
-  private let course = Course()
-  /// One for each change of `course`. It ends once the program has closed its log, or did not start.
-  private let changes: AsyncStream<Void>
+  /// The newest of the program's course, after each change of it. It ends once the program has closed its log, or did not
+  /// start.
+  private let courses: AsyncStream<Course>
   private let running: Task<Ended, any Error>
 
   /// The program ends with the task that runs it: at a cancellation it is sent SIGTERM, and SIGKILL where that does not end it.
@@ -103,18 +100,19 @@ private struct Start: Sendable {
     let program = try builtProgram(named: name).path
     let (orders, order) = AsyncStream.makeStream(of: Order.self)
     self.orders = order
-    let (changes, change) = AsyncStream.makeStream(of: Void.self)
-    self.changes = changes
-    let course = course
+    let (courses, course) = AsyncStream.makeStream(
+      of: Course.self, bufferingPolicy: .bufferingNewest(1))
+    self.courses = courses
     running = Task {
-      defer { change.finish() }
+      defer { course.finish() }
+      // By env, which takes a path as it is: Subprocess takes one only as a type of swift-system's
       let ended = try await Subprocess.run(
         .name("env"), arguments: Arguments([program] + words), platformOptions: endedWhenCancelled,
         input: .inputWriter, output: .discarded, error: .sequence
       ) { execution in
-        course.process.withLock { $0 = execution.processIdentifier.value }
-        change.yield()
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        let process = execution.processIdentifier.value
+        course.yield(Course(process: process, log: ""))
+        return try await withThrowingTaskGroup(of: Void.self) { group in
           group.addTask {
             for await order in orders {
               switch order {
@@ -123,44 +121,37 @@ private struct Start: Sendable {
               }
             }
           }
+          var log = Data()
           for try await some in execution.standardError {
-            course.bytes.withLock { log in
-              unsafe some.withUnsafeBytes { unsafe log.append(contentsOf: $0) }
-            }
-            change.yield()
+            unsafe some.withUnsafeBytes { unsafe log.append(contentsOf: $0) }
+            course.yield(Course(process: process, log: String(decoding: log, as: UTF8.self)))
           }
           group.cancelAll()
+          return String(decoding: log, as: UTF8.self)
         }
       }
-      return Ended(status: ended.terminationStatus.number, log: course.log)
+      return Ended(status: ended.terminationStatus.number, log: ended.closureResult)
     }
   }
 
-  /// The process's id, once it has one.
-  func process() async throws -> Int32 {
-    if let process = course.process.withLock({ $0 }) { return process }
-    for await _ in changes {
-      if let process = course.process.withLock({ $0 }) { return process }
-    }
-    return try await notStarted("began")
-  }
-
-  /// What the program says of itself once it listens.
-  func epochAndPort() async throws -> (epoch: String, port: Int) {
-    for await _ in changes {
+  /// Returns what the program says of itself once it listens. `started` is given its process once it has one.
+  func untilItListens(_ started: (_ process: Int32) async -> Void) async throws
+    -> (process: Int32, epoch: String, port: Int)
+  {
+    var isStarted = false
+    for await course in courses {
+      if !isStarted { await started(course.process) }
+      isStarted = true
       if let line = course.log.firstMatch(
         of: /epoch ([0-9a-f]{32}) listening on 127\.0\.0\.1:(\d+)[,\n]/)
       {
-        return (String(line.1), try #require(Int(line.2), "the port in \(line.0)"))
+        let port = try #require(Int(line.2), "the port in \(line.0)")
+        return (course.process, String(line.1), port)
       }
     }
-    return try await notStarted("listened")
-  }
-
-  private func notStarted<Value>(_ what: String) async throws -> Value {
     try Task.checkCancellation()
     let ended = try await ended()
-    throw DidNot("\(name) ended with \(ended.status) before it \(what), and logged: \(ended.log)")
+    throw DidNot("\(name) ended with \(ended.status) before it listened, and logged: \(ended.log)")
   }
 
   /// Returns once the program ended. Where it goes on, a test's time limit ends it, which is thrown.

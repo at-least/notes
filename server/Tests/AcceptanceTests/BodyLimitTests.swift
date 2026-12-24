@@ -18,7 +18,7 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
   Data("PUT \(path) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(contentLength)\r\n\r\n".utf8)
 }
 
-@Test func bodyOver4MiBIs413() async throws {
+@Test(.timeLimit(.minutes(1))) func bodyOver4MiBIs413() async throws {
   try await withServer { s in
     let answer = try await s.client.putNote(
       id: noteA, base: [:], blob: Data(repeating: 120, count: 5 << 20))
@@ -27,7 +27,7 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
   }
 }
 
-@Test func bodyUnder4MiBIsAccepted() async throws {
+@Test(.timeLimit(.minutes(1))) func bodyUnder4MiBIsAccepted() async throws {
   try await withServer { s in
     let answer = try await s.client.putNote(
       id: noteA, base: [:], blob: Data(repeating: 120, count: 3_000_000))
@@ -36,7 +36,7 @@ private func putHead(_ path: String, contentLength: Int) -> Data {
   }
 }
 
-@Test func bodyCapIs4MiBToTheByte() async throws {
+@Test(.timeLimit(.minutes(1))) func bodyCapIs4MiBToTheByte() async throws {
   try await withServer { s in
     let port = try #require(s.client.baseURL.port)
     let connection = try RawConnection(host: "127.0.0.1", port: port)

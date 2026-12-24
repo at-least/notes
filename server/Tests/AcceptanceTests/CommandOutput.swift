@@ -26,7 +26,8 @@ struct CommandEnded: Sendable {
   let output: String
 }
 
-/// Runs `command`, found by the PATH, with `environment` alone where one is given.
+/// Runs `command`, found by the PATH, with `environment` alone where one is given. It is run by env, which takes a
+/// name and a path alike.
 func ended(_ command: [String], environment: [String: String]? = nil) async throws -> CommandEnded {
   let own = environment.map { variables in
     Environment.custom(
