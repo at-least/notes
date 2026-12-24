@@ -5470,6 +5470,94 @@ struct AppModelTests {
     #expect(await api.row(id) != nil, "the note did not go up")
   }
 
+  /// A password was made on another device as the form for a new one stood open.
+  @Test
+  func theFormForANewPasswordOfAServerThatHasOneByNowAsksForThatOneAndRefusesAWrongOne()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "kept")
+    await model.syncNow()
+    let key = await keychain.read()
+    try await open(.emptied)
+    await model.syncNow()
+    model.askToUseThisServer()
+    model.continueToUseThisServer(.noKeyring)
+    try await open(.anotherAccounts, password: "theirs")
+    let keyring = try await api.keyring()
+
+    await model.useThisServer(password: "mine")
+    #expect(model.serverSwitch == .serversPassword(FormState(failure: .wrongPassword)))
+    #expect(await keychain.read() == key)
+    #expect(await api.row(id) == nil)
+    await model.useThisServer(password: "theirs")
+    #expect(model.serverSwitch == nil)
+    #expect(model.attentionLine == nil)
+    #expect(await api.row(id) != nil, "the note did not go up")
+    #expect(try await api.keyring() == keyring, "the server's keyring was written")
+  }
+
+  @Test
+  func theFormForTheServersPasswordOfAServerThatHasNoneByNowAsksForANewOne() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "kept")
+    await model.syncNow()
+    let key = await keychain.read()
+    try await open(.anotherAccounts, password: "theirs")
+    await model.syncNow()
+    model.askToUseThisServer()
+    model.continueToUseThisServer(.anotherKeyring)
+    try await open(.emptied)
+
+    await model.useThisServer(password: "theirs")
+    #expect(model.serverSwitch == .newPassword(FormState()))
+    #expect(try await api.keyring() == .absent, "a typed password was made the server's unasked")
+    #expect(await keychain.read() == key)
+    await model.useThisServer(password: "new")
+    #expect(model.serverSwitch == nil)
+    #expect(model.attentionLine == nil)
+    #expect(await api.row(id) != nil, "the note did not go up")
+  }
+
+  /// The new key lives as long as the app does. The next launch has the old one, and the server's password takes it back.
+  @Test
+  func aNewServersKeyTheKeychainRefusesServesUntilTheNextLaunchWhichAsksForItsPassword()
+    async throws
+  {
+    defer { keychain.delete() }
+    _ = try await launched()
+    let old = await keychain.read()
+    var refusingUpdate = SecItemCalls.system
+    refusingUpdate.update = { _, _ in errSecInteractionNotAllowed }
+    let refusing = MasterKeychain(service: keychain.service, calls: refusingUpdate)
+    let model = try await openModel(keychain: refusing, waits: Self.waitsWithNoSyncAfterAnEdit)
+    await model.start()
+    let id = try await noted(model, "kept")
+    try await open(.emptied)
+    await model.syncNow()
+    model.askToUseThisServer()
+    model.continueToUseThisServer(.noKeyring)
+    await model.useThisServer(password: "new")
+    #expect(model.serverSwitch == nil)
+    #expect(model.attentionLine == nil)
+    #expect(await api.row(id) != nil, "the note did not go up")
+    #expect(await refusing.read() != old)
+    #expect(await keychain.read() == old)
+
+    let next = try await relaunched()
+    #expect(texts(of: next) == ["kept"])
+    #expect(next.attentionLine == .serverWithoutTheNotes)
+    next.askToUseThisServer()
+    #expect(next.serverSwitch == .asking(.anotherKeyring))
+    next.continueToUseThisServer(.anotherKeyring)
+    await next.useThisServer(password: "new")
+    #expect(next.serverSwitch == nil)
+    #expect(next.attentionLine == nil)
+    #expect(await keychain.read() == refusing.read())
+  }
+
   @Test(arguments: StrangeDatabase.allCases)
   private func twoDevicesSyncOnOnceTheirServerHasItsDatabaseBackAndNoPasswordIsAsked(
     database: StrangeDatabase
