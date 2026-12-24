@@ -7,23 +7,27 @@ private func connection(to served: Served) throws -> RawConnection {
 }
 
 private let halfAPut = Data(
-  "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\n{\"base\"".utf8)
+  "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n{\"base\"".utf8
+)
 
 private let healthz = Data("GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8)
 
 private let oneIsTheMost =
   "open connections: 1, the most there may be: another waits until one is closed"
 
-/// Where the server waits for the rest of the body without end, the read of the close ends in an error after its five
-/// seconds.
+/// The body goes on, a space at a time, until the server has read some of it, and stops as the stop is asked for: so the
+/// idle time runs out after the stop. Where the server waits for the rest without end, the read of the close ends in an
+/// error after its five seconds.
 @Test func aStopWaitsForABodyThatStoppedHalfWayNoLongerThanTheLongestIdleTime() async throws {
-  try await withServer(bounds: ConnectionBounds(longestIdle: .seconds(1), most: 64)) { s in
+  try await withServer(bounds: ConnectionBounds(longestIdle: .seconds(2), most: 64)) { s in
     let stopped = try connection(to: s)
     defer { stopped.end() }
     try await stopped.send(halfAPut)
-    try await waitUntilTheServerHasReadWhatWasSent(s)
-    _ = s.loggedLines()
+    try await waitUntilTheServerHasReadWhatWasSent(s) { try await stopped.send(Data(" ".utf8)) }
     await s.listening.stop()
+    let linesBefore = s.loggedLines()
+    try #require(
+      !linesBefore.contains { $0.hasPrefix("PUT ") }, "closed before the stop: \(linesBefore)")
     #expect(try await stopped.waitForTheClose().isEmpty)
     try await s.running.value
     let lines = s.loggedLines()

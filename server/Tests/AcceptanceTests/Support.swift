@@ -478,9 +478,12 @@ struct PutsReached: Sendable {
 
 /// Returns once the server has read what was sent to it before on any connection: a client is not told so. The server's
 /// connections take its event loops in turn, one for each processor, and a loop that has answered another connection has
-/// read what had come on its others.
-func waitUntilTheServerHasReadWhatWasSent(_ served: Served) async throws {
+/// read what had come on its others. `beforeEach` runs before each of those connections.
+func waitUntilTheServerHasReadWhatWasSent(
+  _ served: Served, beforeEach: () async throws -> Void = {}
+) async throws {
   for _ in 0..<2 * ProcessInfo.processInfo.activeProcessorCount {
+    try await beforeEach()
     try #require(try await served.client.sendRaw("GET", "/healthz").status == 200)
   }
 }
