@@ -420,8 +420,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     keyring: another account's may open under the same password, and its refusal says nothing of this one's.
   - The keyring PUT comes before the local commit: with the commit first, a sync in the window would
     push re-wrapped blobs no keyring opens, lost on every other device; PUT first, the worst case is local.
-  - A PUT whose answer was lost is settled by one read: a keyring that opens under the new password took it (one
-    KDF, that path alone); otherwise nothing landed.
+  - A PUT whose answer was lost is settled by one read: a server without the notes ends the change as above; a keyring
+    that opens under the new password took it (one KDF, that path alone); otherwise nothing landed.
   - A commit that throws leaves the keyring on the new password and this device's locked notes on the old one — the one
     state a transaction's throw can leave. The change is finished all the same and the form closes; the commit is kept
     and retried with no KDF and no network at each sync trigger (an app that becomes active included) before the sync

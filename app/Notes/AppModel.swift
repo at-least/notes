@@ -1417,6 +1417,12 @@ final class AppModel {
     case .missing(let answer):
       return Decisions.keyringCheck(answer)
     }
+    return await check(keyring, under: password)
+  }
+
+  private func check(_ keyring: KeyringResponse, under password: String) async
+    -> Decisions.KeyringCheck
+  {
     do {
       _ = try await runCrypto { try NotesCrypto.unwrapKeyring(keyring.blob, password: password) }
       return .opens
@@ -1558,7 +1564,16 @@ final class AppModel {
       put = try await api.putKeyring(baseVersion: version, blob: updated)
     } catch {
       logFailure(error)
-      let check = await checkRecord(under: kept.new)
+      let check: Decisions.KeyringCheck
+      switch await readSessionRecord() {
+      case .present(let standing):
+        check = await self.check(standing, under: kept.new)
+      case .serverWithoutTheNotes:
+        endChangeOnAServerWithoutTheNotes(generation)
+        return
+      case .missing(let answer):
+        check = Decisions.keyringCheck(answer)
+      }
       if let message = Decisions.lostPutFailure(putError: error, keyring: check) {
         landChange(.failed(message), generation)
         return

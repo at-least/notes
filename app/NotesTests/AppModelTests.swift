@@ -5255,6 +5255,35 @@ struct AppModelTests {
     #expect(try await stored(id)?.blob == blob)
   }
 
+  /// The other database's keyring opens under the very password that the change was to: it says nothing of this one's.
+  @Test(arguments: StrangeDatabase.allCases)
+  private func aPasswordChangeWhoseAnswerIsLostToAServerWithoutTheNotesSaysItsSentence(
+    database: StrangeDatabase
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    await model.syncNow()
+    let blob = try await stored(id)?.blob
+    // The third read of the change is the one after its PUT
+    await line.beforeKeyringRead(after: 2) { [api] in
+      try await api.empty()
+      if database == .anotherAccounts {
+        try await api.replaceKeyring(
+          with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw2"))
+      }
+    }
+    await line.set(.keyringPutAnswerIsLost)
+
+    #expect(await change(model, current: "pw", new: "pw2") == false)
+    #expect(model.changeForm?.failure == .serverWithoutTheNotes)
+    #expect(try await stored(id)?.blob == blob, "the note was moved to a password no record has")
+    try await waitUntil("the sync the change's end began") {
+      model.attentionLine == .serverWithoutTheNotes
+    }
+  }
+
   /// The change read the server that had the notes, and its end sets the session's password.
   @Test
   func theKeyIsReplacedOnceAPasswordChangeThatRunsHasEnded() async throws {
