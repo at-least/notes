@@ -208,7 +208,8 @@ enum Route {
   case launching
   /// The server gave no answer that says whether there is a password; `says` is the sentence on the screen.
   case noConnection(UnlockPrompt, says: Message)
-  case setup(FormState)
+  /// `epoch` is that of the read that found no record: a password made on this screen is put on it.
+  case setup(epoch: String, FormState)
   case unlock(UnlockPrompt, KeyringResponse, FormState)
   case notes(Session)
   /// The session ended with its key: the notes screen stands empty until a read of the record names the next one.
@@ -1386,8 +1387,8 @@ final class AppModel {
       await enterNotes(password: nil)
     case .unlock(let prompt, let keyring):
       enter(.unlock(prompt, keyring, FormState(failure: prompt.keychainFailure)))
-    case .setup:
-      enter(.setup(FormState()))
+    case .setup(let epoch):
+      enter(.setup(epoch: epoch, FormState()))
     case .noConnection(let prompt, let sentence):
       enter(.noConnection(prompt, says: sentence))
       keepRechecking(routeGeneration)
@@ -1415,11 +1416,11 @@ final class AppModel {
   }
 
   func beginSetup(password: String) async {
-    guard case .setup(let form) = route, !form.isWorking else { return }
+    guard case .setup(let epoch, let form) = route, !form.isWorking else { return }
     let generation = routeGeneration
-    route = .setup(FormState(isWorking: true))
+    route = .setup(epoch: epoch, FormState(isWorking: true))
     do {
-      let made = try await makeKey(under: password)
+      let made = try await makeKey(under: password, on: epoch)
       guard generation == routeGeneration else { return }
       if let key = made {
         await keychain.save(key)
@@ -1437,21 +1438,45 @@ final class AppModel {
     } catch {
       logFailure(error)
       guard generation == routeGeneration else { return }
-      route = .setup(FormState(failure: Decisions.requestFailure(error, failed: .couldNotSetUp)))
+      route = .setup(
+        epoch: epoch,
+        FormState(failure: Decisions.requestFailure(error, failed: .couldNotSetUp)))
     }
   }
 
-  /// A master key whose record the server, which had none, took under `password`; nil where it has one by now.
-  private func makeKey(under password: String) async throws -> SymmetricKey? {
+  /// A master key whose record the server, which had none in the read of `epoch`, took under `password`; nil where it
+  /// has one by now.
+  private func makeKey(under password: String, on epoch: String) async throws -> SymmetricKey? {
     let (key, keyring) = try await runCrypto {
       let masterKey = NotesCrypto.makeMasterKey()
       let blob = try NotesCrypto.makeKeyring(masterKey: masterKey, password: password)
       return (masterKey, blob)
     }
-    switch try await api.putKeyring(baseVersion: 0, blob: keyring) {
-    case .applied: return key
-    case .conflict: return nil
+    var epoch = epoch
+    for _ in 1...Self.mostPutsOfARecord {
+      switch try await api.putKeyring(baseVersion: 0, blob: keyring, epoch: epoch) {
+      case .applied: return key
+      case .conflict: return nil
+      case .otherEpoch:
+        logAStartBeforeAPut(of: epoch)
+        let read = try await api.keyring()
+        guard case .absent = read.keyring else { return nil }
+        epoch = read.epoch
+      }
     }
+    throw ServerKeepsStarting()
+  }
+
+  /// How often a record is put that the server refuses for a start since the read behind it. One restart costs one more
+  /// read and put; a server that starts again under those too is said to have failed.
+  private static let mostPutsOfARecord = 2
+
+  private struct ServerKeepsStarting: Error {}
+
+  private func logAStartBeforeAPut(of epoch: String) {
+    sessionLog.log(
+      "a put of the record wrote nothing: the server was started since the read of epoch \(epoch, privacy: .public), and the record is read again"
+    )
   }
 
   func unlock(with password: String) async {
@@ -1515,11 +1540,12 @@ final class AppModel {
 
   private func readRecord() async -> RecordAnswer {
     do {
-      switch try await api.keyring() {
+      let read = try await api.keyring()
+      switch read.keyring {
       case .present(let keyring):
-        return .present(keyring)
+        return .present(keyring, epoch: read.epoch)
       case .absent:
-        return .absent
+        return .absent(epoch: read.epoch)
       }
     } catch {
       logFailure(error)
@@ -1534,7 +1560,7 @@ final class AppModel {
   private func checkRecord(under password: String) async -> Decisions.KeyringCheck {
     let keyring: KeyringResponse
     switch await readSessionRecord() {
-    case .present(let fetched):
+    case .present(let fetched, _):
       keyring = fetched
     case .serverWithoutTheNotes:
       return .unknown
@@ -1618,7 +1644,7 @@ final class AppModel {
   private func runChange(current: String, new: String, _ generation: UInt) async {
     let keyring: KeyringResponse
     switch await readSessionRecord() {
-    case .present(let fetched):
+    case .present(let fetched, _):
       keyring = fetched
     case .serverWithoutTheNotes:
       endChangeOnAServerWithoutTheNotes(generation)
@@ -1649,30 +1675,34 @@ final class AppModel {
       landChange(.failed(.couldNotChangePassword), generation)
       return
     }
-    // The put names a version and no database, and each of two can be at that version: the server may have opened another
-    // while the notes were sealed anew
-    switch await readSessionRecord() {
-    case .present(let standing) where standing == keyring:
-      break
-    case .present:
-      landChange(.beaten, generation)
-      return
-    case .serverWithoutTheNotes:
-      endChangeOnAServerWithoutTheNotes(generation)
-      return
-    case .missing(let answer):
-      landChange(Decisions.changeEnd(answer), generation)
-      return
-    }
-    guard generation == routeGeneration else { return }
+    // The server may have opened another database while the notes were sealed anew
+    guard let epoch = await epochToPutAChange(of: keyring, generation),
+      generation == routeGeneration
+    else { return }
     let kept = KeptCommit(current: current, new: new, notes: rewrapped)
     isChangeUnanswered = true
     let write = Task {
-      await self.sendChange(updated, over: keyring.version, kept, generation)
+      await self.sendChange(updated, over: keyring, on: epoch, kept, generation)
       changeWrite = nil
     }
     changeWrite = write
     await write.value
+  }
+
+  /// The epoch of one more read of the record, where that finds `keyring`, which the change was made of, standing. Where
+  /// it finds anything else the change ends here, and this is nil.
+  private func epochToPutAChange(of keyring: KeyringResponse, _ generation: UInt) async -> String? {
+    switch await readSessionRecord() {
+    case .present(let standing, let epoch) where standing == keyring:
+      return epoch
+    case .present:
+      landChange(.beaten, generation)
+    case .serverWithoutTheNotes:
+      endChangeOnAServerWithoutTheNotes(generation)
+    case .missing(let answer):
+      landChange(Decisions.changeEnd(answer), generation)
+    }
+    return nil
   }
 
   private func endChangeOnAServerWithoutTheNotes(_ generation: UInt) {
@@ -1681,35 +1711,53 @@ final class AppModel {
   }
 
   private func sendChange(
-    _ updated: Data, over version: Int, _ kept: KeptCommit, _ generation: UInt
+    _ updated: Data, over keyring: KeyringResponse, on epoch: String, _ kept: KeptCommit,
+    _ generation: UInt
   ) async {
-    let put: PutKeyringOutcome
-    do {
-      put = try await api.putKeyring(baseVersion: version, blob: updated)
-    } catch {
-      logFailure(error)
-      let check: Decisions.KeyringCheck
-      switch await readSessionRecord() {
-      case .present(let standing):
-        check = await self.check(standing, under: kept.new)
-      case .serverWithoutTheNotes:
-        endChangeOnAServerWithoutTheNotes(generation)
-        return
-      case .missing(let answer):
-        check = Decisions.keyringCheck(answer)
+    var epoch = epoch
+    for _ in 1...Self.mostPutsOfARecord {
+      let put: PutKeyringOutcome
+      do {
+        put = try await api.putKeyring(baseVersion: keyring.version, blob: updated, epoch: epoch)
+      } catch {
+        return await endAChangeWithNoAnswer(error, kept, generation)
       }
-      if let message = Decisions.lostPutFailure(putError: error, keyring: check) {
-        landChange(.failed(message), generation)
+      switch put {
+      case .applied:
+        return await commitAndFinish(kept, generation)
+      case .conflict:
+        landChange(.beaten, generation)
         return
+      case .otherEpoch:
+        logAStartBeforeAPut(of: epoch)
+        guard let next = await epochToPutAChange(of: keyring, generation) else { return }
+        epoch = next
       }
-      return await commitAndFinish(kept, generation)
     }
-    switch put {
-    case .applied:
-      await commitAndFinish(kept, generation)
-    case .conflict:
-      landChange(.beaten, generation)
+    logFailure(ServerKeepsStarting())
+    landChange(.failed(.couldNotChangePassword), generation)
+  }
+
+  /// The server may have taken the record all the same: the one that stands tells.
+  private func endAChangeWithNoAnswer(
+    _ error: any Error, _ kept: KeptCommit, _ generation: UInt
+  ) async {
+    logFailure(error)
+    let check: Decisions.KeyringCheck
+    switch await readSessionRecord() {
+    case .present(let standing, _):
+      check = await self.check(standing, under: kept.new)
+    case .serverWithoutTheNotes:
+      endChangeOnAServerWithoutTheNotes(generation)
+      return
+    case .missing(let answer):
+      check = Decisions.keyringCheck(answer)
     }
+    if let message = Decisions.lostPutFailure(putError: error, keyring: check) {
+      landChange(.failed(message), generation)
+      return
+    }
+    await commitAndFinish(kept, generation)
   }
 
   /// The new password stands once the record took it, though the commit be refused: a kept commit that lands later
@@ -2372,7 +2420,7 @@ final class AppModel {
   {
     let keyring: KeyringResponse
     switch await readSessionRecord() {
-    case .present(let fetched):
+    case .present(let fetched, _):
       keyring = fetched
     case .serverWithoutTheNotes:
       sessionLog.log(
@@ -3190,7 +3238,10 @@ final class AppModel {
       return await takeTheServersKey(password: password, generation)
     }
     do {
-      if let key = try await makeKey(under: password) {
+      let read = try await api.keyring()
+      if case .absent = read.keyring,
+        let key = try await makeKey(under: password, on: read.epoch)
+      {
         await replaceKey(with: key, password: password, generation)
       } else {
         await takeTheServersKey(password: password, generation)
@@ -3205,7 +3256,7 @@ final class AppModel {
   private func takeTheServersKey(password: String, _ generation: UInt) async {
     let keyring: KeyringResponse
     switch await readRecord() {
-    case .present(let fetched):
+    case .present(let fetched, _):
       keyring = fetched
     case .absent:
       sessionLog.log("the server has no password any more: the form is the one that makes it")

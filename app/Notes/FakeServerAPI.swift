@@ -163,26 +163,30 @@ import NotesSync
       try save()
     }
 
-    func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent) throws
-      -> PutNoteOutcome
-    {
+    func putNote(
+      id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+    ) throws -> PutNoteOutcome {
       try reloadIfRewritten()
       let outcome = try state.server.putNote(
-        id: id, base: base, sameAsBase: sameAsBase, content: content, now: millisecondsSince1970())
+        id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch,
+        now: millisecondsSince1970())
       if case .applied = outcome { try save() }
       return outcome
     }
 
-    func keyring() async throws -> KeyringState {
+    func keyring() async throws -> KeyringRead {
       try reloadIfRewritten()
       try await waitOutHold(\.holdKeyringRead, marker: readHeldMarkerURL)
-      return state.server.keyring
+      return state.server.keyringRead
     }
 
-    func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+    func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+      -> PutKeyringOutcome
+    {
       try reloadIfRewritten()
       try await waitOutHold(\.holdKeyringPut, marker: putHeldMarkerURL)
-      let outcome = try state.server.putKeyring(baseVersion: baseVersion, blob: blob)
+      let outcome = try state.server.putKeyring(
+        baseVersion: baseVersion, blob: blob, epoch: epoch)
       if case .applied = outcome { try save() }
       return outcome
     }
@@ -218,6 +222,11 @@ import NotesSync
 
     func restore(_ copy: ServerStandIn.Copy) throws {
       state.server.restore(copy)
+      try save()
+    }
+
+    func startAgain() throws {
+      state.server.startAgain()
       try save()
     }
 

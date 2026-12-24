@@ -63,7 +63,8 @@ enum Decisions {
   enum LaunchRoute: Equatable {
     case notes
     case unlock(UnlockPrompt, KeyringResponse)
-    case setup
+    /// `epoch` is that of the read that found no record.
+    case setup(epoch: String)
     /// `says` is the sentence on its screen.
     case noConnection(UnlockPrompt, says: Message)
   }
@@ -83,10 +84,10 @@ enum Decisions {
   /// The no-connection screen carries the prompt, so a recheck that reaches the record asks under it.
   static func route(after answer: RecordAnswer, prompt: UnlockPrompt) -> LaunchRoute {
     switch answer {
-    case .present(let keyring):
+    case .present(let keyring, _):
       return .unlock(prompt, keyring)
-    case .absent:
-      return .setup
+    case .absent(let epoch):
+      return .setup(epoch: epoch)
     case .missing(.otherForm):
       return .noConnection(prompt, says: .otherForm)
     case .missing(.unreachable), .missing(.sayingNothing):
@@ -206,9 +207,10 @@ enum Decisions {
       return .serverWithoutTheNotes
     case .missing(let missing):
       return .missing(missing)
-    case .present(let keyring):
+    case .present(let keyring, let epoch):
       guard case .key(let key) = heldKey else { return .missing(.sayingNothing) }
-      return isRecord(keyring, of: key) == false ? .serverWithoutTheNotes : .present(keyring)
+      return isRecord(keyring, of: key) == false
+        ? .serverWithoutTheNotes : .present(keyring, epoch: epoch)
     }
   }
 
@@ -488,16 +490,18 @@ enum KeyPassword: Equatable {
   }
 }
 
+/// What a read of the record gave. `epoch` is that of the server's start that answered: a put that rests on the answer
+/// names it.
 enum RecordAnswer: Equatable {
-  case present(KeyringResponse)
+  case present(KeyringResponse, epoch: String)
   /// The server has none: no password was made on it yet.
-  case absent
+  case absent(epoch: String)
   case missing(MissingRecord)
 }
 
 /// The record as a session asks for it, whose key it is to be of.
 enum SessionRecord: Equatable {
-  case present(KeyringResponse)
+  case present(KeyringResponse, epoch: String)
   case serverWithoutTheNotes
   case missing(MissingRecord)
 }

@@ -420,7 +420,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ### Flows
 
-- **Setup screen**: `GET /v1/keyring`. `{"keyring": null}` → first device; a keyring → another device; anything else →
+- **Setup screen**: `GET /v1/keyring`. `"keyring": null` → first device; a keyring → another device; anything else →
   the no-connection screen, the short label "Can't Reach the Server" over "Connect to your tailnet. Notes will keep
   trying." (the screen retries itself every 5 s); the same failure on a form says "Notes can't reach the server. Connect
   to your tailnet and try again."
@@ -429,31 +429,38 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   "The server and this app are of different versions." under "Can't Use the Server", and so does each form that asked
   the server; a sync ends with "Notes couldn't sync. The server and this app are of different versions." (red). The
   Keychain's key and the notes stay as they are.
-- **First device**: password once → generate master key and the wrap → `PUT /v1/keyring` base 0 → store the master
-  key in the Keychain. On 409 another device created the keyring first: re-read it — present, the typed password
-  is tried as the unlock password against it; absent or read-failed, the server check routes the screen again.
+- **First device**: password once → generate master key and the wrap → `PUT /v1/keyring` base 0, with the `epoch` of the
+  answer that brought the screen → store the master key in the Keychain. On 412 the server was started since, days ago
+  it may be, as the screen can stand that long: the keyring is read again. Where there is none still, the put goes out
+  once more with that answer's `epoch`. After a second 412 the keyring is read a last time, and none there still says
+  "Notes couldn't set your password. Try again.". Whichever of these reads finds a keyring, that is met as after a 409,
+  and one that fails is said on the form as a put that fails is. On 409 another device created the keyring first:
+  re-read it — present, the typed password is tried as the unlock password against it; absent or read-failed, the server
+  check routes the screen again.
 - **Another device**: password → unwrap → Keychain.
 - A Keychain write that fails keeps the key in memory for the process instead of crashing: the
   key is the right one (setup made it, or the keyring verified the password), so this process syncs on. A read
   takes that key before any item. The next launch asks for the password again, or, where the key was to replace another
   (a server without this device's notes, below), comes up with that one: a key replaces the one before it in one step,
   so a write that was refused leaves its item.
-- **Change Password**: the current password, then the new password once — one form shape whatever the session holds:
-  the typed current password is the change's source, never the session's own → unwrap the master key with the current
-  one (wrong → "That password is incorrect. Try again.", nothing sent, the session's password kept: the typo
-  refused the typed one alone; a keyring that does not parse → "The
-  server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired.") →
-  a new keyring blob, its salt and its sealed box made anew → re-wrap every locked row
-  the store holds that opens under the current password, in memory (nothing sent until every one is re-wrapped; a
-  failed KDF or store read ends the change with nothing sent) → read the keyring once more, as the version alone names no
-  database (another keyring by then ends the change as a 409 does, one without this device's notes as below) →
-  `PUT /v1/keyring` with the version read → commit the re-wrapped blobs in one transaction.
-  On 409: "Your password was changed on another device. Enter that password to continue.", the session's password
-  dropped, and nothing of the notes changed. A Lock press that the keyring refused while the PUT was out has said that
-  it couldn't lock, and its line takes that sentence. The prompt of an open that it refused meanwhile takes it too, by
-  the open's own look at the keyring, which waits for this answer; a prompt that stood before the change stands as it
-  is, as its note has another password of its own. Other devices are unaffected: they hold the master key. A forgotten
-  password has no path back; the keyring can only be replaced by wiping the notes (out of v1).
+- **Change Password**: the current password, then the new password once — one form shape whatever the session holds: the
+  typed current password is the change's source, never the session's own → unwrap the master key with the current one
+  (wrong → "That password is incorrect. Try again.", nothing sent, the session's password kept: the typo refused the
+  typed one alone; a keyring that does not parse → "The server's password record is damaged. Notes can't sync, lock,
+  unlock or change a password until it is repaired.") → a new keyring blob, its salt and its sealed box made anew →
+  re-wrap every locked row the store holds that opens under the current password, in memory (nothing sent until every
+  one is re-wrapped; a failed KDF or store read ends the change with nothing sent) → read the keyring once more, as the
+  server may have opened another database meanwhile (another keyring by then ends the change as a 409 does, one without
+  this device's notes as below) → `PUT /v1/keyring` with the version and the `epoch` of that read → commit the
+  re-wrapped blobs in one transaction. On 412, as the server was started between the two, that read is made again and
+  the way goes on by what it finds: the same keyring is put over once more. After a second 412 the read is made a last
+  time, and the same keyring still ends the change with "Notes couldn't change the password. Try again.". On 409: "Your
+  password was changed on another device. Enter that password to continue.", the session's password dropped, and nothing
+  of the notes changed. A Lock press that the keyring refused while the PUT was out has said that it couldn't lock, and
+  its line takes that sentence. The prompt of an open that it refused meanwhile takes it too, by the open's own look at
+  the keyring, which waits for this answer; a prompt that stood before the change stands as it is, as its note has
+  another password of its own. Other devices are unaffected: they hold the master key. A forgotten password has no path
+  back; the keyring can only be replaced by wiping the notes (out of v1).
   - No keyring on the server, or one of another key: the change changes nothing, its form says the sentence of a server
     without the notes (below), and a sync starts at once, whose attention line has the way out. A lock does the same,
     with the sentence under its note or in the lock sheet. The `keyID` is looked at before any password is tried on a
@@ -527,15 +534,17 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     notes whose "Cancel" goes back to them. No Lock press begins while the window or a form of it is up.
   - The form reads what the server has once more as it is submitted. A server that has this device's notes again closes
     it, and no key is replaced; one that got a password meanwhile is asked with the typed one; one that has none by then
-    turns the form into the one that makes it.
+    turns the form into the one that makes it. A new password is put with the `epoch` of that read, and a 412 is met as
+    the setup's is.
   - The device's key is replaced only once the server took the new password or its own was entered rightly, in one step:
     an app that is quit before comes up with the old key and the notes. A new password that reached the server and whose
     answer was lost leaves the server with it and the device with the old key; so does a refused Keychain write, once the
     app is started again. The same line stands then, and the window's second text leads to the notes.
   - The session goes on with the new password, and what it holds stays: an open locked note, what is typed, an undo
     offer, a kept commit, which lands with the password it was made for. A password change that runs ends first. No rule
-    of the sync is another one for it: the epochs differ, so the pull walks from 0, and each note that the server lacks
-    goes up, a locked one with the password it was locked with. Each device is moved by its own press.
+    of the sync is another one for it: the stored epoch is one of a server whose keyring was of the device's key, as
+    pages of no other are written, so it is not this server's, the pull walks from 0, and each note that the server
+    lacks goes up, a locked one with the password it was locked with. Each device is moved by its own press.
 - **A key gone from the Keychain** while the app runs ends the session. What was typed before is written first: the
   editor finishes an input method's composing, and the session and its screen stand until no act is left (Order). The
   session then ends before the screen changes: the password, every open copy, a kept commit, the lock sheet and a Lock

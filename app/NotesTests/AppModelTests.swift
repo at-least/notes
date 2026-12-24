@@ -48,7 +48,8 @@ struct AppModelTests {
   @Test func theFakeServerRefusesANoteIDTheServerRefuses() async throws {
     let id = "0B79EC50-1111-4FBD-8654-4566A6B1A111"
     await #expect(throws: NotesAPIError.badRequest) {
-      try await api.putNote(id: id, base: .none, sameAsBase: false, content: .live(Data([1])))
+      try await api.putNote(
+        id: id, base: .none, sameAsBase: false, content: .live(Data([1])), epoch: "e1")
     }
     #expect(await api.row(id) == nil, "the fake stored a row under \(id)")
   }
@@ -61,11 +62,12 @@ struct AppModelTests {
     await #expect(throws: NotesAPIError.network) { try await api.changes(since: 0) }
     await #expect(throws: NotesAPIError.network) {
       try await api.putNote(
-        id: UUID().uuidString.lowercased(), base: .none, sameAsBase: false, content: .deleted)
+        id: UUID().uuidString.lowercased(), base: .none, sameAsBase: false, content: .deleted,
+        epoch: "e1")
     }
     await #expect(throws: NotesAPIError.network) { try await api.keyring() }
     await #expect(throws: NotesAPIError.network) {
-      try await api.putKeyring(baseVersion: 0, blob: Data([1]))
+      try await api.putKeyring(baseVersion: 0, blob: Data([1]), epoch: "e1")
     }
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [])
   }
@@ -191,7 +193,7 @@ struct AppModelTests {
   /// The setup or unlock form's red line.
   private func formFailure(_ model: AppModel) -> Message? {
     switch model.route {
-    case .setup(let form), .unlock(_, _, let form):
+    case .setup(_, let form), .unlock(_, _, let form):
       return form.failure
     case .launching, .noConnection, .notes, .ending:
       return nil
@@ -306,7 +308,7 @@ struct AppModelTests {
   }
 
   private func keyringVersion() async throws -> Int? {
-    guard case .present(let keyring) = try await api.keyring() else { return nil }
+    guard case .present(let keyring) = try await api.keyring().keyring else { return nil }
     return keyring.version
   }
 
@@ -902,7 +904,7 @@ struct AppModelTests {
     #expect(await change(model, current: "pw", new: "pw2"))
     #expect(model.changeForm?.failure == nil, "the change ended and the form has something to say")
     #expect(model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]))
-    guard case .present(let keyring) = try await api.keyring() else {
+    guard case .present(let keyring) = try await api.keyring().keyring else {
       throw DidNot("the server holds no keyring")
     }
     #expect(keyring.version == 2, "the note that does not open stopped the change")
@@ -1382,7 +1384,7 @@ struct AppModelTests {
   func aPasswordIsNotSetUpForAUITestOverOneThatIsThere() async throws {
     defer { keychain.delete() }
     _ = try await launched()
-    let keyring = try await api.keyring()
+    let keyring = try await api.keyring().keyring
 
     let failed = await #expect(throws: UITestPasswordSetUp.Failed.self) {
       try await UITestPasswordSetUp.run(
@@ -1391,7 +1393,8 @@ struct AppModelTests {
     }
     #expect(
       failed?.description.contains("came to the notes") == true, "\(String(describing: failed))")
-    #expect(try await api.keyring() == keyring, "the setup replaced the password that was there")
+    #expect(
+      try await api.keyring().keyring == keyring, "the setup replaced the password that was there")
   }
 
   @Test
@@ -5575,7 +5578,7 @@ struct AppModelTests {
     let before = try #require(try await stored(locked)?.blob)
     let id = try await noted(model, "secret")
     try await open(database)
-    let keyring = try await api.keyring()
+    let keyring = try await api.keyring().keyring
 
     model.pressLock()
     try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
@@ -5587,7 +5590,7 @@ struct AppModelTests {
     #expect(model.changeForm?.failure == .serverWithoutTheNotes)
     #expect(try await stored(id)?.text == "secret")
     #expect(try await stored(locked)?.blob == before)
-    #expect(try await api.keyring() == keyring, "the server's keyring was written")
+    #expect(try await api.keyring().keyring == keyring, "the server's keyring was written")
     #expect(
       model.hasVerifiedPassword, "the password was dropped as one that another device changed")
 
@@ -5688,11 +5691,12 @@ struct AppModelTests {
       try await api.empty()
       _ = try await api.putKeyring(
         baseVersion: 0,
-        blob: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "theirs"))
+        blob: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "theirs"),
+        epoch: api.keyring().epoch)
     }
 
     await change(model, current: "pw", new: "pw2")
-    guard case .present(let standing) = try await api.keyring() else {
+    guard case .present(let standing) = try await api.keyring().keyring else {
       throw DidNot("the server's keyring is gone")
     }
     #expect(standing.version == 1)
@@ -5701,6 +5705,159 @@ struct AppModelTests {
       "the change wrote its keyring over the other database's")
     #expect(model.changeForm?.failure == .serverWithoutTheNotes)
     #expect(try await stored(id)?.blob == blob)
+  }
+
+  /// The put is on its way as the server opens the other database, whose keyring has the number that the change read.
+  @Test(arguments: StrangeDatabase.allCases)
+  private func aKeyringOfADatabaseOpenedAfterTheLastReadOfAPasswordChangeStandsAsItWas(
+    database: StrangeDatabase
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    await model.syncNow()
+    let blob = try await stored(id)?.blob
+    let own = await api.copy()
+    try await open(database, password: "theirs")
+    let theirs = await api.copy()
+    try await api.restore(own)
+    await line.beforeNextKeyringPut { [api] in try await api.restore(theirs) }
+
+    #expect(await change(model, current: "pw", new: "pw2") == false)
+    #expect(await api.copy() == theirs, "the change wrote into the other database")
+    #expect(model.changeForm?.failure == .serverWithoutTheNotes)
+    #expect(try await stored(id)?.blob == blob)
+    try await waitUntil("the sync the change's end began") {
+      model.attentionLine == .serverWithoutTheNotes
+    }
+
+    try await api.restore(own)
+    await model.syncNow()
+    #expect(model.attentionLine == nil)
+    #expect(await change(model, current: "pw", new: "pw2"))
+    let moved = try #require(try await stored(id)?.blob)
+    #expect(try NotesCrypto.unlockLockedNote(moved, password: "pw2").text == "secret")
+  }
+
+  /// What puts a record: the setup, the password change, and the form of a move to another server.
+  private enum RecordPut: CaseIterable {
+    case setup, change, move
+
+    var failure: Message { self == .change ? .couldNotChangePassword : .couldNotSetUp }
+  }
+
+  /// The model where the next press puts a record: `press` is that press, for the password "new", and `failure` the
+  /// sentence its form shows then.
+  private func atThePut(of put: RecordPut) async throws -> (
+    model: AppModel, press: () async -> Void, failure: () -> Message?
+  ) {
+    if put == .setup {
+      let model = try await openModel(keychain: keychain, waits: Self.waitsWithNoSyncAfterAnEdit)
+      await model.start()
+      try #require(screen(model) == "setup")
+      return (model, { await model.beginSetup(password: "new") }, { formFailure(model) })
+    }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    await model.syncNow()
+    if put == .change {
+      return (
+        model, { await change(model, current: "pw", new: "new") }, { model.changeForm?.failure }
+      )
+    }
+    try await open(.emptied)
+    await model.syncNow()
+    model.askToUseThisServer()
+    model.continueToUseThisServer(.noKeyring)
+    return (
+      model, { await model.useThisServer(password: "new") }, { model.serverSwitch?.form?.failure }
+    )
+  }
+
+  @Test(arguments: RecordPut.allCases)
+  private func aRestartOfTheServerBeforeThePutOfARecordIsNotSeen(put: RecordPut) async throws {
+    defer { keychain.delete() }
+    let (model, press, failure) = try await atThePut(of: put)
+    let puts = await line.keyringPuts
+    await line.beforeNextKeyringPut { [api] in try await api.startAgain() }
+
+    await press()
+    #expect(failure() == nil)
+    #expect(await line.keyringPuts == puts + 2)
+    guard case .present(let standing) = try await api.keyring().keyring else {
+      throw DidNot("the server has no keyring")
+    }
+    #expect(standing.version == (put == .change ? 2 : 1))
+    let key = try NotesCrypto.unwrapKeyring(standing.blob, password: "new")
+    #expect(await keychain.read() == .key(key))
+    #expect(screen(model) == "ready")
+    #expect(model.serverSwitch == nil)
+    #expect(model.changeForm?.isShown != true)
+    #expect(model.attentionLine == nil)
+    await model.syncNow()
+    #expect(model.attentionLine == nil)
+    #expect(try await storedRows().allSatisfy { !$0.isWaiting })
+  }
+
+  @Test(arguments: RecordPut.allCases)
+  private func aServerThatStartsAgainBeforeEachPutOfARecordIsToldOfAsOneThatFailed(
+    put: RecordPut
+  ) async throws {
+    defer { keychain.delete() }
+    let (_, press, failure) = try await atThePut(of: put)
+    let before = await api.copy()
+    let puts = await line.keyringPuts
+    await line.set(.startsBeforeEachKeyringPut)
+
+    await press()
+    #expect(failure() == put.failure)
+    #expect(await line.keyringPuts == puts + 2)
+    #expect(await api.copy() == before)
+
+    await line.set(.none)
+    await press()
+    #expect(failure() == nil)
+  }
+
+  /// The server is started again before the put, and has gone as the record is read once more.
+  @Test(arguments: RecordPut.allCases)
+  private func aServerThatIsGoneAfterItsRestartBeforeThePutOfARecordIsToldOfAsNoConnection(
+    put: RecordPut
+  ) async throws {
+    defer { keychain.delete() }
+    let (_, press, failure) = try await atThePut(of: put)
+    let before = await api.copy()
+    await line.beforeNextKeyringPut { [api, line] in
+      try await api.startAgain()
+      await line.set(.keyringReadsFail)
+    }
+
+    await press()
+    #expect(failure() == .noConnection)
+    #expect(await api.copy() == before)
+
+    await line.set(.none)
+    await press()
+    #expect(failure() == nil)
+  }
+
+  /// The setup screen can stand for days: a password was made on another device, on a server started since.
+  @Test func aSetupOnAServerStartedSinceWithAPasswordByNowAsksForThatOne() async throws {
+    defer { keychain.delete() }
+    let model = try await openModel(keychain: keychain, waits: Self.waitsWithNoSyncAfterAnEdit)
+    await model.start()
+    try #require(screen(model) == "setup")
+    try await open(.anotherAccounts, password: "theirs")
+    let theirs = await api.copy()
+
+    await model.beginSetup(password: "mine")
+    #expect(screen(model) == "unlock")
+    #expect(formFailure(model) == .wrongPassword)
+    #expect(await api.copy() == theirs, "the setup wrote over the password that is there")
+    await model.unlock(with: "theirs")
+    #expect(screen(model) == "ready")
   }
 
   /// The other database's keyring opens under the very password that the change was to: it says nothing of this one's.
@@ -5749,7 +5906,7 @@ struct AppModelTests {
     model.continueToUseThisServer(.noKeyring)
     let form = Task { await model.useThisServer(password: "new") }
     try await waitUntil("the server's new keyring") {
-      if case .present = try await api.keyring() { true } else { false }
+      if case .present = try await api.keyring().keyring { true } else { false }
     }
     #expect(model.serverSwitch == .newPassword(FormState(isWorking: true)))
     await line.releaseHeldPut()
@@ -5811,9 +5968,9 @@ struct AppModelTests {
     let start = Date.now
     let form = Task { await model.useThisServer(password: "new") }
     try await waitUntil("the server's new keyring") {
-      if case .present = try await api.keyring() { true } else { false }
+      if case .present = try await api.keyring().keyring { true } else { false }
     }
-    guard case .present(let keyring) = try await api.keyring() else {
+    guard case .present(let keyring) = try await api.keyring().keyring else {
       throw DidNot("the server's new keyring is gone")
     }
     let newKey = try NotesCrypto.keyringKeyID(keyring.blob)
@@ -5878,7 +6035,7 @@ struct AppModelTests {
     model.askToUseThisServer()
     model.continueToUseThisServer(.noKeyring)
     try await open(.anotherAccounts, password: "theirs")
-    let keyring = try await api.keyring()
+    let keyring = try await api.keyring().keyring
 
     await model.useThisServer(password: "mine")
     #expect(model.serverSwitch == .serversPassword(FormState(failure: .wrongPassword)))
@@ -5888,7 +6045,7 @@ struct AppModelTests {
     #expect(model.serverSwitch == nil)
     #expect(model.attentionLine == nil)
     #expect(await api.row(id) != nil, "the note did not go up")
-    #expect(try await api.keyring() == keyring, "the server's keyring was written")
+    #expect(try await api.keyring().keyring == keyring, "the server's keyring was written")
   }
 
   @Test
@@ -5906,7 +6063,8 @@ struct AppModelTests {
 
     await model.useThisServer(password: "theirs")
     #expect(model.serverSwitch == .newPassword(FormState()))
-    #expect(try await api.keyring() == .absent, "a typed password was made the server's unasked")
+    #expect(
+      try await api.keyring().keyring == .absent, "a typed password was made the server's unasked")
     #expect(await keychain.read() == key)
     await model.useThisServer(password: "new")
     #expect(model.serverSwitch == nil)
@@ -6132,7 +6290,8 @@ struct AppModelTests {
       "theirs", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     _ = try await api.putNote(
       id: theirs, base: .none, sameAsBase: false,
-      content: .live(NotesCrypto.encryptLockedNote(theirLock, id: theirs, key: key)))
+      content: .live(NotesCrypto.encryptLockedNote(theirLock, id: theirs, key: key)),
+      epoch: api.keyring().epoch)
     try await exec("DROP TRIGGER refuse_commit")
     await model.syncNow()
     #expect(!model.hasPendingCommit)
@@ -8568,6 +8727,8 @@ private actor Line: NotesAPI {
     case keyringReadsAnswer500
     /// The server has none of the paths this app asks.
     case everyPathAnswers404
+    /// The server is started again, on the database it had, between each read of the keyring and the put behind it.
+    case startsBeforeEachKeyringPut
   }
 
   private let server: FakeServerAPI
@@ -8582,6 +8743,7 @@ private actor Line: NotesAPI {
   private var heldChanges = 0
   private var changesGoOn: CheckedContinuation<Void, Never>?
   private var keyringsAsked = 0
+  private var keyringPutsAsked = 0
   private var putsHeld = false
   private var putAnswersHeld = false
   private var heldPuts = 0
@@ -8645,6 +8807,10 @@ private actor Line: NotesAPI {
     keyringsAsked
   }
 
+  var keyringPuts: Int {
+    keyringPutsAsked
+  }
+
   /// Holds the read of the changes that comes once `count` more were answered.
   func holdChangesRead(after count: Int) {
     changesLetThrough = count
@@ -8673,15 +8839,15 @@ private actor Line: NotesAPI {
     return try await server.changes(since: since)
   }
 
-  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
-    async throws -> PutNoteOutcome
-  {
+  func putNote(
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String
+  ) async throws -> PutNoteOutcome {
     if fault == .everyPathAnswers404 { throw NotesAPIError.otherForm }
     return try await server.putNote(
-      id: id, base: base, sameAsBase: sameAsBase, content: content)
+      id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
   }
 
-  func keyring() async throws -> KeyringState {
+  func keyring() async throws -> KeyringRead {
     keyringsAsked += 1
     if let (left, act) = beforeRead {
       beforeRead = left > 0 ? (left - 1, act) : nil
@@ -8699,13 +8865,16 @@ private actor Line: NotesAPI {
       throw NotesAPIError.serverError(500)
     case .everyPathAnswers404:
       throw NotesAPIError.otherForm
-    case .none, .keyringPutNeverArrives, .keyringPutAnswerIsLost:
+    case .none, .keyringPutNeverArrives, .keyringPutAnswerIsLost, .startsBeforeEachKeyringPut:
       break
     }
     return try await server.keyring()
   }
 
-  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+  func putKeyring(baseVersion: Int, blob: Data, epoch: String) async throws
+    -> PutKeyringOutcome
+  {
+    keyringPutsAsked += 1
     if let act = beforeKeyringPut {
       beforeKeyringPut = nil
       try await act()
@@ -8714,10 +8883,12 @@ private actor Line: NotesAPI {
     case .keyringPutNeverArrives:
       throw NotesAPIError.network
     case .keyringPutAnswerIsLost:
-      _ = try await server.putKeyring(baseVersion: baseVersion, blob: blob)
+      _ = try await server.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
       throw NotesAPIError.network
     case .everyPathAnswers404:
       throw NotesAPIError.otherForm
+    case .startsBeforeEachKeyringPut:
+      try await server.startAgain()
     case .none, .keyringReadsFail, .keyringReadsAnswer500:
       break
     }
@@ -8726,7 +8897,7 @@ private actor Line: NotesAPI {
       heldPuts += 1
       await withCheckedContinuation { putGoesOn = $0 }
     }
-    let answer = try await server.putKeyring(baseVersion: baseVersion, blob: blob)
+    let answer = try await server.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
     if putAnswersHeld {
       putAnswersHeld = false
       heldPuts += 1

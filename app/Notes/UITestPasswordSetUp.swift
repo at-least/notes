@@ -51,7 +51,7 @@ import os
       case .launching: "the launch's progress indicator"
       case .noConnection(let prompt, let sentence):
         "the no-connection screen (\(prompt.prompt.text)), which says: \(sentence.text)"
-      case .setup(let form):
+      case .setup(_, let form):
         "the setup screen (\(form.failure?.text ?? "which gives no reason"))"
       case .unlock(let prompt, _, _): "the unlock screen (\(prompt.prompt.text))"
       case .notes: "the notes"
