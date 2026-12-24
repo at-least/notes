@@ -17,7 +17,7 @@ let package = Package(
     .executable(name: "notes-rehearsal", targets: ["RehearsalServer"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.16.0"),
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.19.2"),
     // Swift has no official HTTP server library; Hummingbird 2's own server on SwiftNIO (HummingbirdCore) without the
     // framework above it (its router and the rest), and only NotesHTTP imports it
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
@@ -30,12 +30,16 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-log.git", exact: "1.18.0"),
     // the server's run and stop: a service group takes a signal and shuts every service down gracefully
     .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", exact: "2.13.0"),
+    // the programs that the tests start, and AcceptanceTests alone takes it. ProcessRunner, by which checks/ starts its own,
+    // takes a program's input as the path of a file and gives what it wrote once it ended: these tests hold an input open and
+    // close it, and read a log as it comes
+    .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.3"),
   ],
   targets: [
     .target(
       name: "NotesStore",
       dependencies: [
-        .product(name: "OneSQLite", package: "OneSQLite"),
+        .product(name: "OneSQLite", package: "one-sqlite"),
         .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: strict),
@@ -50,10 +54,14 @@ let package = Package(
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
       ],
       swiftSettings: strict),
+    // The deployed program's words and the values it is deployed with, apart from it: the tests start no program whose words
+    // come to those values
+    .target(name: "Deployment", swiftSettings: strict),
     .executableTarget(
       name: "notes",
       dependencies: [
-        "CBuild", "NotesHTTP", "NotesStore", .product(name: "Logging", package: "swift-log"),
+        "CBuild", "Deployment", "NotesHTTP", "NotesStore",
+        .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOPosix", package: "swift-nio"),
       ],
       swiftSettings: strict),
@@ -64,8 +72,8 @@ let package = Package(
       cSettings: [
         .define("NOTES_REVISION", to: "\"\(Context.environment["NOTES_REVISION"] ?? "dev")\"")
       ]),
-    // The server as a program for a test: a port the system picks, the database it is given. The app's rehearsal
-    // (NotesCore's EndToEndTests) starts it, and AcceptanceTests for what only a process of its own shows
+    // The server as a program for another machine's test: a port the system picks, and a database that it makes where
+    // none is. The app's rehearsal (NotesCore's EndToEndTests) starts it
     .executableTarget(
       name: "RehearsalServer",
       dependencies: [
@@ -81,19 +89,22 @@ let package = Package(
     .testTarget(
       name: "NotesStoreTests",
       dependencies: [
-        "NotesStore", "ServerTestSupport", .product(name: "OneSQLite", package: "OneSQLite"),
+        "NotesStore", "ServerTestSupport", .product(name: "OneSQLite", package: "one-sqlite"),
         .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: strict),
     .testTarget(
+      name: "DeploymentTests", dependencies: ["Deployment"], swiftSettings: strict),
+    .testTarget(
       name: "AcceptanceTests",
       dependencies: [
-        "NotesHTTP", "NotesStore", "ServerTestSupport",
-        .product(name: "OneSQLite", package: "OneSQLite"),
+        "Deployment", "NotesHTTP", "NotesStore", "ServerTestSupport",
+        .product(name: "OneSQLite", package: "one-sqlite"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
+        .product(name: "Subprocess", package: "swift-subprocess"),
       ],
       swiftSettings: strict),
   ]

@@ -1,5 +1,5 @@
 {
-  "originHash" : "4d1e1c97b9c0de9bc6d419e07fb1f61012e2b9f860b8470eb78ddae2bdc08ddd",
+  "originHash" : "56fe58faafdc1f28594d81d1f89b79fab26cdfcdb4535275fe825b9350618abb",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -20,12 +20,12 @@
       }
     },
     {
-      "identity" : "onesqlite",
+      "identity" : "one-sqlite",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/at-least/OneSQLite.git",
+      "location" : "https://github.com/at-least/one-sqlite.git",
       "state" : {
-        "revision" : "4a36f3474c26bd4dc05c76cb559247d1ab878b44",
-        "version" : "0.16.0"
+        "revision" : "4e8c188d5cfbaf9a1d22c75d1717a721ae6e0cc0",
+        "version" : "0.19.2"
       }
     },
     {
@@ -218,9 +218,18 @@
       }
     },
     {
+      "identity" : "swift-subprocess",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-subprocess.git",
+      "state" : {
+        "revision" : "dda3085728cb1601941269d1a0c152718ea98715",
+        "version" : "1.0.3"
+      }
+    },
+    {
       "identity" : "swift-system",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-system.git",
+      "location" : "https://github.com/apple/swift-system",
       "state" : {
         "revision" : "97add3185a407c9c2a8b5a09578c49bda2706dba",
         "version" : "1.9.1"

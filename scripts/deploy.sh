@@ -1,36 +1,110 @@
 #!/bin/sh
-# Runs on boss: builds the server's release binary from this checkout, installs it and restarts the unit.
+# Runs on boss: installs the release binary that the gate built and tested for HEAD's commit, restarts the unit, and asks
+# the server whether it is that commit's. It builds nothing: one-gate shipped refuses files that are not HEAD's and a tree
+# that no full run passed for on this machine, and says the run that mends it.
+#
+# However it ends, but by a SIGKILL, it leaves a row in deploys.tsv: the time in UTC, the commit or "unknown", the step it
+# had reached, its exit status, and whether the commit's file was in place by then: "in place", "not in place", or "not
+# compared" where the gate gave no file to compare the installed one with.
 set -eu
-cd "$(dirname "$0")/../server"
+
+installed="$HOME/.local/bin/notes"
+records="$HOME/.local/state/notes/deploys.tsv"
+began=$(date +%s)
+step=none
+revision=""
+folder=""
+file=""
+unfinished=""
+
+record() {
+  status=$?
+  trap - EXIT
+  trap '' HUP INT TERM PIPE
+  unwritten=""
+  # The files are asked and not the step, which says no more than that the install had begun
+  if [ ! -f "$file" ]; then
+    place="not compared"
+  elif cmp -s "$file" "$installed"; then
+    place="in place"
+  else
+    place="not in place"
+  fi
+  time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  printf '%s\t%s\t%s\t%s\t%s\n' "$time" "${revision:-unknown}" "$step" "$status" "$place" >>"$records" ||
+    unwritten=", and its row could not be written to $records"
+  rm -rf "$folder" || unwritten="$unwritten, and $folder could not be removed"
+  rm -f "$unfinished" || unwritten="$unwritten, and $unfinished could not be removed"
+  now=$(date +%s)
+  took=$((now - began))
+  if [ "$status" -eq 0 ]; then
+    said="$revision is deployed, in ${took}s"
+  else
+    said="failed at the step $step with status $status after ${took}s, the file of ${revision:-an unknown commit} $place"
+  fi
+  # Where nobody reads the output any more, the row has said it
+  echo "deploy: $said$unwritten" >&2 || :
+  exit "$status"
+}
+trap record EXIT
+# A shell that a signal ends runs no EXIT trap by itself. SIGPIPE comes where whoever read the output is gone
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 141' PIPE
+trap 'exit 143' TERM
+
+begin() {
+  step=$1
+  echo "deploy: $step: $2"
+}
+
+# The log of the unit's newest start, and of no start before it
+log_of_the_start() {
+  journalctl --unit notes --invocation=0 --output cat --no-pager "$@"
+}
+
+fail() {
+  echo "deploy: $1; the log of this start:" >&2
+  log_of_the_start --lines 20 >&2 || echo "deploy: journalctl gave none" >&2
+  exit 1
+}
+
+begin prepare "the folders it writes into, and HEAD's commit"
+mkdir -p "$(dirname "$records")" "$(dirname "$installed")"
+cd "$(dirname "$0")/.."
 revision=$(git rev-parse HEAD)
-# -C ..: the two paths are the root's, and from here they would name nothing
-changes=$(git -C .. status --porcelain -- server scripts)
-tree=clean
-if [ -n "$changes" ]; then tree=dirty; fi
-# The Swift runtime is linked into the binary: the unit then needs no toolchain at its path.
-NOTES_REVISION="$revision" swift build -c release --product notes --static-swift-stdlib
-bin="$(swift build -c release --product notes --static-swift-stdlib --show-bin-path)"
-# The binary says the commit it was built from, and needs no library this machine lacks.
-{ strings "$bin/notes" || true; } | grep -qxF "$revision" || {
-  echo "the binary was not stamped with $revision" >&2
-  exit 1
-}
-libraries=$(ldd "$bin/notes" || true)
-missing=$(echo "$libraries" | grep "not found" || true)
-[ -z "$missing" ] || {
-  echo "the binary needs libraries boss lacks:" >&2
-  echo "$missing" >&2
-  exit 1
-}
-install -d "$HOME/.local/bin"
-install -m 755 "$bin/notes" "$HOME/.local/bin/notes"
+folder=$(mktemp -d)
+
+begin take "the file that the gate built and tested for $revision"
+# Where one-gate shipped puts it: the path that one-gate.json's "ships" names
+file="$folder/server/.build/deployed/release/notes"
+one-gate shipped "$folder"
+
+begin install "$installed"
+# Under another name first: a rename puts it in place whole or not at all. Where it comes to none, the end takes it away
+unfinished="$installed.new"
+install -m 755 "$file" "$unfinished"
+mv "$unfinished" "$installed"
+
+begin restart "the unit notes"
 sudo systemctl restart notes
-# The restart returns before the server listens: curl retries a refused connection for up to 10 s.
-health=0
-result=$(curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8790/healthz) || health=$?
-if [ "$health" -ne 0 ]; then result="curl exit $health"; fi
-echo "$result"
-mkdir -p "$HOME/.local/state/notes"
-now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-printf '%s\t%s\t%s\t%s\n' "$now" "$revision" "$tree" "$result" >>"$HOME/.local/state/notes/deploys.tsv"
-exit "$health"
+
+# The restart returns before the server listens, which may take the ten seconds that its store waits for a lock. A try that
+# is refused or gets no answer in 5 s is made again after a second, and none is begun once 20 s are over: this ends within
+# 25 s, whatever the server does. --max-time alone would bound each try anew. A server that found no database does not listen
+begin health "http://127.0.0.1:8790/healthz"
+curl -fsS --max-time 5 --retry 20 --retry-connrefused --retry-delay 1 --retry-max-time 20 http://127.0.0.1:8790/healthz ||
+  fail "the server did not answer"
+
+begin commit "the start's listening line is to name $revision"
+said=""
+# The line may reach the journal after the answer reached curl
+for _ in 1 2 3 4 5; do
+  said=$(log_of_the_start --grep 'epoch [0-9a-f]+ listening on') && break
+  sleep 1
+done
+echo "$said"
+case "$said" in
+  *"built from $revision") ;;
+  *) fail "the start named another commit, or none" ;;
+esac

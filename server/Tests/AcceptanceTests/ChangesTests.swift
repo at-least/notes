@@ -178,7 +178,7 @@ private let mebibyte = 1 << 20
   let sizes = Array(repeating: 300 * 1024, count: 300) + [3 * mebibyte]
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { s in try await placeNotes(s, ofBytes: sizes) }
+    try await withServer(newDatabase: path) { s in try await placeNotes(s, ofBytes: sizes) }
     try await ServerProgram.run(database: path) { program async throws in
       let notes = try await walk(program.client).flatMap(\.notes)
       #expect(notes.map(\.id) == sizes.indices.map(noteID))
@@ -236,7 +236,7 @@ private let mebibyte = 1 << 20
 @Test func epochChangesOnRestart() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    let firstEpoch = try await withServer(database: path) { s in
+    let firstEpoch = try await withServer(newDatabase: path) { s in
       try changePage(try await s.client.changes(since: 0)).epoch
     }
     let secondEpoch = try await withServer(database: path) { s in

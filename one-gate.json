@@ -82,6 +82,12 @@
             "among": ["scripts", "server/Tests", "app/NotesCore/Tests"]
           },
           "fix": "a swift build names two products and builds the last alone: write one swift build for each product"
+        },
+        {
+          "check": "the-deployed-values-by-the-words-given",
+          "why": "the tests' harness asks what the words of a start come to: a program that took the deployed database or port by another way would be started by a test and open them",
+          "refuse-lines": { "pattern": "Words(\\.init)?\\( *\\[|/srv/|8_?790", "among": ["server/Sources/notes"] },
+          "fix": "the program names the deployed database or port by itself: take words.database or words.port of the Words that main reads its own words into, or change the value in server/Sources/Deployment/Words.swift"
         }
       ]
     },
@@ -98,8 +104,26 @@
       "steps": [
         {
           "step": "tests",
-          "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests"] },
-          "reads": ["server", "note-put-cases.json"]
+          "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests", "DeploymentTests"] },
+          "reads": ["server", "note-put-cases.json", "scripts", "one-gate.json"]
+        },
+        {
+          "step": "release",
+          "why": "it builds the very file that scripts/deploy.sh installs, as Linux alone links the Swift runtime in",
+          "only-on": "linux",
+          "run": ["scripts/build-release.sh"],
+          "ships": { "files": ["server/.build/deployed/release/notes"], "tested-by": ["release-tests"] },
+          "reads": ["server/Package.swift", "server/Package.resolved", "server/Sources", "scripts/build-release.sh"],
+          "fix": "the release build of notes failed: mend each error above"
+        },
+        {
+          "step": "release-tests",
+          "why": "NOTES_PROGRAM names the file that the step release built, which these tests run in place of the debug build",
+          "only-on": "linux",
+          "swift-test": { "package": "server", "targets": ["AcceptanceTests"], "suites": ["DeployedProgramTests"] },
+          "environment": { "NOTES_PROGRAM": "server/.build/deployed/release/notes" },
+          "needs": ["release"],
+          "reads": ["server", "scripts/build-release.sh"]
         }
       ]
     },

@@ -1,3 +1,4 @@
+import Deployment
 import Foundation
 import Logging
 import NIOPosix
@@ -17,7 +18,7 @@ private func hasAWriteAheadLog(_ path: String) -> Bool {
 func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
   try await withTemporaryFolder { folder in
     let log = KeptLines().logger(from: .info)
-    try await withStore(at: folder.appendingPathComponent("notes.db").path) { store in
+    try await withStore(onANewDatabaseAt: folder.appendingPathComponent("notes.db").path) { store in
       let listening = try await listen(
         Server(store: store, epoch: .make(), now: wallClock, log: log), host: "127.0.0.1", port: 0,
         on: MultiThreadedEventLoopGroup.singleton, bounds: .served, logger: log, signals: [])
@@ -27,11 +28,34 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
   }
 }
 
+/// What swift-nio says of it names neither the address nor the port.
+@Test func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async throws {
+  try await withServer { served in
+    let taken = try #require(served.client.baseURL.port)
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("other.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      // An address of documentation's, which no machine has, and a name that no name server knows
+      for host in ["127.0.0.1", "192.0.2.1", "a.invalid"] {
+        let error = await #expect(throws: (any Error).self) {
+          try await serveUntilStopped(
+            databaseAt: path, newOneBy: newOneByCommand, host: host, port: taken, builtFrom: nil,
+            endsWithItsInput: false,
+            on: MultiThreadedEventLoopGroup.singleton, log: silentLog)
+        }
+        let said = "\(try #require(error))"
+        #expect(said.hasPrefix("cannot listen on \(host):\(taken): "), "\(said)")
+        #expect(said.contains("`sudo ss -ltnp 'sport = :\(taken)'`"), "\(said)")
+      }
+    }
+  }
+}
+
 /// The store is given to the server, and whoever opened it may still have a use for it.
 @Test func aRunThatEndedLeavesTheStoreItWasGivenOpen() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { served in
+    try await withServer(newDatabase: path) { served in
       #expect(
         try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200)
       try await served.stop()
@@ -44,7 +68,7 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
 @Test func aRunEndsWithoutAnErrorOnItsSignal() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path, signals: [.sigusr1]) { served in
+    try await withServer(newDatabase: path, signals: [.sigusr1]) { served in
       #expect(try await served.client.send("GET", "/healthz").status == 200)
       // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
       // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
@@ -59,11 +83,12 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
 func aProgramStoppedByItsSignalEndsWithoutAnErrorAndClosesItsDatabase() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
+    try await makeNewDatabase(at: path, log: silentLog)
     try await ServerProgram.run(database: path) { program async throws in
       #expect(
         try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200)
       #expect(hasAWriteAheadLog(path), "the served database kept no -wal file")
-      #expect(await program.stop() == 0)
+      #expect(try await program.stop().status == 0)
       #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
     }
   }
@@ -74,12 +99,51 @@ func aProgramStoppedByItsSignalEndsWithoutAnErrorAndClosesItsDatabase() async th
 func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
+    try await makeNewDatabase(at: path, log: silentLog)
     try await ServerProgram.run(database: path) { program async throws in
       #expect(try await program.client.send("GET", "/healthz").status == 200)
-      #expect(try await program.endInput() == 0)
+      #expect(try await program.endInput().status == 0)
       #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
     }
   }
+}
+
+/// Of this suite's own harness. It starts nothing: on the day the refusal is gone, a start would be the deployed server's.
+@Test func noTestIsGivenAProgramToStartWithWordsThatComeToTheDeployedDatabaseOrPort() throws {
+  let deployed = try #require(Words([]))
+  for words in [[], ["make-new-database"]] {
+    let refusal = try #require(refusalToStart("notes", with: words), "\(words) may start notes")
+    #expect(refusal.contains(" come to \(deployed.database) and the port \(deployed.port), "))
+    #expect("the program was given to start with \(words)") {
+      try builtProgram(named: "notes", toStartWith: words)
+    } throws: { error in
+      "\(error)".contains(refusal)
+    }
+  }
+  for words in [["--trial", "/a.db"], ["make-new-database", "--trial", "/a.db"]] {
+    #expect(refusalToStart("notes", with: words) == nil)
+  }
+  #expect(refusalToStart("notes-rehearsal", with: []) == nil)
+  #expect(refusalToStart("notes-rehearsal", with: ["/a.db", "127.0.0.1"]) == nil)
+  // It would make its database there, where none is
+  let ofTheRehearsal = try #require(
+    refusalToStart("notes-rehearsal", with: [deployed.database, "127.0.0.1"]),
+    "notes-rehearsal may start with the deployed database")
+  #expect(ofTheRehearsal.contains(" hold the deployed server's database, \(deployed.database): "))
+}
+
+/// Of this suite's own harness: a test waits for this line, and a server that says it in other words serves on and says no
+/// other.
+@Test func theLineByWhichAProgramListensIsTheOneAfterTheFrameworksWhateverItSays() {
+  let before = "info notes: [NotesStore] opened the database at /a.db\n"
+  let frameworks = "info notes: [HummingbirdCore] Server started and listening on 127.0.0.1:1\n"
+  #expect(ownLineOfListening(in: before) == nil)
+  #expect(ownLineOfListening(in: before + frameworks) == nil)
+  #expect(ownLineOfListening(in: before + frameworks + "info notes: serv") == nil)
+  for own in ["info notes: [NotesHTTP] serving at 1", "epoch 9f listening on 127.0.0.1:1", ""] {
+    #expect(ownLineOfListening(in: before + frameworks + own + "\nlater\n") == own[...])
+  }
+  #expect(ownLineOfListening(in: before + "epoch 9f listening on 127.0.0.1:1\n") != nil)
 }
 
 private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }
@@ -89,8 +153,10 @@ private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }
 func aProgramWhoseStartIsCancelledIsEnded() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
+    try await makeNewDatabase(at: path, log: silentLog)
     let (processes, process) = AsyncStream.makeStream(of: Int32.self)
     let start = Task {
+      defer { process.finish() }
       try await ServerProgram.run(
         database: path,
         started: {
@@ -99,12 +165,13 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
         }
       ) { _ in Issue.record("the test ran, though it was cancelled") }
     }
-    for await process in processes {
-      start.cancel()
-      await #expect(throws: CancellationError.self) { try await start.value }
-      #expect(!isThere(process), "the program was left running")
-      break
-    }
+    let started = await processes.first { _ in true }
+    // Where none came, the start says why
+    if started == nil { try await start.value }
+    let program = try #require(started)
+    start.cancel()
+    await #expect(throws: CancellationError.self) { try await start.value }
+    #expect(!isThere(program), "the program was left running")
   }
 }
 
@@ -114,7 +181,7 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let lines = KeptLines()
-    try await withStore(at: path) { store in
+    try await withStore(onANewDatabaseAt: path) { store in
       let start = Task {
         while !Task.isCancelled { await Task.yield() }
         _ = try await serve(store: store, databasePath: path, lines: lines)
@@ -128,6 +195,19 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
     #expect(throws: DidNot.self, "a server still listens on \(port)") {
       try RawConnection(host: "127.0.0.1", port: port).end()
     }
+  }
+}
+
+/// Of this suite's own harness: the server owes the connection nothing and keeps it for minutes, so only the cancellation
+/// ends the read. A read that returns has ended its thread.
+@Test func aReadThatWaitsWhenItsTestIsCancelledEnds() async throws {
+  try await withServer { served in
+    let connection = try RawConnection(
+      host: "127.0.0.1", port: try #require(served.client.baseURL.port))
+    defer { connection.end() }
+    let read = Task { try await connection.readSomeOrTheClose() }
+    read.cancel()
+    await #expect(throws: CancellationError.self) { try await read.value }
   }
 }
 

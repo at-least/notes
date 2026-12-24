@@ -7,7 +7,7 @@ import NotesStore
 /// What the program was asked for.
 private struct Start {
   static let usage = """
-    usage: notes-rehearsal <database> [<host> [--until-input-ends]]
+    notes-rehearsal <database> [<host> [--until-input-ends]]
       <host>              the address to listen on; with none, every interface (0.0.0.0), as another machine's app asks
       --until-input-ends  stop once the standard input ends too, as it does where whoever started the program is gone
     """
@@ -26,35 +26,28 @@ private struct Start {
   }
 }
 
-/// The server of the app's rehearsal and of the server's own tests, at a port the system picks, until it is told to stop.
-/// It says the port in its log line, which both read.
+/// The server of the app's rehearsal, at a port the system picks, until it is told to stop. It says the port in its log
+/// line, which the rehearsal reads. It makes its database where no file is.
 @main
 struct RehearsalServer {
   static func main() async {
-    guard let start = Start(Array(CommandLine.arguments.dropFirst())) else {
-      FileHandle.standardError.write(Data((Start.usage + "\n").utf8))
+    let given = Array(CommandLine.arguments.dropFirst())
+    guard let start = Start(given) else {
+      let said = given.isEmpty ? "no word" : given.map { "\"\($0)\"" }.joined(separator: " ")
+      FileHandle.standardError.write(
+        Data("notes-rehearsal was given \(said), and takes \(Start.usage)\n".utf8))
       exit(2)
     }
     let log = Logger(label: "notes-rehearsal")
     do {
-      try await withStore(path: start.database, log: log) { store in
-        let server = Server(store: store, epoch: .make(), now: wallClock, log: log)
-        let listening = try await listen(
-          server, host: start.host, port: 0, on: MultiThreadedEventLoopGroup.singleton,
-          bounds: .served, logger: log
-        ) { port in
-          log.info("listening on \(start.host):\(port)")
-        }
-        if start.endsWithItsInput {
-          // A read of it blocks, so it has a thread of its own
-          Thread.detachNewThread {
-            while !FileHandle.standardInput.availableData.isEmpty {}
-            log.info("the standard input ended: stopping")
-            Task { await listening.stop() }
-          }
-        }
-        try await listening.run()
+      if !FileManager.default.fileExists(atPath: start.database) {
+        try await makeNewDatabase(at: start.database, log: log)
       }
+      try await serveUntilStopped(
+        databaseAt: start.database, newOneBy: "notes-rehearsal \(start.database)", host: start.host,
+        port: 0, builtFrom: nil,
+        endsWithItsInput: start.endsWithItsInput, on: MultiThreadedEventLoopGroup.singleton,
+        log: log)
     } catch {
       log.critical("serve: \(String(describing: error))")
       exit(1)

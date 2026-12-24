@@ -17,10 +17,11 @@ session and cannot read out of the code.
   too ("On macOS", below), any other on boss alone. `one-gate test --all`, every step of the system it runs on, runs at
   a push to main: Linux's on GitHub's machine (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a
   tip that failed for no fault of its own), macOS's on the mini, by its `one-gate test-main`; by hand it runs once,
-  before an app release.
+  before an app release, and on boss before a deploy, which installs the file that this run built and tested there.
 - `one-gate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
-  a commit that has both is not gated again, and an app release asks it first. A run that failed on GitHub leaves a note
-  on its commit in `refs/notes/gate-failed`.
+  a commit that has both is not gated again but for a deploy, whose file boss's own `one-gate test --all` alone keeps, and
+  an app release asks `one-gate passed` first. A run that failed on GitHub leaves a note on its commit in
+  `refs/notes/gate-failed`.
 - A check that fails ends the gate at once; a failing test step is named and the other test steps run.
 - A rule of this repository's own is a `refuse-lines` check of the part `rules` in `one-gate.json`. A new or changed one is
   tried before its commit: a line for each thing its pattern names is written into a file it reads, and
@@ -29,7 +30,11 @@ session and cannot read out of the code.
 - A pass says so in the gate's last line, and a failed run's last line names the check it stopped at or the steps that
   failed. What a failed program printed is in the file the log names, on the machine that ran it, kept for some days
   with the run's `.xcresult`; a failed run on GitHub keeps it as an artifact: `gh run download <run>`.
-- `scripts/deploy.sh` is a deploy: run it only when the task is one.
+- `scripts/deploy.sh` is a deploy: run it only when the task is one. A test of it (`DeployScriptTests`) has stand-ins of
+  each program it calls that asks or changes the machine: one that it newly calls gets one there.
+- `notes` with no word, and `notes make-new-database`, are the deployed server's, with its database and its port. By hand it
+  is run on a database of its own, which `notes make-new-database --trial <database>` makes: `sleep 600 | notes --trial
+  <database>`, as a trial stops once its standard input ends, which an agent's shell gives at once.
 - The repository is public, and so are its runs' logs, its notes and its commit messages: no address of a machine, mail
   address, key or person's data goes into any of them.
 

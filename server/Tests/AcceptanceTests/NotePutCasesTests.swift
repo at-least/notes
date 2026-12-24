@@ -98,7 +98,7 @@ private struct Values: Decodable {
 private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws {
   try await withTemporaryFolder { folder in
     try await withServer(
-      database: folder.appendingPathComponent("notes.db").path, epoch: Epoch(test.epoch)
+      newDatabase: folder.appendingPathComponent("notes.db").path, epoch: Epoch(test.epoch)
     ) { s in
       let standing = blobOf("standing")
       if let row = test.row {

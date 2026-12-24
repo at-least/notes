@@ -19,12 +19,24 @@ public func withTemporaryFolder(_ test: (URL) async throws -> Void) async throws
   try await test(folder)
 }
 
+/// The command that a refusal of the tests' own stores names.
+public let newOneByCommand = "make-one-for-the-test"
+
 /// Runs `test` over a store on the database at `path`, closed once `test` returns or throws. What the store logs as it
 /// opens goes to `log`, and nowhere where none is given.
 public func withStore(
-  at path: String,
-  log: Logger = Logger(label: "test", factory: { _ in SwiftLogNoOpLogHandler() }),
-  _ test: (Store) async throws -> Void
+  at path: String, log: Logger = silentLog, _ test: (Store) async throws -> Void
 ) async throws {
-  try await withStore(path: path, log: log, test)
+  try await withStore(path: path, newOneBy: newOneByCommand, log: log, test)
 }
+
+/// The same over a new database, made at `path`, where no file is.
+public func withStore(
+  onANewDatabaseAt path: String, _ test: (Store) async throws -> Void
+) async throws {
+  try await makeNewDatabase(at: path, log: silentLog)
+  try await withStore(at: path, test)
+}
+
+/// A log whose lines go nowhere.
+public let silentLog = Logger(label: "test", factory: { _ in SwiftLogNoOpLogHandler() })

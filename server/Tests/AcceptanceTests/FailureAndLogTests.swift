@@ -63,12 +63,10 @@ func aWriteIsNotCancelledByItsRequest() async throws {
         endTheHold()
         #expect(try await first.status == 200)
       }
-      for _ in 0..<200 {
-        let changes = try await s.client.changes(since: 0)
-        if try changePage(changes).notes.map(\.id) == [noteB, noteA] { return }
+      // Where the write of the client that left is never made, the test ends at its limit
+      while try changePage(try await s.client.changes(since: 0)).notes.map(\.id) != [noteB, noteA] {
         try await Task.sleep(for: .milliseconds(10))
       }
-      Issue.record("the write of a client that left was not made")
     }
   }
 }
@@ -414,13 +412,13 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
 @Test func serveStampsMillisecondsAndAFreshEpochPerStart() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    let epoch1 = try await withServer(database: path) { s in
+    let epoch1 = try await withServer(newDatabase: path) { s in
+      let before = wallClock()
       #expect(
         try await s.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200, "create"
       )
       let stamped = try await updatedAt(s.client)
-      let now = wallClock()
-      #expect((now - 30_000...now + 30_000).contains(stamped), "\(stamped) against now \(now)")
+      #expect((before...wallClock()).contains(stamped), "\(stamped), put after \(before)")
       let epoch = try changePage(try await s.client.changes(since: 0)).epoch
       #expect(epoch.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil, "\(epoch)")
       return epoch
@@ -435,7 +433,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
 @Test func twoServersOnOneDatabaseAnswerEveryWrite() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { first in
+    try await withServer(newDatabase: path) { first in
       try await withServer(database: path) { second in
         let servers = [first, second]
         let bodies = createBodies(32)
@@ -467,7 +465,7 @@ func ofPutsOfOneNoteFromOneBaseSentSideBySideOneLands() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let puts = PutsReached()
-    try await withServer(database: path, now: puts.clock) { first in
+    try await withServer(newDatabase: path, now: puts.clock) { first in
       try await withServer(database: path, now: puts.clock) { second in
         let texts = (0..<8).map { blobOf("text \($0)") }
         var answers: [(text: Data, answer: Answer)] = []

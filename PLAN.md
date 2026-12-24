@@ -37,6 +37,7 @@ These are settled; do not reopen them in code or in questions.
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 | One PUT whose body had one name of U+0301 and U+0316 in turn took the server 0.3 s with 64 KiB of them, 1.8 s with 128 KiB and more than 12 s with 256 KiB, the square of the length; a name of U+0301 alone, marks in their order, 0.17 s with 4,000 KiB, and one of ASCII 0.02 s | measured 2026-12-24 on Linux, a release build of Swift 6.4.3, before such a body was refused undecoded |
+| A PUT of a body of 4 MiB took the server some 26 ms in a release build, of which 3 ms were the look for bytes that are no ASCII, and 1.3 s in a debug build, nearly all of it that look | measured 2026-12-24 on Linux, Swift 6.4.3 |
 | The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 
@@ -55,8 +56,8 @@ These are settled; do not reopen them in code or in questions.
 
 Not installed (since 2026-12-14, on the owner's word): the unit, the binary, the Caddy site and the dataset are gone
 from boss, and the NAS no longer pulls the database. Nothing is carried over: the last copy of the database, on the NAS
-at `/vault/db/notes/notes.db`, is the owner's to delete. The design above is what an install builds again: a dataset or
-folder for the database, the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
+at `/vault/db/notes/notes.db`, is the owner's to delete. The design above is what an install builds again, by the
+numbered steps in Stages, 2. Deploy, and in their order.
 ```
 
 - The server stores opaque blobs plus the metadata it serves: id, versions, deleted, updated_at, and two numbers of its
@@ -83,22 +84,28 @@ server/                 Swift package `notes-server`, built and tested on the mi
   Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
-  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite, and withStore, which opens the store
-                        and closes it; Epoch.swift: the form of an epoch, and how one is made; SavedVersions.swift: what
-                        a version is, and when one covers another
+  Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite, withStore, which opens the store of a
+                        database that is there and closes it, and makeNewDatabase, which alone makes one; Epoch.swift:
+                        the form of an epoch, and how one is made; SavedVersions.swift: what a version is, and when one
+                        covers another
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
-                        serves until stopped
-  Sources/notes/        the deployed executable: no flags; constants for the listen address and database path
+                        serves until stopped; Run.swift: one start of a program, from its database's opening to its
+                        close, with the lines the log says of it
+  Sources/notes/        the deployed executable
+  Sources/Deployment/   Words.swift: constants for its listen address and database path, and its words, which `usage` says;
+                        a library, so that the tests ask it what words come to before they start the executable
   Sources/RehearsalServer/
-                        notes-rehearsal, the server at a port the system picks on a database it is given: the app's
-                        end-to-end test starts it, which no gate runs, and so do tests of AcceptanceTests, on the
-                        loopback alone and until the test process is gone; `usage` in main.swift says its arguments
+                        notes-rehearsal, the server at a port the system picks on a database it is given, which it makes
+                        where none is: the app's end-to-end test starts it, which no gate runs; `usage` in main.swift
+                        says its words
   Sources/CBuild/       the revision a release binary was built from, which it says when it starts
   Tests/AcceptanceTests/
                         the contract's tests, over HTTP alone; Support.swift holds the harness and the fixtures,
-                        ServerProgram.swift runs notes-rehearsal, for what only a process of its own shows
+                        ServerProgram.swift runs the programs, for what only a process of its own shows
   Tests/NotesStoreTests/
                         the store's unit tests
+  Tests/DeploymentTests/
+                        the unit tests of the deployed executable's words
   Tests/ServerTestSupport/
                         the temporary folder a test is given, removed once the test ends, the store it is given,
                         closed then, and the log whose lines it reads
@@ -111,7 +118,10 @@ checks/                 Swift package of what the gate runs that one-gate.json c
                         built without its server's host
 .github/workflows/gate.yml
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
-scripts/deploy.sh       run on boss: build the release binary, install ~/.local/bin/notes, restart notes.service
+scripts/build-release.sh
+                        the release binary that is deployed, as the gate builds it to test it
+scripts/deploy.sh       run on boss: install that very file as ~/.local/bin/notes, restart notes.service, and record how
+                        it ended
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -157,8 +167,14 @@ it then closes: a client that was cut asks again. A save that has not begun by t
 to its end, made whole or not at all; neither client gets an answer. The bounds stand in `ConnectionBounds.served`
 (Server.swift) with their reasons, and a test holds them to those.
 
-No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
-deployment's values as constants.
+The server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
+deployment's values as constants. Asked with no word, `notes` serves; `notes make-new-database` makes the database and
+ends; any other word but `--trial` is refused, so that nobody starts the deployed server by asking for something else.
+`--trial <database>` is for a test of the very file that is deployed: it takes the place of both values at once, so that no
+trial reaches the deployed database or its port by leaving one out, and as a word it is seen in the call. The
+program reaches the two by its words alone, which the compiler and a rule of the gate hold (Words.swift says which holds
+what), and the tests' harness starts no `notes` whose words come to either, nor any program whose words hold the deployed
+database's path (`refusalToStart`, ServerProgram.swift).
 At each start under its unit the journal also holds one line from the Swift runtime, `Failed to set thread priority for
 worker thread`: its cooperative thread pool may not raise a thread's priority in a service without `CAP_SYS_NICE`.
 Nothing to act on (measured 2026-12-13 on boss: a program that only awaits prints it too, under a system unit and a
@@ -218,12 +234,16 @@ CREATE TABLE keyring (
 ) STRICT;
 ```
 
-The file is stamped `PRAGMA user_version = 1`. A file so stamped is opened as it stands. One with no stamp and
-nothing in its schema, a missing one included, is made a new, empty database, its tables and its stamp in one transaction.
-Any third is refused with no table and no row in it changed (OneSQLite puts it in WAL mode as it opens it, and folds its
-`-wal` into it as it closes it, unless another process has the file open or the start is stopped before), and the server
-does not start: one with anything in its schema and no stamp is as a database from before this server, and the line in the
-journal says how it is moved away, with its `-wal`; one with another stamp is of a form this server does not read.
+The file is stamped `PRAGMA user_version = 1`. A start opens a file so stamped as it stands, and refuses any other: the
+server then does not start, and its line in the journal says what to do.
+- No file, an empty one, a log (`-wal`) without its database, or a database with nothing in it. An empty database made in
+  its place would answer as a healthy server does, and a password set up there would make a new master key, under which
+  what is typed from then on opens beside none of the notes. So a new database is made by `notes make-new-database` alone,
+  its tables and its stamp in one transaction, and only where nothing is.
+- One of another form. No table and no row in it is changed (OneSQLite puts it in WAL mode as it opens it, and folds its
+  `-wal` into it as it closes it, unless another process has the file open or the start is stopped before). With anything
+  in its schema and no stamp it is as a database from before this server, which is moved away, with its `-wal`; with
+  another stamp it is of a form this server does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
 `versions` as `base`, `{}` where the note has no row, and `same_as_base` false, which makes it a new version. A blob
@@ -988,11 +1008,13 @@ alone. A healthy sync, an offline device and a note waiting to sync show nothing
 Each stage ends with its gate passing, then a commit. Stage 2 runs on boss, 3–6 on the mini.
 
 The gate is `one-gate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
-(`.github/workflows/gate.yml`), macOS's on the mini, by its `one-gate test-main`. Nobody else runs the whole suite: a
-builder runs `one-gate test`, every check and the test steps whose files changed. A format, build or rule check that
-fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows every
-failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree, and
-a change whose tree is recorded is merged on that record.
+(`.github/workflows/gate.yml`), macOS's on the mini, by its `one-gate test-main`. By hand it is run
+once before an app release, and on boss before a deploy (2. Deploy, step 4), also of a commit that has passed on both
+systems, as that run alone keeps the file that is installed. Nobody else runs the whole suite: a builder runs
+`one-gate test`, every check and the test steps whose files changed. A format, build or rule
+check that fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows
+every failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree,
+and a change whose tree is recorded is merged on that record.
 
 1. **Server** (`server/`), a Swift package: `NotesStore` (the schema and queries, over OneSQLite), `NotesHTTP` (the
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
@@ -1003,23 +1025,46 @@ a change whose tree is recorded is merged on that record.
    app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it: left at
    its setup screen, its `PUT /v1/keyring` with `base_version` 0 would set the account's password on a server that has
    none yet.
-   At the install the folder `/srv/db/notes` is made on boss, owned by `newlix`, whom the service runs as: the store makes
-   the database and makes no folder. The server starts with no database and makes one: its first start logs `made a new,
-   empty database` (Records).
-   At any later start that line says that no file, or one with nothing in it, was at the path it names. That server has no
-   notes and no keyring, though `/healthz` answers `ok` there too. The service is stopped at once, on boss with
-   `sudo systemctl stop notes`, and the database is looked for, before a device sets a password up there: a setup makes a
-   new master key, and what is saved under it opens beside no other database. Once found it is put in place as one that
-   goes back is, below.
-   `scripts/deploy.sh` on boss builds the release binary, a static one (the Swift runtime linked in), installs it as
-   `~/.local/bin/notes` and restarts `notes.service`, a unit in dotfiles `debian/boss/services/system/`
-   (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` in dotfiles `debian/boss/Caddyfile`. The database's
-   backup was the NAS's hourly zrepl pull of the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any
-   more (seen 2026-12-22): an install makes a dataset at `/srv/db` and its pull (dotfiles
-   `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). Gate: from the mini,
-   `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
-   `systemctl is-active notes` on boss prints `active`. Since 2026-12-14 nothing is installed (the owner had it
-   removed), so this gate applies when notes is installed again.
+   An install is these steps, in this order, on boss and as `newlix`, whom the service runs as:
+   1. A pool for the database, where boss has none: the one it lay on, `rpool`, is gone with its dataset `rpool/db` (seen
+      2026-12-22). Which disks a pool takes is the owner's choice, and the install waits for it. On the pool a dataset is
+      made and mounted at `/srv/db`, and the NAS's hourly zrepl pull of it is set up (dotfiles
+      `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). The next step waits until `findmnt /srv/db`
+      names the dataset: mounted later, it would cover the folder and the database made below, and the next start would
+      find none.
+   2. The folder of the database: `sudo install -d -o newlix /srv/db/notes`.
+   3. `notes.service`, a unit (`User = newlix`), is put into dotfiles `debian/boss/services/system/`, and a block for the
+      host of `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
+      folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit is
+      enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
+      - `systemctl is-enabled notes` prints `enabled`;
+      - `systemctl is-active notes` prints `inactive`. Where it prints anything else, as `failed`, or `activating` between
+        two tries of a unit with a `Restart=`, something started it before its time, which did no harm:
+        `sudo systemctl stop notes`, then `sudo systemctl reset-failed notes`, and it prints `inactive`;
+      - `curl -sS -o /dev/null -w '%{http_code}\n' https://notes.example.com/healthz`, with the real host in its place, prints
+        `502`: Caddy has read the block, and no server is behind it yet.
+   4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted: `one-gate test
+      --all`. It keeps the file that steps 5 and 6 take, for that commit and on this machine alone, so the checkout stays at
+      that commit until step 6 is done, and a pass of GitHub's or of another machine's does not do.
+   5. In the same checkout the database is made, with the file that step 6 installs, as no start makes one:
+      `(folder=; trap 'rm -rf "$folder"' EXIT; trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database)`.
+      It ends with status 0 once the database is made. After any other status something may be at its path all the same, as
+      where an interrupt came late or the disk was full once the file was opened. Once what the lines above name is
+      mended, the line is run again: where nothing is there it makes the database, and where something is, it changes
+      nothing, and says so and what to do with it. The temporary folder is gone however the line ends, but by a SIGKILL
+      or a SIGQUIT.
+   6. In the same checkout: `scripts/deploy.sh`. Its last line says that the commit is deployed, or at which step it failed.
+   7. Gate: from the mini, `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
+      `systemctl is-active notes` on boss prints `active`.
+
+   A later deploy is steps 4 and 6 alone. A start that finds no database says so and ends (Schema). The database is then
+   looked for, and once found it is put in place as one that goes back is, below; `make-new-database` is no way out of that.
+
+   What is deployed is the very file that the gate tested: the step `release` of `one-gate.json` builds it, a static binary
+   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. `scripts/deploy.sh`
+   takes it with `one-gate shipped`, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the
+   server does not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had
+   it removed).
 
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
    Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
@@ -1037,13 +1082,12 @@ a change whose tree is recorded is merged on that record.
       from one copy would be read into the next. Nothing less than the sums will do: a file with 60 pages of zeros in it
       can still give the counts of its rows (tried 2026-12-23). What opens the copy, `sqlite3` too, may change its files.
    4. On boss the service is started and the lines of this start are read:
-      `now=$(date '+%F %T'); sudo systemctl start notes; sleep 15; journalctl -u notes --since "$now" -g 'made a new|listening|serve:'`.
-      `listening` with no `made a new, empty database` before it says that the copy was opened; with one, that the copy
-      is not at the server's path: it is begun again at step 1. A line `serve:` says why the server did not start. The
-      15 seconds are for the ten the store waits for a lock another process holds. Where none of the lines is there, the
-      start ended in words none of them has, as a `Fatal error:` does, or has not come so far yet: all of this start's
-      lines are read, `journalctl -u notes --since "$now"`, and again until `made a new`, `listening` or `serve:` is
-      there, or systemd's own `notes.service: Main process exited`.
+      `now=$(date '+%F %T'); sudo systemctl start notes; sleep 15; journalctl -u notes --since "$now" -g 'opened the database|listening|serve:'`.
+      A server that listens has found the copy, and its `opened the database` line says how many living notes the copy
+      holds and whether it has a keyring. A line `serve:` says why the server did not start. The 15 seconds are for the ten
+      the store waits for a lock another process holds. Where neither `listening` nor `serve:` is there, all of this
+      start's lines are read, `journalctl -u notes --since "$now"`, until one of the two is, or systemd's own
+      `notes.service: Main process exited`.
    5. The folder of step 1 stays until every device has synced, as the devices bring the later saves back themselves,
       and may have typed on from them. What is left is each save of a device that is gone, and each note deleted since
       the copy, whichever devices are there: no device brings a deletion back ("What a restore takes back"). The folder
@@ -1106,16 +1150,20 @@ What is kept, and the query that reads it:
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
 - A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had
-  not come whole its request's own line, a 400. A save that had not begun by then has the line `write note:
-  CancellationError()` and its request's, a 500: no fault of the store. One that had begun has its request's line, a 200
-  after that time, though its client never got the answer. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
-- A new database: a start that made one logs `made a new, empty database at`, with the path, before its `listening`
-  line: there was no file, or one with nothing in it. A start on a file of this form logs no such line.
-  `ssh boss "journalctl -u notes -g 'made a new'"`
+  not come whole its request's own line, a 400. `CancellationError()` after `write note:`, `write keyring:`,
+  `read changes:` or `read keyring:`, with its request's 500, is what had not begun by then: no fault of the store. A save
+  that had begun runs to its end, and its request's line comes after that time with what came of it, mostly a 200, though
+  its client never got the answer. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
+- Starts and stops: a start logs `opened the database at`, with the path, how many living notes it holds and whether it has
+  a keyring, then `epoch <epoch> listening on`, by which the rows' `versions` and the line of a refused put tell which start
+  saved a text. A start that failed has `serve:` with the reason, after the `opened the database at` line where it came that
+  far. A stop's last line is `stopped after`, with how long the server ran, once its database is closed; a run with neither
+  `serve:` nor `stopped after` was killed or crashed.
+  `ssh boss "journalctl -u notes -g 'opened the database|epoch [0-9a-f]+ listening|serve:|stopped after'"`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,save_number,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
-  (`ssh boss journalctl -u notes -g listening`).
+  (`ssh boss "journalctl -u notes -g 'built from'"`).
 - Gate passes: the full run on each system (Linux's on GitHub's machine, by `.github/workflows/gate.yml`; macOS's on the
   mini, by its `one-gate test-main`) writes a git note of its pass on the commit and pushes it (`refs/notes/gate/linux`
   and `refs/notes/gate/macos`). `one-gate passed [<commit>]` refuses until both are there. A run that failed on GitHub
@@ -1127,10 +1175,9 @@ What is kept, and the query that reads it:
   minutes or came to the step's bound. Of a test that failed as the app's main thread was busy, XCTest itself puts a
   spindump, every thread's stacks, among the test's attachments in the `.xcresult`: `xcrun xcresulttool export
   attachments --path <the .xcresult> --output-path <folder>`.
-- Deploys: `scripts/deploy.sh` appends to `~/.local/state/notes/deploys.tsv` on boss after its health check: UTC
-  time, full HEAD, `clean` or `dirty`, and the health check's result: the body of
-  `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed.
-  `ssh boss cat .local/state/notes/deploys.tsv`
+- Deploys: `scripts/deploy.sh` appends a row to `~/.local/state/notes/deploys.tsv` on boss however it ends, but by a
+  SIGKILL. The first lines of `scripts/deploy.sh` say the columns, among them the step it had reached and whether the new
+  file was in place by then. `ssh boss cat .local/state/notes/deploys.tsv`
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
   run (its end with the cause: which keyring a server without this device's notes has, the API error with its HTTP
   status, an answer that the contract rules out with the versions or the points that show it, an undecryptable row's id
