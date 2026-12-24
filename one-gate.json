@@ -46,6 +46,28 @@
           "fix": "the test makes a temporary file that nothing removes: use withTemporaryFolder (server/Tests/ServerTestSupport/TemporaryFolder.swift)"
         },
         {
+          "check": "server-acceptance-tests-have-a-limit",
+          "why": "ServerAcceptance and DeployedProgramTests have the time limit: a test outside them that waits for what does not come holds the gate until the step's own bound. What is indented is not looked at, so an #if around tests is refused where it stands outside them. Not seen are tests in an #if canImport( and in a type whose name does not end in Tests",
+          "refuse-lines": {
+            "pattern": "^(@Suite(?!\\(.*\\.timeLimit\\()|#if (?!canImport\\()|(@\\w+ )*(@Test\\b|[\\w ]*\\b(struct|class|enum|actor) \\w+Tests\\b))",
+            "among": ["server/Tests/AcceptanceTests"]
+          },
+          "fix": "the test has no time limit: write it, and an #if around it, inside extension ServerAcceptance { … } (server/Tests/AcceptanceTests/ServerAcceptance.swift)"
+        },
+        {
+          "check": "server-acceptance-waits-end-with-their-test",
+          "why": "a task's value is waited for past the test's cancellation, so the time limit does not end a test that waits so. Support.swift holds the wait that ends, and the other waits there and in ServerProgram.swift cancel their task or are for one that ends by itself",
+          "refuse-lines": {
+            "pattern": "(^\\s*|[\\w)\\]}?])\\.(value|result)\\b(?!\\()",
+            "among": ["server/Tests/AcceptanceTests"],
+            "except": [
+              "server/Tests/AcceptanceTests/ServerProgram.swift",
+              "server/Tests/AcceptanceTests/Support.swift"
+            ]
+          },
+          "fix": "the test waits for a task past its time limit: write try await theEnd(of: <the task>) (server/Tests/AcceptanceTests/Support.swift)"
+        },
+        {
           "check": "acts-in-order",
           "why": "a Task of a view's own reaches the store in no set order, and a delete asked for by itself loses the words the editor still composes (PLAN.md, Order)",
           "refuse-lines": {

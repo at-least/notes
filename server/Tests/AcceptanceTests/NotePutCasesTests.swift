@@ -81,57 +81,59 @@ private struct Values: Decodable {
   }
 }
 
-/// A stand-in runs `cases` whole, so none of them may be a body it cannot be given; and one it can be given, put among
-/// the `bodies`, it would never run.
-@Test func theTablesCasesAreMadeOfValuesAndItsBodiesAreNot() throws {
-  for test in try Case.all(of: ["cases"]) {
-    #expect(Values.canMake(test.put), "\(test.name): it belongs to bodies")
+extension ServerAcceptance {
+  /// A stand-in runs `cases` whole, so none of them may be a body it cannot be given; and one it can be given, put among
+  /// the `bodies`, it would never run.
+  @Test func theTablesCasesAreMadeOfValuesAndItsBodiesAreNot() throws {
+    for test in try Case.all(of: ["cases"]) {
+      #expect(Values.canMake(test.put), "\(test.name): it belongs to bodies")
+    }
+    for test in try Case.all(of: ["bodies"]) {
+      #expect(!Values.canMake(test.put), "\(test.name): it belongs to cases")
+    }
   }
-  for test in try Case.all(of: ["bodies"]) {
-    #expect(!Values.canMake(test.put), "\(test.name): it belongs to cases")
-  }
-}
 
-/// Both lists, whole, as this server reads JSON. A stand-in for it in the app's tests takes values, and runs `cases`
-/// whole.
-@Test(arguments: try Case.all(of: ["cases", "bodies"]))
-private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws {
-  try await withTemporaryFolder { folder in
-    try await withServer(
-      newDatabase: folder.appendingPathComponent("notes.db").path, epoch: Epoch(test.epoch)
-    ) { s in
-      let standing = blobOf("standing")
-      if let row = test.row {
-        try await placeNote(
-          s, id: noteA, saveNumber: row.saveNumber, versions: row.versions, deleted: row.deleted,
-          blob: row.deleted ? nil : standing)
-      }
-      let before = try await everyRow(of: s)
-      let answer = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: test.put)
-      #expect(answer.status == test.answer.status, "\(test.name): \(answer.text)")
-      let page = try #require(try await s.client.changes(since: 0).decoded(ChangesAnswer.self))
-      switch test.answer.status {
-      case 200:
-        let versions = try #require(test.answer.versions, "\(test.name): a 200 with no versions")
-        #expect(try answer.versions() == versions, "\(test.name)")
-        #expect(page.notes.map(\.versions) == [versions], "\(test.name): the row that stands")
-        let sent = try #require(
-          try JSONSerialization.jsonObject(with: test.put) as? [String: Any])
-        #expect(page.notes.first?.deleted == sent["deleted"] as? Bool, "\(test.name)")
-        #expect(
-          page.notes.first?.blob?.base64EncodedString() == sent["blob"] as? String, "\(test.name)"
-        )
-      case 409:
-        let current = answer.decoded(ConflictAnswer.self)?.current
-        #expect(current?.versions == test.row?.versions, "\(test.name): \(answer.text)")
-        #expect(current?.deleted == test.row?.deleted, "\(test.name): \(answer.text)")
-        #expect(page.notes == [current], "\(test.name): current is not the row that stands")
-        #expect(try await everyRow(of: s) == before, "\(test.name): a refused put wrote")
-      case 400:
-        #expect(answer.refusal != nil, "\(test.name): \(answer.text)")
-        #expect(try await everyRow(of: s) == before, "\(test.name): a refused put wrote")
-      default:
-        Issue.record("\(test.name): the answer \(test.answer.status) is none of 200, 409 and 400")
+  /// Both lists, whole, as this server reads JSON. A stand-in for it in the app's tests takes values, and runs `cases`
+  /// whole.
+  @Test(arguments: try Case.all(of: ["cases", "bodies"]))
+  private func aPutOfANoteAnswersAsTheTableOfCasesSays(_ test: Case) async throws {
+    try await withTemporaryFolder { folder in
+      try await withServer(
+        newDatabase: folder.appendingPathComponent("notes.db").path, epoch: Epoch(test.epoch)
+      ) { s in
+        let standing = blobOf("standing")
+        if let row = test.row {
+          try await placeNote(
+            s, id: noteA, saveNumber: row.saveNumber, versions: row.versions, deleted: row.deleted,
+            blob: row.deleted ? nil : standing)
+        }
+        let before = try await everyRow(of: s)
+        let answer = try await s.client.send("PUT", "/v1/notes/\(noteA)", body: test.put)
+        #expect(answer.status == test.answer.status, "\(test.name): \(answer.text)")
+        let page = try #require(try await s.client.changes(since: 0).decoded(ChangesAnswer.self))
+        switch test.answer.status {
+        case 200:
+          let versions = try #require(test.answer.versions, "\(test.name): a 200 with no versions")
+          #expect(try answer.versions() == versions, "\(test.name)")
+          #expect(page.notes.map(\.versions) == [versions], "\(test.name): the row that stands")
+          let sent = try #require(
+            try JSONSerialization.jsonObject(with: test.put) as? [String: Any])
+          #expect(page.notes.first?.deleted == sent["deleted"] as? Bool, "\(test.name)")
+          #expect(
+            page.notes.first?.blob?.base64EncodedString() == sent["blob"] as? String, "\(test.name)"
+          )
+        case 409:
+          let current = answer.decoded(ConflictAnswer.self)?.current
+          #expect(current?.versions == test.row?.versions, "\(test.name): \(answer.text)")
+          #expect(current?.deleted == test.row?.deleted, "\(test.name): \(answer.text)")
+          #expect(page.notes == [current], "\(test.name): current is not the row that stands")
+          #expect(try await everyRow(of: s) == before, "\(test.name): a refused put wrote")
+        case 400:
+          #expect(answer.refusal != nil, "\(test.name): \(answer.text)")
+          #expect(try await everyRow(of: s) == before, "\(test.name): a refused put wrote")
+        default:
+          Issue.record("\(test.name): the answer \(test.answer.status) is none of 200, 409 and 400")
+        }
       }
     }
   }

@@ -1,11 +1,15 @@
 import Foundation
 import Subprocess
 
-/// Has a program end with the task that runs it: once that is cancelled it is sent SIGTERM, and SIGKILL where it goes on for
-/// ten seconds after.
+/// Has a program end with the task that runs it, and what it started with it, as a script's stand-in that waits would go on
+/// for good: once the task is cancelled they are sent SIGTERM, and SIGKILL where the program goes on for ten seconds after.
+/// The signal goes to its process group, which is its own by the session and not that of the tests.
 let endedWhenCancelled: PlatformOptions = {
   var options = PlatformOptions()
-  options.teardownSequence = [.gracefulShutDown(allowedDurationToNextStep: .seconds(10))]
+  options.createSession = true
+  options.teardownSequence = [
+    .gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .seconds(10))
+  ]
   return options
 }()
 

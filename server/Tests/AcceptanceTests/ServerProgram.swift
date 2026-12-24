@@ -189,8 +189,8 @@ private struct Start: Sendable {
     return nil
   }
 
-  /// Returns once the program ended. Where it goes on, the cancellation of the test ends it, which is thrown: a test with a
-  /// time limit is cancelled at that, and one with none has the bound of the whole run alone.
+  /// Returns once the program ended. Where it goes on, the cancellation of the test, as at its time limit, ends it, which is
+  /// thrown.
   func ended() async throws -> Ended {
     let ended = try await withTaskCancellationHandler {
       try await running.value
