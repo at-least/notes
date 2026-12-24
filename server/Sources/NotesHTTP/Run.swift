@@ -4,9 +4,10 @@ public import NIOCore
 import NotesStore
 
 /// One start of the server as a program, over the database at `path`, until a signal stops it; returns once the database is
-/// closed. `newOneBy` is the command that makes a new database at `path`, which the refusal of a missing one names. Its log says what it opened, that it listens and under which epoch, and how long it ran. The epoch stands before
+/// closed. Its log says what it opened, that it listens and under which epoch, and how long it ran. The epoch stands before
 /// the address, as the app's rehearsal takes what follows the last colon of that line for the port.
 ///
+/// `newOneBy` is the command that makes a new database at `path`, which the refusal of a missing one names.
 /// `revision` is what the program says it was built from, where it knows it. `endsWithItsInput` has the end of the standard
 /// input stop it too.
 public func serveUntilStopped(

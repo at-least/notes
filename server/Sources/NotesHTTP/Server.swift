@@ -222,7 +222,8 @@ public struct Server: Sendable {
   private let now: @Sendable () -> Int64
   private let log: Logger
 
-  /// `epoch` is one of this start's own: what is saved from now on is numbered under it. `now` is the clock every `updated_at` and `created_at` is stamped by, in unix ms.
+  /// `epoch` is one of this start's own: what is saved from now on is numbered under it. `now` is the clock every
+  /// `updated_at` and `created_at` is stamped by, in unix ms.
   public init(
     store: Store, epoch: Epoch, now: @escaping @Sendable () -> Int64, log: Logger
   ) {
