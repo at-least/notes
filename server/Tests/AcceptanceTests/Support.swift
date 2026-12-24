@@ -401,22 +401,60 @@ func refuseCommitsOfRevisions(_ served: Served) async throws {
     ])
 }
 
-/// Runs `test` while another connection holds the served database's writer, for `seconds`: a write the server makes
-/// meanwhile waits for it. Returns once the hold ended, its connection closed.
+/// Runs `test` while another connection holds the served database's writer: a write the server makes meanwhile waits for
+/// it, for ten seconds at most (OneSQLite's wait for a lock). `test` begins once the holder is inside its write, and the
+/// hold ends when `test` calls the function it is given, or returned or threw. Returns once the hold's connection is
+/// closed.
 func withTheWriterHeld(
-  of served: Served, for seconds: Double = 1, _ test: () async throws -> Void
+  of served: Served, _ test: (_ endTheHold: @Sendable () -> Void) async throws -> Void
 ) async throws {
   let holder = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
-  let held = Task { try await holder.write { _ in Thread.sleep(forTimeInterval: seconds) } }
+  let (holds, hold) = AsyncStream.makeStream(of: Void.self)
+  // A write's body is synchronous, on the holder's own thread, so a semaphore is what it can wait for
+  let end = DispatchSemaphore(value: 0)
+  let held = Task {
+    defer { hold.finish() }
+    try await holder.write { _ in
+      hold.yield()
+      end.wait()
+    }
+  }
   do {
-    try await Task.sleep(for: .milliseconds(50))
-    try await test()
+    // None comes where the write threw before it had the writer, which is thrown below
+    for await _ in holds {
+      defer { end.signal() }
+      try await test { end.signal() }
+      break
+    }
     try await held.value
   } catch {
     await holder.close()
     throw error
   }
   await holder.close()
+}
+
+/// The puts of notes that have reached a server given this one's `clock`: it reads its clock once for each, when the
+/// whole request is read and right before it asks for the write.
+struct PutsReached: Sendable {
+  let clock: @Sendable () -> Int64
+  private let puts: AsyncStream<Void>
+
+  init() {
+    let (puts, put) = AsyncStream.makeStream(of: Void.self)
+    self.puts = puts
+    clock = {
+      put.yield()
+      return wallClock()
+    }
+  }
+
+  /// Returns once `count` more puts have reached the server.
+  func wait(for count: Int) async {
+    for _ in 0..<count {
+      for await _ in puts { break }
+    }
+  }
 }
 
 /// A note's PUT's body with every field of it.

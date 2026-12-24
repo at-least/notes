@@ -39,27 +39,38 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
-@Test func aWriteIsNotCancelledByItsRequest() async throws {
-  try await withServer { s in
-    // Another connection holds the writer, so the request's write waits for it.
-    try await withTheWriterHeld(of: s) {
-      let port = try #require(s.client.baseURL.port)
-      // The whole request goes out on a connection of the test's own, which is then closed at once: the client is
-      // gone before the server can answer. (URLSession, cancelled on a clock, was sometimes gone before it had
-      // sent anything, under the gate's load.)
-      let connection = try RawConnection(host: "127.0.0.1", port: port)
+/// Two writes wait for the writer that another connection holds, and the client of the second is gone before the hold
+/// ends. The first keeps the server's own writer busy: a write is only ever cancelled before it begins.
+@Test(.timeLimit(.minutes(1)))
+func aWriteIsNotCancelledByItsRequest() async throws {
+  let puts = PutsReached()
+  try await withServer(now: puts.clock) { s in
+    try await withTheWriterHeld(of: s) { endTheHold in
+      async let first = s.client.putNote(id: noteB, base: [:], blob: blobOf("x"))
+      await puts.wait(for: 1)
+      // On a connection of the test's own, which is closed at once: URLSession, cancelled, may not have sent anything
+      let connection = try RawConnection(
+        host: "127.0.0.1", port: try #require(s.client.baseURL.port))
       let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
       let head =
         "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
       try await connection.send(Data(head.utf8) + body)
+      await puts.wait(for: 1)
       connection.end()
+      // The server says nothing of a client that left. Its connections take its event loops in turn, one for each
+      // processor: once each loop has answered another connection, it has read the close as well.
+      for _ in 0..<2 * ProcessInfo.processInfo.activeProcessorCount {
+        #expect(try await s.client.sendRaw("GET", "/healthz").status == 200)
+      }
+      endTheHold()
+      #expect(try await first.status == 200)
     }
     for _ in 0..<200 {
       let changes = try await s.client.changes(since: 0)
-      if try changePage(changes).notes.map(\.id) == [noteA] { return }
+      if try changePage(changes).notes.map(\.id) == [noteB, noteA] { return }
       try await Task.sleep(for: .milliseconds(10))
     }
-    Issue.record("the write was not made")
+    Issue.record("the write of a client that left was not made")
   }
 }
 
@@ -400,17 +411,20 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
-/// That a note's saves in one epoch are one chain rests on it. The puts are sent while another connection holds the
-/// writer, so a server that looked at the row before its write began would find none for every one of them. Each client
-/// has fewer than the six connections URLSession opens to one server, so that none waits for another's answer.
-@Test func ofPutsOfOneNoteFromOneBaseSentSideBySideOneLands() async throws {
+/// That a note's saves in one epoch are one chain rests on it. Another connection holds the writer until all the puts
+/// have reached the servers, so a server that looked at the row before its write began would find none for every one of
+/// them. Each client has fewer than the six connections URLSession opens to one server, so that none waits for another's
+/// answer.
+@Test(.timeLimit(.minutes(1)))
+func ofPutsOfOneNoteFromOneBaseSentSideBySideOneLands() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { first in
-      try await withServer(database: path) { second in
+    let puts = PutsReached()
+    try await withServer(database: path, now: puts.clock) { first in
+      try await withServer(database: path, now: puts.clock) { second in
         let texts = (0..<8).map { blobOf("text \($0)") }
         var answers: [(text: Data, answer: Answer)] = []
-        try await withTheWriterHeld(of: first) {
+        try await withTheWriterHeld(of: first) { endTheHold in
           answers = try await withThrowingTaskGroup(of: (text: Data, answer: Answer).self) {
             group in
             for (i, text) in texts.enumerated() {
@@ -419,6 +433,8 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
                 (text, try await client.putNote(id: noteA, base: [:], blob: text))
               }
             }
+            await puts.wait(for: texts.count)
+            endTheHold()
             return try await group.reduce(into: []) { $0.append($1) }
           }
         }
