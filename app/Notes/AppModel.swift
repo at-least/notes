@@ -24,8 +24,6 @@ enum Message: Equatable {
   case couldNotSetUp
   case couldNotChangePassword
   case couldNotLock
-  /// The press locked nothing of what was typed into the note, or not all of it.
-  case lockedElsewhereFirst
   case couldNotUnlock
   case noConnectionToLock
   /// Sync says the same sentence (SyncMessages.keyringUnusable).
@@ -71,9 +69,6 @@ enum Message: Equatable {
       return "Notes couldn't change the password. Try again."
     case .couldNotLock:
       return "Notes couldn't lock the note. Try again."
-    case .lockedElsewhereFirst:
-      return "Another device locked this note first. "
-        + "What you typed here may be in a conflicted copy that isn't locked."
     case .couldNotUnlock:
       return "Notes couldn't unlock the note. Try again."
     case .noConnectionToLock:
@@ -203,10 +198,13 @@ struct FormState: Equatable {
   var failure: Message?
 }
 
-struct OpenCopy: Equatable {
-  var key: LockedNoteKey
+/// A locked note that is open in the session.
+struct OpenCopy {
+  /// The blob the copy was opened from or last written to, and its key.
+  var lock: OpenLock
   var text: String
-  var blob: LockedNote
+  /// What is typed into the editor that was given this copy.
+  var run: EditRun
 }
 
 enum Seal: Equatable {
@@ -266,11 +264,6 @@ enum Detail: Equatable {
     }
   }
 
-  /// The note a key typed into this detail's editor is typed into.
-  var editedNote: EditedNote {
-    if case .copy = self { .openLocked } else { .plain }
-  }
-
   var lockedLine: LockedLine? {
     switch self {
     case .plain, .copy:
@@ -281,55 +274,80 @@ enum Detail: Equatable {
   }
 }
 
-/// What the editor held as a key was typed into it.
-enum EditedNote: Equatable {
+/// What an editor holds, which says how a key typed into it is stored: whatever became of the note's row by then, what was
+/// typed into an open locked note is stored in no plain one.
+enum EditedNote {
   case plain
-  case openLocked
+  /// The run began as the editor was given the open copy, and its key is there though the copy was closed since.
+  case openLocked(EditRun)
 }
 
-/// The edits typed one after another into one note, each over the one before: the first is typed over the text the
-/// store gave the editor. An edit whose act runs once the note was left still belongs to its run, and a return to the
-/// note while one waits goes on in it, in another editor.
+/// The edits typed one after another into one note, each over the one before. A run of a plain note begins with the first
+/// edit, typed over the text the store gave the editor; one of a locked note as the editor is given its open copy. It
+/// lasts until the editor is given another text: an edit whose act runs once the note was left still belongs to its run,
+/// and a return to the note while one waits goes on in it, in another editor.
 @MainActor
 final class EditRun {
-  /// Known as the first edit was typed: by the time one is written, a sync may have locked a plain note, and the
-  /// session's password opened it.
-  let note: EditedNote
-  /// What the store last held of the note as the editor knew it: the text the first edit was typed over, then each
-  /// edit the store took. An edit the store refused is not in it, so the next one is written over what stood before.
-  private(set) var held: String
+  /// What the store last held of the note as the editor knew it: the content the first edit was typed over, then what each
+  /// write of this device's left. An edit the store refused is not in it, so the next one is written over what stood
+  /// before.
+  private(set) var held: Content
+  /// The key that the text of an open locked note is sealed under. A run that began in a plain note has one once the editor
+  /// shows a refused edit of it over the note that another device locked and the session opened.
+  private(set) var key: LockedNoteKey?
   /// The edits whose write has not ended.
   private(set) var waiting = 0
-  /// The conflict copy these edits go into, once one found the note locked by another device.
-  private(set) var copy: TypedCopy?
-  /// Whether the note's row took an edit, which a push can then have sent.
-  private(set) var isStored = false
 
-  init(in note: EditedNote, typedOver shown: String) {
-    self.note = note
-    held = shown
+  init(over shown: String) {
+    held = .text(shown)
+  }
+
+  init(over lock: OpenLock) {
+    held = .locked(lock.blob)
+    key = lock.key
+  }
+
+  var isOfALockedNote: Bool {
+    if case .locked = held { true } else { false }
   }
 
   func begin() {
     waiting += 1
   }
 
-  /// Ends the write of one edit, which left `text` in the note's row.
-  func end(storing text: String) {
+  /// Ends the write of one edit: the store holds `content` for it, in the note's row or in the conflict copy of the typing.
+  func end(storing content: Content, under key: LockedNoteKey? = nil) {
     waiting -= 1
-    isStored = true
-    held = text
-  }
-
-  func end(keptIn copy: TypedCopy) {
-    waiting -= 1
-    self.copy = copy
+    held = content
+    if let key { self.key = key }
   }
 
   /// Ends the write of one edit that left nothing in the store: it was refused or dropped.
   func endUnwritten() {
     waiting -= 1
   }
+
+  /// The editor goes on with this run's text over `copy`.
+  func goOn(over copy: OpenLock) {
+    if key == nil { key = copy.key }
+  }
+
+  /// This device sealed what the note held, a text or a blob under another password. What was typed over another content
+  /// than that is still typed over it, and is sealed under the new password all the same.
+  func move(from content: Content, to lock: OpenLock) {
+    if held == content {
+      (held, key) = (.locked(lock.blob), lock.key)
+    } else if key != nil {
+      key = lock.key
+    }
+  }
+}
+
+/// The row that a Lock press's seal left, and what it sealed.
+private struct SealedNote {
+  let row: Note
+  let text: String
+  let key: LockedNoteKey
 }
 
 private struct SealingPress {
@@ -337,24 +355,6 @@ private struct SealingPress {
   let task: Task<Void, Never>
   /// The note is sealed, or the press says why it is not.
   var hasEnded = false
-}
-
-/// How the turn of a seal's write ended.
-private enum SealTurn {
-  case sealed
-  /// Another device had locked the note, whose row is `beside`, and what was typed into it before the press is in this
-  /// note of its own.
-  case typedInto(TypedCopy, beside: Note?)
-  case ended
-}
-
-/// How the write of an edit ended.
-private enum EditEnd {
-  /// The note holds the text.
-  case stored
-  /// Another device locked the note, and a note of its own holds the text.
-  case kept(in: TypedCopy)
-  case dropped(why: String)
 }
 
 /// What was typed into a note's editor and no read of the store has given back: the editor shows it over the row's text
@@ -365,6 +365,11 @@ struct Typing {
   let run: EditRun
   /// The store refused an edit and took none since: the typing stands, with its sentence, until it takes one.
   var isRefused = false
+
+  /// Whether the editor goes on with this text though the note's open copy is closed or replaced: no other place holds a
+  /// refused edit, and one that waits is written over whatever the row holds by then.
+  @MainActor
+  var outlastsItsCopy: Bool { isRefused || (run.isOfALockedNote && run.waiting > 0) }
 }
 
 /// The editor on the screen, as the model asks for it before it is held or taken away.
@@ -465,17 +470,13 @@ enum AttentionLine: Equatable {
   }
 }
 
+/// A note sealed anew under another password.
 struct RewrappedNote: Equatable, Sendable {
   let id: String
   let oldBlob: LockedNote
-  let newBlob: LockedNote
-  let key: LockedNoteKey
-}
+  let new: OpenLock
 
-/// The blob a row held before it was moved to another password, and the key it is sealed under since.
-struct MovedBlob {
-  let from: LockedNote
-  let key: LockedNoteKey
+  var change: BlobChange { BlobChange(id: id, expected: oldBlob, blob: new.blob) }
 }
 
 /// A change's write the store refused, retried before every sync and every change.
@@ -508,12 +509,7 @@ enum ChangeEnd: Equatable {
 
 enum SealEnd: Equatable {
   case sealed
-  /// Another device had locked the note, and the copy its edits went into is locked. A push may have made another copy,
-  /// which is not.
-  case copySealed
-  /// Another device had locked the note, and nothing was locked of what was typed into it.
-  case lockedElsewhere
-  /// Nothing is left to lock: the note is gone, or another device locked it and nothing was typed into it here.
+  /// Nothing is left to lock: the note is gone, or another device locked it and nothing typed into it here stands plain.
   case gone
   case noRecord
   case refused
@@ -590,60 +586,49 @@ struct Session {
     return openCopies[note.id] != nil || note.text != nil
   }
 
-  /// Opens `id` from `copy`: nothing typed on the copy before is shown over its text, but for a refused edit.
-  mutating func show(_ copy: OpenCopy, for id: String) {
-    openCopies[id] = copy
+  /// Opens `id`. The editor is given the copy's text, but where it goes on with what was typed on the copy before.
+  @MainActor
+  mutating func show(_ text: String, openedAs lock: OpenLock, for id: String) {
     dropTyping(of: id)
+    let run = typing[id]?.run ?? EditRun(over: lock)
+    run.goOn(over: lock)
+    openCopies[id] = OpenCopy(lock: lock, text: text, run: run)
   }
 
+  @MainActor
   mutating func closeCopy(_ id: String) {
     openCopies[id] = nil
     dropTyping(of: id)
   }
 
+  @MainActor
   private mutating func dropTyping(of id: String) {
-    guard typing[id]?.isRefused == false else { return }
+    guard typing[id]?.outlastsItsCopy == false else { return }
     typing[id] = nil
   }
 
-  /// The run a key typed into `id` goes on in, nil where it begins one.
-  ///
-  /// A refused edit of a plain note is shown over the note this session locked and opened since, and what is typed on
-  /// there is typed into the open locked note: gone on with, the plain note's run would put it into a plain copy.
-  func standingRun(of id: String, for note: EditedNote) -> EditRun? {
-    guard let run = typing[id]?.run else { return nil }
-    guard note == .openLocked, run.note == .plain, let sealed = sealedHere[id] else { return run }
-    let isOnThisLock = openCopies[id].map { $0.blob == sealed } ?? true
-    return isOnThisLock ? nil : run
-  }
-
+  @MainActor
   mutating func type(_ text: String, into id: String, in run: EditRun) {
     typing[id] = Typing(text: text, run: run, isRefused: typing[id]?.isRefused ?? false)
-    if seal?.noteID == id { pressedRun = run }
+    if run.isOfALockedNote { goOnOverTheOpenCopy(of: id, in: run) }
   }
 
-  /// Begins a Lock press on the note of `press`, or its sheet.
+  /// The editor shows the text of `run` over the note's open copy, so what is typed next is typed over what `run` was.
   @MainActor
-  mutating func press(_ press: Seal) {
-    seal = press
-    pressedRun = typing[press.noteID]?.run
-    // An edit just stored is in the list only once it is read again
-    pressedNoteMayHaveAPushsCopy =
-      pressedRun?.isStored == true
-      || notes.contains { $0.id == press.noteID && $0.isWaiting }
-  }
-
-  /// An edit of `id` is in its row: a push can send it before the Lock press on the note ends.
-  mutating func noteStoredEdit(of id: String) {
-    if seal?.noteID == id { pressedNoteMayHaveAPushsCopy = true }
+  private mutating func goOnOverTheOpenCopy(of id: String, in run: EditRun) {
+    guard let copy = openCopies[id] else { return }
+    run.goOn(over: copy.lock)
+    openCopies[id]?.run = run
   }
 
   /// The store refused the edit that left `text`: the last text typed stands, this one or a later one's.
+  @MainActor
   mutating func refuseEdit(of id: String, to text: String, in run: EditRun) {
     var refused = typing[id] ?? Typing(text: text, run: run)
     guard refused.run === run else { return }
     refused.isRefused = true
     typing[id] = refused
+    goOnOverTheOpenCopy(of: id, in: run)
   }
 
   mutating func takeEdit(of id: String, in run: EditRun) {
@@ -658,6 +643,8 @@ struct Session {
     guard selected?.id != id, let left = typing[id], left.isRefused, left.run.waiting == 0
     else { return }
     typing[id] = nil
+    // The editor shows the copy's own text to one who comes back
+    if let lock = openCopies[id]?.lock { openCopies[id]?.run = EditRun(over: lock) }
   }
 
   /// The notes the person deleted on this device, until one is there again: what is typed into a note that is gone and is
@@ -684,34 +671,54 @@ struct Session {
     notes = notes.map { written[$0.id] ?? $0 }
   }
 
-  /// The blob this device wrote into each row takes over the row's place in the list and its seal here, and, where the
-  /// row was moved to another password, its open copy.
+  /// Each note this device moved to another password, its row in the list, its seal here, its open copy and what is typed
+  /// over it: `rows` are the ones the store took.
   ///
-  /// Only a copy of the blob that was moved: one opened from an earlier blob, whose row a pull wrote since, would seal
-  /// its text over the other device's.
-  mutating func adopt(_ rows: [Note], moved: [String: MovedBlob] = [:]) {
+  /// An open copy of another blob than the one that was moved stays as it is: a pull wrote the row since it was opened.
+  @MainActor
+  mutating func adopt(_ rows: [Note], movedBy changes: [RewrappedNote]) {
     showWritten(rows)
-    for row in rows {
-      guard let blob = row.blob else { continue }
-      if let moved = moved[row.id], openCopies[row.id]?.blob == moved.from {
-        openCopies[row.id]?.key = moved.key
-        openCopies[row.id]?.blob = blob
-      }
-      if sealedHere[row.id] != nil {
-        sealedHere[row.id] = blob
-      }
+    let taken = Set(rows.map(\.id))
+    for change in changes where taken.contains(change.id) {
+      if sealedHere[change.id] != nil { sealedHere[change.id] = change.new.blob }
+      moveRuns(of: change.id, from: .locked(change.oldBlob), to: change.new)
+      guard openCopies[change.id]?.lock.blob == change.oldBlob else { continue }
+      openCopies[change.id]?.lock = change.new
+    }
+  }
+
+  /// The run of what is typed into `id`, and that of its open copy: most often one.
+  @MainActor
+  private func moveRuns(of id: String, from content: Content, to lock: OpenLock) {
+    typing[id]?.run.move(from: content, to: lock)
+    openCopies[id]?.run.move(from: content, to: lock)
+  }
+
+  /// A Lock press sealed `text`, the plain note's or its typing's copy's.
+  @MainActor
+  mutating func adopt(sealed: Note, from text: String, under key: LockedNoteKey) {
+    showWritten([sealed])
+    guard let blob = sealed.blob else { return }
+    sealedHere[sealed.id] = blob
+    moveRuns(of: sealed.id, from: .text(text), to: OpenLock(blob: blob, key: key))
+    if selected?.id == sealed.id { selected?.locked = LockedState() }
+  }
+
+  /// The store took an edit of an open locked note: the copy, where it is open still, is of what the row holds now.
+  mutating func takeLockedEdit(
+    _ row: Note, _ text: String, under key: LockedNoteKey, in run: EditRun
+  ) {
+    showWritten([row])
+    guard let blob = row.blob else { return }
+    if sealedHere[row.id] != nil { sealedHere[row.id] = blob }
+    if openCopies[row.id] != nil {
+      openCopies[row.id] = OpenCopy(lock: OpenLock(blob: blob, key: key), text: text, run: run)
     }
   }
 
   var sealedHere: [String: LockedNote] = [:]
   var opening: Set<String> = []
   var seal: Seal?
-  /// The edits last typed into the note of the last Lock press, up to the press or before it held the editor. Kept here
-  /// as their typing ends with a read of the list, which can land before the seal's turn.
-  private(set) var pressedRun: EditRun?
-  /// Whether a push can have put what was typed into that note into a plain copy, as it found the note locked by another
-  /// device: only of a text the note's row holds and the server had not taken as the press began.
-  private(set) var pressedNoteMayHaveAPushsCopy = false
   var change = ChangeForm()
   var keptCommit: KeptCommit?
   /// A kept commit's write and settle while they run: a change pressed meanwhile waits for them.
@@ -768,8 +775,6 @@ final class AppModel {
   /// A password change from the moment its record is sent, which the server can have taken from then on, until each locked
   /// note is moved or named: no view reads it.
   @ObservationIgnored private var changeWrite: Task<Void, Never>?
-  /// The notes whose open copy has a write of its own in flight.
-  private var copyWrites: Set<String> = []
 
   private let store: LocalStore
   private let sync: Sync
@@ -860,6 +865,16 @@ final class AppModel {
       selected.locked ?? LockedState(), isSealedHere: isSealedHere(note.id),
       hasPassword: session.password != nil,
       isOpening: session.opening.contains(note.id))
+  }
+
+  /// What the editor holds that shows the selected note, as its next key is to say.
+  ///
+  /// A refused edit of an open locked note is shown over a row that another device made plain too, and is no plain note's.
+  var editedNote: EditedNote {
+    guard let session, let id = session.selected?.id else { return .plain }
+    if let copy = session.openCopies[id] { return .openLocked(copy.run) }
+    guard let run = session.typing[id]?.run, run.isOfALockedNote else { return .plain }
+    return .openLocked(run)
   }
 
   func rowLines(of note: Note) -> Decisions.RowLines {
@@ -1345,7 +1360,7 @@ final class AppModel {
   private func rewrap(_ id: String, current: String, new: String) async throws -> RewrappedNote? {
     guard let blob = try await lockedBlob(of: id) else { return nil }
     let text: String
-    if let copy = session?.openCopies[id], copy.blob == blob {
+    if let copy = session?.openCopies[id], copy.lock.blob == blob {
       text = copy.text
     } else {
       do {
@@ -1359,8 +1374,15 @@ final class AppModel {
     let key = try await runCrypto {
       try NotesCrypto.makeLockedNoteKey(password: new, toReseal: blob)
     }
-    return RewrappedNote(
-      id: id, oldBlob: blob, newBlob: try NotesCrypto.sealLockedNote(text, key: key), key: key)
+    return try rewrapped(id, from: blob, text, under: key)
+  }
+
+  private func rewrapped(
+    _ id: String, from blob: LockedNote, _ text: String, under key: LockedNoteKey
+  ) throws -> RewrappedNote {
+    RewrappedNote(
+      id: id, oldBlob: blob,
+      new: OpenLock(blob: try NotesCrypto.sealLockedNote(text, key: key), key: key))
   }
 
   /// False only when the session ended before the commit and its settle did. The sync follows the write and the
@@ -1391,7 +1413,7 @@ final class AppModel {
     let others: [String]
     do {
       (written, others) = try await store.rewrapLockedBlobsAnsweringTheOthers(
-        kept.notes.map { BlobChange(id: $0.id, expected: $0.oldBlob, blob: $0.newBlob) })
+        kept.notes.map(\.change))
     } catch {
       storeLog.error(
         "commit's rewrapped blobs were refused: \(String(describing: error), privacy: .public)")
@@ -1400,11 +1422,7 @@ final class AppModel {
     }
     land(generation) { session in
       session.keptCommit = nil
-      session.adopt(
-        written,
-        moved: Dictionary(
-          uniqueKeysWithValues: kept.notes.map { ($0.id, MovedBlob(from: $0.oldBlob, key: $0.key)) }
-        ))
+      session.adopt(written, movedBy: kept.notes)
       // Ends an earlier attempt's sentence. A note that was locked again stays so: nothing opens it but its Unlock.
       let isRelocked = session.selected?.locked?.isRelocked == true
       session.selected?.locked = isRelocked ? LockedState(isRelocked: true) : nil
@@ -1429,7 +1447,7 @@ final class AppModel {
         blob = try await lockedBlob(of: id)
         guard let read = blob, generation == routeGeneration else { return nil }
         let text: String?
-        if session?.openCopies[id]?.blob == read {
+        if session?.openCopies[id]?.lock.blob == read {
           text = nil
         } else {
           let current = try await runCrypto { () -> String? in
@@ -1470,15 +1488,11 @@ final class AppModel {
     _ generation: UInt
   ) async throws -> Bool {
     let copy = text == nil ? session?.openCopies[id] : nil
-    let held = copy?.blob ?? blob
     guard let text = text ?? copy?.text else { return false }
-    guard
-      let moved = try await store.rewrapLockedBlobs([
-        BlobChange(id: id, expected: held, blob: try NotesCrypto.sealLockedNote(text, key: key))
-      ]).first
-    else { return false }
-    land(generation) { $0.adopt([moved], moved: [id: MovedBlob(from: held, key: key)]) }
-    return true
+    let change = try rewrapped(id, from: copy?.lock.blob ?? blob, text, under: key)
+    let written = try await store.rewrapLockedBlobs([change.change])
+    land(generation) { $0.adopt(written, movedBy: [change]) }
+    return !written.isEmpty
   }
 
   // MARK: The list, selection, edits
@@ -1665,24 +1679,36 @@ final class AppModel {
   func editTyped(id: String, in note: EditedNote, from shown: String, to text: String) {
     // A key can reach the editor of a session that has just ended, before the next update takes its view away. A plain
     // note takes it still, by the act below, but for one deleted by then.
-    if session == nil, note == .openLocked {
+    if session == nil, case .openLocked = note {
       logUnwrittenEdit(
         of: id, "the session the locked note was open in had ended, and its key with it")
       return
     }
-    let run = session?.standingRun(of: id, for: note) ?? EditRun(in: note, typedOver: shown)
+    let run: EditRun
+    var isIntoLock = false
+    switch note {
+    case .plain:
+      run = session?.typing[id]?.run ?? EditRun(over: shown)
+    case .openLocked(let given):
+      (run, isIntoLock) = (given, true)
+    }
     run.begin()
     land(routeGeneration) { $0.type(text, into: id, in: run) }
     editsToWrite.append(id)
-    act { await self.saveEdit(id: id, to: text, in: run) }
+    act { [isIntoLock] in
+      await self.saveEdit(id: id, to: text, intoLock: isIntoLock, in: run)
+    }
   }
 
-  private func saveEdit(id: String, to text: String, in run: EditRun) async {
+  private func saveEdit(id: String, to text: String, intoLock: Bool, in run: EditRun) async {
     let generation = routeGeneration
-    let end: EditEnd
+    let answer: EditAnswer
     do {
       defer { endEditToWrite(of: id) }
-      end = try await write(id: id, to: text, in: run, generation)
+      answer = try await store.writeEdit(
+        id: id, try typed(text, into: id, intoLock: intoLock, in: run), typedOver: run.held,
+        bringsBack: session?.deletedHere.contains(id) == false, now: now(),
+        timeZone: calendar.timeZone)
     } catch {
       logUnwrittenEdit(of: id, "the store refused it: \(error)")
       run.endUnwritten()
@@ -1692,25 +1718,41 @@ final class AppModel {
       }
       return
     }
-    switch end {
-    case .stored:
-      run.end(storing: text)
+    var isWritten = true
+    switch answer {
+    case .written(let row, let key, _), .broughtBack(let row, let key):
+      run.end(storing: row.content, under: key)
       land(generation) { session in
         session.takeEdit(of: id, in: run)
-        session.noteStoredEdit(of: id)
+        if let key { session.takeLockedEdit(row, text, under: key, in: run) }
       }
-    case .kept(let copy):
-      run.end(keptIn: copy)
+    case .keptInCopy:
+      run.end(storing: .text(text))
       land(generation) { $0.takeEdit(of: id, in: run) }
-    case .dropped(let why):
-      logUnwrittenEdit(of: id, why)
+    case .notWritten(let reason):
+      let found = reason == .locked ? "locked" : "deleted"
+      logUnwrittenEdit(
+        of: id,
+        text.isEmpty
+          ? "it left no text, and the note was \(found) by then" : "the note was \(found)")
       run.endUnwritten()
+      isWritten = false
+      if intoLock { land(generation) { $0.closeCopy(id) } }
     }
     land(generation) { $0.dropRefusedTypingIfLeft(of: id) }
     await readList(generation)
     await setUpDetail(generation)
-    if case .dropped = end { return }
-    scheduleSync(generation)
+    if isWritten { scheduleSync(generation) }
+  }
+
+  private func typed(_ text: String, into id: String, intoLock: Bool, in run: EditRun) throws
+    -> TypedText
+  {
+    guard intoLock else { return .plain(text) }
+    guard let key = run.key else {
+      fatalError("an edit was typed into the open locked note \(id) with no key of it")
+    }
+    return .openLocked(text, under: key, open: session?.openCopies[id]?.lock)
   }
 
   private func endEditToWrite(of id: String) {
@@ -1726,83 +1768,6 @@ final class AppModel {
       "an edit of note \(id, privacy: .public) was not written: \(why, privacy: .public)")
   }
 
-  private func write(id: String, to text: String, in run: EditRun, _ generation: UInt)
-    async throws -> EditEnd
-  {
-    if run.note == .openLocked, session?.openCopies[id] != nil {
-      return try await writeOpenCopy(id: id, to: text, generation)
-    }
-    let lost: LostRow =
-      switch run.note {
-      case .plain:
-        .keepsTheEdit(in: run.copy, bringsBack: session?.deletedHere.contains(id) == false)
-      case .openLocked:
-        // No copy in the clear of what was typed into a locked note. A row that is plain again by now takes it all the
-        // same (PLAN.md, Editing)
-        .dropsTheEdit
-      }
-    let answer = try await store.writeEdit(
-      id: id, text: text, typedOver: run.held, ifRowIsLost: lost, now: now(),
-      timeZone: calendar.timeZone)
-    switch answer {
-    case .written, .broughtBack:
-      return .stored
-    case .keptInCopy(let copy):
-      return .kept(in: copy)
-    case .notWritten(let reason) where text.isEmpty && run.note == .plain:
-      let found = reason == .locked ? "locked" : "deleted"
-      return .dropped(why: "it left no text, and the note was \(found) by then")
-    case .notWritten(.locked):
-      return .dropped(
-        why: "the open locked note was closed before the edit's turn, and no plain note takes it")
-    case .notWritten(.deleted), .notWritten(.gone):
-      return .dropped(why: "the note was deleted")
-    }
-  }
-
-  /// Seals `text` into the row of an open locked note; a row that holds another blob than the copy's drops it.
-  private func writeOpenCopy(id: String, to text: String, _ generation: UInt) async throws
-    -> EditEnd
-  {
-    // A change's commit gives an open copy its new blob: one that came while this write waited is written
-    // against once more.
-    copyWrites.insert(id)
-    defer { copyWrites.remove(id) }
-    for _ in 1...2 {
-      guard let copy = session?.openCopies[id] else { break }
-      let blob = try NotesCrypto.sealLockedNote(text, key: copy.key)
-      if let written = try await store.replaceLockedBlobs(
-        [BlobChange(id: id, expected: copy.blob, blob: blob)], now: now()
-      ).first {
-        // The copy was closed or given another blob meanwhile (a sync's end, a change's commit): the row keeps what
-        // was written.
-        land(generation) { session in
-          guard session.openCopies[id]?.blob == copy.blob else { return }
-          session.openCopies[id] = OpenCopy(key: copy.key, text: text, blob: blob)
-          session.adopt([written])
-        }
-        return .stored
-      }
-      if session?.openCopies[id]?.blob == copy.blob { break }
-    }
-    guard session?.openCopies[id] != nil else {
-      return .dropped(why: "the open locked note was closed as the edit was written")
-    }
-    land(generation) { $0.closeCopy(id) }
-    return .dropped(why: await whatTheRowOfAnOpenNoteIs(id))
-  }
-
-  /// What is found of the row of an open locked note that did not take the note's edit.
-  private func whatTheRowOfAnOpenNoteIs(_ id: String) async -> String {
-    do {
-      guard let row = try await store.note(id: id) else { return "the note was deleted" }
-      return row.isLocked
-        ? "its row holds another blob than the note was opened from" : "its row is plain"
-    } catch {
-      return "its row does not hold the blob the note was opened from, and was not read: \(error)"
-    }
-  }
-
   // MARK: Lock
 
   /// What was typed before the press is in the note once it is locked: the words an input method still composes are
@@ -1813,12 +1778,12 @@ final class AppModel {
     let generation = routeGeneration
     switch Decisions.lockRoute(noteIsOpen: isOpen(note.id), verifiedPassword: session?.password) {
     case .relock:
-      land(generation) { $0.press(.pressing(noteID: note.id)) }
+      land(generation) { $0.seal = .pressing(noteID: note.id) }
       act { self.closeOpenNote(note.id, generation) }
     case .sheet:
-      land(generation) { $0.press(.sheet(LockSheet(noteID: note.id))) }
+      land(generation) { $0.seal = .sheet(LockSheet(noteID: note.id)) }
     case .sealWithVerified(let password):
-      land(generation) { $0.press(.pressing(noteID: note.id)) }
+      land(generation) { $0.seal = .pressing(noteID: note.id) }
       startSeal(of: note.id, with: .session(password), generation)
     }
   }
@@ -1906,58 +1871,32 @@ final class AppModel {
         Decisions.sealEnd(verificationFailed: error), of: id, with: password, generation)
       return false
     }
-    switch await seal(id, pressedOn: id, with: password, generation) {
-    case .sealed:
-      return true
-    case .typedInto(let copy, let locked):
-      if case .sealed = await seal(
-        copy.id, pressedOn: id, lockedElsewhere: locked, with: password, generation)
-      {
-        return true
-      }
-      return false
-    case .ended:
-      return false
-    }
-  }
-
-  /// Seals `id` for the Lock press on `pressed`: that note itself, or the copy its typing went into, with the row the
-  /// other device locked in `lockedElsewhere`.
-  private func seal(
-    _ id: String, pressedOn pressed: String, lockedElsewhere: Note? = nil,
-    with password: KeyPassword, _ generation: UInt
-  ) async -> SealTurn {
     let key: LockedNoteKey
     do {
-      key = try await runCrypto {
-        try NotesCrypto.makeLockedNoteKey(password: password.text)
-      }
+      key = try await runCrypto { try NotesCrypto.makeLockedNoteKey(password: password.text) }
     } catch {
       logFailure(error)
-      await landSeal(
-        .failed, foundLocked: [lockedElsewhere], of: pressed, with: password, generation)
-      return .ended
+      await landSeal(.failed, of: id, with: password, generation)
+      return false
     }
-    guard generation == routeGeneration else { return .ended }
-    while true {
+    while generation == routeGeneration {
       // An act of its own, asked for only now: the acts after the press do not wait for the server and the derivations
       let turn = await act {
-        await self.writeSeal(
-          of: id, pressedOn: pressed, lockedElsewhere: lockedElsewhere, under: key, with: password,
-          generation)
+        await self.writeSeal(of: id, under: key, with: password, generation)
       }
       .value
       // Asked for again behind an edit that waits. The editor is held by its next update after the press, so this ends
       if let turn { return turn }
     }
+    return false
   }
 
-  /// Nil, with nothing written, where an edit typed before the editor was held waits behind this turn.
+  /// Whether a note was sealed. Nil, with nothing written, where an edit typed before the editor was held waits behind this
+  /// turn.
   private func writeSeal(
-    of id: String, pressedOn pressed: String, lockedElsewhere: Note?, under key: LockedNoteKey,
-    with password: KeyPassword, _ generation: UInt
-  ) async -> SealTurn? {
-    guard let session, !session.isEnding else { return .ended }
+    of id: String, under key: LockedNoteKey, with password: KeyPassword, _ generation: UInt
+  ) async -> Bool? {
+    guard let session, !session.isEnding else { return false }
     finishComposing(in: id)
     if hasWaitingEdit(of: id) { return nil }
     guard Decisions.sealsUnder(password, held: session.password) else {
@@ -1968,70 +1907,55 @@ final class AppModel {
         }
       sessionLog.error(
         "the lock of note \(id, privacy: .public) ended before its seal: \(why, privacy: .public)")
-      await landSeal(
-        .failed, foundLocked: [lockedElsewhere], of: pressed, with: password, generation)
-      return .ended
+      await landSeal(.failed, of: id, with: password, generation)
+      return false
     }
     do {
       let answer = try await store.sealPlainNote(id: id, now: now()) { text in
         try NotesCrypto.sealLockedNote(text, key: key)
       }
       switch answer {
-      case .sealed(let row):
+      case .sealed(let row, let text, let locked):
         await landSeal(
-          .sealed, sealed: row, foundLocked: [lockedElsewhere], of: pressed, with: password,
-          generation)
-        return .sealed
-      case .notPlain(let locked):
-        if id == pressed, let copy = self.session?.pressedRun?.copy {
-          return .typedInto(copy, beside: locked)
-        }
-        await landSeal(
-          .gone, foundLocked: [lockedElsewhere, locked], of: pressed, with: password, generation)
-        return .ended
+          .sealed, sealed: SealedNote(row: row, text: text, key: key), foundLocked: locked, of: id,
+          with: password, generation)
+        return true
+      case .nothingToSeal(let locked):
+        await landSeal(.gone, foundLocked: locked, of: id, with: password, generation)
+        return false
       }
     } catch {
       logFailure(error)
-      await landSeal(
-        .failed, foundLocked: [lockedElsewhere], of: pressed, with: password, generation)
-      return .ended
+      await landSeal(.failed, of: id, with: password, generation)
+      return false
     }
   }
 
-  /// `id` is the note of the press, `sealed` the row its seal left, that note's or its copy's, and `foundLocked` the rows
-  /// that another device had locked.
+  /// `id` is the note of the press, `sealed` what its seal left, and `foundLocked` the note's own row where another
+  /// device had locked it: then `sealed` is the copy that holds what was typed into it here, nil where none stands plain.
   ///
   /// The press ends in the landing that shows its note locked, by this device or another: an editor given back over the
   /// note's plain text takes keys, and a read of the list after the seal can be refused or superseded.
   private func landSeal(
-    _ found: SealEnd, sealed: Note? = nil, foundLocked: [Note?] = [], of id: String,
+    _ end: SealEnd, sealed: SealedNote? = nil, foundLocked: Note? = nil, of id: String,
     with password: KeyPassword, _ generation: UInt
   ) async {
-    guard generation == routeGeneration, let pressed = session else { return }
-    let isLockedElsewhere =
-      foundLocked.contains { $0 != nil } || pressed.notes.contains { $0.id == id && $0.isLocked }
-    let end =
-      isLockedElsewhere
-      ? Decisions.sealEndOverAnotherDevicesLock(
-        found, password: password, isTypedInto: pressed.pressedRun != nil,
-        mayHaveAPushsCopy: pressed.pressedNoteMayHaveAPushsCopy)
-      : found
+    guard generation == routeGeneration else { return }
     let outcome = Decisions.sealOutcome(
       end, of: id, password: password, selectedID: selectedNoteID)
-    if end == .copySealed || end == .lockedElsewhere {
-      storeLog.error(
-        "a Lock press on note \(id, privacy: .public) found it locked by another device: what was typed into it here may be in a conflicted copy that is not locked"
+    if foundLocked != nil {
+      let locked = sealed.map { "the copy \($0.row.id) of what was typed into it here is locked" }
+      storeLog.log(
+        "a Lock press on note \(id, privacy: .public) found it locked by another device: \(locked ?? "nothing typed into it here stands plain", privacy: .public)"
       )
     }
     guard
       land(
         generation, password: outcome.password,
         { session in
-          session.showWritten(foundLocked.compactMap(\.self))
+          if let foundLocked { session.showWritten([foundLocked]) }
           if let sealed {
-            session.showWritten([sealed])
-            session.sealedHere[sealed.id] = sealed.blob
-            if session.selected?.id == sealed.id { session.selected?.locked = LockedState() }
+            session.adopt(sealed: sealed.row, from: sealed.text, under: sealed.key)
           }
           session.seal = outcome.seal
         })
@@ -2143,14 +2067,17 @@ final class AppModel {
         guard attempt == 1 else { break }
         continue
       }
-      let copy = OpenCopy(key: opened.key, text: opened.text, blob: blob)
+      let lock = OpenLock(blob: blob, key: opened.key)
       if case .typed(let typed) = password, let held = session?.password, held != typed {
-        guard let moved = await moveToSessionsPassword(id, copy, under: held, generation) else {
+        guard
+          let moved = await moveToSessionsPassword(
+            id, lock, opened.text, under: held, generation)
+        else {
           return
         }
         end = moved
       } else {
-        land(generation) { $0.show(copy, for: id) }
+        land(generation) { $0.show(opened.text, openedAs: lock, for: id) }
         end = .opened
       }
       break
@@ -2207,7 +2134,7 @@ final class AppModel {
   ///
   /// How the open ends, or nil once its end has landed: the session's, or the note's opening on its new blob.
   private func moveToSessionsPassword(
-    _ id: String, _ copy: OpenCopy, under current: String, _ generation: UInt
+    _ id: String, _ lock: OpenLock, _ text: String, under current: String, _ generation: UInt
   ) async -> OpenEnd? {
     let keyring = await checkRecord(under: current)
     guard land(generation, password: Decisions.passwordAfterCheck(keyring, of: .session(current)))
@@ -2215,13 +2142,12 @@ final class AppModel {
     if keyring == .opens, session?.password == current {
       do {
         let key = try await runCrypto {
-          try NotesCrypto.makeLockedNoteKey(password: current, toReseal: copy.blob)
+          try NotesCrypto.makeLockedNoteKey(password: current, toReseal: lock.blob)
         }
         guard generation == routeGeneration else { return nil }
-        let sealed = try NotesCrypto.sealLockedNote(copy.text, key: key)
-        let open = OpenCopy(key: key, text: copy.text, blob: sealed)
+        let change = try rewrapped(id, from: lock.blob, text, under: key)
         let isMoved = try await actOrThrow {
-          try await self.writeMove(of: id, from: copy.blob, to: open, generation)
+          try await self.writeMove(change, opening: text, generation)
         }
         guard isMoved else { return .moved }
         // Before the reads: the note is open from here on, and can be locked again as they run
@@ -2236,27 +2162,25 @@ final class AppModel {
       }
     }
     do {
-      guard try await lockedBlob(of: id) == copy.blob else { return .moved }
+      guard try await lockedBlob(of: id) == lock.blob else { return .moved }
     } catch {
       logFailure(error)
       return .rowUnreadable
     }
-    land(generation) { $0.show(copy, for: id) }
+    land(generation) { $0.show(text, openedAs: lock, for: id) }
     return .opened
   }
 
-  /// The write of a note moved to the session's password and its landing. False where the row holds another blob by then.
-  private func writeMove(
-    of id: String, from blob: LockedNote, to open: OpenCopy, _ generation: UInt
-  ) async throws -> Bool {
-    guard
-      let moved = try await store.rewrapLockedBlobs(
-        [BlobChange(id: id, expected: blob, blob: open.blob)]
-      ).first
-    else { return false }
+  /// The write of a note moved to the session's password as it is opened, and its landing. False where the row holds
+  /// another blob by then.
+  private func writeMove(_ change: RewrappedNote, opening text: String, _ generation: UInt)
+    async throws -> Bool
+  {
+    let written = try await store.rewrapLockedBlobs([change.change])
+    guard !written.isEmpty else { return false }
     land(generation) { session in
-      session.show(open, for: id)
-      session.adopt([moved])
+      session.adopt(written, movedBy: [change])
+      session.show(text, openedAs: change.new, for: change.id)
     }
     return true
   }
@@ -2409,22 +2333,27 @@ final class AppModel {
     }
     land(generation) { $0.status = answer }
     await readList(generation)
-    await closeCopiesWhoseRowMoved(generation)
     await setUpDetail(generation)
+    // Behind the edits typed so far, which are written over what the sync brought: a close before them would show the
+    // person another text than the one typed
+    act {
+      await self.closeCopiesWhoseRowMoved(generation)
+      await self.setUpDetail(generation)
+    }
   }
 
-  /// Closes each copy whose row holds another blob than it was opened from (the server sent another), none, or
-  /// cannot be read. A copy whose own write is in flight is left alone: its row already holds what it wrote.
+  /// Closes each copy whose row holds another blob than the copy is of (the server sent another), none, or cannot be read.
+  /// An act: no write of this device's stands between the read of a row and the look at the copy.
   private func closeCopiesWhoseRowMoved(_ generation: UInt) async {
-    for (id, copy) in session?.openCopies ?? [:] where !copyWrites.contains(id) {
+    for id in (session?.openCopies ?? [:]).keys {
+      var held: LockedNote?
       do {
-        guard try await lockedBlob(of: id) == copy.blob else {
-          land(generation) { $0.closeCopy(id) }
-          continue
-        }
+        held = try await lockedBlob(of: id)
       } catch {
         logFailure(error)
-        land(generation) { $0.closeCopy(id) }
+      }
+      land(generation) { session in
+        if session.openCopies[id]?.lock.blob != held { session.closeCopy(id) }
       }
     }
   }

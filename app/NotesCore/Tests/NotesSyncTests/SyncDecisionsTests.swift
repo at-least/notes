@@ -33,7 +33,8 @@ private func note(
   _ waiting: Waiting = .edited, sent: [SentHash] = []
 ) -> StoredNote {
   StoredNote(
-    id: noteID, body: body, updatedAt: 100, base: base, waiting: waiting, sent: sent, revision: 7)
+    id: noteID, body: body, updatedAt: 100, base: base, waiting: waiting, sent: sent,
+    typedCopy: nil, revision: 7)
 }
 
 private func note(_ waiting: Waiting) -> StoredNote {

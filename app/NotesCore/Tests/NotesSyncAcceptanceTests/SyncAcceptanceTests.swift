@@ -260,27 +260,6 @@ import Testing
   #expect(await fake.changeCalls().isEmpty)
 }
 
-@Test(.temporaryFolder) func anEditOfAnOpenLockedNoteWhoseRowMovedWritesNothingAndTheBlobStands()
-  async throws
-{
-  let store = try await openStore(at: tempStoreURL("text-on-locked"))
-  let id = testID()
-  try await store.createNote(id: id, text: "secret", now: 100)
-  let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
-  try await lockNote(store, id, blob: blob, now: 200)
-
-  #expect(
-    try await store.writeEdit(
-      id: id, text: "typed over the lock", typedOver: "secret", ifRowIsLost: .dropsTheEdit,
-      now: 300, timeZone: .gmt) == .notWritten(.locked))
-  #expect(try await store.notes().count == 1)
-  let note = try #require(try await store.note(id: id))
-  #expect(note.isLocked)
-  #expect(note.text == nil)
-  #expect(note.blob == blob)
-  #expect(note.updatedAt == 200)
-}
-
 @Test(.temporaryFolder) func sealingAPlainNoteSealsTheTextTheRowHoldsWhenItRuns() async throws {
   let store = try await openStore(at: tempStoreURL("seal-latest"))
   let id = testID()
@@ -736,7 +715,7 @@ func anEditTypedOverTheTextAPullHasReplacedReachesEveryDeviceWithTheTextItReplac
   await arrived.wait()
   try #require(try await mac.note(id: id)?.text == "A, phone", "the first page is not written")
   _ = try await mac.writeEdit(
-    id: id, text: "Ax", typedOver: "A", ifRowIsLost: .dropsTheEdit, now: 4, timeZone: .gmt)
+    id: id, .plain("Ax"), typedOver: .text("A"), bringsBack: false, now: 4, timeZone: .gmt)
   await gate.release()
   #expect(await held.value == .idle)
   #expect(await macSync.syncNow() == .idle)
@@ -779,14 +758,10 @@ func whatWasTypedIntoANoteAPullLockedReachesEveryDeviceInOneCopyAndTheLockStands
   let locked = try #require(try await mac.store.note(id: id))
   try #require(locked.isLocked, "the pull did not bring the lock")
 
-  var copy: TypedCopy?
-  for text in ["Ax", "Axy"] {
+  for (text, held) in [("Ax", "A"), ("Axy", "Ax")] {
     let answer = try await mac.store.writeEdit(
-      id: id, text: text, typedOver: "A", ifRowIsLost: .keepsTheEdit(in: copy, bringsBack: true),
-      now: 4, timeZone: .gmt)
-    let written: TypedCopy = try #require(
-      answer.copy, "the edit typed into the locked note ended \(answer)")
-    copy = written
+      id: id, .plain(text), typedOver: .text(held), bringsBack: true, now: 4, timeZone: .gmt)
+    try #require(answer.copy != nil, "the edit typed into the locked note ended \(answer)")
   }
   #expect(try await mac.store.note(id: id) == locked, "the edit touched the locked row")
   #expect(await mac.sync.syncNow() == .idle)
@@ -814,8 +789,9 @@ func whatWasTypedIntoANoteAnotherDeviceDeletedBringsItBackOnEveryDevice() async 
 
   #expect(
     try await mac.store.writeEdit(
-      id: id, text: "Ax", typedOver: "A", ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true),
-      now: 4, timeZone: .gmt) == .broughtBack)
+      id: id, .plain("Ax"), typedOver: .text("A"), bringsBack: true,
+      now: 4, timeZone: .gmt
+    ).isBroughtBack)
   #expect(try await mac.store.note(id: id)?.isWaiting == true)
   #expect(await mac.sync.syncNow() == .idle)
   #expect(await phone.sync.syncNow() == .idle)
@@ -830,25 +806,25 @@ func whatWasTypedIntoANoteAnotherDeviceDeletedBringsItBackOnEveryDevice() async 
 {
   let store = try await openStore(at: tempStoreURL("emptied-note"))
   let (gone, locked) = (testID(), testID())
-  func empty(_ id: String, after copy: TypedCopy?) async throws -> EditAnswer {
+  func empty(_ id: String, typedOver held: String) async throws -> EditAnswer {
     try await store.writeEdit(
-      id: id, text: "", typedOver: "A", ifRowIsLost: .keepsTheEdit(in: copy, bringsBack: true),
+      id: id, .plain(""), typedOver: .text(held), bringsBack: true,
       now: 4, timeZone: .gmt)
   }
-  #expect(try await empty(gone, after: nil) == .notWritten(.gone))
+  #expect(try await empty(gone, typedOver: "A") == .notWritten(.gone))
   #expect(try await store.notes() == [])
 
   try await store.createNote(id: locked, text: "A", now: 1)
   let (blob, _) = try makeLockedNote("A", password: "lock password 12")
   try await lockNote(store, locked, blob: blob, now: 2)
-  #expect(try await empty(locked, after: nil) == .notWritten(.locked))
+  #expect(try await empty(locked, typedOver: "A") == .notWritten(.locked))
   #expect(try await store.notes().map(\.id) == [locked])
   let typed = try await store.writeEdit(
-    id: locked, text: "Ax", typedOver: "A", ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true),
+    id: locked, .plain("Ax"), typedOver: .text("A"), bringsBack: true,
     now: 3, timeZone: .gmt)
-  let copy: TypedCopy = try #require(typed.copy)
-  #expect(try await empty(locked, after: copy) == .notWritten(.locked))
-  #expect(try await store.note(id: copy.id)?.text?.hasSuffix("\n\nAx") == true)
+  let copy = try #require(typed.copy)
+  #expect(try await empty(locked, typedOver: "Ax") == .notWritten(.locked))
+  #expect(try await store.note(id: copy)?.text?.hasSuffix("\n\nAx") == true)
 }
 
 /// The delete waits to upload, or its upload is under way.
@@ -863,9 +839,9 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
   try #require(try await mac.store.discardEmptyNote(id: id, now: 3))
   @Sendable func typeOn() async throws {
     let answer = try await mac.store.writeEdit(
-      id: id, text: "typed", typedOver: "", ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: true),
+      id: id, .plain("typed"), typedOver: .text(""), bringsBack: true,
       now: 4, timeZone: .gmt)
-    try #require(answer == .broughtBack)
+    try #require(answer.isBroughtBack)
   }
   if isPushing {
     await fake.setEditDuringPut { _ in
@@ -912,8 +888,8 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
 
   #expect(
     try await store.writeEdit(
-      id: gone, text: "typed", typedOver: "temp",
-      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: false), now: 3, timeZone: .gmt)
+      id: gone, .plain("typed"), typedOver: .text("temp"), bringsBack: false, now: 3, timeZone: .gmt
+    )
       == .notWritten(.gone))
   #expect(try await store.deleteNote(id: gone, now: 4) == nil)
   #expect(try await store.note(id: gone) == nil, "a write to a gone note made a row")
@@ -936,8 +912,8 @@ func whatWasTypedIntoAnUploadedNoteDiscardedAsEmptyBringsItBackOnEveryDevice(isP
     "a delete waiting to upload was deleted again")
   #expect(
     try await store.writeEdit(
-      id: id, text: "typed", typedOver: "uploaded",
-      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: false), now: 4, timeZone: .gmt)
+      id: id, .plain("typed"), typedOver: .text("uploaded"), bringsBack: false, now: 4,
+      timeZone: .gmt)
       == .notWritten(.deleted))
   #expect(try await store.notes().isEmpty)
   #expect(await sync.syncNow() == .idle)
@@ -1155,7 +1131,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
 
   #expect(
-    try await store.sealPlainNote(id: id, now: 3) { _ in blob } == .notPlain(locked: nil))
+    try await store.sealPlainNote(id: id, now: 3) { _ in blob } == .nothingToSeal(locked: nil))
 
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
@@ -1284,8 +1260,8 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
 
   #expect(
     try await store.writeEdit(
-      id: id, text: "typed over the delete", typedOver: "going",
-      ifRowIsLost: .keepsTheEdit(in: nil, bringsBack: false), now: 3, timeZone: .gmt)
+      id: id, .plain("typed over the delete"), typedOver: .text("going"), bringsBack: false, now: 3,
+      timeZone: .gmt)
       == .notWritten(.deleted))
   #expect(try await store.notes().isEmpty)
 
@@ -1501,15 +1477,17 @@ private final class ConflictsFirst: NotesAPI {
 
   let id = testID()
   try await store.createNote(id: id, text: "secret", now: 1)
-  let (first, _) = try makeLockedNote("secret", password: "lock password 12")
-  try await lockNote(store, id, blob: first, now: 2)
+  let first = try makeLockedNote("secret", password: "lock password 12")
+  try await lockNote(store, id, blob: first.blob, now: 2)
   #expect(await sync.syncNow() == .idle)
-  let (second, _) = try makeLockedNote("secret v2", password: "lock password 12")
-  try await setLockedBlob(store, id, from: first, blob: second, now: 3)
-  let (third, _) = try makeLockedNote("secret v3", password: "lock password 12")
+  let second = try await editLockedNote(
+    store, id, to: "secret v2", openedAs: OpenLock(blob: first.blob, key: first.key), now: 3)
+  let third = Mutex<LockedNote?>(nil)
   await fake.setEditDuringPut { _ in
     do {
-      try await setLockedBlob(store, id, from: second, blob: third, now: 4)
+      let edited = try await editLockedNote(
+        store, id, to: "secret v3", openedAs: second, now: 4)
+      third.withLock { $0 = edited.blob }
     } catch {
       Issue.record("the blob write during the upload failed: \(error)")
     }
@@ -1517,13 +1495,14 @@ private final class ConflictsFirst: NotesAPI {
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
-  #expect(note.blob == third)
+  let typedDuringTheUpload = try #require(third.withLock { $0 })
+  #expect(note.blob == typedDuringTheUpload)
   #expect(note.isWaiting)
-  #expect(try await fake.lock(id: id, key: key) == second)
+  #expect(try await fake.lock(id: id, key: key) == second.blob)
 
   await fake.setEditDuringPut(nil)
   #expect(await sync.syncNow() == .idle)
-  #expect(try await fake.lock(id: id, key: key) == third)
+  #expect(try await fake.lock(id: id, key: key) == typedDuringTheUpload)
   #expect(try #require(try await store.note(id: id)).isWaiting == false)
 }
 

@@ -84,6 +84,9 @@ struct StoredNote: Equatable, Sendable {
   let waiting: Waiting
   /// The blobs that were put for this note and got no answer: the server may hold any of them.
   let sent: [SentHash]
+  /// The conflict copy that holds what was typed into this note here before another device's lock, which it holds, was
+  /// taken over it.
+  let typedCopy: String?
   let revision: Int
 
   /// The note, where it is there.

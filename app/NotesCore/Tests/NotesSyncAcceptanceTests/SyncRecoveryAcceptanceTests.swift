@@ -229,9 +229,8 @@ import Testing
   let (relock, _) = try makeLockedNote("secret", password: "lock password 12")
   #expect(try await !store.sealPlainNote(id: id, now: 4) { _ in relock }.isSealed)
   #expect(
-    try await store.replaceLockedBlobs(
-      [BlobChange(id: other, expected: blob, blob: relock)], now: 5
-    ).isEmpty)
+    try await store.rewrapLockedBlobs([BlobChange(id: other, expected: blob, blob: relock)]).isEmpty
+  )
   #expect(try await store.note(id: other)?.text == "plain")
 
   let (thirdBlob, _) = try makeLockedNote("third", password: "lock password 12")
@@ -239,17 +238,16 @@ import Testing
   let (rewrapped, _) = try makeLockedNote("rewrapped", password: "lock password 12")
   let (seal, _) = try makeLockedNote("third", password: "lock password 12")
   #expect(
-    try await store.replaceLockedBlobs(
+    try await store.rewrapLockedBlobs(
       [
         BlobChange(id: id, expected: blob, blob: rewrapped),
         BlobChange(id: third, expected: thirdBlob, blob: seal),
-      ],
-      now: 6
+      ]
     ).map(\.id) == [id, third])
   let note = try #require(try await store.note(id: id))
   #expect(note.blob == rewrapped)
   #expect(note.isWaiting)
-  #expect(note.updatedAt == 6)
+  #expect(note.updatedAt == 3)
   let sealed = try #require(try await store.note(id: third))
   #expect(sealed.isLocked)
   #expect(sealed.text == nil)
@@ -828,9 +826,8 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let (relocked, _) = try makeLockedNote("relocked", password: "lock password 12")
 
   #expect(
-    try await store.replaceLockedBlobs(
-      [BlobChange(id: id, expected: stale, blob: relocked)], now: 3
-    ).isEmpty)
+    try await store.rewrapLockedBlobs([BlobChange(id: id, expected: stale, blob: relocked)]).isEmpty
+  )
   let note = try #require(try await store.note(id: id))
   #expect(note.blob == held)
   #expect(note.updatedAt == 2)

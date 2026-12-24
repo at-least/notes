@@ -198,7 +198,7 @@ struct AppModelTests {
     guard model.selectedNoteID == id, let detail = model.detail, let shown = detail.text else {
       throw DidNot("the note typed into is not open in the editor")
     }
-    model.editTyped(id: id, in: detail.editedNote, from: shown, to: text)
+    model.editTyped(id: id, in: model.editedNote, from: shown, to: text)
   }
 
   /// The same, once the store has taken it, refused it or dropped it.
@@ -501,8 +501,9 @@ struct AppModelTests {
       let text = "edited elsewhere \(edit)"
       guard
         try await otherStore().writeEdit(
-          id: id, text: text, typedOver: landed, ifRowIsLost: .dropsTheEdit,
-          now: millisecondsSince1970(), timeZone: .gmt) == .written(replacedTextIn: nil)
+          id: id, .plain(text), typedOver: .text(landed), bringsBack: false,
+          now: millisecondsSince1970(), timeZone: .gmt
+        ).isInPlace
       else {
         break
       }
@@ -554,7 +555,7 @@ struct AppModelTests {
     let editor = Composing {
       isAsked = true
       model.editTyped(
-        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret, typed on",
+        id: id, in: model.editedNote, from: "secret, typed on",
         to: "secret, typed on 注音")
     }
     model.editor = editor
@@ -591,7 +592,7 @@ struct AppModelTests {
 
     editor.words = {
       model.editTyped(
-        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret", to: "secret 注音")
+        id: id, in: model.editedNote, from: "secret", to: "secret 注音")
     }
     release()
     await sync.value
@@ -717,37 +718,17 @@ struct AppModelTests {
     await line.releaseHeldRead()
   }
 
-  enum EditTheSessionDoesNotShow: CaseIterable {
-    case typedAfterTheSessionsEnd
-    case typedIntoAnOpenCopyASyncClosed
-  }
-
-  @Test(arguments: EditTheSessionDoesNotShow.allCases)
-  func aQuitThatGivesUpNamesTheNoteOfAnEditThatTheSessionDoesNotShow(
-    _ edit: EditTheSessionDoesNotShow
-  ) async throws {
+  @Test
+  func aQuitThatGivesUpNamesTheNoteOfAnEditTypedAfterTheSessionsEnd() async throws {
     defer { keychain.delete() }
     let model = try await launched(waits: Self.shortWaits)
-    let id: String
-    let release: () -> Void
-    switch edit {
-    case .typedAfterTheSessionsEnd:
-      id = try await noted(model, "A")
-      try await api.replaceKeyring(
-        with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
-      await model.syncNow()
-      try #require(screen(model) == "unlock")
-      release = holdTheActs(of: model)
-      model.editTyped(id: id, in: .plain, from: "A", to: "private word")
-    case .typedIntoAnOpenCopyASyncClosed:
-      id = try await openLocked(model, "A")
-      await model.syncNow()
-      release = holdTheActs(of: model)
-      try type("private word", into: id, of: model)
-      _ = try await lockElsewhere(id, "from elsewhere")
-      await model.syncNow()
-      try #require(!model.isOpen(id))
-    }
+    let id = try await noted(model, "A")
+    try await api.replaceKeyring(
+      with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
+    await model.syncNow()
+    try #require(screen(model) == "unlock")
+    let release = holdTheActs(of: model)
+    model.editTyped(id: id, in: .plain, from: "A", to: "private word")
     defer { release() }
     let start = Date.now
 
@@ -770,6 +751,8 @@ struct AppModelTests {
     let model = try await launched()
     let id =
       isOpenLockedNote ? try await openLocked(model, "secret") : try await noted(model, "secret")
+    // The editor's view has it from its last update
+    let edited = model.editedNote
     try await api.replaceKeyring(
       with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: "pw"))
     await model.syncNow()
@@ -777,7 +760,7 @@ struct AppModelTests {
     let start = Date.now
     let release = holdTheActs(of: model)
     model.editTyped(
-      id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret", to: "private word")
+      id: id, in: edited, from: "secret", to: "private word")
     await model.unlock(with: "pw")
     try #require(screen(model) == "ready")
 
@@ -896,8 +879,9 @@ struct AppModelTests {
     let sealedUnder = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw3"))
     let sealedBefore = try #require(try await stored(left.id)?.blob)
-    _ = try await otherStore().replaceLockedBlobs(
-      [BlobChange(id: left.id, expected: sealedBefore, blob: sealedUnder)], now: left.updatedAt)
+    _ = try await otherStore().rewrapLockedBlobs([
+      BlobChange(id: left.id, expected: sealedBefore, blob: sealedUnder)
+    ])
     #expect(await change(model, current: "pw3", new: "pw4"))
     #expect(model.attentionLine == nil, "a change that moved the note left its sentence")
 
@@ -1419,8 +1403,9 @@ struct AppModelTests {
       "secret", key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
     await model.openLockedNote(id: id)
     #expect(model.isOpen(id))
-    _ = try await otherStore().replaceLockedBlobs(
-      [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
+    _ = try await otherStore().rewrapLockedBlobs([
+      BlobChange(id: id, expected: sealed, blob: elsewhere)
+    ])
 
     await model.syncNow()
     try await waitUntil("the open's failure") { model.detail?.lockedLine?.failure != nil }
@@ -1449,13 +1434,14 @@ struct AppModelTests {
       "secret", key: NotesCrypto.makeLockedNoteKey(password: "another password 12"))
     await model.openLockedNote(id: id)
     #expect(model.isOpen(id))
-    _ = try await otherStore().replaceLockedBlobs(
-      [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
+    _ = try await otherStore().rewrapLockedBlobs([
+      BlobChange(id: id, expected: sealed, blob: elsewhere)
+    ])
     let masterKey = try #require(try keychain.masterKey())
     try await api.replaceKeyring(
       with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "another password 12"))
 
-    try await edit("typed over the moved row", into: id, of: model)
+    await model.syncNow()
     try await waitUntil("the keyring's refusal") {
       model.detail?.lockedLine?.failure == Message.changedElsewhere
     }
@@ -2258,31 +2244,21 @@ struct AppModelTests {
   }
 
   @Test
-  func aKeystrokeOverACopyWhoseRowMovedShowsTheLockAndKeepsARefusedEditsSentence() async throws {
+  func aKeystrokeOverACopyWhoseRowMovedKeepsBothTextsAndEndsARefusedEditsSentence() async throws {
     defer { keychain.delete() }
-    let model = try await launched()
-    let id = try await noted(model, "secret")
-    try await locked(model, id: id)
-    await model.openLockedNote(id: id)
-    #expect(model.isOpen(id))
-    let sealed = try #require(try await stored(id)?.blob)
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await openLocked(model, "secret")
     try await refuseWrites()
     try await edit("typed more", into: id, of: model)
+    try #require(model.noteStoreFailure == .couldNotEdit)
     try await allowWrites()
-    let elsewhere = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
-    try #require(
-      try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
-      ).map(\.id) == [id])
+    _ = try await replaceTheRow(of: id, with: "from elsewhere")
 
     try await edit("typed more!", into: id, of: model)
-    #expect(
-      model.noteStoreFailure == Message.couldNotEdit,
-      "a keystroke over the moved row ended the refused edit's sentence")
-    _ = try #require(model.selectedNote)
-    #expect(model.detail?.lockedLine != nil, "the copy whose row moved is shown in an editor")
-    #expect(try await stored(id)?.blob == elsewhere, "the keystroke over the moved row wrote")
+    #expect(model.noteStoreFailure == nil, "the text is saved and the sentence says it is not")
+    #expect(model.detail == .copy(text: "typed more!"))
+    #expect(try await sealedText(id) == "typed more!")
+    #expect(try await lockedCopyTexts() == ["from elsewhere"])
   }
 
   @Test
@@ -2306,9 +2282,8 @@ struct AppModelTests {
     model.select(id)
     await model.settled()
     try #require(
-      try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: before, blob: moved)], now: 1
-      ).map(\.id) == [id])
+      try await otherStore().rewrapLockedBlobs([BlobChange(id: id, expected: before, blob: moved)])
+        .map(\.id) == [id])
 
     try await waitUntil("the open of the moved row") { model.isOpen(id) }
     #expect(model.detail?.lockedLine == nil)
@@ -2899,6 +2874,24 @@ struct AppModelTests {
     return try NotesCrypto.unlockLockedNote(blob, password: "pw").text
   }
 
+  /// The texts of the locked conflict copies, each opened with "pw".
+  private func lockedCopyTexts() async throws -> [String] {
+    try await storedRows().compactMap(\.blob).filter(\.isConflictCopy).map {
+      try NotesCrypto.unlockLockedNote($0, password: "pw").text
+    }.sorted()
+  }
+
+  /// Puts another device's text into the store's row of the locked note `id`, as a pull does.
+  private func replaceTheRow(of id: String, with text: String) async throws -> LockedNote {
+    let held = try #require(try await stored(id)?.blob)
+    let blob = try NotesCrypto.sealLockedNote(
+      text, key: NotesCrypto.makeLockedNoteKey(password: "pw"))
+    try #require(
+      try await otherStore().rewrapLockedBlobs([BlobChange(id: id, expected: held, blob: blob)])
+        .map(\.id) == [id])
+    return blob
+  }
+
   private func openLocked(_ model: AppModel, _ text: String) async throws -> String {
     let id = try await noted(model, text)
     try await locked(model, id: id)
@@ -3041,6 +3034,232 @@ struct AppModelTests {
     #expect(model.detail == .lockedLook(LockedLine()))
   }
 
+  enum SyncUnderTheOpenNote: CaseIterable {
+    case behindARefusedEdit
+    case beforeTheTurnOfAnEdit
+    case beforeTheScreenShowsIt
+    case beforeTheScreenShowsItOpenAgain
+  }
+
+  /// Another device's text, or its delete, pulled while the editor holds what stood before it. The note opens again by
+  /// itself, as the session holds its password.
+  @Test(arguments: SyncUnderTheOpenNote.allCases, [false, true])
+  func whatIsTypedIntoAnOpenLockedNoteOverWhatASyncBroughtLeavesBothTexts(
+    _ sync: SyncUnderTheOpenNote, isDeletedElsewhere: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await openLocked(model, "secret")
+    await model.syncNow()
+    if sync == .behindARefusedEdit {
+      try await refuseWrites()
+      try await edit("secret, refused", into: id, of: model)
+      try #require(model.noteStoreFailure == .couldNotEdit)
+      try await allowWrites()
+    }
+    if isDeletedElsewhere {
+      try await api.saveElsewhere(id, blob: nil)
+    } else {
+      _ = try await lockElsewhere(id, "from elsewhere")
+    }
+    let shown = model.editedNote
+    var release: (() -> Void)?
+    if sync == .beforeTheTurnOfAnEdit {
+      release = holdTheActs(of: model)
+      try type("typed on", into: id, of: model)
+    }
+    await model.syncNow()
+    switch sync {
+    case .behindARefusedEdit:
+      await model.settled()
+      if !isDeletedElsewhere {
+        try await waitUntil("the open by itself") { model.isOpen(id) }
+        try #require(model.detail == .copy(text: "secret, refused"))
+      }
+      model.editTyped(id: id, in: model.editedNote, from: "secret, refused", to: "typed on")
+    case .beforeTheTurnOfAnEdit:
+      release?()
+    case .beforeTheScreenShowsIt:
+      model.editTyped(id: id, in: shown, from: "secret", to: "typed on")
+    case .beforeTheScreenShowsItOpenAgain:
+      await model.settled()
+      if !isDeletedElsewhere {
+        try await waitUntil("the open by itself") { model.isOpen(id) }
+      }
+      model.editTyped(id: id, in: shown, from: "secret", to: "typed on")
+    }
+    await model.settled()
+
+    #expect(try await sealedText(id) == "typed on")
+    #expect(try await lockedCopyTexts() == (isDeletedElsewhere ? [] : ["from elsewhere"]))
+    #expect(copiedTexts(model) == [], "a text of a locked note is in a plain one")
+    #expect(model.noteStoreFailure == nil)
+    await model.syncNow()
+    #expect(
+      try NotesCrypto.unlockLockedNote(
+        try #require(try await uploadedLock(id)), password: "pw"
+      ).text == "typed on")
+  }
+
+  /// The refused text of the plain note is shown over the lock that a sync brought: by the next key it is an open locked
+  /// note that is typed into.
+  @Test
+  func whatIsTypedOnOverARefusedEditOfANoteAnotherDeviceLockedIsSealedAndTheirsInALockedCopy()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    try await refuseWrites()
+    try await edit("Ax", into: id, of: model)
+    try await allowWrites()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    await model.syncNow()
+    try await waitUntil("the open by itself") { model.isOpen(id) }
+    try #require(model.detail == .copy(text: "Ax"), "the refused text went with the lock")
+
+    try await edit("Axy", into: id, of: model)
+    #expect(try await sealedText(id) == "Axy")
+    #expect(try await lockedCopyTexts() == ["from elsewhere"])
+    #expect(copiedTexts(model) == [], "what was typed into the open locked note is in a plain one")
+    #expect(model.noteStoreFailure == nil)
+  }
+
+  enum RefusedOverTheOpenNote: CaseIterable {
+    case typedIntoThePlainNote
+    case typedIntoTheLockedNoteBeforeTheScreenShowsItOpenAgain
+  }
+
+  /// The store refuses an edit only once the note has opened over another device's text: the refused text is shown over
+  /// that one, and was typed over the one before.
+  @Test(arguments: RefusedOverTheOpenNote.allCases)
+  func whatIsTypedOnOverAnEditRefusedAfterTheNoteOpenedLeavesTheOtherDevicesTextInALockedCopy(
+    _ refused: RefusedOverTheOpenNote
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id =
+      refused == .typedIntoThePlainNote
+      ? try await noted(model, "A") : try await openLocked(model, "A")
+    await model.syncNow()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    let shown = model.editedNote
+    var release: (() -> Void)?
+    if refused == .typedIntoThePlainNote {
+      release = holdTheActs(of: model)
+      try type("Ax", into: id, of: model)
+    }
+    await model.syncNow()
+    if release == nil { await model.settled() }
+    try await waitUntil("the open by itself") {
+      model.isOpen(id) && (release != nil || model.detail == .copy(text: "from elsewhere"))
+    }
+    try await refuseWrites()
+    if let release {
+      release()
+    } else {
+      model.editTyped(id: id, in: shown, from: "A", to: "Ax")
+    }
+    await model.settled()
+    try #require(model.detail == .copy(text: "Ax"), "the refused text is not shown")
+    try await allowWrites()
+
+    try await edit("Axy", into: id, of: model)
+    #expect(try await sealedText(id) == "Axy")
+    #expect(try await lockedCopyTexts() == ["from elsewhere"], "the other device's text is gone")
+    #expect(copiedTexts(model) == [])
+  }
+
+  @Test
+  func aNoteLeftWithARefusedEditIsTypedIntoFromWhatItShowsToOneWhoComesBack() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await openLocked(model, "secret")
+    await model.syncNow()
+    try await refuseWrites()
+    try await edit("secret, refused", into: id, of: model)
+    try await allowWrites()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    await model.syncNow()
+    await model.settled()
+    try await waitUntil("the open by itself") { model.isOpen(id) }
+    model.select(nil)
+    await model.settled()
+    model.select(id)
+    await model.settled()
+    try #require(model.detail == .copy(text: "from elsewhere"))
+
+    try await edit("from elsewhere, and on", into: id, of: model)
+    #expect(try await sealedText(id) == "from elsewhere, and on")
+    #expect(try await storedRows().count == 1, "a copy of the very text that was typed on")
+  }
+
+  enum EditInPlace: CaseIterable {
+    case behindAnother
+    case behindARefusedOne
+    case behindTheNotesOwnPush
+    case asASyncEnds
+  }
+
+  @Test(arguments: EditInPlace.allCases)
+  func anEditOfAnOpenLockedNoteOverWhatThisDeviceWroteMakesNoCopy(_ edit: EditInPlace) async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await openLocked(model, "secret")
+    await model.syncNow()
+    switch edit {
+    case .behindAnother:
+      let release = holdTheActs(of: model)
+      try type("secret, typed", into: id, of: model)
+      try type("secret, typed on", into: id, of: model)
+      release()
+    case .behindARefusedOne:
+      try await refuseWrites()
+      try await self.edit("secret, typed", into: id, of: model)
+      try await allowWrites()
+      try type("secret, typed on", into: id, of: model)
+    case .behindTheNotesOwnPush:
+      try await self.edit("secret, typed", into: id, of: model)
+      await model.syncNow()
+      try type("secret, typed on", into: id, of: model)
+    case .asASyncEnds:
+      let release = holdTheActs(of: model)
+      try type("secret, typed on", into: id, of: model)
+      await model.syncNow()
+      release()
+    }
+    await model.settled()
+    #expect(model.detail == .copy(text: "secret, typed on"), "the copy closed under the editor")
+    #expect(try await sealedText(id) == "secret, typed on")
+    #expect(try await storedRows().count == 1)
+  }
+
+  @Test
+  func aLockPressOnANoteAnotherDeviceLockedLeavesTheSentenceOfARefusedEdit() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    try await refuseWrites()
+    try await edit("Ax", into: id, of: model)
+    try await allowWrites()
+    await line.holdNextKeyringRead()
+    model.pressLock()
+    try await waitUntil("the press at its read of the record") { await line.heldReadCount == 1 }
+    await model.syncNow()
+    try #require(model.selectedNote?.isLocked == true, "the sync did not bring the lock")
+
+    await line.releaseHeldRead()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    await model.settled()
+    #expect(model.lockPress == nil, "the press hides that the change was not saved")
+    #expect(model.noteStoreFailure == .couldNotEdit)
+    #expect(try await storedRows().count == 1)
+  }
+
   /// Where the push that carries what was typed meets another device's lock, against the Lock press on the note.
   enum PushOfTypedText: CaseIterable {
     case answeredWhileTheSheetIsUp
@@ -3048,7 +3267,7 @@ struct AppModelTests {
   }
 
   @Test(arguments: PushOfTypedText.allCases)
-  func aLockPressOnANoteAnotherDeviceLockedSaysThatWhatWasTypedMayStandInAPlainCopy(
+  func aLockPressOnANoteAnotherDeviceLockedLocksTheCopyThatAPushMadeOfWhatWasTyped(
     _ push: PushOfTypedText
   ) async throws {
     defer { keychain.delete() }
@@ -3080,14 +3299,15 @@ struct AppModelTests {
     }
     await model.settled()
 
-    #expect(copiedTexts(model) == ["Ax, private"], "the text has no plain copy to tell of")
+    #expect(copiedTexts(model) == [], "what the person asked to lock stands in a plain note")
+    let copy = try #require(try await storedRows().first { $0.id != id }, "the push made no copy")
+    #expect(try await sealedText(copy.id).hasSuffix("\n\nAx, private"))
     #expect(try await stored(id)?.blob == blob)
-    #expect(model.lockSheet == nil, "a sheet asks for a password that would find the same")
-    #expect(
-      model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst),
-      "a text the person asked to lock stands in a plain note, and nothing says so")
+    #expect(model.lockSheet == nil)
+    #expect(model.lockPress == nil)
     let log = try storeLog(since: began)
-    #expect(log.filter { $0.contains(id) && $0.contains("not locked") }.count == 1)
+    #expect(
+      log.filter { $0.contains(id) && $0.contains(copy.id) && $0.contains("is locked") }.count == 1)
     #expect(!log.contains { $0.contains("private") }, "the log holds what was typed")
   }
 
@@ -3097,9 +3317,8 @@ struct AppModelTests {
     case afterThePress
   }
 
-  /// The first edit's push makes a copy and the last edit one of its own, which the press locks.
   @Test(arguments: StoreOfTheFirstEdit.allCases)
-  func aLockPressThatLocksTheCopyOfTheLastEditSaysThatAPushMayHaveMadeAnother(
+  func aPushAndTheEditAfterItKeepOneCopyWhichALockPressLocks(
     _ stored: StoreOfTheFirstEdit
   ) async throws {
     defer { keychain.delete() }
@@ -3128,12 +3347,11 @@ struct AppModelTests {
     release()
     try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
     await model.settled()
-    try #require(copiedTexts(model) == ["Ax"], "the push made no copy beside the edit's")
-    let locked = try #require(try await storedRows().first { $0.id != id && $0.isLocked })
-    #expect(try await sealedText(locked.id).hasSuffix("\n\nAxy"))
-    #expect(
-      model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst),
-      "the push's copy stays plain, and nothing says so")
+    #expect(copiedTexts(model) == [], "what the person asked to lock stands in a plain note")
+    let copies = try await storedRows().filter { $0.id != id && $0.id != other }
+    #expect(copies.count == 1, "one spell of typing has \(copies.count) copies")
+    #expect(try await sealedText(try #require(copies.first).id).hasSuffix("\n\nAxy"))
+    #expect(model.lockPress == nil)
   }
 
   @Test(arguments: [true, false])
@@ -3178,9 +3396,7 @@ struct AppModelTests {
 
     release()
     try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
-    #expect(
-      model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst),
-      "the press asks to be tried again on a note that is locked already")
+    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
     #expect(try await stored(id)?.blob == blob)
     #expect(copiedTexts(model) == ["Ax"])
   }
@@ -3206,7 +3422,7 @@ struct AppModelTests {
 
   private func refuseSeals() async throws {
     try await exec(
-      "CREATE TRIGGER refuse_seal BEFORE UPDATE ON notes WHEN NEW.blob IS NOT NULL "
+      "CREATE TRIGGER refuse_seal BEFORE UPDATE ON notes WHEN OLD.blob IS NULL AND NEW.blob IS NOT NULL "
         + "BEGIN SELECT RAISE(ABORT, 'refused'); END")
   }
 
@@ -3247,71 +3463,70 @@ struct AppModelTests {
     #expect(model.noteStoreFailure == nil)
     try await edit("Axyz", into: id, of: model)
     #expect(try await sealedText(id) == "Axyz")
+    #expect(try await lockedCopyTexts() == [], "a copy of the text that this device locked")
   }
 
   enum RowOfAnOpenNote: CaseIterable {
-    case holdsAnotherBlob, isGone, isATombstone, isPlain
-
-    var said: String {
-      switch self {
-      case .holdsAnotherBlob: "its row holds another blob than the note was opened from"
-      case .isGone, .isATombstone: "the note was deleted"
-      case .isPlain: "its row is plain"
-      }
-    }
+    case isPlain
+    case isGone
+    case isDeletedOnThisDevice
   }
 
   @Test(arguments: RowOfAnOpenNote.allCases)
-  func anEditOfAnOpenLockedNoteThatItsRowDoesNotTakeSaysInTheLogWhatWasFound(
+  func anEditOfAnOpenLockedNoteIsSealedIntoItWhateverItsRowHoldsButADeleteOfThisDevice(
     _ row: RowOfAnOpenNote
   ) async throws {
     defer { keychain.delete() }
-    let model = try await launched()
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let id = try await openLocked(model, "secret")
+    await model.syncNow()
     switch row {
-    case .holdsAnotherBlob:
-      let elsewhere = try NotesCrypto.sealLockedNote(
-        "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
-      let sealed = try #require(try await stored(id)?.blob)
-      _ = try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
-    case .isGone:
-      try await exec("DELETE FROM notes WHERE id = '\(id)'")
-    case .isATombstone:
-      try await exec("UPDATE notes SET blob = NULL, deleted = 1 WHERE id = '\(id)'")
     case .isPlain:
       try await exec("UPDATE notes SET blob = NULL, text = 'plain' WHERE id = '\(id)'")
+    case .isGone:
+      try await exec("DELETE FROM notes WHERE id = '\(id)'")
+    case .isDeletedOnThisDevice:
+      let releaseTheDelete = holdTheActs(of: model)
+      let note = try #require(model.selectedNote)
+      model.act { await model.delete(note) }
+      try type("private word", into: id, of: model)
+      releaseTheDelete()
     }
     let start = Date.now
+    if row != .isDeletedOnThisDevice { try type("private word", into: id, of: model) }
+    await model.settled()
 
-    try await edit("private word", into: id, of: model)
-    #expect(!model.isOpen(id))
     let said = try storeLog(since: start)
-    #expect(
-      said.contains { $0.contains("an edit of note \(id) was not written: \(row.said)") },
-      "the log says \(said)")
     #expect(!said.contains { $0.contains("private word") })
+    guard row != .isDeletedOnThisDevice else {
+      #expect(try await stored(id) == nil, "the edit undid the person's delete")
+      #expect(
+        said.contains {
+          $0.contains("an edit of note \(id) was not written: the note was deleted")
+        },
+        "the log says \(said)")
+      return
+    }
+    #expect(try await sealedText(id) == "private word")
+    #expect(model.detail == .copy(text: "private word"))
+    #expect(copiedTexts(model) == (row == .isPlain ? ["plain"] : []))
+    #expect(try await lockedCopyTexts() == [])
   }
 
   @Test
-  func aLockPressBehindAnEditThatFindsTheRowMovedLeavesTheNoteLocked() async throws {
+  func aLockPressBehindAnEditThatFindsTheRowMovedClosesTheNoteWithBothTextsLocked() async throws {
     defer { keychain.delete() }
-    let model = try await launched()
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
     let id = try await openLocked(model, "secret")
-    let sealed = try #require(try await stored(id)?.blob)
-    let elsewhere = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
-    try #require(
-      try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
-      ).map(\.id) == [id])
+    _ = try await replaceTheRow(of: id, with: "from elsewhere")
 
     try type("secret, typed on", into: id, of: model)
     model.pressLock()
     await model.settled()
     #expect(
       model.detail == .lockedLook(LockedLine()), "the note opens by itself under its Lock press")
-    #expect(try await sealedText(id) == "from elsewhere")
+    #expect(try await sealedText(id) == "secret, typed on")
+    #expect(try await lockedCopyTexts() == ["from elsewhere"])
   }
 
   /// An editor whose input method still composes, as the Mac's: it hands the words over only when it is asked, and holds
@@ -3400,7 +3615,7 @@ struct AppModelTests {
     await model.syncNow()
     let editor = Composing {
       model.editTyped(
-        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "A", to: "A 注音")
+        id: id, in: model.editedNote, from: "A", to: "A 注音")
     }
     model.editor = editor
     let key = try #require(try keychain.masterKey())
@@ -3418,7 +3633,6 @@ struct AppModelTests {
     try #require(try await stored(other)?.text == "other, phone")
     #expect(editor.words != nil, "a sync that leaves the editor in place broke off the composing")
 
-    let start = Date.now
     if taken == .byAnotherDevicesDelete {
       try await api.saveElsewhere(id, blob: nil)
     } else {
@@ -3433,13 +3647,8 @@ struct AppModelTests {
     case .byAnotherDevicesDelete:
       #expect(try await stored(id)?.text == "A 注音")
     case .byTheCloseOfTheOpenCopy:
-      #expect(copiedTexts(model) == [])
-      let said = try storeLog(since: start)
-      #expect(
-        said.contains {
-          $0.contains(
-            "an edit of note \(id) was not written: the open locked note was closed before")
-        }, "the log says \(said)")
+      #expect(try await sealedText(id) == "A 注音")
+      #expect(try await lockedCopyTexts() == ["from elsewhere"])
     }
     withExtendedLifetime(editor) {}
   }
@@ -3459,7 +3668,7 @@ struct AppModelTests {
     model.pressLock()
     editor.words = {
       model.editTyped(
-        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret", to: "secret 注音")
+        id: id, in: model.editedNote, from: "secret", to: "secret 注音")
     }
     try await waitUntil("the press's end") { model.lockPress == nil }
     await model.settled()
@@ -3527,7 +3736,7 @@ struct AppModelTests {
       ? try await openLocked(model, "secret") : try await noted(model, "secret")
     let editor = Composing {
       model.editTyped(
-        id: id, in: isOpenLockedNote ? .openLocked : .plain, from: "secret", to: "secret 注音")
+        id: id, in: model.editedNote, from: "secret", to: "secret 注音")
     }
     model.editor = editor
 
@@ -3680,8 +3889,7 @@ struct AppModelTests {
     // The open comes back to the main actor twice, with its first read of the row and with its look at the row again, and
     // the second time only once the row has moved
     holdTheMainActor {
-      _ = try? await other.replaceLockedBlobs(
-        [BlobChange(id: id, expected: before, blob: moved)], now: 1)
+      _ = try? await other.rewrapLockedBlobs([BlobChange(id: id, expected: before, blob: moved)])
     }
     try #require(try await stored(id)?.blob == moved)
 
@@ -3973,10 +4181,12 @@ struct AppModelTests {
     let sealedBefore = try #require(try await stored(left.id)?.blob)
     let moved = try NotesCrypto.sealLockedNote(
       "moved elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
-    _ = try await otherStore().replaceLockedBlobs(
-      [BlobChange(id: left.id, expected: sealedBefore, blob: moved)], now: 1)
+    _ = try await otherStore().rewrapLockedBlobs([
+      BlobChange(id: left.id, expected: sealedBefore, blob: moved)
+    ])
 
     await model.syncNow()
+    await model.settled()
     #expect(
       model.detail == .opening(LockedLine(isWorking: true)),
       "the earlier spell's sentence stands over the locked state")
@@ -4187,29 +4397,21 @@ struct AppModelTests {
   }
 
   @Test
-  func anEditOfACopyWhoseBlobWasReplacedIsDroppedAndTheNoteShowsLockedAgain() async throws {
+  func anEditOfACopyWhoseBlobWasReplacedStaysInItsNoteAndTheOtherTextInALockedCopy() async throws {
     defer { keychain.delete() }
-    let model = try await launched()
-    let id = try await noted(model, "secret")
-    try await locked(model, id: id)
-    await model.openLockedNote(id: id)
-    #expect(model.isOpen(id))
-    let sealed = try #require(try await stored(id)?.blob)
-    let elsewhere = try NotesCrypto.sealLockedNote(
-      "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
-    #expect(
-      try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
-      ).map(\.id) == [id])
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    let id = try await openLocked(model, "secret")
+    _ = try await replaceTheRow(of: id, with: "from elsewhere")
 
     try await edit("typed over it", into: id, of: model)
-    #expect(!model.isOpen(id), "the copy stayed open over a blob it was not opened from")
-    #expect(
-      try await stored(id)?.blob == elsewhere, "the edit was written over the other device's blob")
-    #expect(model.detail == .opening(LockedLine(isWorking: true)))
-    try await waitUntil("the open of the moved row") { model.isOpen(id) }
-    _ = try #require(model.selectedNote)
-    #expect(model.detail?.text == "from elsewhere")
+    #expect(model.detail == .copy(text: "typed over it"))
+    #expect(try await sealedText(id) == "typed over it")
+    #expect(try await lockedCopyTexts() == ["from elsewhere"])
+    #expect(copiedTexts(model) == [])
+
+    try await edit("typed over it, and on", into: id, of: model)
+    #expect(try await sealedText(id) == "typed over it, and on")
+    #expect(try await lockedCopyTexts() == ["from elsewhere"], "the next key made another copy")
   }
 
   @Test
@@ -4227,10 +4429,12 @@ struct AppModelTests {
     let sealed = try #require(try await stored(replaced)?.blob)
     let elsewhere = try NotesCrypto.sealLockedNote(
       "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
-    _ = try await otherStore().replaceLockedBlobs(
-      [BlobChange(id: replaced, expected: sealed, blob: elsewhere)], now: 1)
+    _ = try await otherStore().rewrapLockedBlobs([
+      BlobChange(id: replaced, expected: sealed, blob: elsewhere)
+    ])
 
     await model.syncNow()
+    await model.settled()
     #expect(!model.isOpen(replaced), "the copy stayed open over a blob it was not opened from")
     #expect(model.isOpen(kept), "the sync closed a copy the store still backs")
   }
@@ -5141,9 +5345,9 @@ struct AppModelTests {
     let elsewhere = try NotesCrypto.sealLockedNote(
       "edited elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     try #require(
-      try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1
-      ).map(\.id) == [id])
+      try await otherStore().rewrapLockedBlobs([
+        BlobChange(id: id, expected: sealed, blob: elsewhere)
+      ]).map(\.id) == [id])
 
     #expect(await change(model, current: "pw", new: "pw2"))
     let moved = try #require(try await stored(id)?.blob)
@@ -5154,7 +5358,7 @@ struct AppModelTests {
 
   /// The pull writes the other device's edit as the change sends its keyring, and the sync has not closed the copy yet.
   @Test
-  func whatIsTypedOnAStaleCopyIsNotSealedOverAnotherDevicesEditThatAChangeMoved() async throws {
+  func whatIsTypedOnAStaleCopyLeavesAnotherDevicesEditThatAChangeMovedInALockedCopy() async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let id = try await openLocked(model, "typed here")
@@ -5162,8 +5366,9 @@ struct AppModelTests {
     let elsewhere = try NotesCrypto.sealLockedNote(
       "edited elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     await line.beforeNextKeyringPut {
-      _ = try await otherStore().replaceLockedBlobs(
-        [BlobChange(id: id, expected: sealed, blob: elsewhere)], now: 1)
+      _ = try await otherStore().rewrapLockedBlobs([
+        BlobChange(id: id, expected: sealed, blob: elsewhere)
+      ])
     }
 
     #expect(await change(model, current: "pw", new: "pw2"))
@@ -5171,7 +5376,11 @@ struct AppModelTests {
     try await edit("typed here, and on", into: id, of: model)
     let blob = try #require(try await stored(id)?.blob)
     #expect(
-      try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "edited elsewhere")
+      try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "typed here, and on",
+      "the key took the note back to the old password")
+    let copy = try #require(try await storedRows().first { $0.id != id }?.blob)
+    #expect(copy.isConflictCopy)
+    #expect(try NotesCrypto.unlockLockedNote(copy, password: "pw2").text == "edited elsewhere")
   }
 
   @Test
@@ -5377,8 +5586,9 @@ struct AppModelTests {
     await model.syncNow()
     try #require(
       try await otherStore().writeEdit(
-        id: id, text: "", typedOver: "typed", ifRowIsLost: .dropsTheEdit,
-        now: millisecondsSince1970(), timeZone: .gmt) == .written(replacedTextIn: nil))
+        id: id, .plain(""), typedOver: .text("typed"), bringsBack: false,
+        now: millisecondsSince1970(), timeZone: .gmt
+      ).isInPlace)
     await model.syncNow()
     model.select(id)
     await model.settled()
@@ -5706,6 +5916,7 @@ struct AppModelTests {
     try await exec("DROP TABLE notes")
 
     await model.syncNow()
+    await model.settled()
     #expect(!model.isOpen(id), "a copy whose row cannot be read stayed open")
   }
 
@@ -5736,10 +5947,6 @@ struct AppModelTests {
     (Message.couldNotSetUp, "Notes couldn't set your password. Try again."),
     (Message.couldNotChangePassword, "Notes couldn't change the password. Try again."),
     (Message.couldNotLock, "Notes couldn't lock the note. Try again."),
-    (
-      .lockedElsewhereFirst,
-      "Another device locked this note first. What you typed here may be in a conflicted copy that isn't locked."
-    ),
     (Message.couldNotUnlock, "Notes couldn't unlock the note. Try again."),
     (
       Message.noConnectionToLock,
@@ -6165,5 +6372,11 @@ private actor Line: NotesAPI {
       await withCheckedContinuation { putGoesOn = $0 }
     }
     return answer
+  }
+}
+
+extension EditAnswer {
+  fileprivate var isInPlace: Bool {
+    if case .written(_, _, replacedIn: nil) = self { true } else { false }
   }
 }

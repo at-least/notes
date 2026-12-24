@@ -228,28 +228,6 @@ enum Decisions {
     }
   }
 
-  /// The end of a Lock press whose note another device had locked, which ended as `found`: whether what was typed into
-  /// the note here can stand in a plain copy. A push's copy is known to no note but by its title, so it is told of and
-  /// not locked.
-  static func sealEndOverAnotherDevicesLock(
-    _ found: SealEnd, password: KeyPassword, isTypedInto: Bool, mayHaveAPushsCopy: Bool
-  ) -> SealEnd {
-    let canStandPlain = isTypedInto || mayHaveAPushsCopy
-    switch found {
-    case .sealed:
-      return mayHaveAPushsCopy ? .copySealed : .sealed
-    case .gone:
-      return canStandPlain ? .lockedElsewhere : .gone
-    case .unreachable, .otherForm, .damaged, .failed:
-      // The sheet asks again and goes on with the edit's copy. A press with the session's password is not made again, as
-      // its note is locked.
-      guard case .session = password, canStandPlain else { return found }
-      return .lockedElsewhere
-    case .copySealed, .lockedElsewhere, .noRecord, .refused:
-      return found
-    }
-  }
-
   /// A note is locked under the session's password alone. Since the press, a password change can have given the session
   /// another one, and a check of the record or a change another device beat can have dropped the one the press began
   /// with. A typed one becomes the session's where it holds none.
@@ -272,20 +250,13 @@ enum Decisions {
   ) -> SealOutcome {
     let failure: Message
     switch end {
-    case .sealed, .copySealed:
+    case .sealed:
       let edit: PasswordEdit =
         switch password {
         case .session: .keep
         case .typed(let typed): .adopt(typed)
         }
-      let standing: Seal? =
-        end == .copySealed ? .refused(noteID: noteID, failure: .lockedElsewhereFirst) : nil
-      return SealOutcome(password: edit, seal: standing, sync: .soon)
-    case .lockedElsewhere:
-      // Under the note and in no sheet, whose password would find the same
-      return SealOutcome(
-        password: .keep, seal: .refused(noteID: noteID, failure: .lockedElsewhereFirst), sync: .none
-      )
+      return SealOutcome(password: edit, seal: nil, sync: .soon)
     case .gone:
       return SealOutcome(password: .keep, seal: nil, sync: .none)
     case .noRecord:

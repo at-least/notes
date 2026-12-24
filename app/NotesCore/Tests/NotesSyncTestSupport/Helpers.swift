@@ -68,8 +68,8 @@ struct FixtureWriteRefused: Error, CustomStringConvertible {
 public func editNote(_ store: LocalStore, _ id: String, to text: String, now: Int) async throws {
   guard let held = try await store.note(id: id)?.text,
     try await store.writeEdit(
-      id: id, text: text, typedOver: held, ifRowIsLost: .dropsTheEdit, now: now, timeZone: .gmt)
-      == .written(replacedTextIn: nil)
+      id: id, .plain(text), typedOver: .text(held), bringsBack: false, now: now, timeZone: .gmt
+    ).isInPlace
   else {
     throw FixtureWriteRefused(description: "the fixture's edit of \(id) did not land")
   }
@@ -81,24 +81,35 @@ public func lockNote(_ store: LocalStore, _ id: String, blob: LockedNote, now: I
   }
 }
 
-public func setLockedBlob(
-  _ store: LocalStore, _ id: String, from old: LockedNote, blob: LockedNote, now: Int
-)
-  async throws
-{
-  guard
-    try await store.replaceLockedBlobs([BlobChange(id: id, expected: old, blob: blob)], now: now)
-      .map(\.id) == [id]
+/// An edit typed into a locked note that was opened from the blob its row holds; answers what the row holds after it.
+@discardableResult
+public func editLockedNote(
+  _ store: LocalStore, _ id: String, to text: String, openedAs lock: OpenLock, now: Int
+) async throws -> OpenLock {
+  let answer = try await store.writeEdit(
+    id: id, .openLocked(text, under: lock.key, open: lock), typedOver: .locked(lock.blob),
+    bringsBack: false, now: now, timeZone: .gmt)
+  guard case .written(let note, under: let key?, replacedIn: nil) = answer, let blob = note.blob
   else {
-    throw FixtureWriteRefused(description: "the fixture's new blob for \(id) did not land")
+    throw FixtureWriteRefused(description: "the fixture's edit of \(id) ended \(answer)")
   }
+  return OpenLock(blob: blob, key: key)
 }
 
 extension EditAnswer {
   /// The note an edit typed into a locked note was kept in.
-  public var copy: TypedCopy? {
-    guard case .keptInCopy(let copy) = self else { return nil }
-    return copy
+  public var copy: String? {
+    guard case .keptInCopy(let id) = self else { return nil }
+    return id
+  }
+
+  /// Whether the edit is in its note and nothing else was written.
+  public var isInPlace: Bool {
+    if case .written(_, _, replacedIn: nil) = self { true } else { false }
+  }
+
+  public var isBroughtBack: Bool {
+    if case .broughtBack = self { true } else { false }
   }
 }
 

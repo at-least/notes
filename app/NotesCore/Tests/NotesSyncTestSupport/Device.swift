@@ -74,8 +74,8 @@ public struct Device: Sendable {
       throw FixtureWriteRefused(description: "the fixture's locked note \(id) is not locked here")
     }
     let key = try NotesCrypto.unlockLockedNote(held, password: password).key
-    try await setLockedBlob(
-      store, id, from: held, blob: try NotesCrypto.sealLockedNote(text, key: key), now: now)
+    try await editLockedNote(
+      store, id, to: text, openedAs: OpenLock(blob: held, key: key), now: now)
   }
 
   /// Throws where the sync ends on a problem.

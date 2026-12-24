@@ -307,10 +307,10 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   the row meanwhile leaves no copy, and the open, with the typed password or the session's, tries the new blob once
   more (a row that moved again says "Notes couldn't unlock the note. Try again."); a row the store will
   not give up, as the open begins or again after the derivation, is refused as "Notes couldn't unlock the note.
-  Try again.", and the Unlock under it tries again. A sync that replaces or removes that blob
-  (another device locked, unlocked or deleted the note) closes the copy, because its key would otherwise seal edits
-  into a blob no password opens. A copy closed that way, over a row that moved, or by a keystroke that found the row
-  moved, ends the note's seal here: selected, the note opens by itself again.
+  Try again.", and the Unlock under it tries again. Once a sync has ended, and the edits typed by then are written, each
+  open copy whose row holds another blob than the copy is of, or no blob, is closed, by a read of the row and a look at
+  the copy that no write of this device's comes between: selected, the note opens by itself again. What is typed over a
+  blob that the row no longer holds is said in Editing.
 - **A locked conflict copy** is a new note that holds the bytes another device locked, with the format byte `0x04`: no
   password is needed to make it, and it opens with the one those bytes were locked with. One function makes it
   (`LockedNote.asConflictCopy`). An edit of it, a re-wrap and a copy of it stay copies, and the list and its locked
@@ -318,16 +318,18 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   two locked blobs hold one text, so where one device changed the password while another had an unsent edit of a locked
   note, a copy is made though the edit was made from that same text; the note then opens with the old password, until it
   is opened and moved, and its copy with the new one.
-- **Locked-blob writes are compare-and-swap on the blob they replace**: an edit (`replaceLockedBlobs`) writes against
-  the copy's blob and dates the row now; a re-wrap under another password (`rewrapLockedBlobs`: a change's commit
-  against the blob it read, its settle, a left note's move) edits nothing, so the row keeps its edit date and its place
-  in the list — all in one transaction when there are several. A pull's write keeps the `revision`, so the blob is what
-  tells a row moved; a moved row is never overwritten, and the write answers the rows it took. An open copy goes on
-  under the new password only where it was opened from the very blob the re-wrap replaced (`Session.adopt`).
+- **A moved row is never overwritten.** A re-wrap under another password (`rewrapLockedBlobs`: a change's commit, its
+  settle, a left note's move) writes against the blob it read, all in one transaction when there are several, and
+  answers the rows it took; it edits nothing, so the row keeps its edit date and its place in the list. An edit of an
+  open locked note (`writeEdit`) says which blob it was typed over, and where the row holds another one, that one stays
+  in a copy (Editing). A pull's write keeps the `revision`, so the blob is what tells a row moved. An open copy, and
+  what is typed over it, go on under the new password only where they are of the very blob the re-wrap replaced
+  (`Session.adopt`).
 - **The seal of a plain note is one transaction on the text the row holds** (`sealPlainNote`): the lock verifies the
   password against the keyring and makes the note's key first (the two KDFs, neither needing the text), then the store
   reads the row and writes its text sealed under that key. A pull or a keystroke that lands while the KDFs run is the
-  text sealed, never overwritten by an older one; a row that is locked, deleted or gone by then takes nothing. A lock
+  text sealed, never overwritten by an older one; a row that is deleted or gone by then takes nothing, and one that
+  another device locked stays as it is: the copy of what was typed into it here is sealed in its place (Editing). A lock
   still working when a sync finds the device's key stale seals nothing, whenever its KDFs end: the seal is written
   only while the session that verified the password still stands, and the notes screen may stand a moment after its
   session ended.
@@ -501,11 +503,11 @@ says whether a change was still moving notes. The end of a session asks and wait
 no Lock press, as it seals nothing more. It waits for a password change, which would else leave notes on the old
 password with no word of it. An edit's text is shown the moment it is typed (`editTyped`), on an open copy as on a plain
 note and over a refused edit's text: the detail shows it until a read of the list lands with no edit of the note left
-waiting, whatever the row holds by then, or until a sync closes the open copy it was typed into; a refused edit's stands
-until the store takes one. A read of the list lands only when no later one was issued in the session, the store's reads
-running side by side. The notes screen is entered only once its list is read and its empty notes discarded, so no frame
-shows it empty or without a selection. After a sync a copy is closed only against a read of its own row made after the
-sync's read of the list.
+waiting, whatever the row holds by then; a refused edit's stands until the store takes one, over a copy closed and
+opened again too. A read of the list lands only when no later one was issued in the session, the store's reads running
+side by side. The notes screen is entered only once its list is read and its empty notes discarded, so no frame shows it
+empty or without a selection. The close of the copies whose row a sync changed is an act, behind the edits typed by
+then.
 
 ```sql
 CREATE TABLE notes (
@@ -517,7 +519,9 @@ CREATE TABLE notes (
   deleted      INTEGER NOT NULL,   -- 1 = tombstone awaiting its delete upload
   waiting      TEXT NOT NULL,      -- what is to go up: 'no', 'edited', 'rewrapped' or 'lost' (below)
   sent         TEXT NOT NULL,      -- JSON list: the SHA-256 of each blob put for this note and not answered
+  typed_copy   TEXT,               -- a locked note's: the id of the copy that holds what was typed into it here (Editing)
   revision     INTEGER NOT NULL,   -- guard token: each editor write takes the next value of the "revision" counter
+  CHECK (typed_copy IS NULL OR blob IS NOT NULL),
   CHECK (waiting IN ('no', 'edited', 'rewrapped', 'lost')),
   CHECK (
     (deleted = 1 AND text IS NULL AND blob IS NULL)
@@ -544,17 +548,21 @@ an edit does that meets another device's at a push (Push, the table):
 - The row holds another text ("text / another text"): the note takes the typed text on the base its row stands on, and a
   new note (new id, base `{}`, the row's `edited_at`) holds the row's text under the same `Conflicted copy of` line,
   dated by that time; both wait.
-- The row is locked ("text / locked"): it stays as it is, and a new note, made and dated the same way, holds
-  the typed text. What is typed on goes into that one note (`EditRun.copy`). There are two where a push meets the lock
-  while an edit waits: the push makes a copy of the text it sent, and the edit one of its own, as neither knows of the
-  other. Typed before a Lock press of this device, it was meant to be locked: the press goes on with the edit's own note
-  and seals it under a key of its own (`Session.pressedRun`), and the note the other device locked stays as it is. A
-  push's copy is known by its title alone, so the press does not lock it and says so (App, the Lock press's
-  sentences). A press that locked its note, or found it locked by another device, leaves no editor over its text: it
-  ends in the landing that shows the note locked in the list (`Session.showWritten`), whatever becomes of the read of
-  the list after it.
+- The row is locked ("text / locked") and the text was typed into a plain note: the row stays as it is, and a new note,
+  made and dated the same way, holds the typed text. One spell of typing has one such copy: the locked row names it
+  (`typed_copy`), whether the edit made it or the table's row of a push or a pull did, and what is typed on goes into it
+  while it holds what the edit was typed over; a copy that was changed since stays, and a new one is made and named.
+  A Lock press on the note seals the copy that the row names under a key of its own, as its text was meant to be locked,
+  and the note the other device locked stays as it is. A press that locked its note, or found it locked by another
+  device, leaves no editor over its text: it ends in the landing that shows the note locked in the list
+  (`Session.showWritten`), whatever becomes of the read of the list after it.
+- The text was typed into an open locked note, and the row holds another content than the edit was typed over: the note
+  takes the typed text, sealed, on the base its row stands on, and a new note, dated by the row and waiting, holds what
+  the row did: a locked conflict copy (Crypto) of a blob, a conflict copy of a text. The typed text is sealed under the
+  open copy's key where that copy is of the blob the row holds, else under the key of the copy it was typed over.
 - The row is gone, which another device's delete leaves ("anything living / deleted"): it is made again with the typed
-  text, on base `{}` and waiting, and its push meets the deleted row and brings the note back. So is a note discarded on
+  text, sealed where the note was open and locked, on base `{}` and waiting, and its push meets the deleted row and
+  brings the note back. So is a note discarded on
   this device as empty and typed into since (left and selected again, its discard had its turn after): a tombstone of it
   holds the text again on the version it stands on.
 - The edit left no text, and its row is locked or gone: it brings nothing back and makes no copy, and a copy that holds
@@ -562,30 +570,27 @@ an edit does that meets another device's at a push (Push, the table):
 - The person deleted the note on this device (`Session.deletedHere`): nothing is written, and the log says why, as for
   every typed text that is not written.
 
-But for that press's sentence, nothing of this is said on the screen.
+Nothing of this is said on the screen.
 
-What a person typed into a note that is open and locked, or locked with Lock on this device, is stored in no plain note.
-Whether an edit was typed into a plain note or into an open locked one is known as it is typed (`EditedNote`): by its
-turn a sync may have locked the note and the session's password opened it. One typed into an open locked note goes into
-the open copy's blob alone, and is dropped where the row holds another blob than the copy was opened from. So does what
-is typed on over a refused edit of a plain note that this session locked and opened since (`Session.standingRun`). Four
-orders are not held to this yet. A text typed into a plain note and meant to be locked stands in a plain copy, which
-goes up, where a push that sends it meets another device's lock before the seal is written. The press says so as it
-ends; a lock sheet that is cancelled does not, nor a press whose note another device deleted by then. A refused edit of
-a plain note which another device then locked is still shown over that lock once it opens by itself, and what is typed
-on goes into a plain copy, as the open copy's blob would take the other device's text away. An edit of an open locked
-note that waits while a sync closes the copy and the note opens again by itself is written into the new copy's blob,
-over the other device's text. One that waits while the note comes back plain finds a plain row and is written into it.
+What is typed into an open locked note is stored in no plain note, in whatever order the writes come. Whether an edit
+was typed into a plain note or into an open locked one is known as it is typed, by what the editor was given
+(`EditedNote`): by its turn a sync may have locked the note and the session's password opened it, or closed the copy. A
+refused edit of a plain note is shown on over the lock of this device or another once the note opened, and by then it is
+an open locked note that is typed into.
 
 The editor shows the store's text once the list is read after the last edit (Order, above): a sync that replaces an
 open note's text (another device's edit) is followed by the editor, which shows the new text with the caret at its end;
 a sync that removes the open note closes its editor. The editor follows once the whole sync has ended, later than the
 pull's write, so an edit says which text it was typed over and the store looks for that text in the transaction that
-writes. It is what the store last held of the note as the editor knew it: the text the editor held before the edit, then
-each edit after it that the store took, a refused one left out (`EditRun`). A note left while edits of it wait shows
+writes. It is what the store last held of the note as the editor knew it: the text the editor held before the edit, or
+the blob the open copy is of, then what each later write of this device's left, a refused edit left out (`EditRun`): an
+edit, and a move to another password. So keys typed one after another, one after a refused one, one after the note's own
+push and one typed while this device's password change moves the note make no copy. A plain note's run ends once a read
+of the list gives its typing back; an open copy's lasts as long as the copy, and goes on over the note opened again
+where the editor still shows a refused edit, or one that waits. A note left while edits of it wait shows
 them to one who comes back, and goes on from them. The Mac's editor keeps the text it shows while an input method
 composes in it: the words then come typed over that text, and a composing that ends with nothing typed gives way to the
-note's text. The text is what tells: a pull keeps the row's `revision`, and an answered push moves `base` alone.
+note's text. The content is what tells: a pull keeps the row's `revision`, and an answered push moves `base` alone.
 A row that holds the typed text already makes no copy. An empty note is discarded when it is left (the selection moves
 off it or clears, and is not on it again by the turn of that act) and each time the notes screen is entered, by the
 store's one rule (`discardEmptyNote`): it goes as any deleted note does (below), and a note with text or a locked one
@@ -801,11 +806,8 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   needs it to be the session's still as the seal is written, and a typed one is taken where the session holds none and
   becomes its own. So a press that a password change overtakes, or whose password the session dropped meanwhile as
   stale, seals nothing and says "Notes couldn't lock the note. Try again.", and puts no password back. A press that
-  finds its note locked by another device closes its sheet; where something was typed into the note here that is not
-  known to be locked, it says "Another device locked this note first. What you typed here may be in a conflicted copy
-  that isn't locked." That is any text the server had not taken as the press began or that the note's row took after,
-  and any edit whose copy the press did not lock. A press with the session's password says it in the place of any
-  failure it met, as a locked note takes no other press; the sheet says its failure and can be tried again. A failed
+  finds its note locked by another device locks the copy of what was typed into it here, where one stands plain
+  (Editing), closes its sheet and says nothing: a refused edit's own sentence stands on under the note. A failed
   press's sentence stands under its note until the selection leaves the note, the session ends or Lock is pressed again,
   on this note or another.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
@@ -861,7 +863,7 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   button in place of its label, and the form's red sentence stands under the button, so neither moves the button. The
   lock sheet's Cancel is disabled while the seal runs: the sheet closes by itself when the seal ends.
 - A Lock press on a note this session has open that is no longer open by the time the press runs says nothing:
-  the detail already shows the locked state, and an edit before it that found the row moved opens nothing under it.
+  the detail already shows the locked state.
   An edit before the press that the store refused does not keep the note open: its sentence stands under the locked
   note.
 
@@ -1009,7 +1011,8 @@ What is kept, and the query that reads it:
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
   did not open, a lost session. `store`: each store refusal with the store's error (a value a row holds is left
   out), a conflict copy an edit wrote or a note it brought back (Editing), an edit that was not written, with why, a
-  Lock press that found its note locked by another device (the failures of a lock go to `session`), and
+  Lock press that found its note locked by another device and the copy it locked, if any (the failures of a lock go to
+  `session`), and
   each call that did not take the removed texts out of the store's files, with what held them.
   `keychain`: a failed read or add with its OSStatus. No password, key, note text, title or blob.
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the

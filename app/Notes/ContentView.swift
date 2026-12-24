@@ -50,13 +50,14 @@ struct ContentView: View {
         Group {
           switch detail {
           case .plain(let text), .copy(let text):
+            let edited = model.editedNote
             NoteEditorView(
               note: note,
               showsPreview: model.showsPreview,
               focusRequest: model.focusRequest,
               text: text,
               onEdit: { shown, text in
-                model.editTyped(id: note.id, in: detail.editedNote, from: shown, to: text)
+                model.editTyped(id: note.id, in: edited, from: shown, to: text)
               },
               onMake: { model.editor = $0 }
             )
