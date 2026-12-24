@@ -84,7 +84,8 @@ server/                 Swift package `notes-server`, built and tested on the mi
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
   Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite, and withStore, which opens the store
-                        and closes it; SavedVersions.swift: what a version is, and when one covers another
+                        and closes it; Epoch.swift: the form of an epoch, and how one is made; SavedVersions.swift: what
+                        a version is, and when one covers another
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
                         serves until stopped
   Sources/notes/        the deployed executable: no flags; constants for the listen address and database path

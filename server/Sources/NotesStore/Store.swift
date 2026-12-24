@@ -219,7 +219,7 @@ public final class Store: Sendable {
   /// Writes the note, made from `base`, when there is no row or `base` covers the row's versions. Its versions are then
   /// `base` with its number under `epoch`, or, `sameAsBase`, `base` alone: the very version `base` names, put back.
   public func putNote(
-    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: String,
+    id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent, epoch: Epoch,
     now: Int64
   ) async throws -> WriteResult<SavedVersions, NoteRow> {
     guard content != .living(Data()) else { throw StoreError.emptyBlob }

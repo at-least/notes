@@ -8,20 +8,6 @@ public import NotesStore
 import ServiceLifecycle
 public import UnixSignals
 
-/// An epoch: one start of the server, 16 random bytes as hex. The rule on versions rests on no two starts having the
-/// same (PLAN.md, "Server contract", Versions).
-public enum Epoch {
-  private static let hexDigits = Array("0123456789abcdef")
-
-  public static func make() -> String {
-    var generator = SystemRandomNumberGenerator()
-    return (0..<16).map { _ in
-      let byte = UInt8.random(in: .min ... .max, using: &generator)
-      return String(Self.hexDigits[Int(byte >> 4)]) + String(Self.hexDigits[Int(byte & 15)])
-    }.joined()
-  }
-}
-
 /// A request body larger than this is refused.
 public let maxBodyBytes = 4 << 20
 
@@ -118,7 +104,7 @@ private struct KeyringAnswer: Encodable {
 private struct Empty: Encodable {}
 
 private struct ChangesAnswer: Encodable {
-  var epoch: String
+  var epoch: Epoch
   var notes: [NoteRow]
   var next: Int64
   var more: Bool
@@ -229,13 +215,13 @@ private func conflictReason(_ base: SavedVersions, _ row: SavedVersions) -> Stri
 /// a body: bodies hold blobs.
 public struct Server: Sendable {
   private let store: Store
-  private let epoch: String
+  private let epoch: Epoch
   private let now: @Sendable () -> Int64
   private let log: Logger
 
-  /// `now` is the clock every `updated_at` and `created_at` is stamped by, in unix ms.
+  /// `epoch` is one of this start's own: what is saved from now on is numbered under it. `now` is the clock every `updated_at` and `created_at` is stamped by, in unix ms.
   public init(
-    store: Store, epoch: String = Epoch.make(), now: @escaping @Sendable () -> Int64, log: Logger
+    store: Store, epoch: Epoch, now: @escaping @Sendable () -> Int64, log: Logger
   ) {
     self.store = store
     self.epoch = epoch

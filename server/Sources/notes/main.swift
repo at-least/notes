@@ -15,7 +15,7 @@ struct Notes {
     let log = Logger(label: "notes")
     do {
       try await withStore(path: databasePath, log: log) { store in
-        let server = Server(store: store, now: wallClock, log: log)
+        let server = Server(store: store, epoch: .make(), now: wallClock, log: log)
         // notes_revision answers a pointer to a string constant of the binary, which outlives every read of it
         let revision = unsafe String(cString: notes_revision())
         let listening = try await listen(server, host: listenHost, port: listenPort, logger: log) {

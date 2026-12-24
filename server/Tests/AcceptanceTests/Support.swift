@@ -92,20 +92,15 @@ final class Stamps: Sendable {
   }
 }
 
-/// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens. `epoch` is the server's
-/// own where none is given. The store stays its caller's to close, once this threw or the server is stopped.
+/// Serves `store` on a port the system picked, stamped by `now`, and waits until it listens. `epoch` is one made
+/// for this start where none is given. The store stays its caller's to close, once this threw or the server is stopped.
 func serve(
-  store: Store, databasePath: String, lines: KeptLines, epoch: String? = nil,
+  store: Store, databasePath: String, lines: KeptLines, epoch: Epoch = .make(),
   now: @escaping @Sendable () -> Int64 = wallClock,
   signals: [UnixSignal] = []
 ) async throws -> Served {
   let log = lines.logger(from: .info)
-  let server =
-    if let epoch {
-      Server(store: store, epoch: epoch, now: now, log: log)
-    } else {
-      Server(store: store, now: now, log: log)
-    }
+  let server = Server(store: store, epoch: epoch, now: now, log: log)
   let (ports, bound) = AsyncStream.makeStream(of: Int.self)
   let listening = try await listen(
     server, host: "127.0.0.1", port: 0,
@@ -141,10 +136,10 @@ func withServer(
   }
 }
 
-/// Runs `test` over a server on the database at `path`, started for it under `epoch` (one of the server's own where
-/// none is given) and stopped once `test` returns or throws.
+/// Runs `test` over a server on the database at `path`, started for it under `epoch` (one made for this start
+/// where none is given) and stopped once `test` returns or throws.
 func withServer<T: Sendable>(
-  database path: String, epoch: String? = nil, now: @escaping @Sendable () -> Int64 = wallClock,
+  database path: String, epoch: Epoch = .make(), now: @escaping @Sendable () -> Int64 = wallClock,
   signals: [UnixSignal] = [], _ test: (Served) async throws -> T
 ) async throws -> T {
   let lines = KeptLines()

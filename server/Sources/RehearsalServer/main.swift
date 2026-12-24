@@ -16,7 +16,7 @@ struct RehearsalServer {
     }
     do {
       try await withStore(path: arguments[1], log: log) { store in
-        let server = Server(store: store, now: wallClock, log: log)
+        let server = Server(store: store, epoch: .make(), now: wallClock, log: log)
         let listening = try await listen(server, host: "0.0.0.0", port: 0, logger: log) { port in
           log.info("listening on 0.0.0.0:\(port)")
         }
