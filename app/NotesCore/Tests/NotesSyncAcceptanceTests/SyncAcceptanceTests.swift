@@ -1448,10 +1448,9 @@ private struct LongLine: Sendable, CustomTestStringConvertible {
       namedAs: "plan of a long t…"),
     LongLine(
       "that goes on behind spaces", "plan" + many(" ", 10_000) + "of a trip", namedAs: "plan…"),
-    LongLine("of an image", "![photo](data:\(x(3_000_000)))", namedAs: "photo…"),
-    LongLine("of a link", "the **big** [plan](\(x(10_000))) of it", namedAs: "the big plan…"),
     LongLine(
-      "with brackets of no link", "a](\(x(10_000)))", namedAs: "a](\(x(57))…"),
+      "of an image whose address goes on past its reading", "![photo](data:\(x(3_000_000)))",
+      namedAs: "![photo](data:\(x(46))…"),
     LongLine("that ends where its reading ends", "**\(x(5))**\(many(" ", 9_991))", namedAs: x(5)),
   ]
 

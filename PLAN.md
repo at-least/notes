@@ -807,8 +807,7 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   continue with the next note. A sentence names a note by the beginning of its title: at most `mostShownOfATitle`
   characters and `mostScalarsShownOfATitle` Unicode scalars, read from the first `mostReadOfALine` Unicode scalars of
   its line, with "…" where either leaves something out, as the first line of a note too large to sync may be all of it.
-  Such a name can differ from the list's row: a marker that ends past what is read stays as written, but for a link or
-  an image, which goes by the text in its brackets.
+  Such a name can differ from the list's row: a marker that ends past what is read stays as written.
 - 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. Copy its text into a new note.", continue
   with the next note. A 413 anywhere in the sync makes its message win. A locked note's title is unreadable, so both
   name it by its edit time, as the undecryptable sentence does: "A locked note last edited <relative date> is too large
@@ -975,7 +974,8 @@ alone. A healthy sync, an offline device and a note waiting to sync show nothing
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal. A list row
   reads its title and second line the same way, through the same parser (`InlineMarkdown` in NotesSync): no `#`,
   `**`, `*` or backtick markers, a link by its text. The title is `Note.title(of:)`, the first trimmed line read that way
-  (one that reads blank stays as written), and sync's messages and the conflict copy quote that same name.
+  (one that reads blank stays as written). The conflict copy quotes that name, and sync's messages the beginning of it
+  (`mostShownOfATitle`).
 - The Mac's editor is a plain text view, as `scrollableTextView()` makes one and NSTextView's own init does not: a paste
   brings characters alone, in the body font and the colour of the system's text. It differs from the system's text views
   in two things. Its undo history is its own and not the window's, so ⌘Z in the search field changes no note. Quotes and

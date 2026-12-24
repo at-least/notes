@@ -42,8 +42,7 @@ public struct Note: Identifiable, Sendable, Equatable {
   /// The title as the first `most` Unicode scalars of its line give it, and whether the line goes on after them: a single
   /// character has no greatest length.
   ///
-  /// A link or an image whose address goes on past them is read by the text in its brackets, as in the whole line. Any
-  /// other marker that ends past them stays as written, where `title(of:)` leaves it out.
+  /// A marker that ends past them stays as written, where `title(of:)` leaves it out.
   static func beginningOfTitle(of text: String?, readingOfItsLine most: Int)
     -> (title: String, lineGoesOn: Bool)
   {
@@ -62,22 +61,8 @@ public struct Note: Identifiable, Sendable, Equatable {
       line.endIndex < text.endIndex
       && !CharacterSet.newlines.contains(text.unicodeScalars[line.endIndex])
     let trimmed = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
-    let plain =
-      (lineGoesOn ? plainEndingItsAddress(line: trimmed) : nil)
-      ?? InlineMarkdown.plain(line: trimmed)
+    let plain = InlineMarkdown.plain(line: trimmed)
     return (plain.isEmpty ? trimmed : plain, lineGoesOn)
-  }
-
-  /// The line's text where it ends within the address of a link or an image, read as if the address ended; nil for any
-  /// other line.
-  private static func plainEndingItsAddress(line: String) -> String? {
-    guard let opening = line.range(of: "](", options: [.backwards, .literal]),
-      !line[opening.upperBound...].contains(")")
-    else { return nil }
-    let ended = "address)"
-    let plain = InlineMarkdown.plain(line: line[..<opening.upperBound] + ended)
-    // Brackets that make no link stay as written
-    return plain.hasSuffix("](" + ended) ? nil : plain
   }
 
   /// The one way a note's edit date is written: the list's row, the left-notes sentence and sync's sentences name
