@@ -372,7 +372,7 @@ struct Selected {
 }
 
 struct UndoOffer: Equatable {
-  let note: Note
+  let note: DeletedNote
   let clearedSelection: Bool
   /// Its timer ends this offer only: a later delete's offer has another.
   let token = UUID()
@@ -615,7 +615,7 @@ struct Session {
     // An edit just stored is in the list only once it is read again
     pressedNoteMayHaveAPushsCopy =
       pressedRun?.isStored == true
-      || notes.contains { $0.id == press.noteID && $0.isDirty }
+      || notes.contains { $0.id == press.noteID && $0.isWaiting }
   }
 
   /// An edit of `id` is in its row: a push can send it before the Lock press on the note ends.
@@ -677,9 +677,7 @@ struct Session {
   mutating func adopt(_ rows: [Note], moved: [String: MovedBlob] = [:]) {
     showWritten(rows)
     for row in rows {
-      guard let blob = row.blob else {
-        fatalError("a row this device wrote a blob into holds one; \(row.id) has none")
-      }
+      guard let blob = row.blob else { continue }
       if let moved = moved[row.id], openCopies[row.id]?.blob == moved.from {
         openCopies[row.id]?.key = moved.key
         openCopies[row.id]?.blob = blob
@@ -1293,13 +1291,10 @@ final class AppModel {
   /// Rewraps in a task group: one note after another would hold the form for every note's derivations.
   private func rewrapLockedNotes(current: String, new: String) async throws -> [RewrappedNote] {
     let copies = session?.openCopies ?? [:]
-    let locked = try await store.notes().filter(\.isLocked)
+    let rows = try await store.notes()
     return try await withThrowingTaskGroup(of: RewrappedNote?.self) { group in
-      for row in locked {
-        guard let oldBlob = row.blob else {
-          fatalError(
-            "a living locked row holds its blob (the store's CHECK); \(row.id) has none")
-        }
+      for row in rows {
+        guard case .locked(let oldBlob) = row.content else { continue }
         // Only a copy current with the row: one a pull moved under (or an edit moved on) would seal its text over
         // another device's blob.
         let copy = copies[row.id].flatMap { $0.blob == oldBlob ? $0 : nil }
@@ -1384,10 +1379,7 @@ final class AppModel {
   {
     var left: [LeftNote] = []
     for row in rows {
-      guard let blob = row.blob else {
-        fatalError(
-          "a living locked row holds its blob (the store's CHECK); \(row.id) has none")
-      }
+      guard case .locked(let blob) = row.content else { continue }
       do {
         let text: String? = try await runCrypto {
           do {
@@ -1711,9 +1703,9 @@ final class AppModel {
   /// What is found of the row of an open locked note that did not take the note's edit.
   private func whatTheRowOfAnOpenNoteIs(_ id: String) async -> String {
     do {
-      guard let row = try await store.note(id: id) else { return "its row is gone" }
-      if row.isLocked { return "its row holds another blob than the note was opened from" }
-      return row.text == nil ? "the note was deleted" : "its row is plain"
+      guard let row = try await store.note(id: id) else { return "the note was deleted" }
+      return row.isLocked
+        ? "its row holds another blob than the note was opened from" : "its row is plain"
     } catch {
       return "its row does not hold the blob the note was opened from, and was not read: \(error)"
     }
@@ -2208,7 +2200,7 @@ final class AppModel {
       ? Decisions.selectionAfterDelete(
         deletedID: row.id, in: visibleNotes.map(\.id), selectedID: session.selected?.id)
       : nil
-    let deleted: Note?
+    let deleted: DeletedNote?
     do {
       deleted = try await store.deleteNote(id: row.id, now: now())
     } catch {

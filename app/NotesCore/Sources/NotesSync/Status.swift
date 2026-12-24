@@ -45,8 +45,12 @@ enum RefusedNote: Equatable {
   case titled(String)
   case locked(editedAt: Int)
 
-  init(_ note: Note) {
-    self = note.isLocked ? .locked(editedAt: note.updatedAt) : .titled(Note.title(of: note.text))
+  init(_ note: StoredNote) {
+    switch note.body {
+    case .living(.locked): self = .locked(editedAt: note.updatedAt)
+    case .living(.text(let text)): self = .titled(Note.title(of: text))
+    case .deleted: self = .titled(Note.title(of: nil))
+    }
   }
 }
 

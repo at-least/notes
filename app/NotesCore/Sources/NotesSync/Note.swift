@@ -1,39 +1,30 @@
 public import Foundation
 
-/// What a note holds: the three columns `text`, `blob` and `deleted` are read into it in one place, the store's row
-/// reader.
-enum Body: Equatable, Sendable {
+/// What a note that is there holds.
+public enum Content: Equatable, Sendable {
   case text(String)
   case locked(Data)
-  /// A delete waiting to upload: an accepted delete removes the row.
-  case deleted
 }
 
+/// A note that is there: one whose delete waits to go up is none, and only the store and the sync know of it.
 public struct Note: Identifiable, Sendable, Equatable {
   public let id: String
-  let body: Body
+  public let content: Content
   public let updatedAt: Int
-  let base: Int
-  public let isDirty: Bool
-  let revision: Int
+  /// Whether something of it is still to go up.
+  public let isWaiting: Bool
 
   public var text: String? {
-    guard case .text(let text) = body else { return nil }
+    guard case .text(let text) = content else { return nil }
     return text
   }
 
   public var blob: Data? {
-    guard case .locked(let blob) = body else { return nil }
+    guard case .locked(let blob) = content else { return nil }
     return blob
   }
 
   public var isLocked: Bool { blob != nil }
-  var isDeleted: Bool { body == .deleted }
-
-  /// The revision of a row the sync inserts (a pulled note, a push's conflict copy, the first-upload tombstone). The app's
-  /// writes take 1 and up from the store's counter, never a value used before, so a sync's guard read before an
-  /// app write never matches the row that write left; the pull's own later rows for a note it inserted match this.
-  static let syncInsertRevision = 0
 
   /// The first non-empty line as the list shows it, read without its Markdown markers.
   ///
@@ -71,6 +62,42 @@ public struct Note: Identifiable, Sendable, Equatable {
   private static func date(milliseconds: Int) -> Date {
     Date(timeIntervalSince1970: Double(milliseconds) / 1000)
   }
+}
+
+/// A row of the store. The three columns `text`, `blob` and `deleted` are read into its body in one place, the store's
+/// row reader.
+struct StoredNote: Equatable, Sendable {
+  enum Body: Equatable, Sendable {
+    case living(Content)
+    /// A delete waiting to upload: an accepted delete removes the row.
+    case deleted
+  }
+
+  let id: String
+  let body: Body
+  let updatedAt: Int
+  let base: Int
+  let isWaiting: Bool
+  let revision: Int
+
+  /// The note, where it is there.
+  var note: Note? {
+    guard case .living(let content) = body else { return nil }
+    return Note(id: id, content: content, updatedAt: updatedAt, isWaiting: isWaiting)
+  }
+
+  /// The revision of a row the sync inserts (a pulled note, a push's conflict copy, the first-upload tombstone). The app's
+  /// writes take 1 and up from the store's counter, never a value used before, so a sync's guard read before an
+  /// app write never matches the row that write left.
+  static let syncInsertRevision = 0
+}
+
+/// A note as the delete that took it found it, which `LocalStore.restore` alone takes.
+public struct DeletedNote: Equatable, Sendable {
+  public let id: String
+  let content: Content
+  let updatedAt: Int
+  let base: Int
 }
 
 /// One line of Markdown as the app reads it: inline syntax (AttributedString's inline parser) and a `#`–`###` heading

@@ -92,3 +92,12 @@ extension EditAnswer {
     return copy
   }
 }
+
+/// What a test waited or looked for and did not find.
+public struct DidNot: Error, CustomStringConvertible {
+  public let description: String
+
+  public init(_ description: String) {
+    self.description = description
+  }
+}

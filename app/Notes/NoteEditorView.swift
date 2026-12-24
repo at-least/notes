@@ -16,7 +16,7 @@ struct NoteEditorView: View {
 
   /// A clean empty note came from another device and takes no focus.
   private var isBrandNew: Bool {
-    note.isDirty && text.isEmpty
+    note.isWaiting && text.isEmpty
   }
 
   var body: some View {

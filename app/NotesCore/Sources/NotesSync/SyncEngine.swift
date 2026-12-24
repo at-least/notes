@@ -51,7 +51,7 @@ public actor Sync {
     while true {
       needsRerun = false
       let run = await run()
-      if run.leftDirty, !pushedAgain {
+      if run.leavesSomethingWaiting, !pushedAgain {
         pushedAgain = true
         continue
       }
@@ -87,7 +87,7 @@ public actor Sync {
     record.milliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
     record.status = SyncStatus(
       end: end, refusals: refusals, now: now(), locale: locale, calendar: calendar)
-    if end != nil { record.leftDirty = false }
+    if end != nil { record.leavesSomethingWaiting = false }
     for line in record.lines {
       logger.log("\(line, privacy: .public)")
     }
@@ -111,8 +111,8 @@ public actor Sync {
   private func push(
     key: SymmetricKey, timeZone: TimeZone, refusals: inout Refusals, record: inout SyncRun
   ) async throws {
-    for id in try await store.dirtyNoteIDs() {
-      guard let note = try await store.note(id: id) else { continue }
+    for id in try await store.waitingNoteIDs() {
+      guard let note = try await store.storedNote(id: id) else { continue }
       let content = try SyncDecisions.wireContent(of: note, key: key)
       do {
         let outcome = try await api.putNote(id: note.id, baseVersion: note.base, content: content)
@@ -121,11 +121,11 @@ public actor Sync {
           newID: { UUID().uuidString.lowercased() })
         let landed = try await store.writePushAnswer(write)
         if landed { record.pushed += 1 }
-        if landed, let copy = write.copy, case .conflict(let current?) = outcome {
+        if landed, case .change(_, _, let copy?) = write, case .conflict(let current?) = outcome {
           record.copies.append(
             WrittenCopy(noteID: note.id, serverVersion: current.version, copyID: copy.id))
         }
-        if write.leavesNoteWaiting { record.leftDirty = true }
+        if write.leavesSomethingWaiting { record.leavesSomethingWaiting = true }
       } catch let error as NotesAPIError {
         guard let refused = refusals.refusing(error, note: RefusedNote(note)) else { throw error }
         logger.log(
@@ -139,25 +139,25 @@ public actor Sync {
   /// A note the pull leaves waiting (a rebase on a restored server, or the sweep at a resync's end) goes in the record.
   private func pull(key: SymmetricKey, record: inout SyncRun) async throws {
     var point = try await store.pullPoint()
-    var since = point.resume
+    var since = point?.resume ?? 0
     while true {
       let page = try await api.changes(since: since)
-      let resync: ResyncWrite
-      switch SyncDecisions.walkPlan(point: point, since: since, page: page) {
+      let walk: WalkPage?
+      switch SyncDecisions.plan(for: page, since: since, point: point) {
       case .refetchFromZero:
         since = 0
         continue
       case .stalled:
         throw SyncEnd.serverProblem
-      case .apply(let write):
-        resync = write
+      case .apply(let walkPage):
+        walk = walkPage
       }
-      let local = try await store.notes(ids: page.notes.map(\.id))
+      let local = try await store.storedNotes(ids: page.notes.map(\.id))
       let writes = try SyncDecisions.pullWrites(local: local, rows: page.notes, key: key)
       let written = try await store.writePullPage(
-        writes: writes, resume: page.next, epoch: page.epoch, resync: resync)
+        writes: writes, resume: page.next, epoch: page.epoch, walk: walk)
       record.pulled += page.notes.count
-      if written.markedDirty > 0 { record.leftDirty = true }
+      if written.leftWaiting > 0 { record.leavesSomethingWaiting = true }
       point = written.point
       since = page.next
       if !page.hasMore { return }
@@ -178,7 +178,7 @@ struct SyncRun {
   var copies: [WrittenCopy] = []
   /// A note the run left waiting on the server's version: it goes up in the same sync, once. False when the run
   /// ended early.
-  var leftDirty = false
+  var leavesSomethingWaiting = false
 
   var lines: [String] {
     let copyLines = copies.map {

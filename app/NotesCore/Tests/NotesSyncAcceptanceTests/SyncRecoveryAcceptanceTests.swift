@@ -29,7 +29,7 @@ import Testing
   let copyText = try #require(copy.text)
   #expect(copyText.hasPrefix("Conflicted copy of “mine v2”"))
   #expect(copyText.contains("theirs"))
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
   let row = await fake.row(id: copy.id)
   let uploaded = try #require(row?.blob)
   #expect(try NotesCrypto.decryptNote(uploaded, id: copy.id, key: key) == copy.text)
@@ -50,12 +50,12 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   await fake.setLoseResponseAfterApply(false)
   #expect(await fake.row(id: id)?.version == 1)
-  #expect(try #require(try await store.note(id: id)).isDirty)
+  #expect(try #require(try await store.note(id: id)).isWaiting)
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "sent")
-  #expect(!note.isDirty)
+  #expect(!note.isWaiting)
   #expect(await fake.row(id: id)?.version == 1)
   #expect(try await store.notes().count == 1)
   #expect(await fake.putCalls() == [id, id])
@@ -79,7 +79,7 @@ import Testing
     await sync.syncNow() == .failed("“mine v2” couldn't sync. Copy its text into a new note."))
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "mine v2")
-  #expect(note.isDirty)
+  #expect(note.isWaiting)
 
   await fake.setPutError(id: id, error: nil)
   #expect(await sync.syncNow() == .idle)
@@ -112,7 +112,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "v2")
-  #expect(!note.isDirty)
+  #expect(!note.isWaiting)
   #expect(try await store.notes().map(\.id) == [id])
   let row = try #require(await fake.row(id: id))
   #expect(row.version == 2)
@@ -137,7 +137,7 @@ import Testing
   #expect(row.version == 1)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "precious")
-  #expect(try #require(try await store.note(id: id)).isDirty == false)
+  #expect(try #require(try await store.note(id: id)).isWaiting == false)
 }
 
 @Test(.temporaryFolder) func anUndecryptableNoteFailsTheSyncAndHoldsTheResumePoint() async throws {
@@ -208,7 +208,7 @@ import Testing
   #expect(note.isLocked)
   #expect(note.text == nil)
   #expect(note.blob == blob)
-  #expect(!note.isDirty)
+  #expect(!note.isWaiting)
 
   #expect(await sync.syncNow() == .idle)
   #expect(await fake.putCalls().isEmpty)
@@ -250,7 +250,7 @@ import Testing
     ).map(\.id) == [id, third])
   let note = try #require(try await store.note(id: id))
   #expect(note.blob == rewrapped)
-  #expect(note.isDirty)
+  #expect(note.isWaiting)
   #expect(note.updatedAt == 6)
   let sealed = try #require(try await store.note(id: third))
   #expect(sealed.isLocked)
@@ -267,12 +267,11 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "keep", now: 1)
   #expect(await sync.syncNow() == .idle)
-  let captured = try #require(try await store.note(id: id))
-  _ = try #require(try await store.deleteNote(id: id, now: 2))
+  let deleted = try #require(try await store.deleteNote(id: id, now: 2))
 
   await fake.setEditDuringPut { _ in
     do {
-      try await store.restore(captured)
+      try await store.restore(deleted)
     } catch {
       Issue.record("the in-flight restore failed: \(error)")
     }
@@ -344,7 +343,7 @@ private final class ChangesDrop: NotesAPI {
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.blob == resealed)
-  #expect(!note.isDirty)
+  #expect(!note.isWaiting)
   #expect(try await store.notes().count == 1)
   #expect(await fake.row(id: id)?.version == 3)
   #expect(await fake.row(id: id)?.blob == resealed)
@@ -353,7 +352,7 @@ private final class ChangesDrop: NotesAPI {
   let row = try #require(await fake.row(id: id))
   #expect(row.version == 3)
   #expect(row.blob == resealed)
-  #expect(try #require(try await store.note(id: id)).isDirty == false)
+  #expect(try #require(try await store.note(id: id)).isWaiting == false)
   #expect(try await store.notes().count == 1)
 }
 
@@ -377,7 +376,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.blob == lock, "the plain edit replaced the other device's lock here")
-  #expect(!note.isDirty)
+  #expect(!note.isWaiting)
   #expect(note.updatedAt == lockedAt)
   let row = try #require(await fake.row(id: id))
   #expect(row.blob == lock, "the plain edit replaced the other device's lock on the server")
@@ -391,7 +390,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let date = formatter.string(from: Date(timeIntervalSince1970: Double(lockedAt) / 1000))
   #expect(copy.text == "Conflicted copy of “mine v2”, \(date)\n\nmine v2")
   #expect(copy.updatedAt == lockedAt)
-  #expect(!copy.isDirty, "the copy did not go up in the same sync")
+  #expect(!copy.isWaiting, "the copy did not go up in the same sync")
   let uploaded = try #require(await fake.row(id: copy.id)?.blob)
   #expect(try NotesCrypto.decryptNote(uploaded, id: copy.id, key: key) == copy.text)
   #expect(try await store.notes().count == 2)
@@ -414,7 +413,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "theirs")
-  #expect(!note.isDirty)
+  #expect(!note.isWaiting)
   #expect(try await store.notes().map(\.id) == [id])
 
   #expect(await sync.syncNow() == .idle)
@@ -443,7 +442,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
 
   await fake.restore(await fake.copy(without: lostID))
   #expect(await sync.syncNow() == .idle)
-  #expect(try #require(try await store.note(id: lostID)).isDirty == false)
+  #expect(try #require(try await store.note(id: lostID)).isWaiting == false)
 
   try await editNote(store, lostID, to: "edited offline", now: 3)
   #expect(await sync.syncNow() == .idle)
@@ -453,7 +452,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(row.version == 1)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "edited offline")
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
   let calls = await fake.changeCalls()
   #expect(calls == [0, 1, 2, 2, 0, 1, 1, 2])
 }
@@ -477,13 +476,13 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: otherID, text: "other", now: 2)
   try await store.createNote(id: lostID, text: "lost", now: 3)
   #expect(await sync.syncNow() == .idle)
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
 
   await fake.restore(await fake.copy(without: lostID))
 
   #expect(await sync.syncNow() == .idle)
-  #expect(try #require(try await store.note(id: lostID)).isDirty == false)
-  #expect(try #require(try await store.note(id: keptID)).isDirty == false)
+  #expect(try #require(try await store.note(id: lostID)).isWaiting == false)
+  #expect(try #require(try await store.note(id: keptID)).isWaiting == false)
 
   #expect(await sync.syncNow() == .idle)
   let calls = await fake.changeCalls()
@@ -495,7 +494,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(row.version == 1)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: lostID, key: key) == "lost")
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
 }
 
 @Test(.temporaryFolder) func aTooLargeNoteIsStillNamedWhenThePullGoesOffline() async throws {
@@ -515,7 +514,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
 
   #expect(
     await sync.syncNow() == .failed("“too large” is too large to sync. Shorten it or split it."))
-  #expect(try #require(try await store.note(id: id)).isDirty)
+  #expect(try #require(try await store.note(id: id)).isWaiting)
 }
 
 @Test(.temporaryFolder) func aTombstoneSurvivesAnOlderRestoredServerRow() async throws {
@@ -561,14 +560,14 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "v3")
-  #expect(note.isDirty)
+  #expect(note.isWaiting)
   let uploaded = try #require(await fake.row(id: id))
   #expect(try NotesCrypto.decryptNote(try #require(uploaded.blob), id: id, key: key) == "v2")
 
   await fake.setEditDuringPut(nil)
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.notes().map(\.text) == ["v3"])
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
   let row = try #require(await fake.row(id: id))
   #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v3")
 }
@@ -595,13 +594,13 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "mine")
-  #expect(note.isDirty)
+  #expect(note.isWaiting)
 
   await fake.setChangesWait(nil)
   #expect(await sync.syncNow() == .idle)
   #expect(try #require(try await store.note(id: id)).text == "mine")
   #expect(try await store.notes().filter { $0.text?.contains("theirs") == true }.count == 1)
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
   let row = try #require(await fake.row(id: id))
   #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "mine")
 }
@@ -654,7 +653,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
     try NotesCrypto.decryptNote(uploaded, id: later, key: key) == "v2 typed during the upload")
   let note = try #require(try await store.note(id: later))
   #expect(note.text == "v2 typed during the upload")
-  #expect(!note.isDirty)
+  #expect(!note.isWaiting)
   #expect(try await store.notes().map(\.id).sorted() == [first, later].sorted())
 }
 
@@ -765,7 +764,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
   #expect(note.text == "v2 from elsewhere")
-  #expect(!note.isDirty, "the kept note did not go up in the sync that found the restore")
+  #expect(!note.isWaiting, "the kept note did not go up in the sync that found the restore")
   let row = try #require(await fake.row(id: id))
   #expect(!row.isDeleted)
   let blob = try #require(row.blob)
@@ -786,14 +785,14 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
     try await store.createNote(id: id, text: "note \(index)", now: index + 1)
   }
   #expect(await sync.syncNow() == .idle)
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
 
   await fake.restore(await fake.copy())
 
   #expect(await sync.syncNow() == .idle)
   let calls = await fake.changeCalls()
   #expect(calls == [0, 2, 3, 0, 2])
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
 }
 
 @Test(.temporaryFolder) func aSecondRestoreDuringAnInterruptedResyncSweepsWhatTheFirstWalkSaw()
@@ -828,7 +827,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(row.version == 1)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: keptID, key: key) == "kept")
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
 }
 
 @Test(.temporaryFolder) func aChangesPageTheServerRefusesEndsTheSyncAsOneThatRetries() async throws
@@ -846,7 +845,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: id, text: "typed", now: 1)
 
   #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
-  #expect(try #require(try await store.note(id: id)).isDirty == false)
+  #expect(try #require(try await store.note(id: id)).isWaiting == false)
 }
 
 @Test(.temporaryFolder) func aLockedBlobWriteAgainstABlobTheRowNoLongerHoldsLandsNothing()
@@ -900,7 +899,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let row = try #require(
     await fake.row(id: keptID), "the swept note did not go up in the sync that swept it")
   #expect(row.version == 1)
-  #expect(try await store.notes().allSatisfy { !$0.isDirty })
+  #expect(try await store.notes().allSatisfy { !$0.isWaiting })
 }
 
 @Test(.temporaryFolder) func aRebaseLeftByARunThatWentOfflineWaitsForTheNextSync() async throws {
@@ -922,11 +921,11 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await editNote(store, id, to: "mine v2", now: 2)
 
   #expect(await sync.syncNow() == .idle)
-  #expect(try #require(try await store.note(id: id)).isDirty)
+  #expect(try #require(try await store.note(id: id)).isWaiting)
   #expect(await fake.row(id: id)?.isDeleted == true)
 
   #expect(await sync.syncNow() == .idle)
-  #expect(try #require(try await store.note(id: id)).isDirty == false)
+  #expect(try #require(try await store.note(id: id)).isWaiting == false)
   let row = try #require(await fake.row(id: id))
   #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "mine v2")
 }

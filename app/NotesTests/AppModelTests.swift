@@ -1216,7 +1216,7 @@ struct AppModelTests {
     #expect(model.notes.contains { $0.text == "typed" })
     await model.syncNow()
     #expect(await api.row(id)?.isDeleted == false)
-    #expect(try await stored(id)?.isDirty == false)
+    #expect(try await stored(id)?.isWaiting == false)
   }
 
   @Test(arguments: [false, true])
@@ -1255,7 +1255,7 @@ struct AppModelTests {
     try await edit("", into: id, of: model)
     await model.syncNow()
     let uploaded = try #require(try await stored(id))
-    #expect(!uploaded.isDirty, "the empty note never finished its upload")
+    #expect(!uploaded.isWaiting, "the empty note never finished its upload")
 
     model.select(nil)
     await model.settled()
@@ -3101,7 +3101,7 @@ struct AppModelTests {
       try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
     }
     if stored != .afterThePress { try await edit("Ax", into: id, of: model) }
-    try #require(model.selectedNote?.isDirty == (stored == .beforeThePress))
+    try #require(model.selectedNote?.isWaiting == (stored == .beforeThePress))
     await line.holdNextKeyringRead()
     model.pressLock()
     try await waitUntil("the press at its read of the record") { await line.heldReadCount == 1 }
@@ -3238,11 +3238,16 @@ struct AppModelTests {
     #expect(try await sealedText(id) == "Axyz")
   }
 
-  enum RowOfAnOpenNote: String, CaseIterable {
-    case holdsAnotherBlob = "its row holds another blob than the note was opened from"
-    case isGone = "its row is gone"
-    case isATombstone = "the note was deleted"
-    case isPlain = "its row is plain"
+  enum RowOfAnOpenNote: CaseIterable {
+    case holdsAnotherBlob, isGone, isATombstone, isPlain
+
+    var said: String {
+      switch self {
+      case .holdsAnotherBlob: "its row holds another blob than the note was opened from"
+      case .isGone, .isATombstone: "the note was deleted"
+      case .isPlain: "its row is plain"
+      }
+    }
   }
 
   @Test(arguments: RowOfAnOpenNote.allCases)
@@ -3272,7 +3277,7 @@ struct AppModelTests {
     #expect(!model.isOpen(id))
     let said = try storeLog(since: start)
     #expect(
-      said.contains { $0.contains("an edit of note \(id) was not written: \(row.rawValue)") },
+      said.contains { $0.contains("an edit of note \(id) was not written: \(row.said)") },
       "the log says \(said)")
     #expect(!said.contains { $0.contains("private word") })
   }
