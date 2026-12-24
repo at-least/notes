@@ -37,6 +37,7 @@ These are settled; do not reopen them in code or in questions.
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 | The system's SQLite (3.54.0, `secure_delete` 2) leaves a removed text of 18 KB in the file's free pages, one of 26 bytes not | measured 2026-12-22 on the mini, macOS 27.3.1 |
+| One PUT whose body had one name of U+0301 and U+0316 in turn took the server 0.3 s with 64 KiB of them, 1.8 s with 128 KiB and more than 12 s with 256 KiB, the square of the length; a name of U+0301 alone, marks in their order, 0.17 s with 4,000 KiB, and one of ASCII 0.02 s | measured 2026-12-24 on Linux, a release build of Swift 6.4.3, before such a body was refused undecoded |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 
 ## Architecture
@@ -138,6 +139,13 @@ is the one on the wire. An id not matching `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-
 `{"error":"id must be a lowercase UUID"}`, and the app's fake server refuses it the same way. Every request body is at
 most 4 MiB; larger is 413, and the rest of it is read before the connection's next request, so that caddy may keep the
 connection.
+
+A request body is JSON in ASCII, as every text the contract has in one is: each byte is from 0x01 to 0x7F, and no
+character is written as a `\u` escape, in a name or a value the contract does not know either. Any other body is 400, with
+words that name the place. The server looks at the bytes before it decodes them, as Swift brings a text to one Unicode
+form to hash or compare it, which takes the square of the length of a run of combining marks (Assumptions). A byte 0x00
+is refused with the rest because a decoder takes a body that has them for UTF-16, in which a mark may have no byte past
+0x7F. `\/`, which the app's encoder writes for the slash of base64, is taken.
 
 No flags: the server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
 deployment's values as constants.

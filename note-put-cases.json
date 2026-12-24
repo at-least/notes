@@ -548,6 +548,20 @@
       "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
       "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "%"},
       "answer": {"status": 400}
+    },
+    {
+      "name": "a field beside the four whose name is not ASCII",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "eA==", "é": 1},
+      "answer": {"status": 400}
+    },
+    {
+      "name": "a field beside the four whose name JSON writes by a \\u escape alone, a control character",
+      "epoch": "e2",
+      "row": {"save_number": 3, "versions": {"e1": 3}, "deleted": false},
+      "put": {"base": {"e1": 3}, "same_as_base": false, "deleted": false, "blob": "eA==", "\u0001": 1},
+      "answer": {"status": 400}
     }
   ]
 }

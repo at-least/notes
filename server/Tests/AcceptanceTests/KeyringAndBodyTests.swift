@@ -158,6 +158,64 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
+/// Every text the contract has in a body is ASCII, and any other could cost the server minutes to compare. A decoder takes
+/// a body with zero bytes for UTF-16, in which each byte of a combining mark may be below 0x80.
+@Test func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async throws {
+  let whole = #""base":{},"same_as_base":false,"deleted":true,"blob":null}"#
+  let wanted =
+    #"the body must be ASCII, each byte from 0x01 to 0x7F, with no character written as a \u escape"#
+  let bodies: [(what: String, body: Data, found: String)] = [
+    ("an accent in a name", Data(#"{"é":1,\#(whole)"#.utf8), "the byte at offset 2 is 0xC3"),
+    ("a mark in a name", Data("{\"\u{301}\":1,\(whole)".utf8), "the byte at offset 2 is 0xCC"),
+    (
+      "an escaped mark in a name", Data(#"{"\u0301":1,\#(whole)"#.utf8),
+      #"a \u escape is at offset 2"#
+    ),
+    ("an escaped letter", Data(#"{"b\u0061se":1,\#(whole)"#.utf8), #"a \u escape is at offset 3"#),
+    (
+      "an escape after an escaped backslash", Data(#"{"\\\u0301":1,\#(whole)"#.utf8),
+      #"a \u escape is at offset 4"#
+    ),
+    (
+      "UTF-16, low byte first",
+      try #require("{\"\u{301}\":1,\(whole)".data(using: .utf16LittleEndian)),
+      "the byte at offset 1 is 0x00"
+    ),
+    (
+      "UTF-16, high byte first",
+      try #require("{\"\u{301}\":1,\(whole)".data(using: .utf16BigEndian)),
+      "the byte at offset 0 is 0x00"
+    ),
+    ("the byte past ASCII", Data(#"{\#(whole)"#.utf8) + [0x80], "the byte at offset 59 is 0x80"),
+  ]
+  try await withServer { s in
+    for path in ["/v1/notes/\(noteA)", "/v1/keyring"] {
+      for (what, body, found) in bodies {
+        let answer = try await s.client.send("PUT", path, body: body)
+        #expect(answer.status == 400, "\(what), \(path): \(answer.status) \(answer.text)")
+        #expect(answer.refusal == "\(wanted), and \(found)", "\(what), \(path): \(answer.text)")
+      }
+    }
+    #expect(try changePage(try await s.client.changes(since: 0)).notes.isEmpty)
+  }
+}
+
+/// The app's JSONEncoder writes a slash of base64 as `\/`. A backslash that is written `\\` escapes no letter after it.
+@Test func aBodyWithTheEscapesThatStandForASCIIIsTaken() async throws {
+  try await withServer { s in
+    let blob = Data([0xFF, 0xFF, 0xFF])
+    for (id, name) in [(noteA, #"a\/b\n\"\t"#), (noteB, #"\\u0301"#), (noteID(1), "\u{7F}")] {
+      let answer = try await s.client.send(
+        "PUT", "/v1/notes/\(id)",
+        body: Data(
+          #"{"\#(name)":1,"base":{},"same_as_base":false,"deleted":false,"blob":"\/\/\/\/"}"#.utf8))
+      #expect(answer.status == 200, "\(name): \(answer.status) \(answer.text)")
+    }
+    let page = try changePage(try await s.client.changes(since: 0))
+    #expect(page.notes.map(\.blob) == [blob, blob, blob])
+  }
+}
+
 @Test func jsonContentType() async throws {
   try await withServer { s in
     for (path, status) in [

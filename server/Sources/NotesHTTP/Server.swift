@@ -156,6 +156,31 @@ private struct KeyringPutBody: Decodable {
   }
 }
 
+/// Why a PUT's body is refused before it is decoded, or nil where it is not: it holds more than ASCII. To decode it Swift
+/// hashes the names in it, and brings each to one Unicode form for that, which takes the square of the length of a run of
+/// combining marks that are not in their order: minutes for one name in a body of the size that is taken (PLAN.md,
+/// Assumptions). A body with bytes of 0 is one that Foundation takes for UTF-16, whose marks may have no byte past 0x7F.
+private func refusalOfMoreThanASCII(in body: ByteBufferView) -> String? {
+  var isAfterBackslash = false
+  for (offset, byte) in body.enumerated() {
+    let found: String
+    if !(0x01...0x7F).contains(byte) {
+      let hex = String(byte, radix: 16, uppercase: true)
+      found = "the byte at offset \(offset) is 0x\(hex.count == 1 ? "0" : "")\(hex)"
+    } else if isAfterBackslash && byte == UInt8(ascii: "u") {
+      found = #"a \u escape is at offset \#(offset - 1)"#
+    } else {
+      // The second of two backslashes is an escaped one and escapes nothing itself
+      isAfterBackslash = !isAfterBackslash && byte == UInt8(ascii: "\\")
+      continue
+    }
+    return
+      #"the body must be ASCII, each byte from 0x01 to 0x7F, with no character written as a \u escape, and "#
+      + found
+  }
+  return nil
+}
+
 /// Why a PUT's body did not decode, in the names its sender wrote.
 private func refusal(of error: any Error) -> String {
   switch error {
@@ -390,19 +415,23 @@ public struct Server: Sendable {
     }
   }
 
-  /// The request's body as `type`, or the refusal of one that is over the limit, unreadable or not of that form.
+  /// The request's body as `type`, or the refusal of one that is over the limit, unreadable, more than ASCII or not of that
+  /// form.
   private func body<Body: Decodable>(of request: Request, as type: Body.Type) async
     -> Result<Body, Refused>
   {
-    await read(request).flatMap { data in
-      Result { try JSONDecoder().decode(type, from: data) }
+    await read(request).flatMap { bytes in
+      if let refusal = refusalOfMoreThanASCII(in: bytes) {
+        return .failure(Refused(reply: .refused(.badRequest, refusal)))
+      }
+      return Result { try JSONDecoder().decode(type, from: Data(bytes)) }
         .mapError { Refused(reply: .refused(.badRequest, refusal(of: $0))) }
     }
   }
 
   /// The request's body, or the refusal of one over the limit or left unread. Reading stops at the first part
   /// past the limit; Hummingbird reads what is left of the body before the connection's next request.
-  private func read(_ request: Request) async -> Result<Data, Refused> {
+  private func read(_ request: Request) async -> Result<ByteBufferView, Refused> {
     var iterator = request.body.makeAsyncIterator()
     var body = ByteBuffer()
     do {
@@ -417,7 +446,7 @@ public struct Server: Sendable {
       return .failure(
         Refused(reply: .refused(.badRequest, "the body could not be read to its end")))
     }
-    return .success(Data(body.readableBytesView))
+    return .success(body.readableBytesView)
   }
 
   private func storeFailed(_ operation: String, _ error: any Error) -> Reply {
