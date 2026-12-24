@@ -885,6 +885,17 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   #expect(try await store.storedNote(id: pulled.id)?.base == v(4))
 }
 
+@Test(.temporaryFolder) func anEditThatLeftNoTextKeepsWhatTheRowHeldInACopy() async throws {
+  let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("typed-to-nothing"))
+  let answer = try await store.writeEdit(
+    id: pulled.id, .plain(""), typedOver: .text("shown"), bringsBack: false, now: 9, timeZone: .gmt)
+  guard case .written(let note, _, replacedIn: let copy?) = answer else {
+    throw DidNot("the edit over another text than the row's ended \(answer)")
+  }
+  #expect(note.text == "")
+  #expect(try await store.note(id: copy)?.text?.hasSuffix("\n\npulled") == true)
+}
+
 @Test(.temporaryFolder) func anEditThatLeavesTheTextTheRowHoldsAlreadyMakesNoCopy() async throws {
   let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("typed-the-same"))
   #expect(

@@ -43,7 +43,8 @@ private let resumeKey = "resume"
 private let epochKey = "epoch"
 private let resyncKey = "resync"
 /// How many puts of one note that got no answer are remembered, the newest. A save forgotten that way is met as another
-/// device's text would be: it costs a conflict copy and no text.
+/// device's text would be: it costs no text but a conflict copy, a plain one where the save was of a text that was locked
+/// since.
 let sentKept = 100
 /// The last revision an app write took: kept apart from the rows, so a removed row's revision is never taken again.
 private let revisionKey = "revision"
@@ -194,7 +195,8 @@ public final class LocalStore: Sendable {
   /// in `timeZone`. What was typed into a plain note does not take another device's lock off it: the text goes into a copy
   /// of its own then, one for all that is typed over that lock. A row that is gone or deleted is there again with the text
   /// where `bringsBack`, which another device's delete and a discard of the empty note ask for, and the person's own delete
-  /// does not. An edit that left no text brings no note back and makes no copy.
+  /// does not. An edit that left no text brings no note back, and is copied nowhere from a note locked elsewhere; over
+  /// another content than the editor showed it is an edit as any other, and that content becomes a copy.
   public func writeEdit(
     id: String, _ typed: TypedText, typedOver: Content, bringsBack: Bool, now: Int,
     timeZone: TimeZone

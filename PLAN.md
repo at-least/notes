@@ -755,7 +755,7 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
 - 409: the decision above. Written, it empties `sent`; one whose write the app's own beat leaves it.
 - What empties `sent` is one of these two; a 400 or a 413 takes out the hash of the blob it refused and no other; any
   other end leaves it, as the server may hold the blob. The newest `sentKept` stay: a save forgotten that way would be
-  met as another device's text, at the cost of a conflict copy.
+  met as another device's text, at the cost of a conflict copy, a plain one where the note was locked since that save.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
   continue with the next note.
 - 400 on one note: mark it failed in memory, show "“<title>” couldn't sync. Copy its text into a new note.", continue
