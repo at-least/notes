@@ -844,6 +844,17 @@ struct Session {
     if change.failure == .serverWithoutTheNotes { change.failure = nil }
   }
 
+  /// Another device changed the password first: what a Lock press or an open said that the record refused meanwhile, and
+  /// that did not say so while this device's own change was out, says it now.
+  mutating func sayWhoWasFirst() {
+    if case .refused(let noteID, .couldNotLock) = seal {
+      seal = .refused(noteID: noteID, failure: .changedElsewhere)
+    }
+    if selected?.locked?.failure == .lockedWithAnotherPassword {
+      selected?.locked?.failure = .changedElsewhere
+    }
+  }
+
   /// Ends what an open of the selected note said, or asked for, before a password change moved it. A note that was locked
   /// again stays so: nothing opens it but its Unlock.
   mutating func endTheLastOpensSentence() {
@@ -951,6 +962,8 @@ final class AppModel {
   /// A password change from the moment its record is sent, which the server can have taken from then on, until each locked
   /// note is moved or named: no view reads it.
   @ObservationIgnored private var changeWrite: Task<Void, Never>?
+  /// Whether a password change is sent whose answer has not landed: no view reads it.
+  @ObservationIgnored private var isChangeUnanswered = false
   /// A password change from its press to its end: no view reads it.
   @ObservationIgnored private var changeAttempt: Task<Void, Never>?
 
@@ -1515,6 +1528,7 @@ final class AppModel {
     }
     guard generation == routeGeneration else { return }
     let kept = KeptCommit(current: current, new: new, notes: rewrapped)
+    isChangeUnanswered = true
     let write = Task {
       await self.sendChange(updated, over: keyring.version, kept, generation)
       changeWrite = nil
@@ -1563,6 +1577,7 @@ final class AppModel {
   /// A form closed while its change ran keeps no failure: nothing would show it, and the next opening starts clean.
   @discardableResult
   private func landChange(_ end: ChangeEnd, _ generation: UInt) -> Bool {
+    isChangeUnanswered = false
     let outcome = Decisions.changeOutcome(end)
     guard
       land(
@@ -1571,6 +1586,7 @@ final class AppModel {
           session.change.isWorking = outcome.isWorking
           session.change.failure = session.change.isShown ? outcome.failure : nil
           session.change.isShown = session.change.isShown && !outcome.closesForm
+          if end == .beaten { session.sayWhoWasFirst() }
         })
     else { return false }
     trigger(outcome.sync, generation)
@@ -2235,10 +2251,9 @@ final class AppModel {
       let isLanded = await act {
         self.finishComposing(in: id)
         if self.hasWaitingEdit(of: id) { return false }
-        // The record refused a password that this device's own change replaced: no other device's change
         let isOvertaken =
           if end == .refused, case .session(let pressed) = password {
-            self.holdsAnotherPassword(than: pressed)
+            self.isAChangeOfThisDevicesOwn(theRefusalOf: pressed)
           } else {
             false
           }
@@ -2481,7 +2496,9 @@ final class AppModel {
       .value
     }
     let keyring = await checkRecord(under: current)
-    land(generation, password: Decisions.passwordAfterCheck(keyring, of: .session(current)))
+    if !isAChangeOfThisDevicesOwn(theRefusalOf: current) {
+      land(generation, password: Decisions.passwordAfterCheck(keyring, of: .session(current)))
+    }
     let change =
       keyring == .opens
       ? await moveOfAnOpenedNote(id, OpenLock(blob: blob, key: key), text, to: current) : nil
@@ -2507,7 +2524,7 @@ final class AppModel {
     if let turn = await turnFromElsewhere(id, than: blob, generation) { return turn }
     switch opened {
     case .success(let (text, key)):
-      // Open under the password from before a change, the note is moved by the change's own commit or settle
+      // Open under the password from before a change, the note is moved or named by the change's own commit or settle
       if password.text != held, holdsAnotherPassword(than: held) { return .moved(to: blob) }
       land(generation) { $0.show(text, openedAs: OpenLock(blob: blob, key: key), for: id) }
       landOpen(.opened, of: id, generation)
@@ -2543,6 +2560,13 @@ final class AppModel {
     return held != password
   }
 
+  /// Whether the record refuses `password`, the session's as it was asked about, for a change of this device's own: the
+  /// session holds another one since, or the server has been sent a change, which it can have taken before the device has
+  /// its answer. Another device's change is then told of by the answer.
+  private func isAChangeOfThisDevicesOwn(theRefusalOf password: String) -> Bool {
+    holdsAnotherPassword(than: password) || isChangeUnanswered
+  }
+
   /// What a try of an open finds at its turn that is not its own: the session gone, or the row gone, unreadable or on
   /// another blob than `blob`. Nil where the row is as it was read.
   private func turnFromElsewhere(
@@ -2576,11 +2600,10 @@ final class AppModel {
 
   private func checkStaleness(of password: String, refusedBy id: String, _ generation: UInt) async {
     let check = await checkRecord(under: password)
-    guard check == .refuses else { return }
+    guard check == .refuses, !isAChangeOfThisDevicesOwn(theRefusalOf: password) else { return }
     land(generation, password: Decisions.passwordAfterCheck(check, of: .session(password))) {
       session in
-      // A session that holds another password by now had it from a change of this device
-      if session.password == nil, session.selected?.id == id,
+      if session.selected?.id == id,
         session.selected?.locked?.failure == .lockedWithAnotherPassword
       {
         session.selected?.locked?.failure = .changedElsewhere

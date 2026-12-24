@@ -6500,6 +6500,114 @@ struct AppModelTests {
     #expect(model.hasVerifiedPassword)
   }
 
+  /// The server has taken the change, and the device does not know it yet.
+  @Test
+  func aLockPressThatEndsBeforeTheAnswerOfThisDevicesChangeTellsOfNoOtherDevice() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "plain")
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+
+    model.pressLock()
+    try await waitUntil("the press's end") {
+      model.lockPress?.isWorking != true
+    }
+    #expect(model.lockSheet == nil)
+    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    #expect(model.hasVerifiedPassword)
+    await line.releaseHeldPut()
+    #expect(await attempt.value)
+    try await locked(model, id: id)
+  }
+
+  /// The answer that this device's change waits for says that another device's came first, and the form is closed.
+  @Test(arguments: [false, true])
+  func theAnswerOfABeatenChangeSaysWhatThePressBeforeItLeftUnsaid(isAnOpen: Bool) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let left = try await leftByAChange(model)
+    let id = isAnOpen ? left.id : try await noted(model, "plain")
+    let masterKey = try #require(try await keychain.masterKey())
+    let theirs = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "theirs 12")
+    await line.beforeNextKeyringPut { try await api.replaceKeyring(with: theirs) }
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await model.changePassword(current: "pw2", new: "pw3") }
+    try await waitUntil("the answer on its way") { await line.heldPutCount == 1 }
+    if isAnOpen {
+      model.select(id)
+      try await waitUntil("the end of the refused open and of its look at the record") {
+        model.detail?.lockedLine?.failure != nil && model.looksLeft == 0
+      }
+      try #require(model.detail?.lockedLine?.failure == .lockedWithAnotherPassword)
+    } else {
+      model.pressLock()
+      try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+      try #require(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
+    }
+
+    await line.releaseHeldPut()
+    await attempt.value
+    #expect(!model.hasVerifiedPassword)
+    if isAnOpen {
+      #expect(model.detail?.lockedLine?.failure == .changedElsewhere)
+    } else {
+      #expect(model.lockPress == LockPress(noteID: id, failure: .changedElsewhere))
+    }
+  }
+
+  /// This device's change has its answer, and still moves the notes as another device changes the password once more.
+  @Test
+  func aLockPressAfterTheAnswerOfThisDevicesChangeTellsOfTheNextOneOnAnotherDevice() async throws {
+    defer { keychain.delete() }
+    let model = try await launched(waits: Self.waitsWithNoSyncAfterAnEdit)
+    _ = try await leftByAChange(model)
+    let id = try await noted(model, "plain")
+    let masterKey = try #require(try await keychain.masterKey())
+    let theirs = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "theirs 12")
+    let release = holdTheActs(of: model)
+    let attempt = Task { await model.changePassword(current: "pw2", new: "pw3") }
+    try await waitUntil("the commit in the acts") { model.actsLeft == 2 }
+    try await api.replaceKeyring(with: theirs)
+    model.pressLock()
+    try await waitUntil("the press's end in the acts") { model.actsLeft == 3 }
+
+    release()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    #expect(model.lockSheet == LockSheet(noteID: id, failure: .changedElsewhere))
+    await attempt.value
+  }
+
+  /// The note's own password opens it and the session's does not: either way the record is asked about the session's.
+  @Test(arguments: [false, true])
+  func anOpenThatEndsBeforeTheAnswerOfThisDevicesChangeTellsOfNoOtherDevice(isTyped: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let left = try await leftByAChange(model)
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw2", new: "pw3") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+
+    model.select(left.id)
+    try await waitUntil("the end of the refused open and of its look at the record") {
+      model.detail?.lockedLine?.failure != nil && model.looksLeft == 0
+    }
+    #expect(model.detail?.lockedLine?.failure == .lockedWithAnotherPassword)
+    #expect(model.hasVerifiedPassword)
+    if isTyped {
+      await model.openLockedNote(id: left.id, password: "another password 12")
+      #expect(model.detail == .copy(text: "sealed elsewhere"))
+      #expect(model.hasVerifiedPassword)
+    }
+    await line.releaseHeldPut()
+    #expect(await attempt.value)
+    #expect(model.hasVerifiedPassword)
+    #expect(model.attentionLine == (isTyped ? nil : .leftNotes(updatedAt: [left.updatedAt])))
+  }
+
   /// The new password is typed for the note while the change to it runs, so the note refuses it, and the look at the record
   /// comes back only once the commit has moved the note.
   @Test

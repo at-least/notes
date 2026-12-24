@@ -939,12 +939,15 @@ device and a note waiting to sync show nothing; they resolve on their own.
   the password it was locked with, under "This note wasn't locked with your current password. Enter the password it was
   locked with.", a later typo in it included. One keyring read runs beside it only to tell whether the session's
   password is stale: a keyring that refuses it drops the session's password and, while the prompt still says the
-  sentence above and the session holds no other password by then, turns it to "Your password was changed on another
-  device. Enter that password to continue."; any other answer changes nothing. A refusal of the session's password by
-  the keyring on a seal is never a typing mistake either: it says the changed-on-another-device sentence, and a Lock
-  press refused that way opens the lock sheet with the sentence and its field while its note is still selected; with the
-  selection moved, the sentence stands as the press's line for its note. A wrong password typed into the lock sheet
-  refuses the typed one alone: the field is emptied and a password the session already holds stays.
+  sentence above, turns it to "Your password was changed on another device. Enter that password to continue."; any other
+  answer changes nothing. A refusal is told as another device's change, here and at a seal, and drops the session's
+  password, here, at a seal and at an open under a typed password, but where it is this device's own: the session holds
+  another password by then, or a change was sent whose answer is still to come, which then says who was first. A refusal
+  of the session's password by the keyring on a seal is never a typing mistake either: it says the
+  changed-on-another-device sentence, and a Lock press refused that way opens the lock sheet with the sentence and its
+  field while its note is still selected; with the selection moved, the sentence stands as the press's line for its
+  note. A wrong password typed into the lock sheet refuses the typed one alone: the field is emptied and a password the
+  session already holds stays.
 - The editor's first line and the Preview's start at one top and left edge, in the same body font: neither view
   keeps an inset of its own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
