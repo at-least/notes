@@ -66,6 +66,8 @@ extension FakeNotesAPI {
   /// The pushes land and the pull after them finds no server.
   public func setPullsDown(_ down: Bool) { self.pullsDown = down }
   public func setChangesWait(_ wait: (@Sendable () async -> Void)?) { self.changesWait = wait }
+  /// Runs as the keyring is asked for, before it is answered.
+  public func setKeyringWait(_ wait: (@Sendable () async -> Void)?) { self.keyringWait = wait }
   public func setPutError(id: String, error: NotesAPIError?) { self.putErrors[id] = error }
   public func setMaxPageSize(_ size: Int) { self.maxPageSize = size }
   public func setMaxPageBytes(_ bytes: Int) { self.maxPageBytes = bytes }

@@ -778,10 +778,11 @@ conditions (living, not waiting, uploaded) are read in the write itself.
 the undecryptable sentence and the line of a sync's conflict copy. A run of a sync is: keyring check (Flows, A server
 without this device's notes), push, then pull, all three on one start of the server (Server contract, Versions): each
 put carries the `epoch` of the run's keyring answer, and each page has to be of it. A 412, or a page of another epoch,
-ends the run before anything more is sent or written, and the sync begins again from the keyring, once: a restart of the
+ends the run before anything more is sent or written, and the sync begins again from the keyring: a restart of the
 server within a sync costs that one more run and is not seen, and a server that opened another database is found by its
-keyring. A second one in the same sync ends it as a problem of the server (Push), as one that gives a new epoch with
-each answer would keep it going for ever. A call while a sync runs waits for it, and one more sync runs for every caller
+keyring. Where the run that began again ends the same way, the sync ends as a problem of the server (Push), as a server
+that gives a new epoch with each answer would keep it going for ever; a restart after a run that ended otherwise is
+met as a first one is. A call while a sync runs waits for it, and one more sync runs for every caller
 that arrived meanwhile, each getting its status: an edit made during a sync is pushed as soon as that sync ends, not at
 the next trigger. A run that leaves something to go up (a note kept over the server's row, one the server lost, a
 conflict copy, whether the push wrote it or the pull) is followed by one more run, once per sync; the last run's status
@@ -866,9 +867,10 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   name it by its edit time, as the undecryptable sentence does: "A locked note last edited <relative date> is too large
   to sync. Shorten it or split it." and "A locked note last edited <relative date> couldn't sync. Copy its text into a
   new note."
-- Network error: end the sync silent; nothing is lost, the next trigger retries — unless the push already refused
-  a note: the too-large or rejected message is shown even when the pull then goes offline, since that note will not
-  sync until the user acts. 5xx or a bad response: end it with "Notes couldn't sync. The
+- Network error: end the sync silent; nothing is lost, the next trigger retries — unless the server already refused
+  a note in this sync: the too-large or rejected message is shown even when the pull, or a later run of the sync, then
+  goes offline, since that note will not sync until the user acts. What a run was refused stands in the runs after it,
+  until the note's next put is answered otherwise or the note waits no more. 5xx or a bad response: end it with "Notes couldn't sync. The
   server had a problem. It will try again.". A 404: "A server of another form" (Flows).
 - Anything else that ends a sync — the store failing on this device, a 400 or 413 outside a note's own upload — ends
   it with "Notes couldn't sync. It will try again." (secondary: the next sync tries the same again). The key reader

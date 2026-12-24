@@ -137,6 +137,11 @@ private let day = 86_400_000
   )
 }
 
+/// A refused note whose id is its title.
+private func refused(_ title: String) -> Refusals.Refused {
+  .init(id: title, name: .titled(title))
+}
+
 private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncStatus)] {
   let keychain =
     "Notes can't read its key in the Keychain. Unlock the device. Notes will try again."
@@ -147,9 +152,9 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
   let couldNot = "Notes couldn't sync. It will try again."
   let tooLarge = SyncStatus.failed("“Big” is too large to sync. Shorten it or split it.")
   let rejected = SyncStatus.failed("“Bad” couldn't sync. Copy its text into a new note.")
-  let big = Refusals(tooLarge: .titled("Big"), rejected: nil)
-  let bad = Refusals(tooLarge: nil, rejected: .titled("Bad"))
-  let both = Refusals(tooLarge: .titled("Big"), rejected: .titled("Bad"))
+  let big = Refusals(tooLarge: refused("Big"))
+  let bad = Refusals(rejected: refused("Bad"))
+  let both = Refusals(tooLarge: refused("Big"), rejected: refused("Bad"))
   let undecryptable = SyncStatus.failed(
     "A note last edited yesterday couldn't be decrypted. Notes stopped syncing.")
   return [
@@ -304,23 +309,39 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
 }
 
 @Test func aRefusalKeepsTheFirstNoteOfItsKindAndLeavesTheOtherKindAlone() {
-  let (big, bad, later) = (
-    RefusedNote.titled("Big"), RefusedNote.titled("Bad"), RefusedNote.locked(editedAt: 9)
-  )
+  let (big, bad, later) = (refused("Big"), refused("Bad"), refused("Later"))
   let both = Refusals(tooLarge: big, rejected: bad)
 
-  #expect(Refusals().refusing(.tooLarge, note: big) == Refusals(tooLarge: big, rejected: nil))
-  #expect(Refusals().refusing(.badRequest, note: bad) == Refusals(tooLarge: nil, rejected: bad))
-  #expect(both.refusing(.tooLarge, note: later) == both)
-  #expect(both.refusing(.badRequest, note: later) == both)
-  #expect(Refusals(rejected: bad).refusing(.tooLarge, note: big) == both)
+  #expect(Refusals().refusing(.tooLarge, big) == Refusals(tooLarge: big))
+  #expect(Refusals().refusing(.badRequest, bad) == Refusals(rejected: bad))
+  #expect(both.refusing(.tooLarge, later) == both)
+  #expect(both.refusing(.badRequest, later) == both)
+  #expect(Refusals(rejected: bad).refusing(.tooLarge, big) == both)
+}
+
+/// A sync puts a note again in each of its runs.
+@Test func aRefusalIsOfTheLastAnswerToItsNoteAndEndsOnceTheNoteWaitsNoMore() {
+  let (big, bad) = (refused("Big"), refused("Bad"))
+  let shortened = Refusals.Refused(id: big.id, name: .titled("Shorter"))
+  let both = Refusals(tooLarge: big, rejected: bad)
+
+  #expect(both.refusing(.tooLarge, shortened) == Refusals(tooLarge: shortened, rejected: bad))
+  #expect(Refusals(tooLarge: big).refusing(.badRequest, big) == Refusals(rejected: big))
+  var refusals = both
+  refusals.forget("Another")
+  #expect(refusals == both)
+  refusals.forget(bad.id)
+  #expect(refusals == Refusals(tooLarge: big))
+  refusals = both
+  refusals.keep(only: [bad.id, "Another"])
+  #expect(refusals == Refusals(rejected: bad))
 }
 
 @Test(arguments: [NotesAPIError.network, .serverError(500), .badResponse, .cancelled])
 func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
   #expect(
-    Refusals(tooLarge: .titled("Big"), rejected: .titled("Bad")).refusing(
-      error, note: .titled("Third")) == nil)
+    Refusals(tooLarge: refused("Big"), rejected: refused("Bad")).refusing(error, refused("Third"))
+      == nil)
 }
 
 @Test func aRefusedNoteIsNamedByItsTitleAndALockedOneByItsEditTime() throws {
@@ -1589,7 +1610,7 @@ func whatTheServerMayHoldIsForgottenAsItAnswers(end: PutEnd, left: [PutBlob]) as
 
   // A page would meet the note again
   await fake.setPullsDown(true)
-  _ = await sync.run()
+  _ = await sync.run(after: Refusals())
 
   let note = try #require(try await store.storedNote(id: id))
   #expect(note.sent.contains(earlier) == left.contains(.earlier))
@@ -2119,7 +2140,7 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
       store: try await openStore(at: tempStoreURL("ruled-out-\(index)")),
       api: AnswersAsGiven(server: fake, page: page), locale: english,
       calendar: Calendar(identifier: .gregorian), now: { testNow }, masterKey: { key })
-    let run = await sync.run()
+    let run = await sync.run(after: Refusals())
     #expect(run.end == .serverProblem)
     #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line) after ") == true)
   }
@@ -2141,7 +2162,7 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
     store: store, api: AnswersAsGiven(server: fake, refusal: row), locale: english,
     calendar: Calendar(identifier: .gregorian), now: { testNow }, masterKey: { key })
 
-  let run = await sync.run()
+  let run = await sync.run(after: Refusals())
   #expect(run.end == .serverProblem)
   let line =
     "a row on versions \(v(1).json) that met note \(id), which waits on base \(v(1).json): that base covers the row, and a row that meets a waiting note is to be one its base does not cover, as the server takes a put on a base that does; look at the server's answer to the put of this note (409), or, where none was refused, at what decided a page's row for a waiting note (SyncDecisions.pullWrites)"
@@ -2192,7 +2213,7 @@ private struct AnswersAsGiven: NotesAPI {
   await fake.placeRow(
     id: id, versions: saved(["e7": 1]), saveNumber: 1, blob: try sealed("from elsewhere", id: id))
 
-  let run = await sync.run()
+  let run = await sync.run(after: Refusals())
   let copy = try #require(try await store.notes().first { $0.id != id })
   #expect(run.copies == [WrittenCopy(noteID: id, met: saved(["e7": 1]), copyID: copy.id)])
 }
@@ -2212,11 +2233,11 @@ private struct AnswersAsGiven: NotesAPI {
     try? await editNote(store, id, to: "typed during the upload", now: 3)
   }
 
-  let beaten = await sync.run()
+  let beaten = await sync.run(after: Refusals())
   #expect(beaten.pushed == 0)
   #expect(beaten.copies == [])
 
-  let landed = await sync.run()
+  let landed = await sync.run(after: Refusals())
   let copy = try #require(try await store.notes().first { $0.id != id })
   #expect(landed.pushed == 1)
   #expect(landed.copies == [WrittenCopy(noteID: id, met: v(2), copyID: copy.id)])

@@ -73,22 +73,46 @@ enum RefusedNote: Equatable {
   }
 }
 
+/// What one sync says of the notes that the server refused, over all its runs: the first of each kind.
 struct Refusals: Equatable {
-  var tooLarge: RefusedNote?
-  var rejected: RefusedNote?
+  struct Refused: Equatable {
+    let id: String
+    let name: RefusedNote
+  }
 
-  func refusing(_ error: NotesAPIError, note: RefusedNote) -> Refusals? {
+  private(set) var tooLarge: Refused?
+  private(set) var rejected: Refused?
+
+  init(tooLarge: Refused? = nil, rejected: Refused? = nil) {
+    (self.tooLarge, self.rejected) = (tooLarge, rejected)
+  }
+
+  /// Nil for an error that is not of the note alone.
+  func refusing(_ error: NotesAPIError, _ note: Refused) -> Refusals? {
+    // An earlier run may have been refused the same note, for the other cause it may be
+    var refused = self
+    refused.forget(note.id)
     switch error {
     case .tooLarge:
-      var refused = self
       refused.tooLarge = refused.tooLarge ?? note
-      return refused
     case .badRequest:
-      var refused = self
       refused.rejected = refused.rejected ?? note
-      return refused
     case .network, .serverError, .badResponse, .otherForm, .cancelled:
       return nil
+    }
+    return refused
+  }
+
+  /// The server answered a put of the note `id` with something else than a refusal of it.
+  mutating func forget(_ id: String) {
+    if tooLarge?.id == id { tooLarge = nil }
+    if rejected?.id == id { rejected = nil }
+  }
+
+  /// A note that waits no more has nothing that is refused.
+  mutating func keep(only waiting: [String]) {
+    for note in [tooLarge, rejected].compactMap({ $0 }) where !waiting.contains(note.id) {
+      forget(note.id)
     }
   }
 }
@@ -116,9 +140,9 @@ extension SyncStatus {
       self = .retrying(SyncMessages.couldNotSync)
     case .offline, nil:
       // Too large wins over rejected: its message tells the user a way out.
-      if let note = refusals.tooLarge {
+      if let note = refusals.tooLarge?.name {
         self = .failed(SyncMessages.tooLarge(note, now: now, locale: locale, calendar: calendar))
-      } else if let note = refusals.rejected {
+      } else if let note = refusals.rejected?.name {
         self = .failed(SyncMessages.rejected(note, now: now, locale: locale, calendar: calendar))
       } else {
         self = .idle

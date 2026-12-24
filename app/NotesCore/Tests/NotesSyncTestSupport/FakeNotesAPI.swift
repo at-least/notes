@@ -13,10 +13,12 @@ public actor FakeNotesAPI: NotesAPI {
   var losesResponseAfterApply = false
   var editDuringPut: (@Sendable (String) async -> Void)?
   var changesWait: (@Sendable () async -> Void)?
+  var keyringWait: (@Sendable () async -> Void)?
   var putErrors: [String: NotesAPIError] = [:]
 
   private var putNoteIDs: [String] = []
   private var changesSinces: [Int] = []
+  private var keyringsAsked = 0
 
   public static let clockStart = 1_700_000_000_000
 
@@ -46,6 +48,8 @@ public actor FakeNotesAPI: NotesAPI {
   }
 
   public func keyring() async throws -> KeyringRead {
+    keyringsAsked += 1
+    await keyringWait?()
     if networkDown { throw NotesAPIError.network }
     return server.keyringRead
   }
@@ -110,6 +114,11 @@ public actor FakeNotesAPI: NotesAPI {
 
   public func changeCalls() -> [Int] {
     changesSinces
+  }
+
+  /// How often the keyring was asked for, answered or not: each run of a sync asks for it once.
+  public func keyringCalls() -> Int {
+    keyringsAsked
   }
 
   private func tick() -> Int {

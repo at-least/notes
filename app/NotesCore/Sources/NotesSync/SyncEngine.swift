@@ -47,16 +47,20 @@ public actor Sync {
   }
 
   private func runUntilNoRerun() async -> SyncStatus {
+    var refusals = Refusals()
     var pushedAgain = false
     var begunAgain = false
     while true {
       needsRerun = false
-      let run = await run()
-      // Once in one sync: a server that gives a new epoch with each answer would keep it going for ever
-      if run.end == .serverStartedAgain, !begunAgain {
+      let run = await run(after: refusals)
+      refusals = run.refusals
+      // Once in a row: a server that gives a new epoch with each answer would keep the sync going for ever
+      let metAnotherStart = run.end == .serverStartedAgain
+      if metAnotherStart, !begunAgain {
         begunAgain = true
         continue
       }
+      begunAgain = metAnotherStart
       if run.leavesSomethingWaiting, !pushedAgain {
         pushedAgain = true
         continue
@@ -68,10 +72,12 @@ public actor Sync {
   /// One run, logged by its record.
   ///
   /// It rests on one read of the keyring, and all it sends or writes is of the server's start that answered it.
-  func run() async -> SyncRun {
+  ///
+  /// `earlier` is what the sync's runs before it were refused: this one may end before it comes to such a note again.
+  func run(after earlier: Refusals) async -> SyncRun {
     let started = ContinuousClock.now
-    var refusals = Refusals()
     var record = SyncRun()
+    record.refusals = earlier
     let end: SyncEnd?
     do {
       let key = try await readMasterKey()
@@ -81,8 +87,7 @@ public actor Sync {
       }
       if let stop = SyncDecisions.keyringCheck(blob: keyring.blob, key: key) { throw stop }
       try await push(
-        key: key, epoch: read.epoch, timeZone: calendar.timeZone, refusals: &refusals,
-        record: &record)
+        key: key, epoch: read.epoch, timeZone: calendar.timeZone, record: &record)
       try await pull(key: key, epoch: read.epoch, timeZone: calendar.timeZone, record: &record)
       end = nil
     } catch let stop as SyncEnd {
@@ -100,7 +105,7 @@ public actor Sync {
     record.end = end
     record.milliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
     record.status = SyncStatus(
-      end: end, refusals: refusals, now: now(), locale: locale, calendar: calendar)
+      end: end, refusals: record.refusals, now: now(), locale: locale, calendar: calendar)
     if end != nil { record.leavesSomethingWaiting = false }
     for line in record.lines {
       logger.log("\(line, privacy: .public)")
@@ -123,10 +128,11 @@ public actor Sync {
   }
 
   private func push(
-    key: SymmetricKey, epoch: String, timeZone: TimeZone, refusals: inout Refusals,
-    record: inout SyncRun
+    key: SymmetricKey, epoch: String, timeZone: TimeZone, record: inout SyncRun
   ) async throws {
-    for id in try await store.waitingNoteIDs() {
+    let waiting = try await store.waitingNoteIDs()
+    record.refusals.keep(only: waiting)
+    for id in waiting {
       // The hash is in the store before the put, as nothing can say afterwards that the server may hold the blob
       let read = try await store.recordSending(of: id) { note in
         try SyncDecisions.wireContent(of: note, key: key)
@@ -136,6 +142,7 @@ public actor Sync {
         let outcome = try await api.putNote(
           id: note.id, base: note.base, sameAsBase: note.waiting == .lost, content: content,
           epoch: epoch)
+        if outcome != .otherEpoch { record.refusals.forget(note.id) }
         // The server took nothing of this put
         if outcome == .otherEpoch, let hash { try await store.forgetSending(hash, of: note.id) }
         let write = try SyncDecisions.answerWrite(
@@ -145,11 +152,14 @@ public actor Sync {
         if landed { record.pushed += 1 }
         if landed { record.note(write) }
       } catch let error as NotesAPIError {
-        guard let refused = refusals.refusing(error, note: RefusedNote(note)) else { throw error }
+        guard
+          let refused = record.refusals.refusing(
+            error, .init(id: note.id, name: RefusedNote(note)))
+        else { throw error }
         logger.log(
           "note \(note.id, privacy: .public) refused by the server: \(String(describing: error), privacy: .public)"
         )
-        refusals = refused
+        record.refusals = refused
         // The server took nothing of this put
         if let hash { try await store.forgetSending(hash, of: note.id) }
       }
@@ -200,6 +210,8 @@ struct SyncRun {
   var pushed = 0
   var pulled = 0
   var copies: [WrittenCopy] = []
+  /// What the server refused, in this run and in those of the sync before it.
+  var refusals = Refusals()
   /// A note the run left waiting on the server's version: it goes up in the same sync, once. False when the run
   /// ended early.
   var leavesSomethingWaiting = false

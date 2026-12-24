@@ -122,6 +122,88 @@ struct ExchangedServerAcceptanceTests {
     #expect(try await mac.texts(lockedUnder: password) == whatBothHaveInTheEnd)
   }
 
+  /// What cuts the sync's last run off before it comes to the note that the server refused.
+  enum Before: CaseIterable {
+    case aStartOfTheServer, aConflictThatLeavesSomethingToSend
+  }
+
+  /// The note goes up no more until the person acts, and no later run of the sync had come to it.
+  @Test(arguments: Before.allCases)
+  func aNoteRefusedInARunIsSaidThoughTheNextRunOfTheSyncFindsNoServer(before: Before)
+    async throws
+  {
+    let (phone, mac) = try await devices()
+    let big = try await phone.write("too much", at: 1)
+    let other = try await phone.write("other", at: 2)
+    for device in [phone, mac] { try await device.syncToIdle() }
+    try await phone.edit(big, to: "far too much", at: 3)
+    try await phone.edit(other, to: "other, typed on", at: 4)
+    if before == .aConflictThatLeavesSomethingToSend {
+      try await mac.edit(other, to: "the Mac's", at: 5)
+      try await mac.syncToIdle()
+    }
+    await fake.setPutError(id: big, error: .tooLarge)
+    let asked = await fake.keyringCalls()
+    switch before {
+    case .aStartOfTheServer:
+      await fake.beforePut(1) { [fake] in
+        await fake.startAgain()
+        await fake.setNetworkDown(true)
+      }
+    case .aConflictThatLeavesSomethingToSend:
+      await fake.setKeyringWait { [fake] in
+        if await fake.keyringCalls() == asked + 2 { await fake.setNetworkDown(true) }
+      }
+    }
+
+    #expect(
+      await phone.sync.syncNow()
+        == .failed("“far too much” is too large to sync. Shorten it or split it."))
+    #expect(await fake.keyringCalls() == asked + 2, "no run came after the one that was refused")
+    #expect(await phone.sync.syncNow() == .idle, "a sync that was refused nothing says so")
+  }
+
+  /// The person shortens the note, or deletes it, while the server is started again.
+  @Test(arguments: [false, true])
+  func aNoteRefusedInARunIsNotSaidOnceTheNextRunFindsNothingToRefuse(isDeleted: Bool) async throws {
+    let (phone, _) = try await devices()
+    let big = try await phone.write("too much", at: 1)
+    _ = try await phone.write("other", at: 2)
+    await fake.setPutError(id: big, error: .tooLarge)
+    await fake.beforePut(1) { [fake] in
+      await fake.startAgain()
+      await fake.setPutError(id: big, error: nil)
+      guard isDeleted else { return }
+      do { try await phone.delete(big, at: 3) } catch { Issue.record(error) }
+    }
+
+    try await phone.syncToIdle()
+    #expect(try await phone.texts() == (isDeleted ? ["other"] : ["other", "too much"]))
+    #expect(try await phone.store.notes().filter(\.isWaiting) == [])
+  }
+
+  /// The second start comes in the run that sends what the conflict left, and a whole run lies between the two.
+  @Test func twoStartsFarApartInOneSyncAreNotSeen() async throws {
+    let (phone, mac) = try await devices()
+    let id = try await phone.write("first", at: 1)
+    for device in [phone, mac] { try await device.syncToIdle() }
+    try await mac.edit(id, to: "the Mac's", at: 2)
+    try await mac.syncToIdle()
+    try await phone.edit(id, to: "the phone's", at: 3)
+    let puts = await fake.putCalls().count
+    // The put that meets the first start, the one that meets the Mac's save, and the one behind that
+    await fake.setEditDuringPut { [fake] _ in
+      if [1, 3].contains(await fake.putCalls().count - puts) { await fake.startAgain() }
+    }
+
+    try await phone.syncToIdle()
+    #expect(await fake.putCalls().count == puts + 5, "the starts did not come where they were to")
+    try await mac.syncToIdle()
+    for device in [phone, mac] {
+      #expect(try await device.texts() == ["copy: the Mac's", "the phone's"])
+    }
+  }
+
   /// Another start before each put: no look at the server holds until the next request.
   @Test func aServerThatStartsAgainBeforeEachPutEndsTheSyncAsAProblemOfItsOwn() async throws {
     let (phone, mac) = try await devices()
