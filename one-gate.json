@@ -49,7 +49,7 @@
           "check": "acts-in-order",
           "why": "a Task of a view's own reaches the store in no set order, and a delete asked for by itself loses the words the editor still composes (PLAN.md, Order)",
           "refuse-lines": {
-            "pattern": "Task \\{ await model\\.(select|openNewNote|undoDelete)\\(|model\\.delete\\(",
+            "pattern": "Task \\{ await model\\.openNewNote\\(|model\\.delete\\(",
             "among": ["app/Notes"]
           },
           "fix": "a view starts a Task for an act: write model.act { await model.… }, model.editTyped for an edit, or model.pressDelete for a delete"

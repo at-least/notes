@@ -75,6 +75,23 @@ private func inFolder(_ work: (String) throws -> Void) throws {
     }
   }
 
+  /// The app is gone by the removal, which so fails.
+  @Test(arguments: [false, true])
+  func aReleaseAppThatCannotBeRemovedIsARefusalBesideTheLooksOwn(isRefused: Bool) throws {
+    try inFolder { folder in
+      let path = "\(folder)/Notes.app"
+      try app(in: path, holding: ["Notes"])
+      let refusal = try #require(throws: Refused.self) {
+        try removing(app: path) { app in
+          try FileManager.default.removeItem(atPath: app)
+          if isRefused { throw Refused("the look's refusal") }
+        }
+      }
+      #expect("\(refusal)".contains("was not removed"))
+      #expect("\(refusal)".contains("the look's refusal") == isRefused)
+    }
+  }
+
   /// An app's Info.plist, as macOS or iOS keeps it, with `host` as its server's.
   private func plist(in folder: String, at path: String, host: String?) throws {
     let file = URL(filePath: "\(folder)/\(path)")

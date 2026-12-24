@@ -39,17 +39,19 @@ func refuseAWrongRelease(
 }
 
 /// Removes the app at `path` once `look` has ended, refused or not: a finished Release app that asks `serverHost` for its
-/// notes is not to lie where a person can start it.
+/// notes is not to lie where a person can start it. One that cannot be removed is a refusal, beside `look`'s own.
 func removing(app path: String, after look: (String) throws -> Void) throws {
-  defer {
-    do {
-      try FileManager.default.removeItem(atPath: path)
-      print("removed the Release build \(path), which asks \(serverHost)")
-    } catch {
-      print("the Release build \(path), which asks \(serverHost), was not removed: \(error)")
-    }
+  let looked = Result { try look(path) }
+  do {
+    try FileManager.default.removeItem(atPath: path)
+  } catch {
+    let left =
+      "the Release build \(path), which asks \(serverHost), was not removed: \(error): remove it by hand: rm -r '\(path)'"
+    if case .failure(let refusal) = looked { throw Refused("\(refusal)\n\(left)") }
+    throw Refused(left)
   }
-  try look(path)
+  print("removed the Release build \(path), which asks \(serverHost)")
+  try looked.get()
 }
 
 /// Refuses an app whose Info.plist does not name `host`, which the build was given.
