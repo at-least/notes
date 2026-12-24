@@ -924,7 +924,7 @@ struct AppModelTests {
     let editedElsewhere = try NotesCrypto.sealLockedNote(
       "edited elsewhere",
       key: NotesCrypto.makeLockedNoteKey(id: left.id, password: "another password 12"))
-    try await api.replaceRow(left.id, with: editedElsewhere, updatedAt: left.updatedAt + 60_000)
+    try await api.saveElsewhere(left.id, blob: editedElsewhere, updatedAt: left.updatedAt + 60_000)
 
     await model.syncNow()
     #expect(
@@ -940,8 +940,8 @@ struct AppModelTests {
     let left = try await leftByAChange(model)
     await model.syncNow()
     let masterKey = try #require(try keychain.masterKey())
-    try await api.replaceRow(
-      left.id, with: NotesCrypto.encryptNote("opened elsewhere", id: left.id, key: masterKey),
+    try await api.saveElsewhere(
+      left.id, blob: NotesCrypto.encryptNote("opened elsewhere", id: left.id, key: masterKey),
       updatedAt: left.updatedAt)
 
     await model.syncNow()
@@ -2618,7 +2618,7 @@ struct AppModelTests {
   private func lockElsewhere(_ id: String, _ text: String) async throws -> Data {
     let blob = try NotesCrypto.sealLockedNote(
       text, key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw"))
-    try await api.replaceRow(id, with: blob, updatedAt: millisecondsSince1970())
+    try await api.saveElsewhere(id, blob: blob, updatedAt: millisecondsSince1970())
     return blob
   }
 
@@ -2693,8 +2693,7 @@ struct AppModelTests {
     await model.delete(try #require(model.selectedNote))
     await model.undoDelete()
     await model.syncNow()
-    let version = try #require(await api.row(id)?.version)
-    _ = try await api.putNote(id: id, baseVersion: version, content: .deleted)
+    try await api.saveElsewhere(id, blob: nil)
     let release = holdTheActs(of: model)
     try type("Ax", into: id, of: model)
     await model.syncNow()
@@ -2729,8 +2728,7 @@ struct AppModelTests {
     case .locked:
       blob = try await lockElsewhere(id, "from elsewhere")
     case .deleted:
-      let version = try #require(await api.row(id)?.version)
-      _ = try await api.putNote(id: id, baseVersion: version, content: .deleted)
+      try await api.saveElsewhere(id, blob: nil)
     }
     let release = holdTheActs(of: model)
     if isTypedBefore { try type("Ax", into: id, of: model) }
@@ -3388,11 +3386,11 @@ struct AppModelTests {
     }
     model.editor = editor
     let key = try #require(try keychain.masterKey())
-    try await api.replaceRow(
-      other, with: NotesCrypto.encryptNote("other, phone", id: other, key: key), updatedAt: 1)
-    try await api.replaceRow(
+    try await api.saveElsewhere(
+      other, blob: NotesCrypto.encryptNote("other, phone", id: other, key: key), updatedAt: 1)
+    try await api.saveElsewhere(
       id,
-      with: isOpenLockedNote
+      blob: isOpenLockedNote
         ? try #require(try await stored(id)?.blob) : NotesCrypto.encryptNote("A", id: id, key: key),
       updatedAt: millisecondsSince1970())
     await model.syncNow()
@@ -3401,8 +3399,7 @@ struct AppModelTests {
 
     let start = Date.now
     if taken == .byAnotherDevicesDelete {
-      let version = try #require(await api.row(id)?.version)
-      _ = try await api.putNote(id: id, baseVersion: version, content: .deleted)
+      try await api.saveElsewhere(id, blob: nil)
     } else {
       _ = try await lockElsewhere(id, "from elsewhere")
     }
@@ -3469,8 +3466,8 @@ struct AppModelTests {
     let sync = Task { await model.syncNow() }
     try await waitUntil("the pull") { await line.heldChangesCount == 1 }
     let key = try #require(try keychain.masterKey())
-    try await api.replaceRow(
-      id, with: NotesCrypto.encryptNote("Ab, phone", id: id, key: key),
+    try await api.saveElsewhere(
+      id, blob: NotesCrypto.encryptNote("Ab, phone", id: id, key: key),
       updatedAt: millisecondsSince1970())
     await line.releaseHeldChanges()
     await sync.value
@@ -3813,14 +3810,14 @@ struct AppModelTests {
     await model.syncNow()
 
     let masterKey = try #require(try keychain.masterKey())
-    try await api.replaceRow(
-      id, with: NotesCrypto.encryptNote("secret", id: id, key: masterKey),
+    try await api.saveElsewhere(
+      id, blob: NotesCrypto.encryptNote("secret", id: id, key: masterKey),
       updatedAt: millisecondsSince1970() + 60_000)
     await model.syncNow()
     try #require(try await stored(id)?.isLocked == false, "the pull did not unlock the row")
-    try await api.replaceRow(
+    try await api.saveElsewhere(
       id,
-      with: NotesCrypto.sealLockedNote(
+      blob: NotesCrypto.sealLockedNote(
         "secret", key: NotesCrypto.makeLockedNoteKey(id: id, password: "pw")),
       updatedAt: millisecondsSince1970() + 120_000)
     await model.syncNow()
@@ -5783,7 +5780,7 @@ struct AppModelTests {
     await model.syncNow()
     let rewrapped = try NotesCrypto.sealLockedNote(
       "sealed elsewhere", key: NotesCrypto.makeLockedNoteKey(id: left.id, password: "pw2"))
-    try await api.replaceRow(left.id, with: rewrapped, updatedAt: left.updatedAt)
+    try await api.saveElsewhere(left.id, blob: rewrapped, updatedAt: left.updatedAt)
 
     await model.syncNow()
     #expect(try await stored(left.id)?.blob == rewrapped, "the pull did not take the rewrap")

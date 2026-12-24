@@ -15,8 +15,8 @@ import Testing
 
   await fake.setNetworkDown(true)
   // Fixed ids so the push order (oldest edit first) differs from the id order.
-  let first = "zzz-oldest-edit"
-  let second = "aaa-newest-edit"
+  let first = "ffffffff-0000-4000-8000-000000000000"
+  let second = "00000000-0000-4000-8000-000000000000"
   try await store.createNote(id: first, text: "first", now: 1)
   try await store.createNote(id: second, text: "second", now: 2)
 
@@ -46,9 +46,8 @@ import Testing
   for index in 0..<5 {
     let id = testID()
     ids.append(id)
-    await fake.overwriteRow(
-      id: id, version: 1, deleted: false,
-      blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
+    await fake.saveElsewhere(
+      id: id, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
   }
 
   #expect(await sync.syncNow() == .idle)
@@ -73,9 +72,8 @@ import Testing
     masterKey: { key })
   for index in 0..<3 {
     let id = testID()
-    await fake.overwriteRow(
-      id: id, version: 1, deleted: false,
-      blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
+    await fake.saveElsewhere(
+      id: id, blob: try NotesCrypto.encryptNote("note \(index)", id: id, key: key))
   }
   #expect(await firstSync.syncNow() == .idle)
   #expect(await fake.changeCalls() == [0, 2])
@@ -198,7 +196,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "original", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
+  await fake.saveElsewhere(id: id, blob: nil)
   _ = try #require(try await store.deleteNote(id: id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
@@ -244,7 +242,7 @@ import Testing
 }
 
 @Test(.temporaryFolder) func aKeychainReadThatFailsStopsTheSyncWithItsOwnMessage() async throws {
-  let fake = FakeNotesAPI(epoch: "epoch-1")
+  let fake = FakeNotesAPI()
   let store = try await openStore(at: tempStoreURL("keychain-unreadable"))
   let sync = Sync(
     store: store, api: fake, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
@@ -424,13 +422,15 @@ import Testing
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
   let (store, sync) = try await makeClient(fake: fake, key: key)
-  try await store.createNote(id: "zebra", text: "zebra", now: 1)
-  try await store.createNote(id: "apple", text: "apple", now: 1)
+  let zebra = "ffffffff-0000-4000-8000-000000000000"
+  let apple = "00000000-0000-4000-8000-000000000000"
+  try await store.createNote(id: zebra, text: "zebra", now: 1)
+  try await store.createNote(id: apple, text: "apple", now: 1)
 
   // Created zebra first, so an order by insertion would give it first in both.
-  #expect(try await store.notes().map(\.id) == ["apple", "zebra"])
+  #expect(try await store.notes().map(\.id) == [apple, zebra])
   #expect(await sync.syncNow() == .idle)
-  #expect(await fake.putCalls() == ["apple", "zebra"])
+  #expect(await fake.putCalls() == [apple, zebra])
 }
 
 @Test(.temporaryFolder) func syncWithoutAUsableKeyStopsBeforeAnyRequest() async throws {
@@ -445,7 +445,7 @@ import Testing
   #expect(await locked.syncNow() == .needsUnlock)
   #expect(await fake.changeCalls().isEmpty)
 
-  let noKeyring = FakeNotesAPI(epoch: "epoch-1")
+  let noKeyring = FakeNotesAPI()
   let freshStore = try await openStore(at: tempStoreURL("fresh-server"))
   let fresh = Sync(
     store: freshStore, api: noKeyring, locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent,
@@ -626,7 +626,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   try await store.createNote(id: id, text: "original", now: 1)
   #expect(await sync.syncNow() == .idle)
 
-  await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
+  await fake.saveElsewhere(id: id, blob: nil)
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
   #expect(await fake.putCalls() == [id])
@@ -642,7 +642,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   #expect(await sync.syncNow() == .idle)
 
   try await editNote(store, id, to: "v3", now: 2)
@@ -1309,7 +1309,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   let id = testID()
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.overwriteRow(id: id, version: 1, deleted: true, blob: nil)
+  await fake.placeRow(id: id, version: 1, blob: nil)
 
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
@@ -1563,7 +1563,7 @@ private final class ConflictsFirst: NotesAPI {
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   _ = try #require(try await store.deleteNote(id: id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
@@ -1584,7 +1584,7 @@ private final class ConflictsFirst: NotesAPI {
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
   let (theirs, _) = try makeLockedNoteData("sealed elsewhere", id: id, password: "lock password 12")
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   _ = try #require(try await store.deleteNote(id: id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
@@ -1619,8 +1619,8 @@ private final class ConflictsFirst: NotesAPI {
   await fake.setKeyring(try makeKeyringData(key: key))
   let (store, sync) = try await makeClient(fake: fake, key: key)
   let id = "0B79EC50-1111-4FBD-8654-4566A6B1A111"
-  await fake.overwriteRow(
-    id: id, version: 1, deleted: false, blob: try NotesCrypto.encryptNote("x", id: id, key: key))
+  await fake.saveElsewhere(
+    id: id, blob: try NotesCrypto.encryptNote("x", id: id, key: key))
 
   _ = await sync.syncNow()
   #expect(try await store.notes().isEmpty, "a row under \(id) was stored")

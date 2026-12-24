@@ -119,7 +119,8 @@ app/
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
                         target); no UI, and one dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests
                         (entry points only), NotesSyncTests, NotesCryptoTests, and NotesSyncTestSupport,
-                        which holds the fake server (FakeNotesAPI)
+                        which holds the fake server (FakeNotesAPI). What either fake answers with is one value,
+                        ServerStandIn, compiled into the test support and into both apps' Debug builds
 ```
 
 ## Server contract

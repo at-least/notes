@@ -59,8 +59,8 @@ func aSyncThatPullsAnotherDevicesLockTakesTheNotesTextOutOfTheStoresFiles() asyn
   #expect(await sync.syncNow() == .idle)
   try #require(try storeFiles(at: url, holding: words) != [], "no file held the text before")
 
-  await server.overwriteRow(
-    id: id, version: 2, deleted: false, blob: try lockedBlob(longText, id: id))
+  await server.saveElsewhere(
+    id: id, blob: try lockedBlob(longText, id: id))
   #expect(await sync.syncNow() == .idle)
 
   #expect(try await store.note(id: id)?.isLocked == true)

@@ -34,6 +34,8 @@ targets:
     platform: iOS
     sources:
       - Notes
+      # What the server does, for the fake one of a Debug build; NotesCore's tests compile it too.
+      - NotesCore/Tests/NotesSyncTestSupport/ServerStandIn.swift
     preBuildScripts:
       - name: The server's host
         path: server-host.sh
@@ -66,6 +68,8 @@ targets:
     platform: macOS
     sources:
       - Notes
+      # What the server does, for the fake one of a Debug build; NotesCore's tests compile it too.
+      - NotesCore/Tests/NotesSyncTestSupport/ServerStandIn.swift
     preBuildScripts:
       - name: The server's host
         path: server-host.sh

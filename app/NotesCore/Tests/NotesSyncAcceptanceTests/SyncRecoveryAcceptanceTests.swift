@@ -17,7 +17,7 @@ import Testing
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   try await editNote(store, id, to: "mine v2", now: 2)
 
   #expect(await sync.syncNow() == .idle)
@@ -71,7 +71,7 @@ import Testing
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 1, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   try await editNote(store, id, to: "mine v2", now: 2)
   await fake.setPutError(id: id, error: .badRequest)
 
@@ -84,7 +84,6 @@ import Testing
   await fake.setPutError(id: id, error: nil)
   #expect(await sync.syncNow() == .idle)
   let row = try #require(await fake.row(id: id))
-  #expect(row.version == 2)
   let blob = try #require(row.blob)
   #expect(try NotesCrypto.decryptNote(blob, id: id, key: key) == "mine v2")
 }
@@ -100,6 +99,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
+  let old = await fake.copy()
   await fake.setLoseResponseAfterApply(true)
   try await editNote(store, id, to: "v2", now: 2)
   #expect(await sync.syncNow() == .idle)
@@ -107,8 +107,7 @@ import Testing
   #expect(await sync.syncNow() == .idle)
   #expect(await fake.row(id: id)?.version == 2)
 
-  let old = try NotesCrypto.encryptNote("v1", id: id, key: key)
-  await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: false, blob: old)])
+  await fake.restore(old)
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
@@ -130,7 +129,7 @@ import Testing
   let id = testID()
   try await store.createNote(id: id, text: "precious", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.replaceEpoch("epoch-restored", rows: [])
+  await fake.restore(await fake.copy(without: id))
 
   #expect(await sync.syncNow() == .idle)
   let row = try #require(
@@ -148,7 +147,7 @@ import Testing
   let (store, sync) = try await makeClient(fake: fake, key: key)
 
   let id = testID()
-  await fake.overwriteRow(id: id, version: 1, deleted: false, blob: Data([0x07, 0x01, 0x02, 0x03]))
+  await fake.saveElsewhere(id: id, blob: Data([0x07, 0x01, 0x02, 0x03]))
 
   let first = await sync.syncNow()
   guard case .failed(let firstMessage) = first else {
@@ -180,7 +179,7 @@ import Testing
   let sealedFor = testID()
   let arrivesAs = testID()
   let blob = try NotesCrypto.encryptNote("another note's text", id: sealedFor, key: key)
-  await fake.overwriteRow(id: arrivesAs, version: 1, deleted: false, blob: blob)
+  await fake.saveElsewhere(id: arrivesAs, blob: blob)
 
   let status = await sync.syncNow()
   guard case .failed(let message) = status else {
@@ -202,7 +201,7 @@ import Testing
 
   let id = testID()
   let (blob, _) = try makeLockedNoteData("secret", id: id, password: "lock password 12")
-  await fake.overwriteRow(id: id, version: 1, deleted: false, blob: blob)
+  await fake.saveElsewhere(id: id, blob: blob)
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
@@ -338,7 +337,7 @@ private final class ChangesDrop: NotesAPI {
   #expect(await fake.row(id: id)?.version == 1)
 
   let (moved, _) = try makeLockedNoteData("moved", id: id, password: "lock password 12")
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: moved)
+  await fake.saveElsewhere(id: id, blob: moved)
   let (resealed, _) = try makeLockedNoteData("secret v2", id: id, password: "lock password 12")
   try await setLockedBlob(store, id, from: seal, blob: resealed, now: 3)
 
@@ -371,7 +370,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
   let (lock, _) = try makeLockedNoteData("locked elsewhere", id: id, password: "lock password 12")
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: lock)
+  await fake.saveElsewhere(id: id, blob: lock)
   let lockedAt = try #require(await fake.row(id: id)).updatedAt
   try await editNote(store, id, to: "mine v2", now: 2)
 
@@ -409,7 +408,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
 
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   _ = try #require(try await store.deleteNote(id: id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
@@ -442,10 +441,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: lostID, text: "precious", now: 2)
   #expect(await sync.syncNow() == .idle)
 
-  let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
-  await fake.replaceEpoch(
-    "epoch-restored",
-    rows: [(id: keptID, version: 1, deleted: false, blob: keptBlob)])
+  await fake.restore(await fake.copy(without: lostID))
   #expect(await sync.syncNow() == .idle)
   #expect(try #require(try await store.note(id: lostID)).isDirty == false)
 
@@ -483,14 +479,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.notes().allSatisfy { !$0.isDirty })
 
-  let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
-  let otherBlob = try NotesCrypto.encryptNote("other", id: otherID, key: key)
-  await fake.replaceEpoch(
-    "epoch-restored",
-    rows: [
-      (id: keptID, version: 2, deleted: false, blob: keptBlob),
-      (id: otherID, version: 2, deleted: false, blob: otherBlob),
-    ])
+  await fake.restore(await fake.copy(without: lostID))
 
   #expect(await sync.syncNow() == .idle)
   #expect(try #require(try await store.note(id: lostID)).isDirty == false)
@@ -538,12 +527,12 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let id = testID()
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
+  let old = await fake.copy()
   try await editNote(store, id, to: "v2", now: 2)
   #expect(await sync.syncNow() == .idle)
   _ = try #require(try await store.deleteNote(id: id, now: 3))
 
-  let old = try NotesCrypto.encryptNote("v1", id: id, key: key)
-  await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: false, blob: old)])
+  await fake.restore(old)
 
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
@@ -594,7 +583,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
 
   await fake.setChangesWait {
     do {
@@ -624,16 +613,14 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let (store, sync) = try await makeClient(fake: fake, key: key)
 
   let id = testID()
-  await fake.overwriteRow(
-    id: id, version: 1, deleted: false,
-    blob: try NotesCrypto.encryptNote("from elsewhere", id: id, key: key))
+  await fake.saveElsewhere(
+    id: id, blob: try NotesCrypto.encryptNote("from elsewhere", id: id, key: key))
   #expect(await sync.syncNow() == .idle)
   let serverRow = try #require(await fake.row(id: id))
   #expect(try await store.note(id: id)?.updatedAt == serverRow.updatedAt)
 
-  await fake.overwriteRow(
-    id: id, version: 2, deleted: false,
-    blob: try NotesCrypto.encryptNote("edited elsewhere", id: id, key: key))
+  await fake.saveElsewhere(
+    id: id, blob: try NotesCrypto.encryptNote("edited elsewhere", id: id, key: key))
   #expect(await sync.syncNow() == .idle)
   let editedRow = try #require(await fake.row(id: id))
   #expect(try await store.note(id: id)?.updatedAt == editedRow.updatedAt)
@@ -688,7 +675,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   try await editNote(store, id, to: "mine v2", now: 2)
   #expect(await sync.syncNow() == .idle)
 
@@ -711,9 +698,8 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let id = testID()
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.overwriteRow(
-    id: id, version: 2, deleted: false,
-    blob: try NotesCrypto.encryptNote("theirs", id: id, key: key))
+  await fake.saveElsewhere(
+    id: id, blob: try NotesCrypto.encryptNote("theirs", id: id, key: key))
   try await editNote(store, id, to: "## Trip **plan** with [maps](https://example.com)", now: 2)
   #expect(await sync.syncNow() == .idle)
 
@@ -731,7 +717,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   let serverEditedAt = try #require(await fake.row(id: id)).updatedAt
   try await editNote(store, id, to: "mine v2", now: 5_000)
   #expect(await sync.syncNow() == .idle)
@@ -750,7 +736,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   _ = try #require(try await store.deleteNote(id: id, now: 2))
 
   #expect(await sync.syncNow() == .idle)
@@ -768,11 +754,13 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let id = testID()
   try await store.createNote(id: id, text: "v1", now: 1)
   #expect(await sync.syncNow() == .idle)
+  await fake.saveElsewhere(id: id, blob: nil)
+  let deleted = await fake.copy()
   let theirs = try NotesCrypto.encryptNote("v2 from elsewhere", id: id, key: key)
-  await fake.overwriteRow(id: id, version: 2, deleted: false, blob: theirs)
+  await fake.saveElsewhere(id: id, blob: theirs)
   #expect(await sync.syncNow() == .idle)
 
-  await fake.replaceEpoch("epoch-restore", rows: [(id: id, version: 1, deleted: true, blob: nil)])
+  await fake.restore(deleted)
 
   #expect(await sync.syncNow() == .idle)
   let note = try #require(try await store.note(id: id))
@@ -800,13 +788,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.notes().allSatisfy { !$0.isDirty })
 
-  let restored = try ids.enumerated().map {
-    (
-      id: $1, version: 1, deleted: false,
-      blob: try NotesCrypto.encryptNote("note \($0)", id: $1, key: key)
-    )
-  }
-  await fake.replaceEpoch("epoch-restored", rows: restored)
+  await fake.restore(await fake.copy())
 
   #expect(await sync.syncNow() == .idle)
   let calls = await fake.changeCalls()
@@ -834,14 +816,11 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   try await store.createNote(id: lostID, text: "precious", now: 2)
   #expect(await sync.syncNow() == .idle)
 
-  let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
-  await fake.replaceEpoch(
-    "epoch-restore-1", rows: [(id: keptID, version: 1, deleted: false, blob: keptBlob)])
+  let withoutKept = await fake.copy(without: keptID)
+  await fake.restore(await fake.copy(without: lostID))
   #expect(await sync.syncNow() == .idle)
 
-  let lostBlob = try NotesCrypto.encryptNote("precious", id: lostID, key: key)
-  await fake.replaceEpoch(
-    "epoch-restore-2", rows: [(id: lostID, version: 1, deleted: false, blob: lostBlob)])
+  await fake.restore(withoutKept)
 
   #expect(await sync.syncNow() == .idle)
   let row = try #require(
@@ -909,16 +888,13 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   #expect(await sync.syncNow() == .idle)
   #expect(await fake.changeCalls() == [0, 1, 2])
 
-  let keptBlob = try NotesCrypto.encryptNote("kept", id: keptID, key: key)
-  await fake.replaceEpoch(
-    "epoch-restore-1", rows: [(id: keptID, version: 1, deleted: false, blob: keptBlob)])
+  let withoutKept = await fake.copy(without: keptID)
+  await fake.restore(await fake.copy(without: lostID))
   #expect(await sync.syncNow() == .idle)
 
   // One page this time, so the sweep that ends it finds the id list the interrupted walk left.
-  let lostBlob = try NotesCrypto.encryptNote("precious", id: lostID, key: key)
   await fake.setMaxPageSize(2)
-  await fake.replaceEpoch(
-    "epoch-restore-2", rows: [(id: lostID, version: 1, deleted: false, blob: lostBlob)])
+  await fake.restore(withoutKept)
 
   #expect(await sync.syncNow() == .idle)
   let row = try #require(
@@ -942,7 +918,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let id = testID()
   try await store.createNote(id: id, text: "mine", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
+  await fake.saveElsewhere(id: id, blob: nil)
   try await editNote(store, id, to: "mine v2", now: 2)
 
   #expect(await sync.syncNow() == .idle)

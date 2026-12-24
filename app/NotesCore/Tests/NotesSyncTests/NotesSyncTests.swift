@@ -544,9 +544,8 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
   let id = testID()
-  await fake.overwriteRow(
-    id: id, version: 1, deleted: false,
-    blob: try sealed("opaque", id: id, under: NotesCrypto.makeMasterKey()))
+  await fake.saveElsewhere(
+    id: id, blob: try sealed("opaque", id: id, under: NotesCrypto.makeMasterKey()))
   // The fake's clock starts at 2023-11-14 22:13 UTC, 06:13 on the 15th at UTC+8: 40 hours on is two calendar days
   // later in UTC and one at UTC+8.
   let now = try #require(await fake.row(id: id)?.updatedAt) + 40 * 3_600_000
@@ -750,8 +749,8 @@ private func makeUnlockedClient() async throws -> (
   let id = testID()
   try await store.createNote(id: id, text: "original", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.overwriteRow(
-    id: id, version: 2, deleted: false, blob: try sealed("server text", id: id))
+  await fake.saveElsewhere(
+    id: id, blob: try sealed("server text", id: id))
   let currentUpdatedAt = try #require(await fake.row(id: id)?.updatedAt)
   try await editNote(store, id, to: "local text", now: 2)
 
@@ -781,7 +780,7 @@ private func makeUnlockedClient() async throws -> (
   let id = testID()
   try await store.createNote(id: id, text: "original", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.overwriteRow(id: id, version: 2, deleted: true, blob: nil)
+  await fake.saveElsewhere(id: id, blob: nil)
   try await editNote(store, id, to: "local text", now: 2)
 
   #expect(await sync.syncNow() == .idle)
@@ -807,8 +806,8 @@ private func makeUnlockedClient() async throws -> (
     masterKey: { key })
   for index in 0..<3 {
     let id = testID()
-    await fake.overwriteRow(
-      id: id, version: 1, deleted: false, blob: try sealed("note \(index)", id: id))
+    await fake.saveElsewhere(
+      id: id, blob: try sealed("note \(index)", id: id))
   }
   #expect(await firstSync.syncNow() == .idle)
   let resumeAfterFirst = try await firstStore.pullPoint().resume
@@ -816,8 +815,8 @@ private func makeUnlockedClient() async throws -> (
 
   let reopened = try await openStore(at: path)
   let lateID = testID()
-  await fake.overwriteRow(
-    id: lateID, version: 1, deleted: false, blob: try sealed("late", id: lateID))
+  await fake.saveElsewhere(
+    id: lateID, blob: try sealed("late", id: lateID))
   let lateSync = Sync(
     store: reopened, api: fake, locale: english, calendar: utcCalendar, now: { testNow },
     masterKey: { key })
@@ -834,15 +833,14 @@ private func makeUnlockedClient() async throws -> (
   let (store, sync, fake) = try await makeUnlockedClient()
   let newerID = testID()
   let lostID = testID()
-  try await store.createNote(id: newerID, text: "v2 text", now: 1)
+  try await store.createNote(id: newerID, text: "old text", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.overwriteRow(
-    id: newerID, version: 2, deleted: false, blob: try sealed("v2 text", id: newerID))
-  try await store.createNote(id: lostID, text: "lost note", now: 2)
+  let old = await fake.copy()
+  try await editNote(store, newerID, to: "v2 text", now: 2)
+  try await store.createNote(id: lostID, text: "lost note", now: 3)
   #expect(await sync.syncNow() == .idle)
 
-  await fake.replaceEpoch(
-    "epoch-2", rows: [(newerID, 1, false, try sealed("old text", id: newerID))])
+  await fake.restore(old)
 
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: newerID)?.text == "v2 text")
@@ -861,9 +859,8 @@ private func makeUnlockedClient() async throws -> (
 @Test(.temporaryFolder) func undecryptableBlobEndsSyncWithoutMovingTheResumePoint() async throws {
   let (store, sync, fake) = try await makeUnlockedClient()
   let id = testID()
-  await fake.overwriteRow(
-    id: id, version: 1, deleted: false,
-    blob: try sealed("opaque", id: id, under: NotesCrypto.makeMasterKey()))
+  await fake.saveElsewhere(
+    id: id, blob: try sealed("opaque", id: id, under: NotesCrypto.makeMasterKey()))
 
   #expect(
     await sync.syncNow()
@@ -877,22 +874,22 @@ private func makeUnlockedClient() async throws -> (
   await fake.setMaxPageSize(1)
   for index in 0..<2 {
     let id = testID()
-    await fake.overwriteRow(
-      id: id, version: 1, deleted: false, blob: try sealed("row \(index)", id: id))
+    await fake.saveElsewhere(
+      id: id, blob: try sealed("row \(index)", id: id))
   }
 
   #expect(await sync.syncNow() == .idle)
-  #expect(try await store.pullPoint() == PullPoint(resume: 2, epoch: "epoch-1", isResyncing: false))
+  #expect(try await store.pullPoint() == PullPoint(resume: 2, epoch: "epoch1", isResyncing: false))
 }
 
 @Test(.temporaryFolder) func anOrdinaryPageMovesTheResumePointAndLeavesNoWalkPending() async throws
 {
   let (store, sync, fake) = try await makeUnlockedClient()
   let id = testID()
-  await fake.overwriteRow(id: id, version: 1, deleted: false, blob: try sealed("pulled", id: id))
+  await fake.saveElsewhere(id: id, blob: try sealed("pulled", id: id))
 
   #expect(await sync.syncNow() == .idle)
-  #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: false))
+  #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch1", isResyncing: false))
 }
 
 @Test(.temporaryFolder) func aServerProblemFailsTheSyncAndKeepsTheNoteDirty() async throws {
@@ -924,8 +921,8 @@ private func makeUnlockedClient() async throws -> (
 @Test(.temporaryFolder) func thePushUploadsOldestEditFirst() async throws {
   let (store, sync, fake) = try await makeUnlockedClient()
   // The ids sort against the edit order, so an order by id alone uploads the newer note first.
-  let older = "b"
-  let newer = "a"
+  let older = "bbbbbbbb-0000-4000-8000-000000000000"
+  let newer = "aaaaaaaa-0000-4000-8000-000000000000"
   try await store.createNote(id: older, text: "older", now: 1)
   try await store.createNote(id: newer, text: "newer", now: 2)
 
@@ -935,11 +932,13 @@ private func makeUnlockedClient() async throws -> (
 
 @Test(.temporaryFolder) func notesWithOneEditTimeArePushedByTheirID() async throws {
   let (store, sync, fake) = try await makeUnlockedClient()
-  try await store.createNote(id: "b", text: "second", now: 1)
-  try await store.createNote(id: "a", text: "first", now: 1)
+  let first = "aaaaaaaa-0000-4000-8000-000000000000"
+  let second = "bbbbbbbb-0000-4000-8000-000000000000"
+  try await store.createNote(id: second, text: "second", now: 1)
+  try await store.createNote(id: first, text: "first", now: 1)
 
   #expect(await sync.syncNow() == .idle)
-  #expect(await fake.putCalls() == ["a", "b"])
+  #expect(await fake.putCalls() == [first, second])
 }
 
 @Test(.temporaryFolder) func aKeyringSealedForAnotherKeyEndsTheSyncAsNeedingUnlock() async throws {
@@ -1044,12 +1043,11 @@ private actor EditsArrivingAPI: NotesAPI {
   }
 
   func putNote(id: String, baseVersion: Int, content: NoteContent) async throws -> PutNoteOutcome {
-    if let row = await fake.row(id: id) {
+    if await fake.row(id: id) != nil {
       arrived += 1
       let text = arrived % 2 == 0 ? "server one" : "server two"
-      await fake.overwriteRow(
-        id: id, version: row.version + 1, deleted: false,
-        blob: try NotesCrypto.encryptNote(text, id: id, key: key))
+      await fake.saveElsewhere(
+        id: id, blob: try NotesCrypto.encryptNote(text, id: id, key: key))
     }
     return try await fake.putNote(id: id, baseVersion: baseVersion, content: content)
   }
@@ -1763,14 +1761,14 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
         NoteWrite(id: other, read: nil, edit: server, copy: nil),
         NoteWrite(id: colliding, read: nil, edit: server, copy: nil),
       ],
-      resume: 9, epoch: "epoch-1", resync: .started(ids: [other]))
+      resume: 9, epoch: "epoch1", resync: .started(ids: [other]))
   }
   #expect(try await store.note(id: other) == nil)
   #expect(try await store.note(id: colliding)?.text == "typed")
   #expect(try await store.pullPoint() == PullPoint(resume: 0, epoch: nil, isResyncing: false))
 
-  try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-1", resync: .none)
-  #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: false))
+  try await store.writePullPage(writes: [], resume: 1, epoch: "epoch1", resync: .none)
+  #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch1", isResyncing: false))
 }
 
 @Test(.temporaryFolder) func aPageReadsTheRowsItNamesWithTheirRevisions() async throws {
@@ -1804,7 +1802,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   try await store.createNote(id: neverUploaded, text: "new", now: 3)
 
   try await store.writePullPage(
-    writes: [], resume: 4, epoch: "epoch-2", resync: .ended(ids: [returned]))
+    writes: [], resume: 4, epoch: "epoch2", resync: .ended(ids: [returned]))
 
   let lostNote = try #require(try await store.note(id: lost))
   #expect(lostNote.base == 0)
@@ -1818,7 +1816,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   #expect(deletedNote.isDeleted)
   #expect(deletedNote.base == 1)
   #expect(try await store.note(id: neverUploaded)?.base == 0)
-  #expect(try await store.pullPoint() == PullPoint(resume: 4, epoch: "epoch-2", isResyncing: false))
+  #expect(try await store.pullPoint() == PullPoint(resume: 4, epoch: "epoch2", isResyncing: false))
 }
 
 @Test(.temporaryFolder) func aOnePageWalkAfterAnInterruptedOneSweepsAgainstItsOwnIds() async throws
@@ -1827,15 +1825,15 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   let lost = try await uploadedNote(store, "lost")
 
   try await store.writePullPage(
-    writes: [], resume: 1, epoch: "epoch-1", resync: .started(ids: [lost]))
-  #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-1", isResyncing: true))
+    writes: [], resume: 1, epoch: "epoch1", resync: .started(ids: [lost]))
+  #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch1", isResyncing: true))
 
   try await store.writePullPage(
-    writes: [], resume: 1, epoch: "epoch-2", resync: .startedAndEnded(ids: []))
+    writes: [], resume: 1, epoch: "epoch2", resync: .startedAndEnded(ids: []))
   let note = try #require(try await store.note(id: lost))
   #expect(note.base == 0)
   #expect(note.isDirty)
-  #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch-2", isResyncing: false))
+  #expect(try await store.pullPoint() == PullPoint(resume: 1, epoch: "epoch2", isResyncing: false))
 }
 
 @Test(.temporaryFolder) func aOnePageWalkKeepsTheNotesItsPageReturned() async throws {
@@ -1843,7 +1841,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   let returned = try await uploadedNote(store, "returned")
 
   try await store.writePullPage(
-    writes: [], resume: 1, epoch: "epoch-2", resync: .startedAndEnded(ids: [returned]))
+    writes: [], resume: 1, epoch: "epoch2", resync: .startedAndEnded(ids: [returned]))
   let note = try #require(try await store.note(id: returned))
   #expect(note.base == 1)
   #expect(note.isDirty == false)
@@ -1853,10 +1851,10 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   let store = try await openStore(at: tempStoreURL("walk-ids"))
   let returned = try await uploadedNote(store, "returned")
 
-  try await store.writePullPage(writes: [], resume: 1, epoch: "epoch-2", resync: .started(ids: []))
+  try await store.writePullPage(writes: [], resume: 1, epoch: "epoch2", resync: .started(ids: []))
   try await store.writePullPage(
-    writes: [], resume: 2, epoch: "epoch-2", resync: .continued(ids: [returned]))
-  try await store.writePullPage(writes: [], resume: 3, epoch: "epoch-2", resync: .ended(ids: []))
+    writes: [], resume: 2, epoch: "epoch2", resync: .continued(ids: [returned]))
+  try await store.writePullPage(writes: [], resume: 3, epoch: "epoch2", resync: .ended(ids: []))
   let note = try #require(try await store.note(id: returned))
   #expect(note.base == 1)
   #expect(note.isDirty == false)
@@ -1867,9 +1865,9 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   let lost = try await uploadedNote(store, "lost")
 
   try await store.writePullPage(
-    writes: [], resume: 1, epoch: "epoch-2", resync: .started(ids: [lost]))
+    writes: [], resume: 1, epoch: "epoch2", resync: .started(ids: [lost]))
   try await store.writePullPage(
-    writes: [], resume: 1, epoch: "epoch-3", resync: .startedAndEnded(ids: []))
+    writes: [], resume: 1, epoch: "epoch3", resync: .startedAndEnded(ids: []))
   let note = try #require(try await store.note(id: lost))
   #expect(note.base == 0)
   #expect(note.isDirty)
@@ -2051,7 +2049,7 @@ private let preLockingNotes = """
       INSERT INTO notes VALUES ('m', NULL, 0, 2, 3, 3, 200, 1, X'0201020304');
       INSERT INTO notes VALUES ('t', 'old text', 1, 4, 6, 5, 300, 0, NULL);
       INSERT INTO sync_state VALUES ('cursor', '42');
-      INSERT INTO sync_state VALUES ('epoch', 'epoch-9');
+      INSERT INTO sync_state VALUES ('epoch', 'epoch9');
       """)
   let store = try await openStore(at: url)
 
@@ -2067,7 +2065,7 @@ private let preLockingNotes = """
   #expect(tombstone.text == nil)
   #expect(tombstone.isDirty)
   #expect(
-    try await store.pullPoint() == PullPoint(resume: 42, epoch: "epoch-9", isResyncing: false))
+    try await store.pullPoint() == PullPoint(resume: 42, epoch: "epoch9", isResyncing: false))
   #expect(try await fileUserVersion(url) == 1)
 }
 
@@ -2173,8 +2171,8 @@ private let preLockingNotes = """
   let id = testID()
   try await store.createNote(id: id, text: "first", now: 1)
   #expect(await sync.syncNow() == .idle)
-  await fake.overwriteRow(
-    id: id, version: 2, deleted: false, blob: try sealed("from elsewhere", id: id))
+  await fake.saveElsewhere(
+    id: id, blob: try sealed("from elsewhere", id: id))
   try await editNote(store, id, to: "mine", now: 2)
   await fake.setEditDuringPut { put in
     guard put == id, await (try? store.note(id: id))??.text == "mine" else { return }

@@ -16,6 +16,7 @@ private func inFolder(_ work: (String) throws -> Void) throws {
   private static let program = "Contents/MacOS/Notes"
   private let uiTestTexts = [
     "-uitest-temp-store", "no password was set up for the UI test", "fake-server-changes-served",
+    "two rows of the stand-in for the server hold one seq",
   ]
 
   /// An app's folder whose `file` holds `texts` between bytes that are no text.

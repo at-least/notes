@@ -2,54 +2,30 @@ public import Foundation
 public import NotesAPI
 
 public actor FakeNotesAPI: NotesAPI {
-  public struct Row: Sendable {
-    public var version: Int
-    var seq: Int
-    public var isDeleted: Bool
-    public var blob: Data?
-    public var updatedAt: Int
-  }
-
-  private(set) var notes: [String: Row] = [:]
-  private var keyringVersion = 0
-  private var keyringBlob: Data?
-  var epoch: String
-  private var clock: Int
-  var maxPageSize = 500
+  private var server = ServerStandIn()
+  private var clock = clockStart
+  var maxPageSize = ServerStandIn.pageSize
   var networkDown = false
+  var pullsDown = false
   var losesResponseAfterApply = false
   var editDuringPut: (@Sendable (String) async -> Void)?
   var changesWait: (@Sendable () async -> Void)?
   var putErrors: [String: NotesAPIError] = [:]
 
-  private var nextSeq = 0
   private var putNoteIDs: [String] = []
   private var changesSinces: [Int] = []
 
   public static let clockStart = 1_700_000_000_000
 
-  public init(epoch: String = "epoch-1") {
-    self.epoch = epoch
-    self.clock = Self.clockStart
-  }
+  public init() {}
 
   public func changes(since: Int) async throws -> ChangesResponse {
-    if networkDown { throw NotesAPIError.network }
+    if networkDown || pullsDown { throw NotesAPIError.network }
     changesSinces.append(since)
     await changesWait?()
     // URLSession answers a request of a cancelled task with URLError.cancelled, which the client reads as this.
     if Task.isCancelled { throw NotesAPIError.cancelled }
-    let matching =
-      notes
-      .filter { $0.value.seq > since }
-      .sorted { $0.value.seq < $1.value.seq }
-    let page = matching.prefix(maxPageSize)
-    return ChangesResponse(
-      epoch: epoch,
-      notes: page.map { noteRow($0.key, $0.value) },
-      next: page.last?.value.seq ?? since,
-      hasMore: page.count == maxPageSize
-    )
+    return server.changes(since: since, pageSize: maxPageSize)
   }
 
   public func putNote(id: String, baseVersion: Int, content: NoteContent) async throws
@@ -59,76 +35,55 @@ public actor FakeNotesAPI: NotesAPI {
     putNoteIDs.append(id)
     if let forced = putErrors[id] { throw forced }
     await editDuringPut?(id)
-    let existing = notes[id]
-    if let existing, existing.version != baseVersion {
-      return .conflict(current: noteRow(id, existing))
-    }
-    if existing == nil, baseVersion != 0 {
-      return .conflict(current: nil)
-    }
-    let blob: Data?
-    let deleted: Bool
-    switch content {
-    case .live(let uploaded):
-      blob = uploaded
-      deleted = false
-    case .deleted:
-      blob = nil
-      deleted = true
-    }
-    let version = (existing?.version ?? 0) + 1
-    nextSeq += 1
-    notes[id] = Row(
-      version: version, seq: nextSeq, isDeleted: deleted, blob: blob, updatedAt: tick())
-    if losesResponseAfterApply {
-      throw NotesAPIError.network
-    }
-    return .applied(version: version)
+    let outcome = try server.putNote(
+      id: id, baseVersion: baseVersion, content: content, now: tick())
+    if losesResponseAfterApply, case .applied = outcome { throw NotesAPIError.network }
+    return outcome
   }
 
   public func keyring() async throws -> KeyringState {
     if networkDown { throw NotesAPIError.network }
-    guard let blob = keyringBlob else { return .absent }
-    return .present(KeyringResponse(version: keyringVersion, blob: blob))
+    return server.keyring
   }
 
   public func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
     if networkDown { throw NotesAPIError.network }
-    if keyringBlob != nil, keyringVersion != baseVersion {
-      return .conflict
-    }
-    if keyringBlob == nil, baseVersion != 0 {
-      throw NotesAPIError.badRequest
-    }
-    keyringVersion = baseVersion + 1
-    keyringBlob = blob
-    return .applied
+    return try server.putKeyring(baseVersion: baseVersion, blob: blob)
   }
 
   public func setKeyring(_ blob: Data) {
-    keyringBlob = blob
-    keyringVersion = 1
+    server.setKeyring(blob)
   }
 
-  public func row(id: String) -> Row? {
-    notes[id]
+  public func row(id: String) -> ServerStandIn.Row? {
+    server.notes[id]
   }
 
-  public func overwriteRow(id: String, version: Int, deleted: Bool, blob: Data?) {
-    nextSeq += 1
-    notes[id] = Row(
-      version: version, seq: nextSeq, isDeleted: deleted, blob: blob, updatedAt: tick())
+  /// Another device's save, made from the row that stands: its blob, or nil for its delete.
+  public func saveElsewhere(id: String, blob: Data?) {
+    server.saveElsewhere(id: id, blob: blob, now: tick())
   }
 
-  public func replaceEpoch(
-    _ newEpoch: String, rows: [(id: String, version: Int, deleted: Bool, blob: Data?)]
-  ) {
-    epoch = newEpoch
-    notes = [:]
-    nextSeq = 0
-    for row in rows {
-      overwriteRow(id: row.id, version: row.version, deleted: row.deleted, blob: row.blob)
-    }
+  public func placeRow(id: String, version: Int, blob: Data?) {
+    server.place(id: id, version: version, blob: blob, now: tick())
+  }
+
+  /// The server's database as it stands, for `restore`; `id`, where given, is a note first saved after the copy.
+  public func copy(without id: String? = nil) -> ServerStandIn.Copy {
+    server.copy(without: id)
+  }
+
+  public func restore(_ copy: ServerStandIn.Copy) {
+    server.restore(copy)
+  }
+
+  /// The server begins again with an empty database, so with no keyring either.
+  public func empty() {
+    server.empty()
+  }
+
+  public func startAgain() {
+    server.startAgain()
   }
 
   public func putCalls() -> [String] {
@@ -142,13 +97,6 @@ public actor FakeNotesAPI: NotesAPI {
   private func tick() -> Int {
     clock += 1
     return clock
-  }
-
-  private func noteRow(_ id: String, _ row: Row) -> NoteRow {
-    NoteRow(
-      id: id, version: row.version,
-      content: row.blob.map(NoteContent.live) ?? .deleted, updatedAt: row.updatedAt
-    )
   }
 }
 

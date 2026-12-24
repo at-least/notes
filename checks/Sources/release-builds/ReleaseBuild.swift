@@ -1,11 +1,13 @@
 import Foundation
 import ProcessRunner
 
-/// A text of each thing in app/Notes that only a UI test is to reach: its flags (UITestHooks.swift), the password set up
-/// for it (UITestPasswordSetUp.swift) and the fake server (FakeServerAPI.swift). Swift keeps a literal of 15 bytes or
-/// fewer in the code and not as text in the file, so each is to stand in a literal longer than that.
+/// A text of each thing in the app that only a UI test is to reach: its flags (UITestHooks.swift), the password set up
+/// for it (UITestPasswordSetUp.swift), the fake server (FakeServerAPI.swift) and what it answers with (NotesCore's
+/// ServerStandIn.swift). Swift keeps a literal of 15 bytes or fewer in the code and not as text in the file, so each is
+/// to stand in a literal longer than that.
 private let uiTestTexts = [
   "-uitest-", "no password was set up for the UI test", "fake-server-changes-served",
+  "two rows of the stand-in for the server hold one seq",
 ]
 
 /// Given to xcodebuild for the Release builds here: the real host is in a file of the user's machines

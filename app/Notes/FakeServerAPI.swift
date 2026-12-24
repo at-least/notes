@@ -5,32 +5,39 @@ import NotesCrypto
 import NotesSync
 
 #if DEBUG
+  /// The server in the app's own process, for the UI tests and the app's unit tests: `ServerStandIn` answers, and this
+  /// keeps it in a file that a test reads and rewrites.
   actor FakeServerAPI: NotesAPI {
-    private var changesPageSize = 500
+    private var changesPageSize = ServerStandIn.pageSize
 
-    struct Row: Codable {
-      var version: Int
-      var seq: Int
-      var isDeleted: Bool
-      var blob: Data?
-      var updatedAt: Int
-
-      enum CodingKeys: String, CodingKey {
-        case version, seq, blob, updatedAt
-        case isDeleted = "deleted"
-      }
-    }
-
+    /// The file: the server's fields, and beside them what a UI test's rewrite asks for, which the real server has not.
     private struct State: Codable {
-      var notes: [String: Row] = [:]
-      var keyringVersion = 0
-      var keyringBlob: Data?
-      var nextSeq = 0
-      // The three fields below are written by a UI test's rewrite of the file; the real server has none.
-
+      var server = ServerStandIn()
       var holdKeyringRead = false
       var holdKeyringPut = false
       var edits: [String: String] = [:]
+
+      enum CodingKeys: String, CodingKey {
+        case holdKeyringRead, holdKeyringPut, edits
+      }
+
+      init() {}
+
+      init(from decoder: any Decoder) throws {
+        server = try ServerStandIn(from: decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        holdKeyringRead = try container.decode(Bool.self, forKey: .holdKeyringRead)
+        holdKeyringPut = try container.decode(Bool.self, forKey: .holdKeyringPut)
+        edits = try container.decode([String: String].self, forKey: .edits)
+      }
+
+      func encode(to encoder: any Encoder) throws {
+        try server.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(holdKeyringRead, forKey: .holdKeyringRead)
+        try container.encode(holdKeyringPut, forKey: .holdKeyringPut)
+        try container.encode(edits, forKey: .edits)
+      }
     }
 
     private var state = State()
@@ -104,94 +111,47 @@ import NotesSync
     func changes(since: Int) throws -> ChangesResponse {
       try reloadIfRewritten()
       try applyEdits()
-      let matching = state.notes
-        .filter { $0.value.seq > since }
-        .sorted { $0.value.seq < $1.value.seq }
-      let page = matching.prefix(changesPageSize)
-      let next = page.last?.value.seq ?? since
+      let page = state.server.changes(since: since, pageSize: changesPageSize)
       // A UI test reads the served seq to know a pull carried its row to the app.
-      try Data(String(next).utf8).write(to: servedMarkerURL, options: .atomic)
-      return ChangesResponse(
-        epoch: "epoch-ui",
-        notes: page.map { noteRow(id: $0.key, row: $0.value) },
-        next: next,
-        hasMore: page.count == changesPageSize
-      )
+      try Data(String(page.next).utf8).write(to: servedMarkerURL, options: .atomic)
+      return page
     }
 
     private func applyEdits() throws {
       guard !state.edits.isEmpty else { return }
       guard let key = try masterKey() else { throw NotesAPIError.badResponse }
       for (id, text) in state.edits.sorted(by: { $0.key < $1.key }) {
-        guard var row = state.notes[id] else {
+        guard state.server.notes[id] != nil else {
           fatalError("the edit scripted for \(id) names no row the server holds")
         }
-        row.blob = try NotesCrypto.encryptNote(text, id: id, key: key)
-        row.version += 1
-        state.nextSeq += 1
-        row.seq = state.nextSeq
-        row.updatedAt = millisecondsSince1970()
-        state.notes[id] = row
+        state.server.saveElsewhere(
+          id: id, blob: try NotesCrypto.encryptNote(text, id: id, key: key),
+          now: millisecondsSince1970())
       }
       state.edits = [:]
       try save()
     }
 
     func putNote(id: String, baseVersion: Int, content: NoteContent) throws -> PutNoteOutcome {
-      // The server's id pattern (`isLowercaseUUID` in NotesHTTP): another id is its 400 "id must be a lowercase UUID", which the
-      // client reads as badRequest.
-      guard id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil
-      else {
-        throw NotesAPIError.badRequest
-      }
       try reloadIfRewritten()
-      let existing = state.notes[id]
-      if let existing, existing.version != baseVersion {
-        return .conflict(current: noteRow(id: id, row: existing))
-      }
-      if existing == nil, baseVersion != 0 {
-        return .conflict(current: nil)
-      }
-      let blob: Data?
-      let isDeleted: Bool
-      switch content {
-      case .live(let data):
-        blob = data
-        isDeleted = false
-      case .deleted:
-        blob = nil
-        isDeleted = true
-      }
-      let version = (existing?.version ?? 0) + 1
-      state.nextSeq += 1
-      state.notes[id] = Row(
-        version: version, seq: state.nextSeq, isDeleted: isDeleted, blob: blob,
-        updatedAt: millisecondsSince1970()
-      )
-      try save()
-      return .applied(version: version)
+      let outcome = try state.server.putNote(
+        id: id, baseVersion: baseVersion, content: content, now: millisecondsSince1970())
+      if case .applied = outcome { try save() }
+      return outcome
     }
 
     func keyring() async throws -> KeyringState {
       try reloadIfRewritten()
       try await waitOutHold(\.holdKeyringRead, marker: readHeldMarkerURL)
-      guard let blob = state.keyringBlob else { return .absent }
-      return .present(KeyringResponse(version: state.keyringVersion, blob: blob))
+      return state.server.keyring
     }
 
     func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
       try reloadIfRewritten()
       try await waitOutHold(\.holdKeyringPut, marker: putHeldMarkerURL)
-      if state.keyringBlob != nil, state.keyringVersion != baseVersion {
-        return .conflict
-      }
-      if state.keyringBlob == nil, baseVersion != 0 {
-        throw NotesAPIError.badRequest
-      }
-      state.keyringVersion = baseVersion + 1
-      state.keyringBlob = blob
-      try save()
-      return .applied
+      let outcome = try state.server.putKeyring(baseVersion: baseVersion, blob: blob)
+      if case .applied = outcome { try save() }
+      return outcome
     }
 
     /// Keeps a keyring call waiting while the test's hold stands, its marker telling the test so.
@@ -215,38 +175,26 @@ import NotesSync
     }
 
     func replaceKeyring(with blob: Data) throws {
-      state.keyringVersion += 1
-      state.keyringBlob = blob
+      state.server.setKeyring(blob)
       try save()
     }
 
     func removeKeyring() throws {
-      state.keyringBlob = nil
+      state.server.setKeyring(nil)
       try save()
     }
 
-    func replaceRow(_ id: String, with blob: Data, updatedAt: Int) throws {
-      guard var row = state.notes[id] else {
-        fatalError("no row \(id) stands on the server to replace")
+    /// Another device's save of the row that stands: its blob, or nil for its delete.
+    func saveElsewhere(_ id: String, blob: Data?, updatedAt: Int = millisecondsSince1970()) throws {
+      guard state.server.notes[id] != nil else {
+        fatalError("no row \(id) stands on the server for another device to save")
       }
-      row.blob = blob
-      row.version += 1
-      state.nextSeq += 1
-      row.seq = state.nextSeq
-      row.updatedAt = updatedAt
-      state.notes[id] = row
+      state.server.saveElsewhere(id: id, blob: blob, now: updatedAt)
       try save()
     }
 
-    func row(_ id: String) -> Row? {
-      state.notes[id]
-    }
-
-    private func noteRow(id: String, row: Row) -> NoteRow {
-      NoteRow(
-        id: id, version: row.version,
-        content: row.blob.map(NoteContent.live) ?? .deleted, updatedAt: row.updatedAt
-      )
+    func row(_ id: String) -> ServerStandIn.Row? {
+      state.server.notes[id]
     }
   }
 #endif

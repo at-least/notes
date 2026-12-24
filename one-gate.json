@@ -213,6 +213,7 @@
             "app/NotesCore/Package.swift",
             "app/NotesCore/Package.resolved",
             "app/NotesCore/Sources",
+            "app/NotesCore/Tests/NotesSyncTestSupport/ServerStandIn.swift",
             "checks/Package.swift",
             "checks/Package.resolved",
             "checks/Sources"
@@ -239,6 +240,7 @@
             "app/NotesCore/Package.swift",
             "app/NotesCore/Package.resolved",
             "app/NotesCore/Sources",
+            "app/NotesCore/Tests/NotesSyncTestSupport/ServerStandIn.swift",
             "app/NotesTests",
             "app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"
           ]
@@ -262,6 +264,7 @@
             "app/NotesCore/Package.swift",
             "app/NotesCore/Package.resolved",
             "app/NotesCore/Sources",
+            "app/NotesCore/Tests/NotesSyncTestSupport/ServerStandIn.swift",
             "app/UITests"
           ]
         }
