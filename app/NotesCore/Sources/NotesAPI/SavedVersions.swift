@@ -49,7 +49,7 @@ public struct SavedVersions: Codable, Equatable, Sendable {
   }
 
   /// One line of JSON, its keys sorted: what the device's file holds and its log says. Two of them are compared as values,
-  /// as the order is the encoder's.
+  /// as the order is the encoder's, but for `{}`, which has one spelling.
   public var json: String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys

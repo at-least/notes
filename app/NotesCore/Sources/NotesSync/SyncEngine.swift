@@ -79,6 +79,9 @@ public actor Sync {
     } catch let error as NotesAPIError {
       record.failure = String(describing: error)
       end = SyncEnd(error)
+    } catch let answer as RuledOutAnswer {
+      record.failure = String(describing: answer)
+      end = .serverProblem
     } catch {
       record.failure = String(describing: error)
       end = .cantSync
@@ -148,8 +151,9 @@ public actor Sync {
       case .refetchFromZero:
         since = 0
         continue
-      case .badResponse:
-        throw NotesAPIError.badResponse
+      case .doesNotGoOn:
+        throw RuledOutAnswer.pageThatDoesNotGoOn(
+          since: since, next: page.next, hasMore: page.hasMore)
       case .apply(let walkPage):
         walk = walkPage
       }

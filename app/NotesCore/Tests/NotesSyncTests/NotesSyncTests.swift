@@ -70,10 +70,10 @@ private let settled = PullPoint(resume: 5, epoch: "e1", isWalking: false)
 @Test func aPageThatStandsStillIsRefusedOnlyWhereItSaysThatMoreFollows() {
   #expect(
     SyncDecisions.plan(for: page(epoch: "e1", next: 0, more: true), since: 0, point: nil)
-      == .badResponse)
+      == .doesNotGoOn)
   #expect(
     SyncDecisions.plan(for: page(epoch: "e1", next: 1, more: true), since: 1, point: afterFirstPage)
-      == .badResponse)
+      == .doesNotGoOn)
   #expect(
     SyncDecisions.plan(for: page(epoch: "e1", next: 2, more: true), since: 1, point: afterFirstPage)
       == .apply(WalkPage(ids: ["a"], isFirst: false, isLast: false)))
@@ -88,11 +88,11 @@ private let settled = PullPoint(resume: 5, epoch: "e1", isWalking: false)
     for point in [settled, afterFirstPage] {
       #expect(
         SyncDecisions.plan(for: page(epoch: "e1", next: 4, more: more), since: 5, point: point)
-          == .badResponse)
+          == .doesNotGoOn)
     }
     #expect(
       SyncDecisions.plan(for: page(epoch: "e2", next: -1, more: more), since: 0, point: settled)
-        == .badResponse)
+        == .doesNotGoOn)
   }
 }
 
@@ -1236,7 +1236,7 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
   let id = testID()
   try await store.createNote(id: id, text: "typed", now: 1)
   let blobs = (0...sentKept).map { Data("\($0)".utf8) }
-  for blob in blobs { try await store.readToSend(id) { _ in .live(blob) } }
+  for blob in blobs { _ = try await store.readToSend(id) { _ in .live(blob) } }
   #expect(
     try await store.storedNote(id: id)?.sent == blobs.dropFirst().map { SentHash(of: $0) })
 }
@@ -1971,6 +1971,54 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
     try await editNote(store, id, to: "typed", now: 2)
   }
   #expect(try await store.storedNote(id: id)?.text == "v1")
+}
+
+/// Which note or point it was cannot be asked of the server afterwards.
+@Test(.temporaryFolder) func anAnswerTheContractRulesOutIsInTheRunsLineWithWhatShowsIt()
+  async throws
+{
+  let id = testID()
+  let row = NoteRow(id: id, versions: v(1), content: .deleted, updatedAt: 5)
+  let pages = [
+    ("a page that names note \(id) twice", [row, row], 1, false),
+    ("a page asked from 0 that ends at -1, without more to come", [], -1, false),
+    ("a page asked from 0 that ends at 0, with more to come", [], 0, true),
+  ]
+  for (index, (line, notes, next, hasMore)) in pages.enumerated() {
+    let page = ChangesResponse(epoch: "e1", notes: notes, next: next, hasMore: hasMore)
+    let fake = FakeNotesAPI()
+    await fake.setKeyring(try makeKeyringData(key: key))
+    let sync = Sync(
+      store: try await openStore(at: tempStoreURL("ruled-out-\(index)")),
+      api: AnswersEachPageAlike(server: fake, page: page), locale: english,
+      calendar: Calendar(identifier: .gregorian), now: { testNow }, masterKey: { key })
+    let run = await sync.run()
+    #expect(run.end == .serverProblem)
+    #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line) after ") == true)
+  }
+  #expect(
+    String(describing: RuledOutAnswer.refusalOfACoveringBase(note: id, base: v(2), row: v(1)))
+      == "a refused put of note \(id) whose base \(v(2).json) covers the row's versions \(v(1).json)"
+  )
+}
+
+private struct AnswersEachPageAlike: NotesAPI {
+  let server: FakeNotesAPI
+  let page: ChangesResponse
+
+  func changes(since: Int) async throws -> ChangesResponse { page }
+
+  func putNote(id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent)
+    async throws -> PutNoteOutcome
+  {
+    try await server.putNote(id: id, base: base, sameAsBase: sameAsBase, content: content)
+  }
+
+  func keyring() async throws -> KeyringState { try await server.keyring() }
+
+  func putKeyring(baseVersion: Int, blob: Data) async throws -> PutKeyringOutcome {
+    try await server.putKeyring(baseVersion: baseVersion, blob: blob)
+  }
 }
 
 @Test(.temporaryFolder) func aConflictCopyThatAPullMadeIsInTheRunsRecord() async throws {

@@ -629,8 +629,9 @@ an edit does that meets another device's at a push (Push, the table):
   brings the note back. So is a note discarded on
   this device as empty and typed into since (left and selected again, its discard had its turn after): a tombstone of it
   holds the text again on the version it stands on.
-- The edit left no text, and its row is locked or gone: it brings nothing back and makes no copy, and a copy that holds
-  what was typed before keeps it. The log says so.
+- The edit left no text, and its row is gone, or was typed into plain and is locked: it brings nothing back and makes no
+  copy, and a copy that holds what was typed before keeps it. The log says so. An open locked note that is emptied over
+  another device's blob is an edit as any other: it takes the empty text, and the blob is the copy's.
 - The person deleted the note on this device (`Session.deletedHere`): nothing is written, and the log says why, as for
   every typed text that is not written.
 
@@ -679,9 +680,10 @@ versions do not say whether it was made from the text that was deleted.
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
 next sync handles it. This is the only protection against sync overwriting typing, so it applies to every rule below.
-Four writes are not guarded by `revision`, and none touches content: an accepted push whose guard refused it, and the
-answer that shows this device's own save, move `base` alone on a row still on the sent base (Push); a refused blob's
-hash is taken out of `sent`; and the resync sweep's conditions (living, not waiting, uploaded) are read in the write
+Five writes are not guarded by `revision`, and none touches content: an accepted push whose guard refused it, and the
+answer that shows this device's own save, move `base` alone on a row still on the sent base (Push); the hash of a blob
+about to go up is written into `sent` by the transaction that reads the note, and a refused blob's is taken out; and the
+resync sweep's conditions (living, not waiting, uploaded) are read in the write
 itself. A page is decided inside the transaction that writes it, so no write of the app's comes between: a note it put
 there while the page was on its way meets the row.
 
@@ -738,11 +740,14 @@ meet as any two texts, the note goes on with the older one, and the newer one, m
 The table never makes a loop: a conflict copy is a new note with an empty base, which the server accepts, and what it
 leaves waiting is pushed again in the same sync, once (one more conflict in that push waits for the next sync). A row is
 opened only when its content is taken or compared. A 409's `current` and a page's rows are read under the id this device
-asked for: a 409 whose `current` names another note, and a page that names one twice, are bad responses.
+asked for: a 409 whose `current` names another note, and a page that names one twice, are bad responses. Two texts are the
+same as Swift's `String` compares them: a character spelled in two ways makes no copy, and what the server has stays.
 
 **Push**: the snapshot is the waiting notes' ids: those with an empty base first, then the oldest edit first (ties by
 id). So a conflict copy is on the server before the note it was made from replaces its text there, however the sync
-ends, but for a copy the server refuses, most often as too large with the line that heads it. Such a copy may never go
+ends, but for a copy that an edit makes while the push runs, which goes up with the next run (the text it holds is in it
+on this device and in the server's `revisions` until then), and one the server refuses, most often as too large with the
+line that heads it. Such a copy may never go
 up, so it does not hold its note back: the text is then in that copy on this device alone, which the sentence of a 413
 names, and in the server's `revisions`. Each row is read again right before its own request, in one transaction
 that encrypts it (a locked note's stored bytes, under the master key as a text) and writes the blob's hash into `sent`,
@@ -753,7 +758,7 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   waits, and so does a note whose delete went up and was undone meanwhile: left on the sent base, its next push would
   meet this device's own upload.
 - 409: the decision above. Written, it empties `sent`; one whose write the app's own beat leaves it.
-- What empties `sent` is one of these two; a 400 or a 413 takes out the hash of the blob it refused and no other; any
+- What empties `sent` is one of these two, or a page's row decided for a note with an empty base; a 400 or a 413 takes out the hash of the blob it refused and no other; any
   other end leaves it, as the server may hold the blob. The newest `sentKept` stay: a save forgotten that way would be
   met as another device's text, at the cost of a conflict copy, a plain one where the note was locked since that save.
 - 413 on one note: mark it failed in memory, show "“<title>” is too large to sync. Shorten it or split it.",
@@ -1088,7 +1093,8 @@ What is kept, and the query that reads it:
   `curl -fsS http://127.0.0.1:8790/healthz` (`ok`), or `curl exit <status>` when it failed.
   `ssh boss cat .local/state/notes/deploys.tsv`
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
-  run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id
+  run (its end with the cause: which keyring a server without this device's notes has, the API error with its HTTP
+  status, an answer that the contract rules out with the versions or the points that show it, an undecryptable row's id
   and versions; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy a sync wrote.
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, an open that
   did not open, a lost session. `store`: each store refusal with the store's error (a value a row holds is left

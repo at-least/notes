@@ -264,7 +264,7 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
 @Test func aRefusedPutThatNamesAnotherNoteIsABadAnswer() throws {
   let other = "bbbbbbbb-0000-4000-8000-000000000000"
   let named = NoteRow(id: other, versions: newer, content: .deleted, updatedAt: 55)
-  #expect(throws: NotesAPIError.badResponse) {
+  #expect(throws: RuledOutAnswer.rowOfAnotherNote(asked: noteID, named: other)) {
     try answered(note(), .conflict(current: named))
   }
 }
@@ -281,7 +281,10 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
   for read in reads {
     for versions in [base, older] {
       for content in [there, .deleted, .live(sent)] {
-        #expect(throws: NotesAPIError.badResponse, "\(read.waiting) met \(versions.json)") {
+        #expect(
+          throws: RuledOutAnswer.refusalOfACoveringBase(
+            note: noteID, base: read.base, row: versions), "\(read.waiting)"
+        ) {
           try answered(read, .conflict(current: row(versions, content)))
         }
       }
@@ -358,7 +361,7 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
 /// Each row is decided against the note as it was read, which a second row of it would not find.
 @Test func aPageThatNamesANoteTwiceIsAProblemOfTheServer() throws {
   for local in [[], [note(.no)]] {
-    #expect(throws: SyncEnd.serverProblem) {
+    #expect(throws: RuledOutAnswer.pageNamingANoteTwice(note: noteID)) {
       try pulled(local, row(newer, sealed("v3")), row(saved(["e1": 2, "e2": 4]), sealed("v4")))
     }
   }

@@ -939,9 +939,12 @@ func aWalkOverPagesThatEndEarlyAndAnEmptyLastOneTakesEveryNoteAndPutsTheLostOneB
   #expect(await fake.changeCalls().count - asked == pages)
   #expect(try await fresh.texts() == ["first", "second", "third"])
 
+  let putBefore = await fake.putCalls().count
   try await mac.syncToIdle()
   #expect(try await mac.texts() == ["first", "lost", "second", "third"])
-  #expect(await fake.row(id: lost) != nil, "the lost note is not on the server again")
+  #expect(
+    await fake.putCalls().dropFirst(putBefore) == [lost],
+    "a note of a later page was taken for lost, or the lost one was not put back")
   try await fresh.syncToIdle()
   #expect(try await fresh.texts() == ["first", "lost", "second", "third"])
 }

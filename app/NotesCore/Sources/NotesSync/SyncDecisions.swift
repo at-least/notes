@@ -78,10 +78,34 @@ struct WalkPage: Equatable, Sendable {
   let isLast: Bool
 }
 
+/// An answer of the server that the contract rules out, with what its line in the log shows of it.
+enum RuledOutAnswer: Error, Equatable {
+  case rowOfAnotherNote(asked: String, named: String)
+  /// The server takes a put whose base covers its row.
+  case refusalOfACoveringBase(note: String, base: SavedVersions, row: SavedVersions)
+  case pageNamingANoteTwice(note: String)
+  /// The page ends behind the point it was asked from, or on it while it says that more follow.
+  case pageThatDoesNotGoOn(since: Int, next: Int, hasMore: Bool)
+}
+
+extension RuledOutAnswer: CustomStringConvertible {
+  var description: String {
+    switch self {
+    case .rowOfAnotherNote(let asked, let named):
+      "a refused put of note \(asked) answered with the row of note \(named)"
+    case .refusalOfACoveringBase(let note, let base, let row):
+      "a refused put of note \(note) whose base \(base.json) covers the row's versions \(row.json)"
+    case .pageNamingANoteTwice(let note):
+      "a page that names note \(note) twice"
+    case .pageThatDoesNotGoOn(let since, let next, let hasMore):
+      "a page asked from \(since) that ends at \(next), \(hasMore ? "with" : "without") more to come"
+    }
+  }
+}
+
 enum PagePlan: Equatable {
   case refetchFromZero
-  /// The page ends behind the point it was asked from, or on it while it says that more follow.
-  case badResponse
+  case doesNotGoOn
   case apply(WalkPage?)
 }
 
@@ -123,8 +147,12 @@ enum SyncDecisions {
     case .conflict(let current):
       // The id is in the authenticated data of what the row holds, and is never the server's to say. And the server takes a
       // put whose base covers the row
-      guard current.id == sent.id, !sent.base.covers(current.versions) else {
-        throw NotesAPIError.badResponse
+      guard current.id == sent.id else {
+        throw RuledOutAnswer.rowOfAnotherNote(asked: sent.id, named: current.id)
+      }
+      guard !sent.base.covers(current.versions) else {
+        throw RuledOutAnswer.refusalOfACoveringBase(
+          note: sent.id, base: sent.base, row: current.versions)
       }
       return try write(ofWaiting: sent, row: current, key: key, timeZone: timeZone, newID: newID)
     }
@@ -237,11 +265,14 @@ enum SyncDecisions {
   static func pullWrites(
     local: [String: StoredNote], rows: [NoteRow], key: SymmetricKey, timeZone: TimeZone,
     newID: () -> String
-  ) throws(SyncEnd) -> [NoteWrite] {
-    // Each row is decided against the note as it was read, which a second row of it would not find
-    guard Set(rows.map(\.id)).count == rows.count else { throw .serverProblem }
+  ) throws -> [NoteWrite] {
     var writes: [NoteWrite] = []
+    var named: Set<String> = []
     for row in rows {
+      // Each row is decided against the note as it was read, which a second row of it would not find
+      guard named.insert(row.id).inserted else {
+        throw RuledOutAnswer.pageNamingANoteTwice(note: row.id)
+      }
       guard let read = local[row.id] else {
         guard case .live(let blob) = row.content else { continue }
         writes.append(
@@ -279,7 +310,7 @@ enum SyncDecisions {
   static func plan(for page: ChangesResponse, since: Int, point: PullPoint?) -> PagePlan {
     let beginsWalk = page.epoch != point?.epoch
     if beginsWalk && since != 0 { return .refetchFromZero }
-    if page.next < since || (page.hasMore && page.next == since) { return .badResponse }
+    if page.next < since || (page.hasMore && page.next == since) { return .doesNotGoOn }
     guard beginsWalk || point?.isWalking == true else { return .apply(nil) }
     return .apply(
       WalkPage(ids: page.notes.map(\.id), isFirst: beginsWalk, isLast: !page.hasMore))

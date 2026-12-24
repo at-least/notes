@@ -363,7 +363,6 @@ public final class LocalStore: Sendable {
   ///
   /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store. Read before,
   /// the note could be typed into since and be left to the next run, and one that is to go up after it would go first.
-  @discardableResult
   func readToSend(_ id: String, seal: @Sendable (StoredNote) throws -> NoteContent) async throws
     -> (note: StoredNote, content: NoteContent, hash: SentHash?)?
   {
