@@ -57,8 +57,8 @@ These are settled; do not reopen them in code or in questions.
 
 Not installed (since 2026-12-14, on the owner's word): the unit, the binary, the Caddy site and the dataset are gone
 from boss, and the NAS no longer pulls the database. Nothing is carried over: the last copy of the database, on the NAS
-at `/vault/db/notes/notes.db`, is the owner's to delete. The design above is what an install builds again: a dataset or
-folder for the database, the unit and the Caddy site back in dotfiles, then `scripts/deploy.sh`.
+at `/vault/db/notes/notes.db`, is the owner's to delete. The design above is what an install builds again, by the
+numbered steps in Stages, 2. Deploy, and in their order.
 ```
 
 - The server stores opaque blobs plus the metadata it serves: id, versions, deleted, updated_at, and two numbers of its
@@ -881,25 +881,34 @@ a change whose tree is recorded is merged on that record.
    app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it: left at
    its setup screen, its `PUT /v1/keyring` with `base_version` 0 would set the account's password on a server that has
    none yet.
-   At the install the folder `/srv/db/notes` is made on boss, owned by `newlix`, whom the service runs as, and `newlix`
-   makes the database in it, once, before the first deploy, as no start makes one: with the file that deploy will install,
-   `folder=$(mktemp -d) && one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database`. A start
-   that finds none later says so and ends (Schema). The database is then looked for, and once found it is put in place as
-   one that goes back is, below; `make-new-database` is no way out of that.
+   An install is these steps, in this order, on boss and as `newlix`, whom the service runs as:
+   1. The dataset for the database is made and mounted at `/srv/db`, and the NAS's hourly zrepl pull of it is set up
+      (dotfiles `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). boss has no pool for it any more,
+      where it was `rpool/db` (seen 2026-12-22). The next step waits until `findmnt /srv/db` names the dataset: mounted
+      later, it would cover the folder and the database made below, and the next start would find none.
+   2. The folder of the database: `sudo install -d -o newlix /srv/db/notes`.
+   3. `notes.service`, a unit in dotfiles `debian/boss/services/system/` (`User = newlix`), and a block for the host of
+      `NOTES_SERVER_HOST` in dotfiles `debian/boss/Caddyfile` are put in place. The unit is enabled and not started: the
+      program it starts comes with step 6, and the database with step 5.
+   4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted: `one-gate test
+      --all`. It keeps the file that steps 5 and 6 take, for that commit and on this machine alone, so the checkout stays at
+      that commit until step 6 is done, and a pass of GitHub's or of another machine's does not do.
+   5. In the same checkout the database is made, with the file that step 6 installs, as no start makes one:
+      `folder=$(mktemp -d) && { one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database; rm -r "$folder"; }`.
+      It is done once the line `made a new, empty database at /srv/db/notes/notes.db` is there; the temporary folder goes
+      either way.
+   6. In the same checkout: `scripts/deploy.sh`. Its last line says that the commit is deployed, or at which step it failed.
+   7. Gate: from the mini, `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
+      `systemctl is-active notes` on boss prints `active`.
+
+   A later deploy is steps 4 and 6 alone. A start that finds no database says so and ends (Schema). The database is then
+   looked for, and once found it is put in place as one that goes back is, below; `make-new-database` is no way out of that.
+
    What is deployed is the very file that the gate tested: the step `release` of `one-gate.json` builds it, a static binary
-   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. A run of
-   `one-gate test --all` keeps it for the commit it was built from, on the machine it ran on, so one is run on boss before a
-   deploy: GitHub's run keeps nothing that boss could take. `scripts/deploy.sh` on boss then takes it with
-   `one-gate shipped`, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the server does
-   not answer or its `listening` line names another commit. `notes.service` is a unit in dotfiles
-   `debian/boss/services/system/` (`User = newlix`); a block for the host of `NOTES_SERVER_HOST` is in dotfiles
-   `debian/boss/Caddyfile`. The database's
-   backup was the NAS's hourly zrepl pull of the dataset it lay on, `rpool/db` at `/srv/db`. boss has no such pool any
-   more (seen 2026-12-22): an install makes a dataset at `/srv/db` and its pull (dotfiles
-   `debian/boss/etc/zrepl/zrepl.yml` and `debian/nas/etc/zrepl/zrepl.yml`). Gate: from the mini,
-   `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
-   `systemctl is-active notes` on boss prints `active`. Since 2026-12-14 nothing is installed (the owner had it
-   removed), so this gate applies when notes is installed again.
+   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. `scripts/deploy.sh`
+   takes it with `one-gate shipped`, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the
+   server does not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had
+   it removed).
 
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
    Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
