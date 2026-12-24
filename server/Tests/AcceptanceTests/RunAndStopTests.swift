@@ -83,7 +83,7 @@ func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
 
 private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }
 
-/// Of this suite's own harness: the test is cancelled once the program runs and before it has said its port.
+/// Of this suite's own harness: the test is cancelled once the program runs, whether that has said its port by then or not.
 @Test func aProgramWhoseStartIsCancelledIsEnded() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
@@ -126,6 +126,26 @@ private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }
     #expect(throws: DidNot.self, "a server still listens on \(port)") {
       try RawConnection(host: "127.0.0.1", port: port).end()
     }
+  }
+}
+
+/// The hold waits for the writer, which the one around it has, and is cancelled: it is to end once it had the writer.
+@Test(.timeLimit(.minutes(1)))
+func aHoldOfTheWriterCancelledBeforeItHadItEnds() async throws {
+  try await withServer { served in
+    var cancelled: Task<Void, any Error>?
+    try await withTheWriterHeld(of: served) { _ in
+      let hold = Task {
+        try await withTheWriterHeld(of: served) { _ in
+          Issue.record("the test ran, though it was cancelled")
+        }
+      }
+      hold.cancel()
+      cancelled = hold
+    }
+    let hold = try #require(cancelled)
+    await #expect(throws: CancellationError.self) { try await hold.value }
+    #expect(try await served.client.putNote(id: noteA, base: [:], blob: blobOf("x")).status == 200)
   }
 }
 

@@ -50,6 +50,8 @@ struct ServerProgram: Sendable {
     do {
       await started(process.processIdentifier)
       let port = try await port(saidIn: parts)
+      // What the program said before the cancellation is read all the same
+      try Task.checkCancellation()
       let program = ServerProgram(
         client: Client(baseURL: try #require(URL(string: "http://127.0.0.1:\(port)"))),
         process: process, ending: ending, input: input.fileHandleForWriting)

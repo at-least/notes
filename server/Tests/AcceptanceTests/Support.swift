@@ -451,7 +451,10 @@ func withTheWriterHeld(
       try await test { end.signal() }
       break
     }
+    // Where this task was cancelled first, no `test` ran, and the holder is still to have the writer
+    end.signal()
     try await held.value
+    try Task.checkCancellation()
   } catch {
     await holder.close()
     throw error
