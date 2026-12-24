@@ -412,7 +412,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
 @Test func serveStampsMillisecondsAndAFreshEpochPerStart() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    let epoch1 = try await withServer(database: path) { s in
+    let epoch1 = try await withServer(newDatabase: path) { s in
       let before = wallClock()
       #expect(
         try await s.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200, "create"
@@ -433,7 +433,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
 @Test func twoServersOnOneDatabaseAnswerEveryWrite() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { first in
+    try await withServer(newDatabase: path) { first in
       try await withServer(database: path) { second in
         let servers = [first, second]
         let bodies = createBodies(32)
@@ -465,7 +465,7 @@ func ofPutsOfOneNoteFromOneBaseSentSideBySideOneLands() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let puts = PutsReached()
-    try await withServer(database: path, now: puts.clock) { first in
+    try await withServer(newDatabase: path, now: puts.clock) { first in
       try await withServer(database: path, now: puts.clock) { second in
         let texts = (0..<8).map { blobOf("text \($0)") }
         var answers: [(text: Data, answer: Answer)] = []

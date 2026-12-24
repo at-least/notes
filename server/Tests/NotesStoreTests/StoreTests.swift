@@ -31,7 +31,7 @@ private struct NotWritten: Error, CustomStringConvertible {
 private func withStore(_ test: (_ store: Store, _ path: String) async throws -> Void) async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withStore(at: path) { store in try await test(store, path) }
+    try await withStore(onANewDatabaseAt: path) { store in try await test(store, path) }
   }
 }
 

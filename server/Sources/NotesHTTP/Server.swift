@@ -536,14 +536,35 @@ public struct ConnectionBounds: Sendable {
     longestIdle: .seconds(900), most: 64, longestStop: .seconds(30))
 }
 
+/// The address and the port a server was to listen on could not be had.
+struct CannotListen: Error, CustomStringConvertible {
+  let host: String
+  let port: Int
+  let cause: any Error
+
+  var description: String {
+    "cannot listen on \(host):\(port): \(cause). `sudo ss -ltnp 'sport = :\(port)'` names the program that has the port, "
+      + "where one has it, and `ip address` the addresses this machine has"
+  }
+}
+
 /// The framework's server, which a stop that took its longest time cancels: it then closes its connections.
 private struct BoundedByItsStop: Service {
   let server: any Service
+  let host: String
+  let port: Int
   let longestStop: Duration
   let log: Logger
 
   func run() async throws {
-    try await server.run()
+    do {
+      try await server.run()
+    } catch let error as IOError {
+      // What fails once it listens it logs and does not throw
+      throw CannotListen(host: host, port: port, cause: error)
+    } catch let error as SocketAddressError.UnknownHost {
+      throw CannotListen(host: host, port: port, cause: error)
+    }
     if Task.isCancelled {
       log.warning(
         "the run was cancelled with requests unanswered, as a stop does after \(longestStop): their connections were closed"
@@ -610,7 +631,8 @@ public func listen(
   }
   var configuration = ServiceGroupConfiguration(
     services: [
-      BoundedByItsStop(server: responder, longestStop: bounds.longestStop, log: logger)
+      BoundedByItsStop(
+        server: responder, host: host, port: port, longestStop: bounds.longestStop, log: logger)
     ],
     gracefulShutdownSignals: signals, logger: logger)
   configuration.maximumGracefulShutdownDuration = bounds.longestStop

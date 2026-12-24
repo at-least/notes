@@ -48,43 +48,138 @@ private func opening(of path: String) async throws -> (refusal: String?, isFileA
   return (refusal, try Data(contentsOf: file) == before)
 }
 
-/// A database that is not where it was looked for shows by the line: that server answers, and has no notes.
-@Test(arguments: ["no file", "a file of no bytes", "a database with nothing in it"])
-func aStartThatMakesANewDatabaseSaysSoInOneLineWithItsPath(from what: String) async throws {
+/// Every file of `folder`, by its name, with its bytes.
+private func files(in folder: URL) throws -> [String: Data] {
+  try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    .reduce(into: [:]) { $0[$1.lastPathComponent] = try Data(contentsOf: $1) }
+}
+
+/// Leaves at `path` the log alone of a database whose last row is in it.
+private func leaveALogAlone(at path: String) async throws {
+  let other = path + ".other"
+  try await write(other, ["CREATE TABLE others (id TEXT PRIMARY KEY)"])
+  let open = try SQLiteDatabase(path: other, file: .mustExist)
+  do {
+    try await open.write { tx in try tx.execute("INSERT INTO others VALUES ('a')") }
+    try FileManager.default.copyItem(atPath: other + "-wal", toPath: path + "-wal")
+    await open.close()
+  } catch {
+    await open.close()
+    throw error
+  }
+  try FileManager.default.removeItem(atPath: other)
+}
+
+/// The disk is not mounted, or a copy that was put back lies elsewhere: an empty database made in its place would answer as a
+/// healthy server does, and a device would set a password up in it whose key opens none of the notes.
+@Test(arguments: [
+  ("no file", "no database is at PATH: no file is there. "),
+  ("no folder", "no database is at PATH: no file is there. "),
+  ("a file of no bytes", "no database is at PATH: the file there is empty. "),
+  ("a log alone", "no database is at PATH, and the log of the one that was there may hold "),
+  ("a database with nothing in it", "PATH is a database with nothing in it, "),
+])
+func aStartMakesNoDatabaseAsAnEmptyOneWouldHideThatTheNotesAreElsewhere(
+  what: String, words: String
+) async throws {
   try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("notes.db").path
+    var path = folder.appendingPathComponent("notes.db").path
     switch what {
+    case "no folder": path = folder.appendingPathComponent("unmounted/notes.db").path
     case "a file of no bytes": try Data().write(to: URL(fileURLWithPath: path))
-    case "a database with nothing in it":
-      try await write(path, [])
-      try #require(try Data(contentsOf: URL(fileURLWithPath: path)).isEmpty == false)
+    case "a log alone": try await leaveALogAlone(at: path)
+    case "a database with nothing in it": try await write(path, [])
     default: break
     }
+    let before = try files(in: folder)
     let lines = KeptLines()
-    try await withStore(at: path, log: lines.logger(from: .trace)) { store async throws in
-      #expect(try await store.changes(since: 0).notes.isEmpty)
-      #expect(try await store.keyring() == nil)
+    var refusal: String?
+    do {
+      try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
+    } catch {
+      refusal = "\(error)"
     }
+    let said = try #require(refusal, "a store was opened")
+    #expect(said.hasPrefix(words.replacing("PATH", with: path)), "\(said)")
+    #expect(!said.contains("\n"), "\(said)")
+    for part in [
+      "the disk it is on is mounted", "the path is right",
+      "a copy that was put back lies elsewhere", "`notes make-new-database`",
+      "where no database of notes was ever there",
+    ] {
+      #expect(said.lowercased().contains(part), "\(said)")
+    }
+    #expect(lines.take().isEmpty)
+    #expect(try files(in: folder) == before)
+  }
+}
+
+@Test func aNewDatabaseIsSaidInOneLineWithItsPathAndIsEmpty() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let lines = KeptLines()
+    try await makeNewDatabase(at: path, log: lines.logger(from: .trace))
     let logged = lines.take()
     #expect(logged.count == 1, "\(logged)")
     #expect(
       logged.first?.hasPrefix("made a new, empty database at \(path) in ") == true, "\(logged)")
+    #expect(Array(try files(in: folder).keys) == ["notes.db"], "it was left open")
     #expect(try await formAndSize(of: path).stamp == 1)
-    try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
-    #expect(lines.take().isEmpty, "a file that was there already was said to be new")
+    try await withStore(at: path, log: lines.logger(from: .trace)) { store async throws in
+      #expect(try await store.changes(since: 0).notes.isEmpty)
+      #expect(try await store.keyring() == nil)
+    }
+    #expect(
+      lines.take() == ["opened the database at \(path): living notes: 0, keyring: none"])
   }
 }
 
-/// Tables with no stamp would be refused at every later start as a database from before. The statement that fails comes
-/// after all that make the database, its stamp too.
+@Test(arguments: ["a database of notes", "a file of no bytes", "another file", "a log alone"])
+func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(what: String) async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    switch what {
+    case "a database of notes": try await makeNewDatabase(at: path, log: silentLog)
+    case "a log alone": try await leaveALogAlone(at: path)
+    default:
+      try Data((what == "another file" ? what : "").utf8).write(to: URL(fileURLWithPath: path))
+    }
+    let before = try files(in: folder)
+    let expected =
+      what == "a log alone"
+      ? StoreError.logWithoutDatabase(path: path, log: path + "-wal") : .notNew(path: path)
+    await #expect(throws: expected) { try await makeNewDatabase(at: path, log: silentLog) }
+    #expect(try files(in: folder) == before)
+    #expect(!"\(expected)".contains("\n"))
+    #expect("\(expected)".contains(path))
+  }
+}
+
+/// Of the store's words for a start: a deleted note is none that lives.
+@Test func aStartSaysWhichDatabaseItOpenedAndWhatThatHolds() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    try await withStore(onANewDatabaseAt: path) { store in
+      for (id, content) in [("a", NoteContent.living(Data("x".utf8))), ("b", .deleted)] {
+        _ = try await store.putNote(
+          id: id, base: .none, sameAsBase: false, content: content, epoch: .make(), now: 0)
+      }
+      _ = try await store.putKeyring(base: 0, blob: Data("k".utf8))
+    }
+    let lines = KeptLines()
+    try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
+    #expect(lines.take() == ["opened the database at \(path): living notes: 1, keyring: yes"])
+  }
+}
+
+/// The statement that fails comes after all that make the database, its stamp too.
 @Test func aNewDatabaseIsMadeWholeOrNotAtAll() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let database = try SQLiteDatabase(path: path, file: .mustBeNew)
     await #expect(throws: SQLiteError.self) {
-      try await Store.makeNewDatabase(
-        ofAnEmptyFile: database, path: path,
-        by: Store.newDatabase + ["INSERT INTO no_such_table VALUES (1)"])
+      try await Store.makeTables(
+        in: database, by: Store.newDatabase + ["INSERT INTO no_such_table VALUES (1)"])
     }
     await database.close()
     let left = try await formAndSize(of: path)
@@ -111,8 +206,8 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
         == "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. "
         + "This server does not read it, and no table and no row in it was changed: first stop the service, as a start "
         + "between two moves mixes this file with the new one, then move the file into another folder, with its -wal "
-        + "and -shm where they are there, each under the name it has, and only then start the service, which makes a "
-        + "new, empty database"
+        + "and -shm where they are there, each under the name it has, and only then make a new, empty database with "
+        + "`notes make-new-database` and start the service"
     )
     #expect(opening.isFileAsItWas)
   }
@@ -148,12 +243,13 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
 
     let file = try Data(contentsOf: left.appendingPathComponent("notes.db"))
     try #require(file.range(of: Data(last.utf8)) == nil, "the row was to be in the -wal alone")
-    // As the words say: with no service running, all three moved, and only then the start
+    // As the words say: with no service running, all three moved, and only then a new database
     for name in names {
       try FileManager.default.moveItem(
         at: left.appendingPathComponent(name), to: aside.appendingPathComponent(name))
     }
-    try await withStore(at: left.appendingPathComponent("notes.db").path) { store async throws in
+    try await withStore(onANewDatabaseAt: left.appendingPathComponent("notes.db").path) {
+      store async throws in
       #expect(try await store.changes(since: 0).notes.isEmpty)
     }
     let moved = try SQLiteDatabase(

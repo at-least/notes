@@ -17,7 +17,7 @@ private func hasAWriteAheadLog(_ path: String) -> Bool {
 func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
   try await withTemporaryFolder { folder in
     let log = KeptLines().logger(from: .info)
-    try await withStore(at: folder.appendingPathComponent("notes.db").path) { store in
+    try await withStore(onANewDatabaseAt: folder.appendingPathComponent("notes.db").path) { store in
       let listening = try await listen(
         Server(store: store, epoch: .make(), now: wallClock, log: log), host: "127.0.0.1", port: 0,
         on: MultiThreadedEventLoopGroup.singleton, bounds: .served, logger: log, signals: [])
@@ -27,11 +27,33 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
   }
 }
 
+/// What swift-nio says of it names neither the address nor the port.
+@Test func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async throws {
+  try await withServer { served in
+    let taken = try #require(served.client.baseURL.port)
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("other.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      // An address of documentation's, which no machine has, and a name that no name server knows
+      for (host, port) in [("127.0.0.1", taken), ("192.0.2.1", 8790), ("a.invalid", 8790)] {
+        let error = await #expect(throws: (any Error).self) {
+          try await run(
+            overDatabaseAt: path, host: host, port: port, builtFrom: nil, endsWithItsInput: false,
+            on: MultiThreadedEventLoopGroup.singleton, log: silentLog)
+        }
+        let said = "\(try #require(error))"
+        #expect(said.hasPrefix("cannot listen on \(host):\(port): "), "\(said)")
+        #expect(said.contains("`sudo ss -ltnp 'sport = :\(port)'`"), "\(said)")
+      }
+    }
+  }
+}
+
 /// The store is given to the server, and whoever opened it may still have a use for it.
 @Test func aRunThatEndedLeavesTheStoreItWasGivenOpen() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path) { served in
+    try await withServer(newDatabase: path) { served in
       #expect(
         try await served.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200)
       try await served.stop()
@@ -44,7 +66,7 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
 @Test func aRunEndsWithoutAnErrorOnItsSignal() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withServer(database: path, signals: [.sigusr1]) { served in
+    try await withServer(newDatabase: path, signals: [.sigusr1]) { served in
       #expect(try await served.client.send("GET", "/healthz").status == 200)
       // To the process, as its unit's stop is, not to the calling thread: on Linux a thread-directed signal is ignored
       // where it lands (the signal's source made it SIG_IGN) and never reaches the thread waiting for it.
@@ -59,11 +81,12 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
 func aProgramStoppedByItsSignalEndsWithoutAnErrorAndClosesItsDatabase() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
+    try await makeNewDatabase(at: path, log: silentLog)
     try await ServerProgram.run(database: path) { program async throws in
       #expect(
         try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).status == 200)
       #expect(hasAWriteAheadLog(path), "the served database kept no -wal file")
-      #expect(await program.stop() == 0)
+      #expect(await program.stop().status == 0)
       #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
     }
   }
@@ -74,9 +97,10 @@ func aProgramStoppedByItsSignalEndsWithoutAnErrorAndClosesItsDatabase() async th
 func aProgramEndsWithItsInputWhereItsStartAskedForThat() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
+    try await makeNewDatabase(at: path, log: silentLog)
     try await ServerProgram.run(database: path) { program async throws in
       #expect(try await program.client.send("GET", "/healthz").status == 200)
-      #expect(try await program.endInput() == 0)
+      #expect(await program.endInput().status == 0)
       #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
     }
   }
@@ -89,6 +113,7 @@ private func isThere(_ process: Int32) -> Bool { kill(process, 0) == 0 }
 func aProgramWhoseStartIsCancelledIsEnded() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
+    try await makeNewDatabase(at: path, log: silentLog)
     let (processes, process) = AsyncStream.makeStream(of: Int32.self)
     let start = Task {
       try await ServerProgram.run(
@@ -114,7 +139,7 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let lines = KeptLines()
-    try await withStore(at: path) { store in
+    try await withStore(onANewDatabaseAt: path) { store in
       let start = Task {
         while !Task.isCancelled { await Task.yield() }
         _ = try await serve(store: store, databasePath: path, lines: lines)

@@ -150,9 +150,23 @@ func withServer(
 ) async throws {
   try await withTemporaryFolder { folder in
     try await withServer(
-      database: folder.appendingPathComponent("notes.db").path, now: now, on: eventLoops,
+      newDatabase: folder.appendingPathComponent("notes.db").path, now: now, on: eventLoops,
       bounds: bounds, test)
   }
+}
+
+/// Runs `test` over a server on a new database, made at `path`, where no file is, as `withServer` below does on one that is
+/// there.
+func withServer<T: Sendable>(
+  newDatabase path: String, epoch: Epoch = .make(),
+  now: @escaping @Sendable () -> Int64 = wallClock,
+  on eventLoops: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
+  bounds: ConnectionBounds = .served, signals: [UnixSignal] = [],
+  _ test: (Served) async throws -> T
+) async throws -> T {
+  try await makeNewDatabase(at: path, log: silentLog)
+  return try await withServer(
+    database: path, epoch: epoch, now: now, on: eventLoops, bounds: bounds, signals: signals, test)
 }
 
 /// Runs `test` over a server on the database at `path`, started for it under `epoch` (one made for this start

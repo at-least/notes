@@ -1,0 +1,116 @@
+import Foundation
+import ServerTestSupport
+import Testing
+
+/// `notes`, the program that is deployed, through its words, its log, its status and HTTP.
+@Suite struct DeployedProgramTests {
+  /// Its whole life as an install has it, on a database of its own.
+  @Test(.timeLimit(.minutes(1)))
+  func itServesOnlyADatabaseThatWasMadeForItAndItsLogSaysEachStartAndStop() async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("notes.db").path
+      let refused = try await ServerProgram.ended("notes", ["--trial", path])
+      #expect(refused.status == 1)
+      #expect(refused.lines.count == 1, "\(refused.log)")
+      #expect(refused.log.contains(" serve: no database is at \(path): "), "\(refused.log)")
+      #expect(!FileManager.default.fileExists(atPath: path))
+
+      // The command as that line names it
+      let named = try #require(refused.log.firstMatch(of: /`notes ([a-z-]+)`/), "\(refused.log)")
+      let make = [String(named.1), "--trial", path]
+      let made = try await ServerProgram.ended("notes", make)
+      #expect(made.status == 0, "\(made.log)")
+      #expect(made.lines.count == 1, "\(made.log)")
+      #expect(made.log.contains(" made a new, empty database at \(path) in "), "\(made.log)")
+      let new = try Data(contentsOf: URL(fileURLWithPath: path))
+      let again = try await ServerProgram.ended("notes", make)
+      #expect(again.status == 1)
+      #expect(again.lines.count == 1, "\(again.log)")
+      #expect(
+        again.log.contains(" \(named.1): something is at \(path) already, "), "\(again.log)")
+      #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == new)
+
+      try await ServerProgram.run(database: path) { program async throws in
+        #expect(try await program.client.send("GET", "/healthz").text == "ok\n")
+        let versions = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1"))
+          .versions()
+        #expect(versions == [program.epoch: 1])
+        let page = try await program.client.changes(since: 0).decoded(ChangesAnswer.self)
+        #expect(page?.epoch == program.epoch)
+        #expect(page?.notes.map(\.blob) == [blobOf("v1")])
+        try #require(try await program.client.putKeyring(base: 0, blob: blobOf("k")).status == 200)
+        let ended = await program.stop()
+        #expect(ended.status == 0, "\(ended.log)")
+        #expect(
+          ended.log.contains(" opened the database at \(path): living notes: 0, keyring: none\n"),
+          "\(ended.log)")
+        #expect(
+          ended.log.contains(/epoch [0-9a-f]{32} listening on 127\.0\.0\.1:\d+, built from \S+\n/),
+          "\(ended.log)")
+        #expect(
+          ended.lines.last?.contains(/stopped after \d+s: the database at \S/) == true,
+          "\(ended.log)")
+        #expect(ended.lines.last?.hasSuffix(" \(path) is closed") == true, "\(ended.log)")
+      }
+      try await ServerProgram.run(database: path) { program async throws in
+        let ended = await program.stop()
+        #expect(
+          ended.log.contains(" opened the database at \(path): living notes: 1, keyring: yes\n"),
+          "\(ended.log)")
+      }
+    }
+  }
+
+  /// The deployed database would be served otherwise, whatever was asked.
+  @Test(
+    .timeLimit(.minutes(1)),
+    arguments: [
+      ["--version"], ["/tmp/copy.db"], ["make-new-database", "/tmp/copy.db"], ["--trial"],
+      ["--trial", "/tmp/copy.db", "make-new-database"], [""],
+    ])
+  func itRefusesWordsItDoesNotKnowBeforeItOpensAnything(words: [String]) async throws {
+    let ended = try await ServerProgram.ended("notes", words)
+    #expect(ended.status == 2)
+    let said = words.map { "\"\($0)\"" }.joined(separator: " ")
+    #expect(
+      ended.lines.first
+        == "notes was given \(said), and takes notes [make-new-database] [--trial <database>]",
+      "\(ended.log)")
+    #expect(!ended.log.contains(" notes: "), "a line of its log: \(ended.log)")
+  }
+}
+
+/// The program that the app's rehearsal starts, on a path where a file may be or not.
+@Test(.timeLimit(.minutes(1)))
+func theRehearsalsProgramMakesItsDatabaseWhereNoneIsAndOpensTheOneThatIsThere() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("rehearsal.db").path
+    for opened in ["living notes: 0", "living notes: 1"] {
+      try await ServerProgram.run(
+        "notes-rehearsal", [path, "127.0.0.1", "--until-input-ends"]
+      ) { program async throws in
+        _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1"))
+        let ended = await program.stop()
+        #expect(ended.log.contains(" opened the database at \(path): \(opened), "), "\(ended.log)")
+        // As the rehearsal finds the port, in all that follows the words on each line that has them
+        let listening = ended.lines.compactMap { $0.firstMatch(of: /listening on .*/)?.0 }
+        let port = listening.joined(separator: "\n").split(separator: ":").last.map(String.init)
+        #expect(port == program.client.baseURL.port.map(String.init), "\(ended.log)")
+      }
+    }
+  }
+}
+
+@Test(
+  .timeLimit(.minutes(1)),
+  arguments: [([], "no word"), (["a.db", "--host"], "\"a.db\" \"--host\"")])
+func theRehearsalsProgramSaysTheWordsItWasGivenAndCannotTake(words: [String], said: String)
+  async throws
+{
+  let ended = try await ServerProgram.ended("notes-rehearsal", words)
+  #expect(ended.status == 2)
+  #expect(
+    ended.lines.first
+      == "notes-rehearsal was given \(said), and takes notes-rehearsal <database> [<host> [--until-input-ends]]",
+    "\(ended.log)")
+}

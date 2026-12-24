@@ -1,4 +1,5 @@
 import Foundation
+import NotesStore
 import OneSQLite
 import ServerTestSupport
 import Testing
@@ -69,7 +70,7 @@ private func refusal(of insert: String) async throws -> SQLiteError? {
   var refusal: SQLiteError?
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withStore(at: path) { _ in }
+    try await makeNewDatabase(at: path, log: silentLog)
     let database = try SQLiteDatabase(path: path, file: .mustExist)
     do {
       try await database.write { tx in _ = try tx.execute(SQL(trusted: insert)) }

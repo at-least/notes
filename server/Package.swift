@@ -64,8 +64,8 @@ let package = Package(
       cSettings: [
         .define("NOTES_REVISION", to: "\"\(Context.environment["NOTES_REVISION"] ?? "dev")\"")
       ]),
-    // The server as a program for a test: a port the system picks, the database it is given. The app's rehearsal
-    // (NotesCore's EndToEndTests) starts it, and AcceptanceTests for what only a process of its own shows
+    // The server as a program for another machine's test: a port the system picks, and a database that it makes where
+    // none is. The app's rehearsal (NotesCore's EndToEndTests) starts it
     .executableTarget(
       name: "RehearsalServer",
       dependencies: [

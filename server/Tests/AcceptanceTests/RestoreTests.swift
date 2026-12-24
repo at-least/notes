@@ -15,7 +15,7 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
   try await withTemporaryFolder { folder in
     let database = folder.appendingPathComponent("notes.db")
     let copy = folder.appendingPathComponent("copy.db")
-    let (savedA, savedB) = try await withServer(database: database.path) { s in
+    let (savedA, savedB) = try await withServer(newDatabase: database.path) { s in
       (
         try await s.client.putNote(id: noteA, base: [:], blob: blobOf("A saved")).versions(),
         try await s.client.putNote(id: noteB, base: [:], blob: blobOf("B saved")).versions()
@@ -52,13 +52,13 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
   try await withTemporaryFolder { folder in
     let before = folder.appendingPathComponent("before.db").path
     let empty = folder.appendingPathComponent("empty.db").path
-    let (lost, older) = try await withServer(database: before) { s in
+    let (lost, older) = try await withServer(newDatabase: before) { s in
       let older = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("older")).versions()
       return (
         try await s.client.putNote(id: noteA, base: older, blob: blobOf("lost")).versions(), older
       )
     }
-    try await withServer(database: empty) { s in
+    try await withServer(newDatabase: empty) { s in
       let c = s.client
       // A device that holds the first version types on: its save gets the number the lost one had after one more
       let first = try await c.putNote(id: noteA, base: older, blob: blobOf("typed on older"))
@@ -82,10 +82,10 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
   try await withTemporaryFolder { folder in
     let before = folder.appendingPathComponent("before.db").path
     let empty = folder.appendingPathComponent("empty.db").path
-    let lost = try await withServer(database: before) { s in
+    let lost = try await withServer(newDatabase: before) { s in
       try await s.client.putNote(id: noteA, base: [:], blob: blobOf("lost")).versions()
     }
-    try await withServer(database: empty) { s in
+    try await withServer(newDatabase: empty) { s in
       let c = s.client
       let back = try await c.putNote(id: noteA, base: lost, sameAsBase: true, blob: blobOf("lost"))
       #expect(try back.versions() == lost)
@@ -103,7 +103,7 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
     let path = folder.appendingPathComponent("notes.db").path
     let copy = folder.appendingPathComponent("copy.db").path
     let last = blobOf("the last save")
-    let saved = try await withServer(database: path) { s in
+    let saved = try await withServer(newDatabase: path) { s in
       let versions = try await s.client.putNote(id: noteA, base: [:], blob: last).versions()
       for suffix in ["", "-wal", "-shm"] {
         try FileManager.default.copyItem(atPath: path + suffix, toPath: copy + suffix)

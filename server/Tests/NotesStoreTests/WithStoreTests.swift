@@ -1,5 +1,4 @@
 import Foundation
-import Logging
 import NotesStore
 import ServerTestSupport
 import Testing
@@ -10,9 +9,9 @@ func aStoreIsClosedOnceWhatItWasOpenedForReturnsOrThrows(throwing: Bool) async t
   struct Thrown: Error {}
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    let log = Logger(label: "test", factory: { _ in SwiftLogNoOpLogHandler() })
+    try await makeNewDatabase(at: path, log: silentLog)
     do {
-      try await withStore(path: path, log: log) { _ in
+      try await withStore(path: path, log: silentLog) { _ in
         #expect(FileManager.default.fileExists(atPath: path + "-wal"))
         if throwing { throw Thrown() }
       }
