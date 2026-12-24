@@ -20,25 +20,6 @@ private let changes = Data("GET /v1/changes?since=0 HTTP/1.1\r\nHost: localhost\
 /// Bytes of a blob whose answer no buffer of the system's takes whole.
 private let moreThanTheBuffers = 16 << 20
 
-/// Whether the server's run ended within `limit`, which only a run that goes on waits for.
-private func hasEnded(_ served: Served, within limit: Duration) async throws -> Bool {
-  let (ends, end) = AsyncStream.makeStream(of: Bool.self)
-  let ended = Task {
-    _ = await served.running.result
-    end.yield(true)
-  }
-  let waited = Task {
-    try await Task.sleep(for: limit)
-    end.yield(false)
-  }
-  defer {
-    ended.cancel()
-    waited.cancel()
-  }
-  for await hasEnded in ends { return hasEnded }
-  throw CancellationError()
-}
-
 /// Returns the lines logged since the last look, once `isThere` holds for them.
 private func lines(of served: Served, once isThere: ([String]) -> Bool) async throws -> [String] {
   var lines: [String] = []
@@ -54,7 +35,8 @@ private func answeredChanges(_ lines: [String]) -> Int {
 }
 
 /// Of the three requests on one connection the second's answer waits for the first's to be taken, and the idle time is not
-/// counted while an answer is owed, nor for a body that comes a byte now and then.
+/// counted while an answer is owed, nor for a body that comes a byte now and then. Where the stop had no bound the run would
+/// go on, and the test end at its limit.
 @Test(
   .timeLimit(.minutes(1)),
   arguments: ["three requests, no answer read", "a body a byte now and then", "half a body"])
@@ -65,6 +47,7 @@ func aStopEndsWithinItsBoundWhateverAClientLeavesUndone(what: String) async thro
       let client = try connection(to: s)
       defer { client.end() }
       var sending: Task<Void, any Error>?
+      defer { sending?.cancel() }
       if what == "three requests, no answer read" {
         try await placeNotes(s, ofBytes: [moreThanTheBuffers])
         try await client.send(changes + changes + changes)
@@ -82,10 +65,9 @@ func aStopEndsWithinItsBoundWhateverAClientLeavesUndone(what: String) async thro
         }
       }
       await s.listening.stop()
-      let ended = try await hasEnded(s, within: .seconds(10))
+      try await s.waitForTheRunsEnd()
       sending?.cancel()
       _ = await sending?.result
-      try #require(ended, "the run went on past the stop's longest time")
       try await s.running.value
       let logged = s.loggedLines()
       #expect(
@@ -152,7 +134,8 @@ private func takenOfAnswer(_ received: Data) throws -> (bytes: Int, of: Int) {
   return (received.count - headEnd.upperBound, try #require(Int(length.1)))
 }
 
-/// Such an answer does not hold a stop: its client asks again.
+/// Such an answer does not hold a stop: its client asks again. Where it did, the run would end only as the stop's longest
+/// time came, which the log says.
 @Test(.timeLimit(.minutes(1)))
 func aStopCutsAnAnswerThatItsClientHasNotTakenWhole() async throws {
   try await withServer { s in
@@ -162,7 +145,9 @@ func aStopCutsAnAnswerThatItsClientHasNotTakenWhole() async throws {
     try await client.send(changes)
     _ = try await lines(of: s) { answeredChanges($0) == 1 }
     await s.listening.stop()
-    #expect(try await hasEnded(s, within: .seconds(10)))
+    try await s.waitForTheRunsEnd()
+    let logged = s.loggedLines()
+    #expect(!logged.contains { $0.hasPrefix("the run was cancelled ") }, "\(logged)")
     let taken = try takenOfAnswer(try await client.waitForTheClose())
     #expect(taken.bytes < taken.of)
   }

@@ -131,6 +131,20 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
   }
 }
 
+/// Of this suite's own harness: the server owes the connection nothing and keeps it for minutes, so only the cancellation
+/// ends the read. A read that returns has ended its thread.
+@Test(.timeLimit(.minutes(1)))
+func aReadThatWaitsWhenItsTestIsCancelledEnds() async throws {
+  try await withServer { served in
+    let connection = try RawConnection(
+      host: "127.0.0.1", port: try #require(served.client.baseURL.port))
+    defer { connection.end() }
+    let read = Task { try await connection.readSomeOrTheClose() }
+    read.cancel()
+    await #expect(throws: CancellationError.self) { try await read.value }
+  }
+}
+
 /// The hold waits for the writer, which the one around it has, and is cancelled: it is to end once it had the writer.
 @Test(.timeLimit(.minutes(1)))
 func aHoldOfTheWriterCancelledBeforeItHadItEnds() async throws {

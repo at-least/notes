@@ -48,6 +48,19 @@ struct Served: Sendable {
     lines.take()
   }
 
+  /// Returns once the server's run has ended, however it did, and throws where this task was cancelled first: `running`
+  /// itself is waited for past that.
+  func waitForTheRunsEnd() async throws {
+    let (ends, end) = AsyncStream.makeStream(of: Void.self)
+    let waiting = Task {
+      _ = await running.result
+      end.finish()
+    }
+    defer { waiting.cancel() }
+    for await _ in ends {}
+    try Task.checkCancellation()
+  }
+
   /// Asks the server to stop and returns once its run has ended. Throws what the run ended with.
   func stop() async throws {
     await listening.stop()
@@ -267,7 +280,15 @@ struct WireNote: Decodable, Equatable {
 /// A client of the server, as caddy reaches it: from the loopback, with the app's address in `X-Forwarded-For`.
 struct Client: Sendable {
   let baseURL: URL
-  private let session = URLSession(configuration: .ephemeral)
+  private let session = URLSession(configuration: Self.withNoTimeout)
+
+  /// A request waits for its answer until its test is cancelled. URLSession cannot be told so: a day is past the end of any
+  /// run of the tests, and where it is told nothing it gives up after a minute.
+  private static var withNoTimeout: URLSessionConfiguration {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForRequest = 86_400
+    return configuration
+  }
 
   func send(_ method: String, _ path: String, body: Data? = nil, from forwardedFor: String? = nil)
     async throws
@@ -556,6 +577,10 @@ private func onAThreadOfItsOwn<Answer: Sendable>(_ call: @escaping @Sendable () 
 /// One TCP connection of the test's own, for what URLSession keeps to itself: whether the server
 /// kept it, a request no URL can say, and the bytes after a head.
 ///
+/// A read or a write waits for the server for as long as it takes: how long the server may take is said by a test of that
+/// alone. One that still waits when its test is cancelled, as at the test's time limit, ends then, its thread too, and the
+/// connection can be used no more.
+///
 /// Each pointer is into an address, a socket option or a byte buffer that outlives the call it is given to, and
 /// never leaves it.
 final class RawConnection: Sendable {
@@ -593,18 +618,25 @@ final class RawConnection: Sendable {
         throw DidNot("setsockopt, which has a write to a closed connection fail: errno \(errno)")
       }
     #endif
-    // A read with nothing to read ends in error after this long, never in a wait without end
-    var timeout = timeval(tv_sec: 5, tv_usec: 0)
-    let limited = unsafe setsockopt(
-      descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-    guard limited == 0 else {
-      close(descriptor)
-      throw DidNot("setsockopt, which gives a read its limit: errno \(errno)")
+  }
+
+  /// Runs a call that blocks on the connection. The shutdown has it return: a close would not, and would leave the
+  /// descriptor's number to another connection while the call still uses it.
+  private func untilCancelled<Answer: Sendable>(
+    _ call: @escaping @Sendable (_ descriptor: Int32) -> Answer
+  ) async throws -> Answer {
+    let answer = await withTaskCancellationHandler {
+      await onAThreadOfItsOwn { [descriptor] in call(descriptor) }
+    } onCancel: {
+      // It fails only where the connection is no more, on which nothing waits
+      _ = shutdown(descriptor, Int32(SHUT_RDWR))
     }
+    try Task.checkCancellation()
+    return answer
   }
 
   func send(_ bytes: Data) async throws {
-    let unsent = await onAThreadOfItsOwn { [descriptor] () -> Unsent? in
+    let unsent = try await untilCancelled { descriptor -> Unsent? in
       unsafe bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Unsent? in
         var sent = 0
         while sent < buffer.count {
@@ -626,8 +658,7 @@ final class RawConnection: Sendable {
     let error: Int32
   }
 
-  /// Reads one response: its head, then as many body bytes as `Content-Length` names. Nothing to read for five
-  /// seconds is an error (the socket's own timeout), not a wait without end.
+  /// Reads one response: its head, then as many body bytes as `Content-Length` names.
   func readResponse() async throws -> Answer {
     var received = Data()
     let headEnd = Data("\r\n\r\n".utf8)
@@ -687,14 +718,14 @@ final class RawConnection: Sendable {
 
   /// What there is to read, or nil once the server closed the connection.
   func readSomeOrTheClose() async throws -> Data? {
-    let (some, error) = await onAThreadOfItsOwn { [descriptor] in
+    let (some, error) = try await untilCancelled { descriptor in
       var buffer = [UInt8](repeating: 0, count: 65_536)
       let count = buffer.withUnsafeMutableBytes {
         unsafe read(descriptor, $0.baseAddress, $0.count)
       }
       return count < 0 ? (Data?.none, errno) : (Data(buffer.prefix(count)), 0)
     }
-    guard let some else { throw DidNot("nothing to read in 5 s: errno \(error)") }
+    guard let some else { throw DidNot("read: errno \(error)") }
     return some.isEmpty ? nil : some
   }
 
