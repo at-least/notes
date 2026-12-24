@@ -780,9 +780,9 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
 **Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then
 carried as a value; the pull is their only writer. If `epoch` in the response differs from the stored one, this is
 a full resync: restart from `resume = 0`, and remember every id the pull returns (a walk of one page starts its id
-list afresh before it sweeps). `GET /v1/changes?since=resume` until `more` is false; a page that says `more` without
-advancing `next` ends the sync as a server problem instead of being asked for forever. The
-page's local rows are read in one query (`WHERE id IN (…)`), decided and written in one local transaction per page,
+list afresh before it sweeps). `GET /v1/changes?since=resume` until `more` is false; a page whose
+`next` is behind the point it was asked from, or on it with `more`, is a bad response, as versions of `{}` in an answer
+are. The page's local rows are read in one query (`WHERE id IN (…)`), decided and written in one local transaction per page,
 which saves `resume = next` and `epoch` too. Per row: "What a sync decides" where the note is here, and else it
 is inserted, but for a deleted one. A row on the note's own base is this device's own upload come back, so the device's
 `edited_at` stands and a just-edited note does not move in the list by the clock difference. A row taken or inserted has

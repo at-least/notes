@@ -67,19 +67,33 @@ private let settled = PullPoint(resume: 5, epoch: "e1", isWalking: false)
       == .refetchFromZero)
 }
 
-@Test func onlyAPageThatAsksForTheSamePointAgainWhileSayingMoreIsStalled() {
+@Test func aPageThatStandsStillIsRefusedOnlyWhereItSaysThatMoreFollows() {
   #expect(
     SyncDecisions.plan(for: page(epoch: "e1", next: 0, more: true), since: 0, point: nil)
-      == .stalled)
+      == .badResponse)
   #expect(
     SyncDecisions.plan(for: page(epoch: "e1", next: 1, more: true), since: 1, point: afterFirstPage)
-      == .stalled)
+      == .badResponse)
   #expect(
-    SyncDecisions.plan(for: page(epoch: "e1", next: 0, more: true), since: 1, point: afterFirstPage)
+    SyncDecisions.plan(for: page(epoch: "e1", next: 2, more: true), since: 1, point: afterFirstPage)
       == .apply(WalkPage(ids: ["a"], isFirst: false, isLast: false)))
   #expect(
     SyncDecisions.plan(for: page(epoch: "e1", next: 5, more: false), since: 5, point: settled)
       == .apply(nil))
+}
+
+/// The server answers the seq of the page's last row, which is past the point asked from, or that point.
+@Test func aPageThatEndsBehindThePointItWasAskedFromIsNotApplied() {
+  for more in [true, false] {
+    for point in [settled, afterFirstPage] {
+      #expect(
+        SyncDecisions.plan(for: page(epoch: "e1", next: 4, more: more), since: 5, point: point)
+          == .badResponse)
+    }
+    #expect(
+      SyncDecisions.plan(for: page(epoch: "e2", next: -1, more: more), since: 0, point: settled)
+        == .badResponse)
+  }
 }
 
 @Test func theFirstPageOfANewEpochStartsTheWalkOrEndsItWhenThePageIsTheLast() {

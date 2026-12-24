@@ -148,8 +148,8 @@ public actor Sync {
       case .refetchFromZero:
         since = 0
         continue
-      case .stalled:
-        throw SyncEnd.serverProblem
+      case .badResponse:
+        throw NotesAPIError.badResponse
       case .apply(let walkPage):
         walk = walkPage
       }

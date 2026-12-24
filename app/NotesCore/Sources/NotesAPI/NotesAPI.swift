@@ -16,7 +16,7 @@ public struct NoteRow: Decodable, Sendable, Equatable {
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decode(String.self, forKey: .id)
-    versions = try container.decode(SavedVersions.self, forKey: .versions)
+    versions = try container.decodeOfASave(forKey: .versions)
     let deleted = try container.decode(Bool.self, forKey: .deleted)
     guard container.contains(.blob) else {
       throw DecodingError.keyNotFound(

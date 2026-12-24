@@ -80,8 +80,8 @@ struct WalkPage: Equatable, Sendable {
 
 enum PagePlan: Equatable {
   case refetchFromZero
-  /// The page says that more follow and does not move on.
-  case stalled
+  /// The page ends behind the point it was asked from, or on it while it says that more follow.
+  case badResponse
   case apply(WalkPage?)
 }
 
@@ -279,7 +279,7 @@ enum SyncDecisions {
   static func plan(for page: ChangesResponse, since: Int, point: PullPoint?) -> PagePlan {
     let beginsWalk = page.epoch != point?.epoch
     if beginsWalk && since != 0 { return .refetchFromZero }
-    if page.hasMore && page.next == since { return .stalled }
+    if page.next < since || (page.hasMore && page.next == since) { return .badResponse }
     guard beginsWalk || point?.isWalking == true else { return .apply(nil) }
     return .apply(
       WalkPage(ids: page.notes.map(\.id), isFirst: beginsWalk, isLast: !page.hasMore))

@@ -253,6 +253,28 @@ struct URLSessionNotesAPITests {
     }
   }
 
+  /// A saved note always has a number. Taken as its versions, `{}` would have the note stand as one never uploaded.
+  @Test func versionsWithNoNumberAreABadResponse() async throws {
+    let row =
+      #"{"id":"0b79ec50-1111-4fbd-8654-4566a6b1a111","versions":{},"deleted":false,"blob":"AAEC","updated_at":1}"#
+    stub.handler = { _ in (200, Data(#"{"versions":{}}"#.utf8)) }
+    await #expect(throws: NotesAPIError.badResponse, "a 200") { try await putAnything() }
+    stub.handler = { _ in (409, Data(#"{"current":\#(row)}"#.utf8)) }
+    await #expect(throws: NotesAPIError.badResponse, "a 409's row") { try await putAnything() }
+    stub.handler = { _ in
+      (200, Data(#"{"epoch":"e1","notes":[\#(row)],"next":1,"more":false}"#.utf8))
+    }
+    await #expect(throws: NotesAPIError.badResponse, "a page's row") {
+      _ = try await stub.api().changes(since: 0)
+    }
+  }
+
+  @discardableResult
+  private func putAnything() async throws -> PutNoteOutcome {
+    try await stub.api().putNote(
+      id: "abc", base: saved(["e1": 1]), sameAsBase: false, content: .live(Data([1])))
+  }
+
   @Test func aPutNoteStatusOutsideItsAnswersIsItsError() async throws {
     let cases: [(status: Int, expected: NotesAPIError)] = [
       (201, .badResponse), (400, .badRequest), (404, .otherForm), (413, .tooLarge),

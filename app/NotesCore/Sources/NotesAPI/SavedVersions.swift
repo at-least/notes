@@ -64,3 +64,16 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     self = try JSONDecoder().decode(Self.self, from: Data(json.utf8))
   }
 }
+
+extension KeyedDecodingContainer {
+  /// The versions of a note the server has, which every save gives a number: none are those of a note never uploaded, and a
+  /// note that stood on them would be uploaded as a new one.
+  func decodeOfASave(forKey key: Key) throws -> SavedVersions {
+    let versions = try decode(SavedVersions.self, forKey: key)
+    guard !versions.isEmpty else {
+      throw DecodingError.dataCorruptedError(
+        forKey: key, in: self, debugDescription: "a saved note stands on no version")
+    }
+    return versions
+  }
+}

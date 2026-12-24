@@ -190,6 +190,14 @@ private struct ConflictResponse: Decodable {
 
 private struct SavedResponse: Decodable {
   let versions: SavedVersions
+
+  enum CodingKeys: String, CodingKey {
+    case versions
+  }
+
+  init(from decoder: any Decoder) throws {
+    versions = try decoder.container(keyedBy: CodingKeys.self).decodeOfASave(forKey: .versions)
+  }
 }
 
 /// The keyring, or null before the first setup. The field is always there: an answer without it says nothing of a
