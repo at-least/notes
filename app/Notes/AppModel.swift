@@ -914,7 +914,7 @@ struct Session {
   /// Takes the list a read gave. It was read after every edit the store took, so each such typing ends, whatever its
   /// row holds: the text typed, or one a sync brought since.
   @MainActor
-  mutating func list(_ rows: [Note]) {
+  mutating func takeList(_ rows: [Note]) {
     recordWhatIsHidden(by: rows)
     let ids = Set(rows.map(\.id))
     for row in notes where !row.isLocked && !ids.contains(row.id) {
@@ -3343,7 +3343,7 @@ final class AppModel {
       // Superseded by a read issued after it in the same session, which lands a list at least as new.
       guard read == lastListRead else { return }
       land(generation) { session in
-        session.list(rows)
+        session.takeList(rows)
       }
     } catch {
       recordRefusal(.read, error, generation)
