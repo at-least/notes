@@ -1,0 +1,54 @@
+https://github.com/at-least/notes/actions/runs/51515062935
+-- Linux
+server: tests failed after 11s: all it printed: /home/runner/.cache/one-gate/failures/gate-3489-ee5bf532/notes-2026-12-24-051408-76E5.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+gate: one-gate 0.44.0 runs what /home/runner/work/notes/notes/one-gate.json says
+gate: whether at-least/notes, whose .github/workflows/gate.yml stands, is private is not known, as GitHub did not say: gh is not signed in here (gh auth status tells of it)
+gate: no private repository's name was looked for, as GitHub did not give them: gh is not signed in here (gh auth status tells of it)
+gate: no plan stands in plans/, so no review of one was looked for
+gate: no commit waits for a push, so no message was read for its trailers
+gate: building the container's image from one-gate.Dockerfile, every line of it run anew; its output is shown if it fails
+gate: the container's image is built from one-gate.Dockerfile (34s)
+gate: every step runs in a container of its own, gate-3489-ee5bf532, made from one-gate.Dockerfile and gone once it ends
+gate: the container stands in user-1001.slice, where what this user does in their login sessions and under their systemd manager goes before it when processors are short
+gate: one-gate 0.44.0 runs what /home/runner/work/notes/notes/one-gate.json says
+gate: private repositories' names, whether the repository is to have GitHub's workflow, the plans' reviews and the commits' trailers were looked at by the gate that started this container
+gate: the standard: swift-format took 2.5 s
+gate: the standard: the rules on Swift's syntax took 3.6 s
+gate: the standard: the packages' settings took 1.3 s
+gate: the standard: the packages' dependencies took 2.7 s
+gate: the Xcode projects' settings are left to a one-gate test on macOS, where Xcode is
+gate: the files meet the standard (11s)
+rules: sync-acceptance-through-the-entry-points passed (0s)
+rules: server-acceptance-over-http passed (0s)
+rules: one-sqlite passed (0s)
+rules: app-test-files-are-removed passed (0s)
+rules: server-test-files-are-removed passed (0s)
+rules: acts-in-order passed (0s)
+rules: launch-arguments-at-entry passed (0s)
+rules: look-before-waiting passed (0s)
+rules: one-kdf-work-factor passed (0s)
+rules: one-product-a-build passed (0s)
+rules: passed sync-acceptance-through-the-entry-points server-acceptance-over-http one-sqlite app-test-files-are-removed server-test-files-are-removed acts-in-order launch-arguments-at-entry look-before-waiting one-kdf-work-factor one-product-a-build
+server: build passed (118s)
+server: test-list-server passed (1s)
+server: tests failed after 11s: all it printed: /home/runner/.cache/one-gate/failures/gate-3489-ee5bf532/notes-2026-12-24-051408-76E5.txt
+(380 of the 392 lines printed are left out, 0 of them marked as a failure's)
+✔ Test run with 20 tests in 0 suites passed after 0.155 seconds.
+↳ the server's run ended with an error, beside the test's own: RunEnded()
+✔ Test anAnswerStillBeingTakenAfterTheLongestIdleTimeIsCut() passed after 5.548 seconds.
+✔ Test aWalkOverNotesFarLargerThanAPageGetsEachOnceAndTheServersMemoryStaysThatOfAPage() passed after 6.994 seconds.
+✔ Test bodyUnder4MiBIsAccepted() passed after 8.404 seconds.
+✘ Test bodyCapIs4MiBToTheByte() recorded an issue at BodyLimitTests.swift:39:2: Caught error: nothing to read in 5 s: errno 11
+✘ Test bodyCapIs4MiBToTheByte() failed after 8.688 seconds with 1 issue.
+✔ Test theServedBoundsHoldTheLargestAnswerCaddyAndSystemd() passed after 8.894 seconds.
+✔ Test changesPaging() passed after 10.046 seconds.
+✘ Test run with 92 tests in 0 suites failed after 10.057 seconds with 2 issues (including 1 known issue).
+Note: Some test targets reported failures:
+  - AcceptanceTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, AcceptanceTests 92, NotesStoreTests 20
+app: not run here, as it is left to macOS
+gate: failed at server/tests
+gate: its times are noted on 92f9e76c3eb0, refs/notes/gate-times/linux: one-gate times compares them
