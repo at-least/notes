@@ -70,12 +70,6 @@ private let schema: [SQL] = [
   "CREATE INDEX notes_list ON notes(deleted, edited_at DESC)",
   "CREATE INDEX notes_push ON notes(edited_at, id) WHERE waiting != 'no'",
 ]
-private let restoreOver: SQL = """
-  ON CONFLICT(id) DO UPDATE SET
-    text = excluded.text, blob = excluded.blob, deleted = excluded.deleted, waiting = excluded.waiting,
-    base = excluded.base, sent = excluded.sent, edited_at = excluded.edited_at, revision = excluded.revision
-  """
-
 extension StoredNote.Body {
   /// The row's `text`, `blob` and `deleted` columns.
   fileprivate var columns: (text: SQL, blob: SQL, deleted: SQL) {
@@ -240,15 +234,9 @@ public final class LocalStore: Sendable {
             WHERE id = \(id)
           """)
         guard held != typedOver, held != text else { return .written(replacedTextIn: nil) }
-        let copyID = UUID().uuidString.lowercased()
-        let copied = SyncDecisions.conflictCopyText(
-          localTitle: Note.title(of: text), editedAt: note.updatedAt, copied: held,
-          timeZone: timeZone)
-        try insert(
-          tx, id: copyID, body: .living(.text(copied)), editedAt: note.updatedAt, base: .none,
-          waiting: .edited, sent: [],
-          revision: nextRevision(tx))
-        return .written(replacedTextIn: copyID)
+        return .written(
+          replacedTextIn: try insertConflictCopy(
+            tx, of: .text(held), metIn: .text(text), editedAt: note.updatedAt, timeZone: timeZone))
       }
     }
     switch answer {
@@ -346,12 +334,31 @@ public final class LocalStore: Sendable {
     }
   }
 
-  public func restore(_ note: DeletedNote) async throws {
-    try await database.write { tx in
+  /// Brings back what a delete took, to go up. Where the note is there again by now, with another content, that one stands
+  /// and the undone one becomes a conflict copy, its first line dated in `timeZone`: nothing says whether the one was made
+  /// from the other.
+  @discardableResult
+  public func restore(_ deleted: DeletedNote, timeZone: TimeZone) async throws -> UndoAnswer {
+    let answer = try await database.write { tx -> UndoAnswer in
+      if let living = try readNote(deleted.id, in: tx)?.note {
+        if living.content == deleted.content { return .isThereAlready }
+        return .keptInCopy(
+          id: try insertConflictCopy(
+            tx, of: deleted.content, metIn: living.content, editedAt: deleted.updatedAt,
+            timeZone: timeZone))
+      }
+      try tx.execute("DELETE FROM notes WHERE id = \(deleted.id)")
       try insert(
-        tx, id: note.id, body: .living(note.content), editedAt: note.updatedAt, base: note.base,
-        waiting: .edited, sent: note.sent, revision: nextRevision(tx), onConflict: restoreOver)
+        tx, id: deleted.id, body: .living(deleted.content), editedAt: deleted.updatedAt,
+        base: deleted.base, waiting: .edited, sent: deleted.sent, revision: nextRevision(tx))
+      return .broughtBack
     }
+    if case .keptInCopy(let copyID) = answer {
+      storeLog.log(
+        "note \(deleted.id, privacy: .public) was there again before its delete was undone: conflict copy \(copyID, privacy: .public) holds what the delete took"
+      )
+    }
+    return answer
   }
 
   /// The notes never uploaded first, so that a conflict copy is on the server before the note it was made from replaces its
@@ -604,6 +611,19 @@ private func writeTypedCopy(
   return TypedCopy(id: id, text: copied, lockedAt: editedAt)
 }
 
+/// A new note, to go up, for a content that another one keeps out of its note; answers its id.
+private func insertConflictCopy(
+  _ tx: SQLiteWriteTx, of copied: Content, metIn note: Content, editedAt: Int, timeZone: TimeZone
+) throws -> String {
+  let id = UUID().uuidString.lowercased()
+  let content = SyncDecisions.conflictCopy(
+    of: copied, metIn: note, editedAt: editedAt, timeZone: timeZone)
+  try insert(
+    tx, id: id, body: .living(content), editedAt: editedAt, base: .none, waiting: .edited, sent: [],
+    revision: nextRevision(tx))
+  return id
+}
+
 private func recordSeen(_ ids: [String], in tx: SQLiteWriteTx) throws {
   for id in ids {
     try tx.execute("INSERT OR REPLACE INTO resync_seen (id) VALUES (\(id))")
@@ -684,6 +704,14 @@ public enum EditAnswer: Equatable, Sendable {
     case deleted
     case gone
   }
+}
+
+public enum UndoAnswer: Equatable, Sendable {
+  case broughtBack
+  /// The note was there with another content, and a new note holds what the delete took.
+  case keptInCopy(id: String)
+  /// The note was there with the very content that the delete took.
+  case isThereAlready
 }
 
 public enum PlainNoteSeal: Equatable, Sendable {

@@ -23,10 +23,16 @@ public struct Device: Sendable {
     try await editNote(store, id, to: text, now: now)
   }
 
-  public func delete(_ id: String, at now: Int) async throws {
-    guard try await store.deleteNote(id: id, now: now) != nil else {
+  @discardableResult
+  public func delete(_ id: String, at now: Int) async throws -> DeletedNote {
+    guard let deleted = try await store.deleteNote(id: id, now: now) else {
       throw FixtureWriteRefused(description: "the fixture's delete of \(id) found no living note")
     }
+    return deleted
+  }
+
+  public func undo(_ deleted: DeletedNote) async throws {
+    try await store.restore(deleted, timeZone: .gmt)
   }
 
   public func writeLocked(_ text: String, under password: String, at now: Int) async throws

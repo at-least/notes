@@ -391,7 +391,7 @@ import Testing
   let (blob, _) = try makeLockedNote("secret", password: "lock password 12")
   try await lockNote(store, id, blob: blob, now: 2)
   let deleted = try #require(try await store.deleteNote(id: id, now: 3))
-  try await store.restore(deleted)
+  try await store.restore(deleted, timeZone: .gmt)
 
   let restored = try #require(try await store.note(id: id))
   #expect(restored.isLocked)
@@ -1094,7 +1094,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
     do {
       try await editNote(store, id, to: "typed during the first upload", now: 2)
       let deleted = try #require(try await store.deleteNote(id: id, now: 3))
-      try await store.restore(deleted)
+      try await store.restore(deleted, timeZone: .gmt)
     } catch {
       Issue.record("the edit, delete and undo during the first upload failed: \(error)")
     }
@@ -1177,7 +1177,7 @@ func aNeverUploadedNoteEditedDeletedAndUndoneDuringItsFirstUploadStillUploadsThe
   #expect(await sync.syncNow() == .idle)
   #expect(try await store.note(id: id) == nil)
 
-  try await store.restore(deleted)
+  try await store.restore(deleted, timeZone: .gmt)
   let restored = try #require(try await store.note(id: id))
   #expect(restored.text == "keep")
   #expect(restored.isWaiting)

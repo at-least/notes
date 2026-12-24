@@ -22,6 +22,7 @@ struct LostAnswerAcceptanceTests {
   /// What the person did with the note after the save whose answer was lost, or while it was on its way.
   enum Then: CaseIterable {
     case nothing, typedOn, typedOnDuringTheRequest, locked, deleted, deletedDuringTheRequest
+    case undoneAndTypedOn
     case madeTooLargeThenShortened, madeTooLargeThenDeleted
   }
 
@@ -74,6 +75,10 @@ struct LostAnswerAcceptanceTests {
       texts = []
     case .deletedDuringTheRequest:
       texts = []
+    case .undoneAndTypedOn:
+      try await phone.undo(try await phone.delete(id, at: 4))
+      try await phone.edit(id, to: "\(sent), and on", at: 5)
+      texts = ["\(sent), and on"]
     case .madeTooLargeThenShortened, .madeTooLargeThenDeleted:
       try await phone.edit(id, to: "\(sent), far too much", at: 4)
       await fake.setPutError(id: id, error: .tooLarge)

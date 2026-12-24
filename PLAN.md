@@ -288,20 +288,21 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   markers, `Note.title(of:)` in NotesSync.
   Authenticated data: `"notes/v1/note/" + id`, so the server cannot move a blob to another note.
 - **Locked note** (a per-note lock, unlocked with the account password — the same single secret, no recovery), sealed
-  twice. On the device (`LockedNote`, the store's column `blob`): a format byte, a 16-byte salt, the iteration count as a
-  big-endian UInt32, a combined AES-GCM box holding the note's own random 256-bit key under the password (authenticated
-  data `"notes/v1/locked/key"`), then a combined box of the note text under that key (authenticated data
-  `"notes/v1/locked/text"`). The format byte is `0x03` for a locked note and `0x04` for a locked conflict copy (below). On
-  the wire: byte `0x02`, then those bytes sealed under the master key as a text's are, with the authenticated data
-  `"notes/v1/locked-note/" + id`. So the server can no more change a locked note or move it to another note than it can a
-  text. The id stands in this seal alone, so the bytes on a device open in a copy of the note too. A blob that does not open under the master key ends the
-  sync as a text's does. Two seals of one content differ, so contents are compared once opened.
+  twice. On the device (`LockedNote`, the store's column `blob`): a format byte, a 16-byte salt, the iteration count as
+  a big-endian UInt32, a combined AES-GCM box holding the note's own random 256-bit key under the password
+  (authenticated data `"notes/v1/locked/key"`), then a combined box of the note text under that key (authenticated data
+  `"notes/v1/locked/text"`). The format byte is `0x03` for a locked note and `0x04` for a locked conflict copy (below).
+  On the wire: byte `0x02`, then those bytes sealed under the master key as a text's are, with the authenticated data
+  `"notes/v1/locked-note/" + id`. So the server can no more change a locked note or move it to another note than it can
+  a text. The id stands in this seal alone, so the bytes on a device open in a copy of the note too. A blob that does
+  not open under the master key ends the sync as a text's does. Two seals of one content differ, so contents are
+  compared once opened.
 - The master key does not open a locked note's text: a device holding the Keychain key is still locked out, which is the
   point. Change Password re-wraps every locked note that opens under the current
   password: each is an open under the current password and a seal under the new one, two KDFs (the seal hands back
   the key it drew, so an open copy adopts it and costs the seal's one). A note's key carries its wrap header (the bytes
-  between the format byte and the text's box) and the format byte, so sealing an edit under it is one call with no KDF per
-  keystroke, and the edit of a conflict copy stays one. An open
+  between the format byte and the text's box) and the format byte, so sealing an edit under it is one call with no KDF
+  per keystroke, and the edit of a conflict copy stays one. An open
   session copy records the stored blob it is current with, read again after the open's derivation: a pull that moved
   the row meanwhile leaves no copy, and the open, with the typed password or the session's, tries the new blob once
   more (a row that moved again says "Notes couldn't unlock the note. Try again."); a row the store will
@@ -312,11 +313,11 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   moved, ends the note's seal here: selected, the note opens by itself again.
 - **A locked conflict copy** is a new note that holds the bytes another device locked, with the format byte `0x04`: no
   password is needed to make it, and it opens with the one those bytes were locked with. One function makes it
-  (`LockedNote.asConflictCopy`). An edit of it, a re-wrap and a copy of it stay copies, and the list and its locked state
-  name it "Locked Conflicted Copy" where another reads "Locked Note". What this costs: no device can read whether two
-  locked blobs hold one text, so where one device changed the password while another had an unsent edit of a locked note,
-  a copy is made though the edit was made from that same text; the note then opens with the old password, until it is
-  opened and moved, and its copy with the new one.
+  (`LockedNote.asConflictCopy`). An edit of it, a re-wrap and a copy of it stay copies, and the list and its locked
+  state name it "Locked Conflicted Copy" where another reads "Locked Note". What this costs: no device can read whether
+  two locked blobs hold one text, so where one device changed the password while another had an unsent edit of a locked
+  note, a copy is made though the edit was made from that same text; the note then opens with the old password, until it
+  is opened and moved, and its copy with the new one.
 - **Locked-blob writes are compare-and-swap on the blob they replace**: an edit (`replaceLockedBlobs`) writes against
   the copy's blob and dates the row now; a re-wrap under another password (`rewrapLockedBlobs`: a change's commit
   against the blob it read, its settle, a left note's move) edits nothing, so the row keeps its edit date and its place
@@ -592,8 +593,12 @@ open note, or in the attention line when none is open. Each ends with the next a
 edit's also when its note is left, an undo's also when its offer ends). Only the sync trigger waits 2 s. Deleting a note
 whose `base` and `sent` are both empty removes the local row; any other becomes a tombstone (`deleted = 1`, no content),
 as a put that got no answer may have made the note on the server.
-`deleteNote` deletes a living row alone and returns it as it stood, which the undo restores: a delete of a row already
-deleted here (a tombstone waiting to upload) writes nothing, says nothing and offers no undo.
+`deleteNote` deletes a living row alone and returns what it took, one value that `restore` alone takes: a delete of a
+row already deleted here (a tombstone waiting to upload) writes nothing, says nothing and offers no undo. The undo
+writes the content, the date, `base` and `sent` as they were, waiting as `edited`, where there is no row or a tombstone.
+Where the note is there again by then (another device's edit met the delete, and a pull brought it), that one stands,
+and what the delete took becomes a conflict copy, a locked one for a locked note, unless the note holds the same: the
+versions do not say whether it was made from the text that was deleted.
 
 **Guarded writes**: every store write made by a sync on an existing row is `UPDATE … WHERE id = ? AND revision = ?`
 with the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the
@@ -655,9 +660,9 @@ asked for: a 409 whose `current` names another note, and a page that names one t
 **Push**: the snapshot is the waiting notes' ids: those with an empty base first, then the oldest edit first (ties by
 id). So a conflict copy is on the server before the note it was made from replaces its text there, however the sync
 ends. Each row is read again right before its own request, so a note edited while earlier notes uploaded goes up with
-its latest text and guard. Encrypt (a locked note's stored bytes, under the master key as a text), write the blob's hash into `sent`
-where the note still has the `revision` read, and only then `PUT`, with `base` and, for a `lost` note, `same_as_base`;
-where that write did not land, the note is left to the next run.
+its latest text and guard. Encrypt (a locked note's stored bytes, under the master key as a text), write the blob's hash
+into `sent` where the note still has the `revision` read, and only then `PUT`, with `base` and, for a `lost` note,
+`same_as_base`; where that write did not land, the note is left to the next run.
 - 200: `base` becomes the answer's versions, `sent` is emptied and the note does not wait; if the note is deleted,
   remove the local row. An edit or a delete made during the note's own upload moves the base all the same and still
   waits, and so does a note whose delete went up and was undone meanwhile: left on the sent base, its next push would
@@ -737,10 +742,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the Edit menu's Delete too, with a
   five-second Undo offer — a locked note like any
-  other, whether the session holds a copy open or not (the delete closes the copy); the Undo restores the row with its
-  blob, uploaded or not, and
-  selects it at once when the delete had cleared the selection: a locked one shows its locked state, the prompt or the
-  automatic open, with no wait for a sync) and a
+  other, whether the session holds a copy open or not (the delete closes the copy); the Undo brings it back
+  (Editing) and selects it at once when the delete had cleared the selection: a locked one shows its locked state, the
+  prompt or the automatic open, with no wait for a sync) and a
   plain-text Markdown editor with a Preview toggle that every change of the selection, and New Note, turns back to the
   editor. An empty list says "No Notes" on the list's background, not in a row. Change Password is one form that closes
   when a change finishes, with one entry point on iPhone, the list's toolbar (a key glyph, "Change Password"; a gear
@@ -757,9 +761,9 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   nothing and focuses that note's editor, wherever the focus was. The sync status is the attention line at the bottom
   of the note list (see Status).
 - Every list row is two lines: the title, then the row's relative date (the one the sync's and the left-notes
-  sentences use) followed by the note's second line when it has one. A locked row reads "Locked Note", or "Locked Conflicted Copy" (Crypto), over a
-  `lock.fill` glyph before its date, so both its lines start at a plain row's edge. A locked note shows a password
-  prompt in the detail; unlocking opens it for this session
+  sentences use) followed by the note's second line when it has one. A locked row reads "Locked Note", or "Locked
+  Conflicted Copy" (Crypto), over a `lock.fill` glyph before its date, so both its lines start at a plain row's edge. A
+  locked note shows a password prompt in the detail; unlocking opens it for this session
   only, and locking asks for the current account password when the session holds none (the same one the keyring
   verifies), because a typo there would seal the note with no way back. With the session's password, Lock seals
   straight away — the note reopens under the same password, so the confirm would guard nothing — and the sealed

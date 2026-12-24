@@ -2264,7 +2264,7 @@ final class AppModel {
     guard let offer = session?.undoOffer else { return }
     let generation = routeGeneration
     do {
-      try await store.restore(offer.note)
+      try await store.restore(offer.note, timeZone: calendar.timeZone)
     } catch {
       recordRefusal(.undo, error, generation)
       return

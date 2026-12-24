@@ -1196,7 +1196,7 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
   let store = try await openStore(at: tempStoreURL("undone-during-the-put"))
   let deleted = try await deletedNote(store, text: "typed")
   let read = try #require(try await store.storedNote(id: deleted.id))
-  try await store.restore(deleted)
+  try await store.restore(deleted, timeZone: .gmt)
 
   #expect(try await answer(store, read, .accepted(on: v(2))) == false)
   let note = try #require(try await store.storedNote(id: deleted.id))
@@ -1226,7 +1226,7 @@ private func deletedNote(_ store: LocalStore, text: String) async throws -> Dele
 func restoringADeletedNoteWritesItsTextBackWaitingOnTheVersionAndTimeItHad() async throws {
   let store = try await openStore(at: tempStoreURL("restore-tombstone"))
   let deleted = try await deletedNote(store, text: "kept")
-  try await store.restore(deleted)
+  try await store.restore(deleted, timeZone: .gmt)
   let restored = try #require(try await store.storedNote(id: deleted.id))
   #expect(restored.body == .living(.text("kept")))
   #expect(restored.isWaiting)
@@ -1243,7 +1243,7 @@ func restoringADeletedNoteWritesItsTextBackWaitingOnTheVersionAndTimeItHad() asy
   #expect(try await answer(store, try #require(try await store.storedNote(id: id)), .remove))
   #expect(try await store.storedNote(id: id) == nil)
 
-  try await store.restore(deleted)
+  try await store.restore(deleted, timeZone: .gmt)
   let recreated = try #require(try await store.storedNote(id: id))
   #expect(recreated.body == .living(.text("gone")))
   #expect(recreated.isWaiting)
@@ -1350,7 +1350,7 @@ func anAcceptedAnswerStandsARowEditedThenDeletedDuringTheUploadOnTheAppliedVersi
   #expect(tombstone.base == v(2))
   #expect(tombstone.isWaiting)
 
-  try await store.restore(deleted)
+  try await store.restore(deleted, timeZone: .gmt)
   #expect(try await answer(store, read, .accepted(on: v(3))) == false)
   let restored = try #require(try await store.storedNote(id: id))
   #expect(restored.text == "v2")
@@ -1461,7 +1461,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   taken.append(("a new blob", try #require(try await store.storedNote(id: id)).revision))
   let deleted = try #require(try await store.deleteNote(id: id, now: 6))
   taken.append(("a delete", try #require(try await store.storedNote(id: id)).revision))
-  try await store.restore(deleted)
+  try await store.restore(deleted, timeZone: .gmt)
   taken.append(("a restore", try #require(try await store.storedNote(id: id)).revision))
   #expect(
     Set(taken.map(\.1)).count == taken.count, "each app write took a revision of its own: \(taken)")
@@ -1477,7 +1477,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   let deleted = try #require(try await store.deleteNote(id: id, now: 3))
   #expect(try await store.storedNote(id: id) == nil)
 
-  try await store.restore(deleted)
+  try await store.restore(deleted, timeZone: .gmt)
   let restored = try #require(try await store.storedNote(id: id))
   #expect(restored.revision > edited.revision)
   _ = try #require(try await store.deleteNote(id: id, now: 4))

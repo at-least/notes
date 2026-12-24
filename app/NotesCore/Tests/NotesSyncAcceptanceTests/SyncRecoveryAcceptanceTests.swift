@@ -269,7 +269,7 @@ import Testing
 
   await fake.setEditDuringPut { _ in
     do {
-      try await store.restore(deleted)
+      try await store.restore(deleted, timeZone: .gmt)
     } catch {
       Issue.record("the in-flight restore failed: \(error)")
     }

@@ -164,17 +164,14 @@ enum SyncDecisions {
     _ read: StoredNote, _ row: NoteRow, key: SymmetricKey, timeZone: TimeZone, newID: () -> String
   ) throws(SyncEnd) -> NoteWrite {
     let keep = Edit.keep(on: read.base.joined(with: row.versions), as: .edited)
-    func write(_ edit: Edit, copying copied: Content? = nil) -> NoteWrite {
-      .change(
+    func write(_ edit: Edit) -> NoteWrite { .change(read: read, edit, copy: nil) }
+    func write(_ edit: Edit, copying copied: Content, metIn note: Content) -> NoteWrite {
+      let copy = conflictCopy(
+        of: copied, metIn: note, editedAt: row.updatedAt, timeZone: timeZone)
+      return .change(
         read: read, edit,
-        copy: copied.map {
-          ConflictCopy(id: newID(), content: $0, editedAt: row.updatedAt, met: row.versions)
-        })
-    }
-    func copyText(of text: String, titled title: String) -> Content {
-      .text(
-        conflictCopyText(
-          localTitle: title, editedAt: row.updatedAt, copied: text, timeZone: timeZone))
+        copy: ConflictCopy(
+          id: newID(), content: copy, editedAt: row.updatedAt, met: row.versions))
     }
     let here: Content
     let there: Content
@@ -191,18 +188,27 @@ enum SyncDecisions {
       there = try content(of: blob, row: row, key: key)
     }
     if here == there { return write(.stand(on: row.versions)) }
-    switch (here, there) {
-    case (.text(let text), .text(let serverText)):
-      return write(keep, copying: copyText(of: serverText, titled: Note.title(of: text)))
-    case (.text(let text), .locked):
+    if case .text = here, case .locked = there {
       return write(
-        .take(there, on: row.versions, editedAt: row.updatedAt),
-        copying: copyText(of: text, titled: Note.title(of: text)))
-    case (.locked, .text(let serverText)):
-      return write(keep, copying: copyText(of: serverText, titled: Note.title(of: serverText)))
-    case (.locked, .locked(let serverLock)):
-      return write(keep, copying: .locked(serverLock.asConflictCopy()))
+        .take(there, on: row.versions, editedAt: row.updatedAt), copying: here, metIn: there)
     }
+    return write(keep, copying: there, metIn: here)
+  }
+
+  /// What a new note holds of `copied`, which met another content in a note that goes on with `note`: a lock as it is, and
+  /// a text under a line that names the note, by the text's own title where the note is locked.
+  static func conflictCopy(
+    of copied: Content, metIn note: Content, editedAt: Int, timeZone: TimeZone
+  ) -> Content {
+    let text: String
+    switch copied {
+    case .locked(let locked): return .locked(locked.asConflictCopy())
+    case .text(let held): text = held
+    }
+    let title =
+      if case .text(let named) = note { Note.title(of: named) } else { Note.title(of: text) }
+    return .text(
+      conflictCopyText(localTitle: title, editedAt: editedAt, copied: text, timeZone: timeZone))
   }
 
   static func conflictCopyText(
