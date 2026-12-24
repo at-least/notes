@@ -22,6 +22,30 @@ struct DidNot: Error, CustomStringConvertible {
   }
 }
 
+/// Returns what `task` returned, or throws what it threw, and throws where the test was cancelled first, as at its time limit:
+/// `task.value` itself is waited for past that, and a test that waited so would not end. `task` then goes on.
+func theEnd<T: Sendable>(of task: Task<T, any Error>) async throws -> T {
+  let (ends, end) = AsyncStream.makeStream(of: Void.self)
+  let waiting = Task {
+    _ = await task.result
+    end.finish()
+  }
+  defer { waiting.cancel() }
+  for await _ in ends {}
+  try Task.checkCancellation()
+  return try await task.value
+}
+
+/// Returns once a server's run that was asked to stop has ended, and throws what it ended with. It does not give the wait up
+/// where the test was cancelled, as the server's folder is removed next: it cancels the run, which closes its connections.
+private func theEndOfTheStopped(_ running: Task<Void, any Error>) async throws {
+  try await withTaskCancellationHandler {
+    try await running.value
+  } onCancel: {
+    running.cancel()
+  }
+}
+
 /// A server over one database, on a port the system picked, until `stop`.
 struct Served: Sendable {
   let client: Client
@@ -48,23 +72,10 @@ struct Served: Sendable {
     lines.take()
   }
 
-  /// Returns once the server's run has ended, however it did, and throws where this task was cancelled first: `running`
-  /// itself is waited for past that.
-  func waitForTheRunsEnd() async throws {
-    let (ends, end) = AsyncStream.makeStream(of: Void.self)
-    let waiting = Task {
-      _ = await running.result
-      end.finish()
-    }
-    defer { waiting.cancel() }
-    for await _ in ends {}
-    try Task.checkCancellation()
-  }
-
   /// Asks the server to stop and returns once its run has ended. Throws what the run ended with.
   func stop() async throws {
     await listening.stop()
-    try await running.value
+    try await theEndOfTheStopped(running)
   }
 
   /// Runs `test` over this server and stops it once `test` returns or throws. An error that the run ended with fails the
@@ -137,7 +148,7 @@ func serve(
       databasePath: databasePath, lines: lines, listening: listening, running: running)
   }
   await listening.stop()
-  try await running.value
+  try await theEndOfTheStopped(running)
   try Task.checkCancellation()
   throw DidNot("the server's run ended before it listened, with no error")
 }

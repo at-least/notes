@@ -4,7 +4,7 @@ import Testing
 
 /// `notes`, the program that is deployed, through its words, its log, its status and HTTP: its debug build, and in the gate's
 /// step release-tests the very file that is deployed.
-@Suite struct DeployedProgramTests {
+@Suite(.timeLimit(.minutes(1))) struct DeployedProgramTests {
   /// Its whole life as an install has it, on a database of its own.
   @Test func itServesOnlyADatabaseThatWasMadeForItAndItsLogSaysEachStartAndStop() async throws {
     try await withTemporaryFolder { folder in
@@ -103,37 +103,41 @@ import Testing
   }
 }
 
-/// The program that the app's rehearsal starts, on a path where a file may be or not.
-@Test func theRehearsalsProgramMakesItsDatabaseWhereNoneIsAndOpensTheOneThatIsThere() async throws {
-  try await withTemporaryFolder { folder in
-    let path = folder.appendingPathComponent("rehearsal.db").path
-    for opened in ["living notes: 0", "living notes: 1"] {
-      try await ServerProgram.run(
-        "notes-rehearsal", [path, "127.0.0.1", "--until-input-ends"]
-      ) { program async throws in
-        _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1"))
-        let ended = try await program.stop()
-        #expect(ended.log.contains(" opened the database at \(path): \(opened), "), "\(ended.log)")
-        // As the rehearsal finds the port, in all that follows the words on each line that has them
-        let listening = ended.lines.compactMap { $0.firstMatch(of: /listening on .*/)?.0 }
-        let port = listening.joined(separator: "\n").split(separator: ":").last.map(String.init)
-        #expect(port == program.client.baseURL.port.map(String.init), "\(ended.log)")
+extension ServerAcceptance {
+  /// The program that the app's rehearsal starts, on a path where a file may be or not.
+  @Test func theRehearsalsProgramMakesItsDatabaseWhereNoneIsAndOpensTheOneThatIsThere() async throws
+  {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("rehearsal.db").path
+      for opened in ["living notes: 0", "living notes: 1"] {
+        try await ServerProgram.run(
+          "notes-rehearsal", [path, "127.0.0.1", "--until-input-ends"]
+        ) { program async throws in
+          _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1"))
+          let ended = try await program.stop()
+          #expect(
+            ended.log.contains(" opened the database at \(path): \(opened), "), "\(ended.log)")
+          // As the rehearsal finds the port, in all that follows the words on each line that has them
+          let listening = ended.lines.compactMap { $0.firstMatch(of: /listening on .*/)?.0 }
+          let port = listening.joined(separator: "\n").split(separator: ":").last.map(String.init)
+          #expect(port == program.client.baseURL.port.map(String.init), "\(ended.log)")
+        }
       }
     }
   }
-}
 
-@Test(
-  arguments: [
-    ([], "no word"), (["/no-such-folder/a.db", "--host"], "\"/no-such-folder/a.db\" \"--host\""),
-  ])
-func theRehearsalsProgramSaysTheWordsItWasGivenAndCannotTake(words: [String], said: String)
-  async throws
-{
-  let ended = try await ServerProgram.ended("notes-rehearsal", words)
-  #expect(ended.status == 2)
-  #expect(
-    ended.lines.first
-      == "notes-rehearsal was given \(said), and takes notes-rehearsal <database> [<host> [--until-input-ends]]",
-    "\(ended.log)")
+  @Test(
+    arguments: [
+      ([], "no word"), (["/no-such-folder/a.db", "--host"], "\"/no-such-folder/a.db\" \"--host\""),
+    ])
+  func theRehearsalsProgramSaysTheWordsItWasGivenAndCannotTake(words: [String], said: String)
+    async throws
+  {
+    let ended = try await ServerProgram.ended("notes-rehearsal", words)
+    #expect(ended.status == 2)
+    #expect(
+      ended.lines.first
+        == "notes-rehearsal was given \(said), and takes notes-rehearsal <database> [<host> [--until-input-ends]]",
+      "\(ended.log)")
+  }
 }
