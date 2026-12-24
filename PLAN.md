@@ -117,6 +117,8 @@ checks/                 Swift package of what the gate runs that one-gate.json c
   Sources/release-builds/
                         refuses a Release build of the app that holds what only a UI test is to reach, or that is
                         built without its server's host
+  Sources/test-plan/    refuses a test plan of the iOS app that would not run each test once and as it is to, and a
+                        project or a scheme that has a test the plan does not run
 .github/workflows/gate.yml
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
 scripts/build-release.sh
@@ -1140,7 +1142,8 @@ and a change whose tree is recorded is merged on that record.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. No test asks the real server: a UI test starts the app
    with the fake one, and the app the unit tests are loaded into opens no store and makes no API client
    (`app/Notes/DebugLaunch.swift`). The unit tests run beside each other in one process, and the UI tests, which share the
-   simulator's screen, one after another: `app/Notes-iOS.xctestplan` says so, and the gate's check `test-plan` holds it.
+   simulator's screen, one after another: `app/Notes-iOS.xctestplan` says so, and the gate's check `test-plan` holds it, and
+   that the iOS scheme runs that plan alone and the plan names every iOS test target.
    Of the tests that open a store only so many run at once as the files a process may hold open allow (`Places` in
    `NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift`).
    The model takes what runs its waits (`RunAfter`) and what stands before its derivations from its maker, so that a unit

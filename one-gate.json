@@ -71,15 +71,18 @@
         },
         {
           "check": "no-unit-test-alone-or-off",
-          "why": "the app's unit tests run beside each other in one process: one that runs alone holds the Mac's one simulator turn, for which every other project's gate waits",
-          "refuse-lines": { "pattern": "\\.serialized|\\.disabled\\b|\\.enabled\\(", "among": ["app/NotesTests"] },
-          "fix": "the test runs alone or not at all: take the trait out, and mend what fails beside others (AGENTS.md, Where a new test goes, says what the tests share)"
+          "why": "the app's unit tests run beside each other in one process: one that runs alone holds the Mac's one simulator turn, for which every other project's gate waits; and one that is switched off, ends itself or is known to fail passes whatever the app does",
+          "refuse-lines": {
+            "pattern": "\\.serialized|\\.disabled\\b|\\.enabled\\(|withKnownIssue|Test\\.cancel",
+            "among": ["app/NotesTests"]
+          },
+          "fix": "the test runs alone or not at all, or its failure is none: take the trait, the withKnownIssue or the Test.cancel out, and mend what fails (AGENTS.md, Where a new test goes, says what the tests that run beside each other share)"
         },
         {
           "check": "unit-tests-wait-by-no-clock",
-          "why": "the app's unit tests share the main actor, so a second is no second: what is to happen can come after it, and what is not to happen too. Waiting.swift holds the waits",
+          "why": "the app's unit tests share the main actor, so a second is no second: what is to happen can come after it, and what is not to happen too. Waiting.swift holds the waits, and a look at Date.now by itself measures nothing",
           "refuse-lines": {
-            "pattern": "[Ss]leep\\(|ContinuousClock|SuspendingClock|DispatchTime|CACurrentMediaTime|systemUptime",
+            "pattern": "[Ss]leep\\(|ContinuousClock|SuspendingClock|DispatchTime|CACurrentMediaTime|systemUptime|asyncAfter|timeout:|\\bTimer\\b|run\\(until:|timeIntervalSince(\\(|Now)|distance\\(to:",
             "among": ["app/NotesTests"],
             "except": ["app/NotesTests/Waiting.swift"]
           },
@@ -165,7 +168,7 @@
         },
         {
           "check": "test-plan",
-          "why": "a plan whose identifier of a target is stale runs none of its tests, and one with the key parallelizable for the unit tests runs them alone or without the words of a failure",
+          "why": "a plan whose identifier of a target is stale runs none of its tests, one with the key parallelizable for the unit tests runs them alone or without the words of a failure, and one that repeats a test makes a failure a pass; a test target that the plan does not name is run by nothing, and the plan is run at all only where the scheme names it",
           "run": [
             "swift",
             "run",
@@ -174,10 +177,11 @@
             "checks",
             "test-plan",
             "app/Notes-iOS.xctestplan",
-            "app/Notes.xcodeproj"
+            "app/Notes.xcodeproj",
+            "app/Notes.xcodeproj/xcshareddata/xcschemes/Notes-iOS.xcscheme"
           ],
           "tested-by": ["checks-test"],
-          "fix": "write into app/Notes-iOS.xctestplan what the last line above says"
+          "fix": "write what the last line above says into the file it names: app/Notes-iOS.xctestplan, or app/project.yml, which the project and its scheme are made from"
         },
         {
           "check": "core-build",
@@ -265,7 +269,7 @@
         },
         {
           "step": "ios-unit",
-          "why": "it runs what is not the UI tests', so a change of the unit tests alone does not run those, which take many times as long, and a test target added to the scheme runs here",
+          "why": "it runs what is not the UI tests', so a change of the unit tests alone does not run those, which take many times as long; a test target added to app/Notes-iOS.xctestplan runs here, and the check test-plan refuses one that the plan does not name",
           "xcodebuild-test": {
             "project": "app/Notes.xcodeproj",
             "scheme": "Notes-iOS",
