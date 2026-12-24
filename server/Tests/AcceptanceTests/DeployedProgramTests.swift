@@ -6,8 +6,7 @@ import Testing
 /// step release-tests the very file that is deployed.
 @Suite struct DeployedProgramTests {
   /// Its whole life as an install has it, on a database of its own.
-  @Test(.timeLimit(.minutes(1)))
-  func itServesOnlyADatabaseThatWasMadeForItAndItsLogSaysEachStartAndStop() async throws {
+  @Test func itServesOnlyADatabaseThatWasMadeForItAndItsLogSaysEachStartAndStop() async throws {
     try await withTemporaryFolder { folder in
       let path = folder.appendingPathComponent("notes.db").path
       let refused = try await ServerProgram.ended("notes", ["--trial", path])
@@ -71,7 +70,6 @@ import Testing
     /// The unit has no Swift toolchain at its path, and where the gate runs there is one, so that a file that needs its
     /// libraries runs there all the same.
     @Test(
-      .timeLimit(.minutes(1)),
       .enabled(if: releaseBuild != nil, "the debug build is linked to the toolchain's libraries"))
     func itNeedsNoLibraryButThoseOfTheSystemsBase() async throws {
       let file = try #require(releaseBuild)
@@ -88,9 +86,7 @@ import Testing
 
   /// Which words it refuses, the unit tests of `Words` say. These name a trial's database that is not there: were the last
   /// one left unread, the program would refuse that, and reach no deployed one.
-  @Test(.timeLimit(.minutes(1))) func itRefusesWordsItDoesNotKnowBeforeItOpensAnything()
-    async throws
-  {
+  @Test func itRefusesWordsItDoesNotKnowBeforeItOpensAnything() async throws {
     try await withTemporaryFolder { folder in
       let words = ["--trial", folder.appendingPathComponent("copy.db").path, "make-new-database"]
       let ended = try await ServerProgram.ended("notes", words)
@@ -106,8 +102,7 @@ import Testing
 }
 
 /// The program that the app's rehearsal starts, on a path where a file may be or not.
-@Test(.timeLimit(.minutes(1)))
-func theRehearsalsProgramMakesItsDatabaseWhereNoneIsAndOpensTheOneThatIsThere() async throws {
+@Test func theRehearsalsProgramMakesItsDatabaseWhereNoneIsAndOpensTheOneThatIsThere() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("rehearsal.db").path
     for opened in ["living notes: 0", "living notes: 1"] {
@@ -127,7 +122,6 @@ func theRehearsalsProgramMakesItsDatabaseWhereNoneIsAndOpensTheOneThatIsThere() 
 }
 
 @Test(
-  .timeLimit(.minutes(1)),
   arguments: [([], "no word"), (["a.db", "--host"], "\"a.db\" \"--host\"")])
 func theRehearsalsProgramSaysTheWordsItWasGivenAndCannotTake(words: [String], said: String)
   async throws

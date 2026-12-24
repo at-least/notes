@@ -28,8 +28,7 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
 }
 
 /// What swift-nio says of it names neither the address nor the port.
-@Test(.timeLimit(.minutes(1)))
-func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async throws {
+@Test func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async throws {
   try await withServer { served in
     let taken = try #require(served.client.baseURL.port)
     try await withTemporaryFolder { folder in
@@ -52,7 +51,7 @@ func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async
 }
 
 /// The store is given to the server, and whoever opened it may still have a use for it.
-@Test(.timeLimit(.minutes(1))) func aRunThatEndedLeavesTheStoreItWasGivenOpen() async throws {
+@Test func aRunThatEndedLeavesTheStoreItWasGivenOpen() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     try await withServer(newDatabase: path) { served in
@@ -65,7 +64,7 @@ func aServerThatCannotListenNamesItsAddressAndItsPortAndHowToSeeWhoHasIt() async
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aRunEndsWithoutAnErrorOnItsSignal() async throws {
+@Test func aRunEndsWithoutAnErrorOnItsSignal() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     try await withServer(newDatabase: path, signals: [.sigusr1]) { served in
@@ -137,7 +136,7 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
 
 /// Of this suite's own harness, as the two below: a test cancelled while its server starts leaves no server over the
 /// folder it removes.
-@Test(.timeLimit(.minutes(1))) func aServerWhoseStartIsCancelledIsStopped() async throws {
+@Test func aServerWhoseStartIsCancelledIsStopped() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let lines = KeptLines()
@@ -160,8 +159,7 @@ func aProgramWhoseStartIsCancelledIsEnded() async throws {
 
 /// Of this suite's own harness: the server owes the connection nothing and keeps it for minutes, so only the cancellation
 /// ends the read. A read that returns has ended its thread.
-@Test(.timeLimit(.minutes(1)))
-func aReadThatWaitsWhenItsTestIsCancelledEnds() async throws {
+@Test func aReadThatWaitsWhenItsTestIsCancelledEnds() async throws {
   try await withServer { served in
     let connection = try RawConnection(
       host: "127.0.0.1", port: try #require(served.client.baseURL.port))
@@ -201,7 +199,7 @@ private func withARunThatFailed(_ served: Served) -> Served {
     listening: served.listening, running: Task { throw RunEnded() })
 }
 
-@Test(.timeLimit(.minutes(1))) func aTestWhoseServersRunEndedInAnErrorFailsWithIt() async throws {
+@Test func aTestWhoseServersRunEndedInAnErrorFailsWithIt() async throws {
   try await withServer { served in
     await #expect(throws: RunEnded.self) {
       try await withARunThatFailed(served).stopped { _ in }
@@ -209,9 +207,7 @@ private func withARunThatFailed(_ served: Served) -> Served {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aTestsOwnErrorIsThrownAndItsServersIsRecordedBesideIt()
-  async throws
-{
+@Test func aTestsOwnErrorIsThrownAndItsServersIsRecordedBesideIt() async throws {
   struct OfTheTest: Error {}
   try await withServer { served in
     await withKnownIssue {

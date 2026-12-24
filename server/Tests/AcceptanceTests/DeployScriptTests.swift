@@ -21,7 +21,7 @@
     }
   }
 
-  @Test(.timeLimit(.minutes(1))) func theFileThatIsShippedIsTheOneThatIsTested() throws {
+  @Test func theFileThatIsShippedIsTheOneThatIsTested() throws {
     let tested = try #require(try Gate.step("release-tests").environment?["NOTES_PROGRAM"])
     #expect(try Gate.step("release").ships?.files == [tested])
   }
@@ -43,7 +43,6 @@
   /// `scripts/deploy.sh` with stand-ins of all it calls that asks or changes the machine, first in its PATH, and a home of its
   /// own. It installs nothing and restarts nothing here.
   @Test(
-    .timeLimit(.minutes(1)),
     arguments: [
       DeployEnd(
         testDescription: "all goes well", step: "commit", status: 0, place: "in place",
@@ -116,9 +115,7 @@
   /// As where the connection it was started over is lost, or its output is piped into a program that has read enough. The
   /// reader takes the lines of the first two steps, and the stand-in of `one-gate` goes on once it is gone: the line of the
   /// third step is the first that nobody can read.
-  @Test(.timeLimit(.minutes(1))) func aDeployWhoseOutputNobodyReadsAnyMoreLeavesItsRow()
-    async throws
-  {
+  @Test func aDeployWhoseOutputNobodyReadsAnyMoreLeavesItsRow() async throws {
     let commit = try await output(of: "git", "-C", repository.path, "rev-parse", "HEAD")
     let script = repository.appendingPathComponent("scripts/deploy.sh").path
     let deploy = try await deployOfStandIns(

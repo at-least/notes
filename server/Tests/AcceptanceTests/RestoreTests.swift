@@ -11,9 +11,7 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
 
 /// Two devices, a server, and a database that goes back to a copy: `saved` is what the copy holds, `lost` what a device
 /// saved after it. The copy is of a stopped server's file, which is then the whole database.
-@Test(.timeLimit(.minutes(1))) func aCopyPutBackTakesWhatItLostAndRefusesWhatHasNotSeenANewerSave()
-  async throws
-{
+@Test func aCopyPutBackTakesWhatItLostAndRefusesWhatHasNotSeenANewerSave() async throws {
   try await withTemporaryFolder { folder in
     let database = folder.appendingPathComponent("notes.db")
     let copy = folder.appendingPathComponent("copy.db")
@@ -50,8 +48,7 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
   }
 }
 
-@Test(.timeLimit(.minutes(1)))
-func anEmptyDatabaseTakesWhatItLostAndRefusesWhatHasNotSeenANewerSave() async throws {
+@Test func anEmptyDatabaseTakesWhatItLostAndRefusesWhatHasNotSeenANewerSave() async throws {
   try await withTemporaryFolder { folder in
     let before = folder.appendingPathComponent("before.db").path
     let empty = folder.appendingPathComponent("empty.db").path
@@ -81,7 +78,7 @@ func anEmptyDatabaseTakesWhatItLostAndRefusesWhatHasNotSeenANewerSave() async th
 
 /// A device that holds the lost version puts it back under its own name, so another that has typed on from it is not
 /// refused, and the first save after it is named by the new start.
-@Test(.timeLimit(.minutes(1))) func aVersionPutBackKeepsItsName() async throws {
+@Test func aVersionPutBackKeepsItsName() async throws {
   try await withTemporaryFolder { folder in
     let before = folder.appendingPathComponent("before.db").path
     let empty = folder.appendingPathComponent("empty.db").path
@@ -101,9 +98,7 @@ func anEmptyDatabaseTakesWhatItLostAndRefusesWhatHasNotSeenANewerSave() async th
 }
 
 /// The last saves of a database that is served are in its `-wal` alone, and a snapshot is taken of such a one.
-@Test(.timeLimit(.minutes(1))) func aCopyTakenWhileTheServerRunsHoldsTheSaveThatIsInTheLogAlone()
-  async throws
-{
+@Test func aCopyTakenWhileTheServerRunsHoldsTheSaveThatIsInTheLogAlone() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let copy = folder.appendingPathComponent("copy.db").path

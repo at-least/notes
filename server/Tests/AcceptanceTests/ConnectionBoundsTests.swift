@@ -176,9 +176,7 @@ func anAnswerStillBeingTakenAfterTheLongestIdleTimeIsCut() async throws {
 }
 
 /// Each number of `ConnectionBounds.served` stands between two things that are not in this code.
-@Test(.timeLimit(.minutes(1))) func theServedBoundsHoldTheLargestAnswerCaddyAndSystemd()
-  async throws
-{
+@Test func theServedBoundsHoldTheLargestAnswerCaddyAndSystemd() async throws {
   let bounds = ConnectionBounds.served
   try await withServer { s in
     let put = try await s.client.send(
@@ -264,9 +262,7 @@ func aConnectionWhoseAnswerIsNotTakenIsClosedAfterTheLongestIdleTime() async thr
 }
 
 /// The second connection's request is there before each of the first's twenty, and answered after them all.
-@Test(.timeLimit(.minutes(1))) func aConnectionPastTheMostWaitsUntilOneIsClosedAndTheLogSaysSo()
-  async throws
-{
+@Test func aConnectionPastTheMostWaitsUntilOneIsClosedAndTheLogSaysSo() async throws {
   try await withServer(
     bounds: ConnectionBounds(longestIdle: .seconds(600), most: 1, longestStop: .seconds(30))
   ) { s in

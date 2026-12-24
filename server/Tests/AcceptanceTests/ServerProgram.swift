@@ -47,9 +47,15 @@ struct ServerProgram: Sendable {
     await start.end()
   }
 
-  /// Runs the program `name` with `words`, which are to have it end by itself, and returns how it ended.
+  /// Runs the program `name` with `words`, which are to have it end by itself, and returns how it ended. One that listens
+  /// in place of that is stopped, and its log is thrown: it would serve on with nobody to end it.
   static func ended(_ name: String, _ words: [String]) async throws -> Ended {
-    try await Start(name, words).ended()
+    let start = try Start(name, words)
+    if let listening = await start.logOnceItListens() {
+      await start.end()
+      throw DidNot("\(name) \(words) did not end by itself but listened, and logged: \(listening)")
+    }
+    return try await start.ended()
   }
 
   /// Sends the program SIGTERM alone, as its unit's stop does, and returns how it ended.
@@ -152,6 +158,14 @@ private struct Start: Sendable {
     try Task.checkCancellation()
     let ended = try await ended()
     throw DidNot("\(name) ended with \(ended.status) before it listened, and logged: \(ended.log)")
+  }
+
+  /// Returns the log once the program listens, or nil once it closed its log and never did.
+  func logOnceItListens() async -> String? {
+    for await course in courses where course.log.contains(/epoch \S+ listening on/) {
+      return course.log
+    }
+    return nil
   }
 
   /// Returns once the program ended. Where it goes on, a test's time limit ends it, which is thrown.

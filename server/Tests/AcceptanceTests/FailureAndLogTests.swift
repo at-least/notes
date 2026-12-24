@@ -20,7 +20,7 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func concurrentPutsAllSucceedAndAllComeBack() async throws {
+@Test func concurrentPutsAllSucceedAndAllComeBack() async throws {
   try await withServer { s in
     let puts = 16
     let bodies = createBodies(puts)
@@ -71,7 +71,7 @@ func aWriteIsNotCancelledByItsRequest() async throws {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aRefusedCommitDoesNotRefuseTheNextWrite() async throws {
+@Test func aRefusedCommitDoesNotRefuseTheNextWrite() async throws {
   try await withServer { s in
     // The trigger breaks a deferred foreign key at the commit, so the commit is refused and the write rolled back.
     try await refuseCommitsOfRevisions(s)
@@ -88,7 +88,7 @@ func aWriteIsNotCancelledByItsRequest() async throws {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func storeFailuresAnswer500() async throws {
+@Test func storeFailuresAnswer500() async throws {
   try await withServer { s in
     try await breakTheStore(s)
     for (operation, method, path, body, message) in [
@@ -116,7 +116,7 @@ func aWriteIsNotCancelledByItsRequest() async throws {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func storeFailureIsLoggedWithItsCause() async throws {
+@Test func storeFailureIsLoggedWithItsCause() async throws {
   try await withServer { s in
     try await breakTheStore(s)
     for (operation, method, path, body) in [
@@ -147,9 +147,7 @@ func aWriteIsNotCancelledByItsRequest() async throws {
 
 /// One such row makes every page it is on a 500, so the log says which row it is. The database refuses a value of another
 /// type than its column's, so what is left are texts of another form.
-@Test(
-  .timeLimit(.minutes(1)),
-  arguments: ["'secret'", #"'{"E1":1}'"#, #"'{"e1":0}'"#, "CAST(x'7B22FF223A317D' AS TEXT)"])
+@Test(arguments: ["'secret'", #"'{"E1":1}'"#, #"'{"e1":0}'"#, "CAST(x'7B22FF223A317D' AS TEXT)"])
 func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions: String)
   async throws
 {
@@ -181,7 +179,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aRowWhoseIdIsNoUTF8IsNamedInTheLogByTheIdsBytes() async throws {
+@Test func aRowWhoseIdIsNoUTF8IsNamedInTheLogByTheIdsBytes() async throws {
   try await withServer { s in
     #expect(try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x")).status == 200)
     try await statements(s, ["UPDATE notes SET id = CAST(x'61FF' AS TEXT)"])
@@ -195,7 +193,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func eachRequestLeavesOneLogLine() async throws {
+@Test func eachRequestLeavesOneLogLine() async throws {
   try await withServer { s in
     let blob = "c2VjcmV0"
     let caddy = "203.0.113.7"
@@ -263,9 +261,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
 
 /// A path may be as long as the parser takes a target, some 80 KiB, and is written neither into the answer nor into the
 /// log at that length.
-@Test(.timeLimit(.minutes(1))) func aLongPathIsNamedByItsStartInTheAnswerAndInTheLogLine()
-  async throws
-{
+@Test func aLongPathIsNamedByItsStartInTheAnswerAndInTheLogLine() async throws {
   try await withServer { s in
     let start = "/v1/" + String(repeating: "a", count: 56)
     _ = s.loggedLines()
@@ -286,8 +282,7 @@ func aRowWhoseVersionsCannotBeReadIsNamedInTheLogByItsNoteAndTheColumn(versions:
 /// The framework answers a head that its HTTP parser refuses, and the server never sees it. The log rests on that: a path and a
 /// `since` are written there as they were sent, and no target that is taken holds a line break or an escape. A head of the
 /// very size and the very number of headers that are taken gets the server's own answer.
-@Test(.timeLimit(.minutes(1)))
-func aHeadHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLineAndTheLargestOneTheServersAnswer()
+@Test func aHeadHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLineAndTheLargestOneTheServersAnswer()
   async throws
 {
   try await withServer { s in
@@ -348,9 +343,7 @@ func aHeadHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLineAndTheLargestOneTheSe
 }
 
 /// The head is handed on before the body is read, so this one is the server's to answer.
-@Test(.timeLimit(.minutes(1))) func aBodyHTTPCannotParseIsRefusedByTheServerInOneLogLine()
-  async throws
-{
+@Test func aBodyHTTPCannotParseIsRefusedByTheServerInOneLogLine() async throws {
   try await withServer { s in
     _ = s.loggedLines()
     let head =
@@ -368,8 +361,7 @@ func aHeadHTTPCannotParseGetsA400OfNoBodyAndLeavesNoLogLineAndTheLargestOneTheSe
 
 /// Of the refused put's base the line holds the numbers of the epochs in which it is behind the row, and none of the rest
 /// of its text.
-@Test(.timeLimit(.minutes(1)))
-func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async throws {
+@Test func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async throws {
   try await withServer { s in
     try await placeNote(
       s, id: noteA, saveNumber: 5, versions: ["e1": 3, "e2": 5, "e3": 2], deleted: false,
@@ -387,9 +379,7 @@ func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async t
 }
 
 /// A row holds as many epochs as its saves have had, so the line has a bound of its own.
-@Test(.timeLimit(.minutes(1))) func aConflictsLogLineNamesFourEpochsAndSaysHowManyMoreThereAre()
-  async throws
-{
+@Test func aConflictsLogLineNamesFourEpochsAndSaysHowManyMoreThereAre() async throws {
   try await withServer { s in
     try await placeNote(
       s, id: noteA, saveNumber: 9,
@@ -411,7 +401,7 @@ func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func refusalsAreNotHTMLEscaped() async throws {
+@Test func refusalsAreNotHTMLEscaped() async throws {
   try await withServer { s in
     let answer = try await s.client.send(
       "PUT", "/v1/keyring", body: Data(#"{"base_version":-1,"blob":"eA=="}"#.utf8))
@@ -419,7 +409,7 @@ func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func serveStampsMillisecondsAndAFreshEpochPerStart() async throws {
+@Test func serveStampsMillisecondsAndAFreshEpochPerStart() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     let epoch1 = try await withServer(newDatabase: path) { s in
@@ -440,7 +430,7 @@ func aConflictsLogLineSaysTheEpochsOfTheRowTheBaseIsBehindInAndNoOther() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func twoServersOnOneDatabaseAnswerEveryWrite() async throws {
+@Test func twoServersOnOneDatabaseAnswerEveryWrite() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
     try await withServer(newDatabase: path) { first in

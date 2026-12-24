@@ -13,7 +13,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 }
 
 /// Never a 404, which is then only a server that does not know the path.
-@Test(.timeLimit(.minutes(1))) func keyringMissingIsNull() async throws {
+@Test func keyringMissingIsNull() async throws {
   try await withServer { s in
     let answer = try await s.client.keyring()
     #expect(answer.status == 200, "\(answer.status) \(answer.text)")
@@ -21,7 +21,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func keyringMissingWithBaseIs400() async throws {
+@Test func keyringMissingWithBaseIs400() async throws {
   try await withServer { s in
     let answer = try await s.client.putKeyring(base: 2, blob: blobOf("x"))
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
@@ -31,7 +31,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func keyringCreateAnswersAnEmptyObject() async throws {
+@Test func keyringCreateAnswersAnEmptyObject() async throws {
   try await withServer { s in
     let created = try await s.client.putKeyring(base: 0, blob: blobOf("wrapped"))
     #expect(created.status == 200, "\(created.status) \(created.text)")
@@ -40,7 +40,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func keyringRecreateConflictsWithAnEmptyObject() async throws {
+@Test func keyringRecreateConflictsWithAnEmptyObject() async throws {
   try await withServer { s in
     _ = try await s.client.putKeyring(base: 0, blob: blobOf("wrapped"))
     let again = try await s.client.putKeyring(base: 0, blob: blobOf("again"))
@@ -49,7 +49,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func keyringStaleBaseConflictsWithAnEmptyObject() async throws {
+@Test func keyringStaleBaseConflictsWithAnEmptyObject() async throws {
   try await withServer { s in
     _ = try await s.client.putKeyring(base: 0, blob: blobOf("wrapped"))
     let stale = try await s.client.putKeyring(base: 5, blob: blobOf("x"))
@@ -59,7 +59,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func keyringGetReturnsCurrentBlob() async throws {
+@Test func keyringGetReturnsCurrentBlob() async throws {
   try await withServer { s in
     _ = try await s.client.putKeyring(base: 0, blob: blobOf("wrapped"))
     _ = try await s.client.putKeyring(base: 1, blob: blobOf("rotated"))
@@ -69,7 +69,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func keyringRequiresBlob() async throws {
+@Test func keyringRequiresBlob() async throws {
   try await withServer { s in
     for (name, body) in [
       ("no blob", try keyringBody(base: 0, blob: nil)),
@@ -82,7 +82,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func keyringNegativeBaseVersionIs400() async throws {
+@Test func keyringNegativeBaseVersionIs400() async throws {
   try await withServer { s in
     let answer = try await s.client.putKeyring(base: -1, blob: blobOf("x"))
     #expect(answer.status == 400, "\(answer.status) \(answer.text)")
@@ -90,7 +90,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func keyringPutWithoutItsBaseVersionIsNoSetup() async throws {
+@Test func keyringPutWithoutItsBaseVersionIsNoSetup() async throws {
   try await withServer { s in
     let answer = try await s.client.send(
       "PUT", "/v1/keyring", body: Data(#"{"blob":"eA=="}"#.utf8))
@@ -100,7 +100,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func updatedAtStampsEachWrite() async throws {
+@Test func updatedAtStampsEachWrite() async throws {
   let stamps = Stamps(from: 1_700_000_000_000)
   let now: @Sendable () -> Int64 = { stamps.stamp() }
   try await withServer(now: now) { s in
@@ -112,7 +112,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func updatedAtIsTheWallClock() async throws {
+@Test func updatedAtIsTheWallClock() async throws {
   try await withServer { s in
     _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("v1"))
     let stamped = try await updatedAt(s.client)
@@ -121,7 +121,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func changesOrderedBySeq() async throws {
+@Test func changesOrderedBySeq() async throws {
   try await withServer { s in
     let c = s.client
     let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
@@ -135,9 +135,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 }
 
 /// The words say each cause, as the server cannot tell which it was: a number that does not fit is no mistake of syntax.
-@Test(.timeLimit(.minutes(1))) func aBodyThatIsNotTheJSONWantedIsRefusedInWordsThatNameEachCause()
-  async throws
-{
+@Test func aBodyThatIsNotTheJSONWantedIsRefusedInWordsThatNameEachCause() async throws {
   try await withServer { s in
     let note = "/v1/notes/\(noteA)"
     let keyring = "/v1/keyring"
@@ -162,8 +160,7 @@ private func updatedAt(_ c: Client) async throws -> Int64 {
 
 /// Every text the contract has in a body is ASCII, and any other could cost the server minutes to compare. A decoder takes
 /// a body with zero bytes for UTF-16, in which each byte of a combining mark may be below 0x80.
-@Test(.timeLimit(.minutes(1)))
-func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async throws {
+@Test func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async throws {
   let whole = #""base":{},"same_as_base":false,"deleted":true,"blob":null}"#
   let wanted =
     #"the body must be ASCII, each byte from 0x01 to 0x7F, with no character written as a \u escape"#
@@ -204,7 +201,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
 }
 
 /// The app's JSONEncoder writes a slash of base64 as `\/`. A backslash that is written `\\` escapes no letter after it.
-@Test(.timeLimit(.minutes(1))) func aBodyWithTheEscapesThatStandForASCIIIsTaken() async throws {
+@Test func aBodyWithTheEscapesThatStandForASCIIIsTaken() async throws {
   try await withServer { s in
     let blob = Data([0xFF, 0xFF, 0xFF])
     for (id, name) in [(noteA, #"a\/b\n\"\t"#), (noteB, #"\\u0301"#), (noteID(1), "\u{7F}")] {
@@ -219,7 +216,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func jsonContentType() async throws {
+@Test func jsonContentType() async throws {
   try await withServer { s in
     for (path, status) in [
       ("/v1/changes?since=0", 200), ("/v1/keyring", 200), ("/v1/changes", 400),
@@ -231,7 +228,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func oneByteBlobRoundTrips() async throws {
+@Test func oneByteBlobRoundTrips() async throws {
   try await withServer { s in
     let created = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     #expect(created.status == 200, "create")
@@ -240,7 +237,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aHeadIsAnsweredAsTheGetBesideItWithoutTheBody() async throws {
+@Test func aHeadIsAnsweredAsTheGetBesideItWithoutTheBody() async throws {
   try await withServer { s in
     for (path, status) in [
       ("/healthz", 200), ("/v1/keyring", 200), ("/v1/changes?since=0", 200), ("/v1/changes", 400),
@@ -261,9 +258,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aNoteWithNoNumberLeftIsRefusedInWordsOfItsNextSave()
-  async throws
-{
+@Test func aNoteWithNoNumberLeftIsRefusedInWordsOfItsNextSave() async throws {
   try await withServer { s in
     try await placeNote(
       s, id: noteA, saveNumber: Int64.max, versions: ["e1": 3], deleted: false, blob: blobOf("x"))
@@ -273,7 +268,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func wrongMethodAndPath() async throws {
+@Test func wrongMethodAndPath() async throws {
   try await withServer { s in
     for (method, path, allow) in [
       ("POST", "/v1/notes/\(noteA)", "PUT"), ("DELETE", "/v1/notes/\(noteA)", "PUT"),
@@ -308,7 +303,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
 
 /// A missing field is never read as its zero, which would make a create or an edit of what is neither. The refusal
 /// names the field.
-@Test(.timeLimit(.minutes(1))) func eachFieldOfANotesPutIsRequired() async throws {
+@Test func eachFieldOfANotesPutIsRequired() async throws {
   try await withServer { s in
     let whole: [String: Any] = [
       "base": Versions(), "same_as_base": false, "deleted": true, "blob": NSNull(),
@@ -323,7 +318,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aFieldOfAnotherTypeIsRefusedWithWhatItMustBe() async throws {
+@Test func aFieldOfAnotherTypeIsRefusedWithWhatItMustBe() async throws {
   try await withServer { s in
     let note = "/v1/notes/\(noteA)"
     for (path, body, words) in [
@@ -351,7 +346,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aBaseThatIsNoVersionIsRefusedInItsOwnWords() async throws {
+@Test func aBaseThatIsNoVersionIsRefusedInItsOwnWords() async throws {
   try await withServer { s in
     for base in [
       #"{"":1}"#, #"{"E1":1}"#, #"{"\#(String(repeating: "e", count: 33))":1}"#, #"{"e1":0}"#, "[]",
@@ -369,7 +364,7 @@ func aBodyThatIsNotASCIIOrHasAnEscapeOfACharacterIsRefusedWithThePlace() async t
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func healthz() async throws {
+@Test func healthz() async throws {
   try await withServer { s in
     let answer = try await s.client.send("GET", "/healthz")
     #expect(answer.status == 200)

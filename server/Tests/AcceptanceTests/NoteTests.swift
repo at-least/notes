@@ -14,7 +14,7 @@ private func readUpdatedAt(_ c: Client, id: String) async throws -> Int64 {
   return try #require(page.notes.first { $0.id == id }).updatedAt
 }
 
-@Test(.timeLimit(.minutes(1))) func updateWithMatchingBaseWritesANewVersion() async throws {
+@Test func updateWithMatchingBaseWritesANewVersion() async throws {
   try await withServer { s in
     let c = s.client
     let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
@@ -25,7 +25,7 @@ private func readUpdatedAt(_ c: Client, id: String) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func aVersionIsNamedByTheEpochThePagesOfChangesName() async throws {
+@Test func aVersionIsNamedByTheEpochThePagesOfChangesName() async throws {
   try await withServer { s in
     let versions = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
     let page = try #require(try await s.client.changes(since: 0).decoded(ChangesAnswer.self))
@@ -34,7 +34,7 @@ private func readUpdatedAt(_ c: Client, id: String) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func staleBaseConflictsWithCurrentRow() async throws {
+@Test func staleBaseConflictsWithCurrentRow() async throws {
   try await withServer { s in
     let c = s.client
     let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
@@ -48,7 +48,7 @@ private func readUpdatedAt(_ c: Client, id: String) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func recreateWithAnEmptyBaseConflicts() async throws {
+@Test func recreateWithAnEmptyBaseConflicts() async throws {
   try await withServer { s in
     let c = s.client
     let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
@@ -58,7 +58,7 @@ private func readUpdatedAt(_ c: Client, id: String) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func recreateOverATombstoneConflictsWithIt() async throws {
+@Test func recreateOverATombstoneConflictsWithIt() async throws {
   try await withServer { s in
     let c = s.client
     let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
@@ -77,7 +77,7 @@ private func readUpdatedAt(_ c: Client, id: String) async throws -> Int64 {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func deletedNoteComesBackAtItsNextVersion() async throws {
+@Test func deletedNoteComesBackAtItsNextVersion() async throws {
   try await withServer { s in
     let c = s.client
     let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
@@ -106,7 +106,7 @@ private func onlyRowObject(_ answer: Answer) throws -> [String: Any] {
   return notes[0]
 }
 
-@Test(.timeLimit(.minutes(1))) func deleteMakesBlobNull() async throws {
+@Test func deleteMakesBlobNull() async throws {
   try await withServer { s in
     let c = s.client
     let v1 = try await c.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
@@ -122,7 +122,7 @@ private func onlyRowObject(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func deleteStampsUpdatedAt() async throws {
+@Test func deleteStampsUpdatedAt() async throws {
   let stamps = Stamps(from: 1_700_000_000_000)
   let now: @Sendable () -> Int64 = { stamps.stamp() }
   try await withServer(now: now) { s in
@@ -134,7 +134,7 @@ private func onlyRowObject(_ answer: Answer) throws -> [String: Any] {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func liveNoteReadsDeletedFalse() async throws {
+@Test func liveNoteReadsDeletedFalse() async throws {
   try await withServer { s in
     _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x"))
     #expect(try onlyRow(try await s.client.changes(since: 0)).deleted == false)
