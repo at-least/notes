@@ -34,11 +34,13 @@
     let step: String
     let status: Int32
     var isCommitKnown = true
+    /// Whether no file was ever installed, nor the folder made that it goes into.
+    var isTheFirst = false
     let place: String
     let says: String
 
-    /// Whether the new file is the installed one by then.
-    var isInstalled: Bool { place == "in place" }
+    /// What the installed file holds by then, or nil where there is none.
+    var installed: String? { place == "in place" ? "new" : isTheFirst ? nil : "old" }
   }
 
   /// `scripts/deploy.sh` with stand-ins of all it calls that asks or changes the machine, first in its PATH, and a home of its
@@ -48,6 +50,14 @@
       DeployEnd(
         testDescription: "all goes well", step: "commit", status: 0, place: "in place",
         says: "deploy: COMMIT is deployed, in "),
+      DeployEnd(
+        testDescription: "all goes well at the first deploy", step: "commit", status: 0,
+        isTheFirst: true, place: "in place", says: "deploy: COMMIT is deployed, in "),
+      DeployEnd(
+        testDescription: "the file cannot be copied at the first deploy",
+        standIns: ["install": "printf ne >\"$4\"; echo 'No space left on device' >&2; exit 1"],
+        step: "install", status: 1, isTheFirst: true, place: "not in place",
+        says: "No space left on device"),
       DeployEnd(
         testDescription: "git refuses the checkout",
         standIns: ["git": "echo 'fatal: detected dubious ownership' >&2; exit 128"],
@@ -103,7 +113,8 @@
   func aDeployLeavesOneRowHoweverItEndsAndSaysEachStep(end: DeployEnd) async throws {
     let commit = try await output(of: "git", "-C", repository.path, "rev-parse", "HEAD")
     let script = [repository.appendingPathComponent("scripts/deploy.sh").path]
-    let deploy = try await deployOfStandIns(script, standIns: end.standIns, commit: commit)
+    let deploy = try await deployOfStandIns(
+      script, standIns: end.standIns, isTheFirst: end.isTheFirst, commit: commit)
     let said = deploy.ended.output
     #expect(deploy.ended.status == end.status, "\(said)")
     let lines = said.split(separator: "\n")
@@ -116,8 +127,8 @@
     #expect(!said.contains(" was asked for "), "\(said)")
     #expect(lines.last?.hasPrefix("deploy: ") == true, "\(said)")
     #expect(lines.last?.contains(/\b\d+s\b/) == true, "\(said)")
-    #expect(deploy.installed == (end.isInstalled ? "new" : "old"))
-    #expect(deploy.programs == ["notes"])
+    #expect(deploy.installed == end.installed)
+    #expect(deploy.programs == (end.installed == nil ? [] : ["notes"]))
     #expect(deploy.leftInItsTemporaryFolder.isEmpty)
     #expect(deploy.time.contains(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/))
     #expect(
@@ -125,16 +136,20 @@
   }
 
   /// As where the connection it was started over is lost, or its output is piped into a program that has read enough. The
-  /// reader takes the lines of the first two steps, and the stand-in of `one-gate` goes on once it is gone: the line of the
-  /// third step is the first that nobody can read.
+  /// reader takes the lines of the first two steps and closes the output, then opens a pipe of its own and ends: the stand-in
+  /// of `one-gate` waits for that pipe's end and goes on, so the line of the third step is the first that nobody can read.
   @Test func aDeployWhoseOutputNobodyReadsAnyMoreLeavesItsRow() async throws {
     let commit = try await output(of: "git", "-C", repository.path, "rev-parse", "HEAD")
     let script = repository.appendingPathComponent("scripts/deploy.sh").path
     let deploy = try await deployOfStandIns(
-      ["/bin/sh", "-c", "\"$0\" 2>&1 | head -n 2", script],
+      [
+        "/bin/sh", "-c",
+        "mkfifo \"$HOME/closed\" && \"$0\" 2>&1 | { head -n 2; exec <&-; : >\"$HOME/closed\"; }",
+        script,
+      ],
       standIns: [
         "one-gate":
-          "trap '' PIPE; while echo waiting 2>/dev/null; do :; done; \(shipsTheNewFile(at: try shippedFile()))"
+          "cat \"$HOME/closed\" && \(shipsTheNewFile(at: try shippedFile()))"
       ], commit: commit)
     #expect(deploy.ended.output.hasPrefix("deploy: prepare: "), "\(deploy.ended.output)")
     #expect(deploy.installed == "old")
@@ -154,31 +169,46 @@
 
   /// The words that a program which asks or changes the machine's own server may be given: another unit, another port or a
   /// start before the newest would have the deploy pass over a server that is not the one it installed.
-  private let wordsItMayBeGiven = [
-    "systemctl": ["restart notes"],
-    "curl": [
-      "-fsS --max-time 5 --retry 20 --retry-connrefused --retry-delay 1 --retry-max-time 20 http://\(listenHost):\(Words([])?.port ?? 0)/healthz"
-    ],
-    "journalctl": [
-      "--unit notes --invocation=0 --output cat --no-pager --grep epoch [0-9a-f]+ listening on",
-      "--unit notes --invocation=0 --output cat --no-pager --lines 20",
-    ],
-  ]
+  private func wordsItMayBeGiven(_ program: String) throws -> [[String]]? {
+    let ofTheNewestStart = ["--unit", "notes", "--invocation=0", "--output", "cat", "--no-pager"]
+    switch program {
+    case "systemctl": return [["restart", "notes"]]
+    case "curl":
+      let port = try #require(Words([])).port
+      return [
+        [
+          "-fsS", "--max-time", "5", "--retry", "20", "--retry-connrefused", "--retry-delay", "1",
+          "--retry-max-time", "20", "http://\(listenHost):\(port)/healthz",
+        ]
+      ]
+    case "journalctl":
+      return [
+        ofTheNewestStart + ["--grep", "epoch [0-9a-f]+ listening on"],
+        ofTheNewestStart + ["--lines", "20"],
+      ]
+    default: return nil
+    }
+  }
 
-  /// The first line of a stand-in of `program`, whatever it stands in for: it ends the program where that is given other words.
-  private func refusalOfOtherWords(_ program: String) -> String? {
-    guard let words = wordsItMayBeGiven[program] else { return nil }
-    let patterns = words.map { "'\($0)'" }.joined(separator: "|")
-    return
-      "case \"$*\" in \(patterns)) ;; *) echo \"\(program) was asked for $*\" >&2; exit 64 ;; esac"
+  /// The first lines of a stand-in of `program`, whatever it stands in for: they end it where it is given other words, or, as
+  /// the unit is root's to restart, where it is `systemctl` and no `sudo` started it. Each word is compared on a line of its
+  /// own, in brackets, which show where it ends.
+  private func refusalOfOtherWords(_ program: String) throws -> String? {
+    guard let allowed = try wordsItMayBeGiven(program) else { return nil }
+    let patterns = allowed.map { "'\($0.map { "<\($0)>" }.joined(separator: "\n"))'" }
+    let ofWords =
+      "case \"$(printf '<%s>\\n' \"$@\")\" in \(patterns.joined(separator: "|"))) ;; *) echo \"\(program) was asked for $*\" >&2; exit 64 ;; esac"
+    guard program == "systemctl" else { return ofWords }
+    return ofWords
+      + "\n[ -n \"${STARTED_BY_SUDO-}\" ] || { echo 'systemctl was asked for with no sudo' >&2; exit 64; }"
   }
 
   /// How a deploy with stand-ins ended, and what it left.
   private struct StandInDeploy {
     let ended: CommandEnded
-    /// What the installed file holds.
-    let installed: String
-    /// The files beside it, itself among them.
+    /// What the installed file holds, or nil where there is none.
+    let installed: String?
+    /// The files in its folder.
     let programs: [String]
     let leftInItsTemporaryFolder: [String]
     /// Of its one row: the time, and the columns after it.
@@ -186,10 +216,10 @@
     let row: [String]
   }
 
-  /// Runs `command`, which is to run the deploy's script, where the file "old" is installed, with `standIns` in place of those
-  /// of a deploy where all goes well.
+  /// Runs `command`, which is to run the deploy's script, where the file "old" is installed, or none where it `isTheFirst`,
+  /// with `standIns` in place of those of a deploy where all goes well.
   private func deployOfStandIns(
-    _ command: [String], standIns: [String: String], commit: String
+    _ command: [String], standIns: [String: String], isTheFirst: Bool = false, commit: String
   ) async throws -> StandInDeploy {
     let shipped = try shippedFile()
     var result: StandInDeploy?
@@ -199,14 +229,14 @@
       let home = folder.appendingPathComponent("home")
       let temporary = folder.appendingPathComponent("temporary")
       let bin = home.appendingPathComponent(".local/bin")
-      for made in [programs, bin, temporary] {
+      for made in [programs, home, temporary] + (isTheFirst ? [] : [bin]) {
         try files.createDirectory(at: made, withIntermediateDirectories: true)
       }
       let installed = bin.appendingPathComponent("notes")
-      try Data("old".utf8).write(to: installed)
+      if !isTheFirst { try Data("old".utf8).write(to: installed) }
       let allGoesWell = [
         "one-gate": "\(shipsTheNewFile(at: shipped)) && echo \"$2/\(shipped)\"",
-        "sudo": "exec \"$@\"",
+        "sudo": "STARTED_BY_SUDO=yes exec \"$@\"",
         "systemctl": ":",
         "curl": "echo ok",
         "journalctl": "echo 'epoch 9f listening on 127.0.0.1:8790, built from \(commit)'",
@@ -214,7 +244,7 @@
       ]
       for (name, body) in allGoesWell.merging(standIns, uniquingKeysWith: { $1 }) {
         let program = programs.appendingPathComponent(name)
-        let lines = ["#!/bin/sh", refusalOfOtherWords(name), body].compactMap { $0 }
+        let lines = ["#!/bin/sh", try refusalOfOtherWords(name), body].compactMap { $0 }
         try Data(lines.map { $0 + "\n" }.joined().utf8).write(to: program)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
       }
@@ -230,7 +260,9 @@
       let columns = rows[0].split(separator: "\t").map(String.init)
       try #require(columns.count == 5, "\(table)")
       result = StandInDeploy(
-        ended: ended, installed: try String(contentsOf: installed, encoding: .utf8),
+        ended: ended,
+        installed: files.fileExists(atPath: installed.path)
+          ? try String(contentsOf: installed, encoding: .utf8) : nil,
         programs: try files.contentsOfDirectory(atPath: bin.path),
         leftInItsTemporaryFolder: try files.contentsOfDirectory(atPath: temporary.path),
         time: columns[0], row: Array(columns.dropFirst()))
