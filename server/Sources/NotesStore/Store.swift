@@ -141,8 +141,8 @@ public final class Store: Sendable {
   static let mostRowsOfAPage = 500
 
   /// The bytes that the blobs and versions of a page of changes come to, at most, but where its one row alone has more:
-  /// the server holds a page whole, as rows and as JSON, for each request it answers side by side. 500 notes of the 2 KB
-  /// a text has are under it, so it cuts only the pages of long ones.
+  /// the server holds a page whole, as rows and as JSON, for each request it answers side by side. It comes to 2,097 for
+  /// each of a page's most rows, so a page of notes whose blobs and versions have more has fewer rows.
   static let mostBytesOfAPage: Int64 = 1 << 20
 
   private let database: SQLiteDatabase
