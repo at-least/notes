@@ -3,44 +3,52 @@
 # the server whether it is that commit's. It builds nothing: one-gate shipped refuses files that are not HEAD's and a tree
 # that no full run passed for on this machine, and says the run that mends it.
 #
-# However it ends, but by a SIGKILL, it leaves a row in deploys.tsv: the time in UTC, the commit, the step it had reached,
-# its exit status, and whether the commit's file was in place by then.
+# However it ends, but by a SIGKILL, it leaves a row in deploys.tsv: the time in UTC, the commit or "unknown", the step it
+# had reached, its exit status, and whether the commit's file was in place by then: "in place", "not in place", or "not
+# compared" where the gate gave no file to compare the installed one with.
 set -eu
-cd "$(dirname "$0")/.."
 
 installed="$HOME/.local/bin/notes"
 records="$HOME/.local/state/notes/deploys.tsv"
-mkdir -p "$HOME/.local/state/notes" "$HOME/.local/bin"
 began=$(date +%s)
-revision=$(git rev-parse HEAD)
-folder=$(mktemp -d)
-# Where one-gate shipped puts it: the path that one-gate.json's "ships" names
-file="$folder/server/.build/deployed/release/notes"
-step=begin
+step=none
+revision=""
+folder=""
+file=""
 
 record() {
   status=$?
   trap - EXIT
-  trap '' HUP INT TERM
+  trap '' HUP INT TERM PIPE
+  unwritten=""
   # The files are asked and not the step, which says no more than that the install had begun
-  place="not in place"
-  if cmp -s "$file" "$installed"; then place="in place"; fi
+  if [ ! -f "$file" ]; then
+    place="not compared"
+  elif cmp -s "$file" "$installed"; then
+    place="in place"
+  else
+    place="not in place"
+  fi
   time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  printf '%s\t%s\t%s\t%s\t%s\n' "$time" "$revision" "$step" "$status" "$place" >>"$records"
-  rm -rf "$folder"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$time" "${revision:-unknown}" "$step" "$status" "$place" >>"$records" ||
+    unwritten=", and its row could not be written to $records"
+  rm -rf "$folder" || unwritten="$unwritten, and $folder could not be removed"
   now=$(date +%s)
   took=$((now - began))
   if [ "$status" -eq 0 ]; then
-    echo "deploy: $revision is deployed, in ${took}s"
+    said="$revision is deployed, in ${took}s"
   else
-    echo "deploy: failed at the step $step with status $status after ${took}s, $revision's file $place" >&2
+    said="failed at the step $step with status $status after ${took}s, the file of ${revision:-an unknown commit} $place"
   fi
+  # Where nobody reads the output any more, the row has said it
+  echo "deploy: $said$unwritten" >&2 || :
   exit "$status"
 }
 trap record EXIT
-# A shell that a signal ends runs no EXIT trap by itself
+# A shell that a signal ends runs no EXIT trap by itself. SIGPIPE comes where whoever read the output is gone
 trap 'exit 129' HUP
 trap 'exit 130' INT
+trap 'exit 141' PIPE
 trap 'exit 143' TERM
 
 begin() {
@@ -59,9 +67,15 @@ fail() {
   exit 1
 }
 
-echo "deploy: begins with $revision"
+begin prepare "the folders it writes into, and HEAD's commit"
+mkdir -p "$(dirname "$records")" "$(dirname "$installed")"
+cd "$(dirname "$0")/.."
+revision=$(git rev-parse HEAD)
+folder=$(mktemp -d)
 
-begin take "the file that the gate built and tested"
+begin take "the file that the gate built and tested for $revision"
+# Where one-gate shipped puts it: the path that one-gate.json's "ships" names
+file="$folder/server/.build/deployed/release/notes"
 one-gate shipped "$folder"
 
 begin install "$installed"

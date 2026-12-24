@@ -1008,8 +1008,8 @@ What is kept, and the query that reads it:
   spindump, every thread's stacks, among the test's attachments in the `.xcresult`: `xcrun xcresulttool export
   attachments --path <the .xcresult> --output-path <folder>`.
 - Deploys: `scripts/deploy.sh` appends a row to `~/.local/state/notes/deploys.tsv` on boss however it ends, but by a
-  SIGKILL: its first lines say the columns, among them the step it had reached and whether the new file was in place by
-  then. `ssh boss cat .local/state/notes/deploys.tsv`
+  SIGKILL. The first lines of `scripts/deploy.sh` say the columns, among them the step it had reached and whether the new
+  file was in place by then. `ssh boss cat .local/state/notes/deploys.tsv`
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync
   run (its end with the cause: a needs-unlock's reason, the API error with its HTTP status, an undecryptable row's id
   and version; its time in ms; notes pushed and rows pulled), a note the server refused, a conflict copy a push wrote.
