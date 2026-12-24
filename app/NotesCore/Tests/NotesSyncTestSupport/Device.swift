@@ -13,6 +13,11 @@ public struct Device: Sendable {
     (store, sync) = try await makeClient(fake: fake, key: key)
   }
 
+  public init(store: LocalStore, sync: Sync) {
+    self.store = store
+    self.sync = sync
+  }
+
   public func write(_ text: String, at now: Int) async throws -> String {
     let id = testID()
     try await store.createNote(id: id, text: text, now: now)
