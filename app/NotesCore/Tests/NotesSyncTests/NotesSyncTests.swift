@@ -941,6 +941,40 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   #expect(after.typedCopy == third)
 }
 
+/// The text typed here is in the copy whoever locks the note next, and a text there ends the matter.
+@Test(.temporaryFolder) func aSecondLockFromElsewhereLeavesTheRecordOfTheTypedCopyAndATextEndsIt()
+  async throws
+{
+  let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("second-lock"))
+  func locked(on version: Int, from password: String) async throws {
+    let blob = try makeLockedNote("locked elsewhere", password: password).blob
+    let read = try #require(try await store.storedNote(id: pulled.id))
+    try await page(
+      store,
+      .change(read: read, .take(.locked(blob), on: v(version), editedAt: version), copy: nil))
+  }
+  func typed(_ text: String, over held: String) async throws -> String {
+    let answer = try await store.writeEdit(
+      id: pulled.id, .plain(text), typedOver: .text(held), bringsBack: true, now: 9, timeZone: .gmt)
+    return try #require(answer.copy, "the edit over the lock ended \(answer)")
+  }
+  try await locked(on: 4, from: lockPassword)
+  let copy = try await typed("typed", over: "pulled")
+
+  try await locked(on: 5, from: "another password 12")
+  #expect(try await store.storedNote(id: pulled.id)?.typedCopy == copy)
+  let sealed = try await store.sealPlainNote(id: pulled.id, now: 10) { text in
+    try makeLockedNote(text, password: lockPassword).blob
+  }
+  #expect(sealed.isSealed)
+  #expect(try await store.note(id: copy)?.isLocked == true, "a Lock press did not find the copy")
+
+  let read = try #require(try await store.storedNote(id: pulled.id))
+  try await page(
+    store, .change(read: read, .take(.text("plain"), on: v(6), editedAt: 6), copy: nil))
+  #expect(try await store.storedNote(id: pulled.id)?.typedCopy == nil)
+}
+
 @Test(.temporaryFolder) func anEditOfATombstoneWritesNothingAndSaysSo() async throws {
   let store = try await openStore(at: tempStoreURL("text-on-tombstone"))
   let id = testID()
