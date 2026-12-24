@@ -1,6 +1,7 @@
 import CBuild
 import Foundation
 import Logging
+import NIOPosix
 import NotesHTTP
 import NotesStore
 
@@ -19,7 +20,8 @@ struct Notes {
         // notes_revision answers a pointer to a string constant of the binary, which outlives every read of it
         let revision = unsafe String(cString: notes_revision())
         let listening = try await listen(
-          server, host: listenHost, port: listenPort, bounds: .served, logger: log
+          server, host: listenHost, port: listenPort,
+          on: MultiThreadedEventLoopGroup.singleton, bounds: .served, logger: log
         ) { port in
           log.info("listening on \(listenHost):\(port), built from \(revision)")
         }

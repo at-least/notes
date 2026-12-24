@@ -2,8 +2,7 @@ import Foundation
 import HTTPTypes
 import HummingbirdCore
 public import Logging
-import NIOCore
-import NIOPosix
+public import NIOCore
 public import NotesStore
 import ServiceLifecycle
 public import UnixSignals
@@ -547,9 +546,11 @@ private func named(_ address: SocketAddress?) -> String {
 }
 
 /// Listens for the app's requests on `host:port` (0 for a port the system picks) and answers them from `server`.
-/// `listening` is told the port once it is bound.
+/// `listening` is told the port once it is bound. The connections are read and written on `eventLoops`, in turn, which
+/// stay their caller's to end.
 public func listen(
-  _ server: Server, host: String, port: Int, bounds: ConnectionBounds, logger: Logger,
+  _ server: Server, host: String, port: Int, on eventLoops: any EventLoopGroup,
+  bounds: ConnectionBounds, logger: Logger,
   signals: [UnixSignal] = [.sigterm, .sigint],
   listening: @escaping @Sendable (Int) async -> Void = { _ in }
 ) async throws -> Listening {
@@ -559,7 +560,7 @@ public func listen(
     configuration: ServerConfiguration(
       address: .hostname(host, port: port),
       availableConnectionsDelegate: ConnectionsTaken(most: bounds.most, log: logger)),
-    eventLoopGroup: MultiThreadedEventLoopGroup.singleton,
+    eventLoopGroup: eventLoops,
     logger: logger
   ) { request, responseWriter, channel in
     let response = await server.answer(request, from: named(channel.remoteAddress))

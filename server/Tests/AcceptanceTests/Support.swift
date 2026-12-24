@@ -1,5 +1,7 @@
 import Foundation
 import Logging
+import NIOCore
+import NIOPosix
 import NotesHTTP
 import NotesStore
 import OneSQLite
@@ -96,14 +98,15 @@ final class Stamps: Sendable {
 /// for this start where none is given. The store stays its caller's to close, once this threw or the server is stopped.
 func serve(
   store: Store, databasePath: String, lines: KeptLines, epoch: Epoch = .make(),
-  now: @escaping @Sendable () -> Int64 = wallClock, bounds: ConnectionBounds = .served,
-  signals: [UnixSignal] = []
+  now: @escaping @Sendable () -> Int64 = wallClock,
+  on eventLoops: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
+  bounds: ConnectionBounds = .served, signals: [UnixSignal] = []
 ) async throws -> Served {
   let log = lines.logger(from: .info)
   let server = Server(store: store, epoch: epoch, now: now, log: log)
   let (ports, bound) = AsyncStream.makeStream(of: Int.self)
   let listening = try await listen(
-    server, host: "127.0.0.1", port: 0, bounds: bounds,
+    server, host: "127.0.0.1", port: 0, on: eventLoops, bounds: bounds,
     // One logger for the server and for the framework, as the notes executable gives them
     logger: log, signals: signals
   ) { port in
@@ -128,12 +131,14 @@ func serve(
 /// Runs `test` over a server on a new database. Once `test` returns or throws, the server is stopped and the database
 /// removed.
 func withServer(
-  now: @escaping @Sendable () -> Int64 = wallClock, bounds: ConnectionBounds = .served,
-  _ test: (Served) async throws -> Void
+  now: @escaping @Sendable () -> Int64 = wallClock,
+  on eventLoops: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
+  bounds: ConnectionBounds = .served, _ test: (Served) async throws -> Void
 ) async throws {
   try await withTemporaryFolder { folder in
     try await withServer(
-      database: folder.appendingPathComponent("notes.db").path, now: now, bounds: bounds, test)
+      database: folder.appendingPathComponent("notes.db").path, now: now, on: eventLoops,
+      bounds: bounds, test)
   }
 }
 
@@ -141,14 +146,15 @@ func withServer(
 /// where none is given) and stopped once `test` returns or throws.
 func withServer<T: Sendable>(
   database path: String, epoch: Epoch = .make(), now: @escaping @Sendable () -> Int64 = wallClock,
+  on eventLoops: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
   bounds: ConnectionBounds = .served, signals: [UnixSignal] = [],
   _ test: (Served) async throws -> T
 ) async throws -> T {
   let lines = KeptLines()
   return try await withStore(path: path, log: lines.logger(from: .info)) { store in
     let served = try await serve(
-      store: store, databasePath: path, lines: lines, epoch: epoch, now: now, bounds: bounds,
-      signals: signals)
+      store: store, databasePath: path, lines: lines, epoch: epoch, now: now,
+      on: eventLoops, bounds: bounds, signals: signals)
     return try await served.stopped(after: test)
   }
 }
@@ -476,16 +482,27 @@ struct PutsReached: Sendable {
   }
 }
 
-/// Returns once the server has read what was sent to it before on any connection: a client is not told so. The server's
-/// connections take its event loops in turn, one for each processor, and a loop that has answered another connection has
-/// read what had come on its others. `beforeEach` runs before each of those connections.
-func waitUntilTheServerHasReadWhatWasSent(
-  _ served: Served, beforeEach: () async throws -> Void = {}
-) async throws {
-  for _ in 0..<2 * ProcessInfo.processInfo.activeProcessorCount {
-    try await beforeEach()
-    try #require(try await served.client.sendRaw("GET", "/healthz").status == 200)
+/// Runs `test` with an event loop of its own, ended once `test` returned or threw: a server on it reads its connections
+/// one after the other, and shares it with no server of another test.
+func withOneEventLoop(_ test: (any EventLoopGroup) async throws -> Void) async throws {
+  let loop = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+  do {
+    try await test(loop)
+  } catch {
+    do {
+      try await loop.shutdownGracefully()
+    } catch let ending {
+      Issue.record("the event loop did not end, beside the test's own error: \(ending)")
+    }
+    throw error
   }
+  try await loop.shutdownGracefully()
+}
+
+/// Returns once the server, one of `withOneEventLoop`'s, has read what was sent to it before on any connection, a close
+/// too: a client is not told so. The loop that has answered a later connection has read what had come on the others.
+func waitUntilTheServerHasReadWhatWasSent(_ served: Served) async throws {
+  try #require(try await served.client.sendRaw("GET", "/healthz").status == 200)
 }
 
 /// A note's PUT's body with every field of it.

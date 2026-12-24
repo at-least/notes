@@ -1,5 +1,6 @@
 import Foundation
 import Logging
+import NIOPosix
 import NotesHTTP
 import NotesStore
 import ServerTestSupport
@@ -19,7 +20,7 @@ func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {
     try await withStore(at: folder.appendingPathComponent("notes.db").path) { store in
       let listening = try await listen(
         Server(store: store, epoch: .make(), now: wallClock, log: log), host: "127.0.0.1", port: 0,
-        bounds: .served, logger: log, signals: [])
+        on: MultiThreadedEventLoopGroup.singleton, bounds: .served, logger: log, signals: [])
       await listening.stop()
       try await listening.run()
     }

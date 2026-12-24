@@ -1,5 +1,6 @@
 import Foundation
 import Logging
+import NIOPosix
 import NotesHTTP
 import NotesStore
 
@@ -18,7 +19,8 @@ struct RehearsalServer {
       try await withStore(path: arguments[1], log: log) { store in
         let server = Server(store: store, epoch: .make(), now: wallClock, log: log)
         let listening = try await listen(
-          server, host: "0.0.0.0", port: 0, bounds: .served, logger: log
+          server, host: "0.0.0.0", port: 0, on: MultiThreadedEventLoopGroup.singleton,
+          bounds: .served, logger: log
         ) { port in
           log.info("listening on 0.0.0.0:\(port)")
         }

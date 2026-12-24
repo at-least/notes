@@ -21,8 +21,8 @@ let package = Package(
     // Swift has no official HTTP server library; Hummingbird 2's own server on SwiftNIO (HummingbirdCore) without the
     // framework above it (its router and the rest), and only NotesHTTP imports it
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
-    // Hummingbird's base, named for what the HTTP target takes of it: the event loops the server runs on (NIOPosix) and
-    // the buffers a body is read into and written from (NIOCore)
+    // Hummingbird's base, named for what the HTTP target takes of it, the buffers a body is read into and written from
+    // (NIOCore), and for the event loops that a program gives the server (NIOPosix)
     .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
     // Hummingbird's base, named for the HTTP field types the HTTP target reads (a header by its name)
     .package(url: "https://github.com/apple/swift-http-types.git", exact: "1.8.0"),
@@ -46,7 +46,6 @@ let package = Package(
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),
-        .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
       ],
@@ -55,6 +54,7 @@ let package = Package(
       name: "notes",
       dependencies: [
         "CBuild", "NotesHTTP", "NotesStore", .product(name: "Logging", package: "swift-log"),
+        .product(name: "NIOPosix", package: "swift-nio"),
       ],
       swiftSettings: strict),
     // What the binary says it was built from: a C macro carries a string from the build's environment, which no
@@ -68,7 +68,10 @@ let package = Package(
     // (NotesCore's EndToEndTests) starts it, and AcceptanceTests for what only a process of its own shows
     .executableTarget(
       name: "RehearsalServer",
-      dependencies: ["NotesHTTP", "NotesStore", .product(name: "Logging", package: "swift-log")],
+      dependencies: [
+        "NotesHTTP", "NotesStore", .product(name: "Logging", package: "swift-log"),
+        .product(name: "NIOPosix", package: "swift-nio"),
+      ],
       path: "Sources/RehearsalServer",
       swiftSettings: strict),
     .target(
@@ -88,6 +91,8 @@ let package = Package(
         "NotesHTTP", "NotesStore", "ServerTestSupport",
         .product(name: "OneSQLite", package: "OneSQLite"),
         .product(name: "Logging", package: "swift-log"),
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
       ],
       swiftSettings: strict),

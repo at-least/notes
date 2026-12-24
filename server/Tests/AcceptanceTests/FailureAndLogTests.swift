@@ -44,30 +44,32 @@ private func createBodies(_ puts: Int) -> [(id: String, body: Data)] {
 @Test(.timeLimit(.minutes(1)))
 func aWriteIsNotCancelledByItsRequest() async throws {
   let puts = PutsReached()
-  try await withServer(now: puts.clock) { s in
-    try await withTheWriterHeld(of: s) { endTheHold in
-      async let first = s.client.putNote(id: noteB, base: [:], blob: blobOf("x"))
-      await puts.wait(for: 1)
-      // On a connection of the test's own, which is closed at once: URLSession, cancelled, may not have sent anything
-      let connection = try RawConnection(
-        host: "127.0.0.1", port: try #require(s.client.baseURL.port))
-      let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
-      let head =
-        "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
-      try await connection.send(Data(head.utf8) + body)
-      await puts.wait(for: 1)
-      connection.end()
-      // Its close as well
-      try await waitUntilTheServerHasReadWhatWasSent(s)
-      endTheHold()
-      #expect(try await first.status == 200)
+  try await withOneEventLoop { loop in
+    try await withServer(now: puts.clock, on: loop) { s in
+      try await withTheWriterHeld(of: s) { endTheHold in
+        async let first = s.client.putNote(id: noteB, base: [:], blob: blobOf("x"))
+        await puts.wait(for: 1)
+        // On a connection of the test's own, which is closed at once: URLSession, cancelled, may not have sent anything
+        let connection = try RawConnection(
+          host: "127.0.0.1", port: try #require(s.client.baseURL.port))
+        let body = try noteBody(base: [:], deleted: false, blob: blobOf("x"))
+        let head =
+          "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+        try await connection.send(Data(head.utf8) + body)
+        await puts.wait(for: 1)
+        connection.end()
+        // Its close as well
+        try await waitUntilTheServerHasReadWhatWasSent(s)
+        endTheHold()
+        #expect(try await first.status == 200)
+      }
+      for _ in 0..<200 {
+        let changes = try await s.client.changes(since: 0)
+        if try changePage(changes).notes.map(\.id) == [noteB, noteA] { return }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      Issue.record("the write of a client that left was not made")
     }
-    for _ in 0..<200 {
-      let changes = try await s.client.changes(since: 0)
-      if try changePage(changes).notes.map(\.id) == [noteB, noteA] { return }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    Issue.record("the write of a client that left was not made")
   }
 }
 
