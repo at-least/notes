@@ -1280,6 +1280,57 @@ func aRewrapLeavesAnUnsentEditAnEdit(before: Waiting, after: Waiting) async thro
   #expect(try await store.recordSending(of: testID()) { _ in .deleted } == nil)
 }
 
+/// Read ahead of the write, the note would be found changed and left to the next run, and the ones after it would go first.
+@Test(.temporaryFolder) func aNoteTypedIntoAsItsTurnComesIsSentInThatTurnWithWhatWasTyped()
+  async throws
+{
+  let store = try await openStore(at: tempStoreURL("typed-as-its-turn-comes"))
+  let id = testID()
+  try await store.createNote(id: id, text: "before", now: 1)
+
+  let (typing, sending) = try await whileTheWriterIsHeld(of: store) {
+    (
+      Task.immediate {
+        try await store.writeEdit(
+          id: id, .plain("typed"), typedOver: .text("before"), bringsBack: false, now: 2,
+          timeZone: .gmt)
+      },
+      Task.immediate { try await store.recordSending(of: id) { _ in .live(Data([1])) } }
+    )
+  }
+  #expect(try await typing.value.isInPlace)
+  let sent = try #require(try await sending.value, "the note was passed over")
+  #expect(sent.note.text == "typed")
+}
+
+/// What `ask` asks of the store, each by a `Task.immediate`, which returns once its first call of the store waits its turn:
+/// the writes run in the order they were asked for once all of it is asked. A read among them does not wait for the
+/// writer, so it finds the store as it was before them.
+private func whileTheWriterIsHeld<Asked>(of store: LocalStore, _ ask: () throws -> Asked)
+  async throws -> Asked
+{
+  let other = testID()
+  try await store.createNote(id: other, text: "holds the writer", now: 1)
+  let lock = try makeLockedNote("holds the writer", password: lockPassword).blob
+  let (isHeld, held) = AsyncStream.makeStream(of: Void.self)
+  let release = DispatchSemaphore(value: 0)
+  let holder = Task {
+    try await store.sealPlainNote(id: other, now: 1) { _ in
+      held.finish()
+      release.wait()
+      return lock
+    }
+  }
+  for await _ in isHeld {}
+  let asked = Result { try ask() }
+  // Reads run in the order they were asked for too, so one of `ask`'s has begun before this one ends
+  let read = await Result { try await store.notes() }
+  release.signal()
+  _ = try await holder.value
+  _ = try read.get()
+  return try asked.get()
+}
+
 @Test(.temporaryFolder) func theNewestOfTheUnansweredPutsAreRememberedAndNoMore() async throws {
   let store = try await openStore(at: tempStoreURL("remember-bound"))
   let id = testID()
@@ -1739,15 +1790,25 @@ func aPulledNoteTheStoreLacksIsInsertedOnTheRowsVersionAndEditTimeWithNothingWai
   try await editNote(store, edited, to: "v2", now: 3)
   try await store.createNote(id: unnamed, text: "not on the page", now: 4)
 
+  let since = testID()
   let given = Mutex<[String: StoredNote]>([:])
-  try await store.writePullPage(
-    naming: [plain, edited, "missing", plain], resume: 1, epoch: "e1", walk: nil
-  ) { local in
-    given.withLock { $0 = local }
-    return []
+  let (creating, writing) = try await whileTheWriterIsHeld(of: store) {
+    (
+      Task.immediate { try await store.createNote(id: since, text: "put there since", now: 5) },
+      Task.immediate {
+        _ = try await store.writePullPage(
+          naming: [plain, edited, "missing", plain, since], resume: 1, epoch: "e1", walk: nil
+        ) { local in
+          given.withLock { $0 = local }
+          return []
+        }
+      }
+    )
   }
+  try await creating.value
+  try await writing.value
   let found = given.withLock { $0 }
-  #expect(Set(found.keys) == [plain, edited])
+  #expect(Set(found.keys) == [plain, edited, since])
   #expect(found[plain] == (try await store.storedNote(id: plain)))
   #expect(found[edited] == (try await store.storedNote(id: edited)))
 }
