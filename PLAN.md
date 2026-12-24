@@ -15,7 +15,7 @@ These are settled; do not reopen them in code or in questions.
 - Offline reading and offline writing on every device.
 - End-to-end encryption: boss, the NAS and offsite backups hold only ciphertext.
 - The password can be changed.
-- A single note can be locked with the account password; see Crypto, Locked note blob.
+- A single note can be locked with the account password (Crypto, Locked note).
 - Locking a note requires the tailnet: the password is verified against the server's keyring before
   sealing, because with no recovery code, sealing under a stale password would be unrecoverable. Offline devices can
   read and edit but not lock.
@@ -446,6 +446,11 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     is the relative one its list row shows. The sentence stands in the attention line (Status), red. A change that
     leaves notes is finished all the same, and the form closes saying nothing. A finished change, whether it left notes
     or not, starts the short sync any write starts (Sync, When), so the notes it moved upload with no further trigger.
+  - What no wait covers: a quit and the session's end wait for a change that runs, and for no kept commit that the store
+    still refuses. That commit goes with the session, as the wraps of the left notes go with the process, so the next
+    launch names no note that is on an old password: each asks for the password it was locked with as it is opened. The
+    sentence covers what this device held as its change ended: a note that another device locked under the old password,
+    and that a later pull brings, is not named.
   - Each write that moves a note to another password (the commit, each note's settle, the move at an open below) is one
     act of the chain with its landing (Order), its derivations before it: a key typed meanwhile is written behind it,
     under the key it left. A change works on `notesMovedAtOnce` notes side by side.
