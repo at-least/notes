@@ -461,13 +461,13 @@ final class NotesUITests: XCTestCase {
     app.cells.staticTexts[words]
   }
 
-  /// Whether the list offered the row's delete, which is then pressed: the swipe's on iOS; the Edit menu's on macOS, as
+  /// Whether the list offered the row's delete, which is then pressed: the swipe's on iOS; the File menu's on macOS, as
   /// XCTest's swipe and scroll there bring out no swipe action (macOS 27.2, measured 2026-12-22).
   private func deleteInTheList(_ app: XCUIApplication, row: XCUIElement) -> Bool {
     #if os(macOS)
       click(row)
-      click(app.menuBars.menuBarItems["Edit"])
-      let delete = app.menuBars.menuItems["Delete"]
+      click(app.menuBars.menuBarItems["File"])
+      let delete = app.menuBars.menuItems["Delete Note"]
       let offered = comesTrue(within: 30) { delete.exists && delete.isEnabled }
     #else
       row.swipeLeft()

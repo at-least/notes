@@ -3279,6 +3279,34 @@ struct AppModelTests {
     #expect(model.attentionLine == .undoOffer)
   }
 
+  /// The Mac's menu item, which is there whatever the list shows.
+  @Test
+  func theMenusDeleteTakesTheSelectedNoteWhereItsRowCanBeSeenAndNoOther() async throws {
+    defer { keychain.delete() }
+    _ = try await noted(try await launched(), "apple")
+    let model = try await relaunched(idiom: .mac)
+    model.select(nil)
+    #expect(!model.isDeleteNoteEnabled, "nothing is selected")
+    await theNextMillisecond()
+    let id = try await noted(model, "banana")
+    #expect(model.isDeleteNoteEnabled)
+    model.searchQuery = "apple"
+    #expect(!model.isDeleteNoteEnabled, "the search hides the note")
+    model.pressDeleteOfTheSelectedNote()
+    await model.settled()
+    #expect(try await stored(id) != nil)
+
+    model.searchQuery = ""
+    model.pressLock()
+    try #require(model.lockSheet != nil)
+    #expect(!model.isDeleteNoteEnabled, "the lock sheet stands over the list")
+    model.lockSheetDismissed()
+    model.pressDeleteOfTheSelectedNote()
+    await model.settled()
+    #expect(try await stored(id) == nil)
+    #expect(Set(model.notes.map(\.text)) == ["apple"])
+  }
+
   /// What had the note gone from the list, before another device's lock of a changed text brought it back.
   enum GoneBefore: CaseIterable {
     case theDeleteOfThePlainNote

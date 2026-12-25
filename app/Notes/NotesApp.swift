@@ -165,6 +165,12 @@ struct NotesApp: App {
             }
             .keyboardShortcut("l")
             .disabled(model?.isLockNoteEnabled != true)
+            // No key, and no onDeleteCommand, which answers the Delete key: a key held down is sent over and over, each
+            // delete selects the next note, and Undo brings the last one back alone.
+            Button("Delete Note") {
+              model?.pressDeleteOfTheSelectedNote()
+            }
+            .disabled(model?.isDeleteNoteEnabled != true)
           }
           CommandGroup(replacing: .appSettings) {
             ChangePasswordMenuItem()

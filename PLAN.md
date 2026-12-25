@@ -991,9 +991,10 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   device. Restart the device, then try again. Notes that finished syncing are safe on the server.", with a "Try Again"
   that opens the notes afresh; no loop — a store does not heal by itself.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
-  first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the Edit menu's Delete too, with a
-  five-second Undo offer, which ends as Undo is pressed and stands again where the store refuses it, with no end but
-  the next Undo or delete, as its sentence says to try again — a locked note
+  first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the File menu's Delete Note too, which
+  no key presses (a key held down is sent over and over, each delete selects the next note, and Undo brings the last one
+  back alone), with a five-second Undo offer, which ends as Undo is pressed and stands again where the store refuses it,
+  with no end but the next Undo or delete, as its sentence says to try again — a locked note
   like any other, whether the session holds a copy open or not (the delete closes the copy); the Undo brings it back
   (Editing) and selects it at once when the delete had cleared the selection: a locked one shows its locked state, the
   prompt or the automatic open, with no wait for a sync; on macOS a delete of the open note selects the note that stands

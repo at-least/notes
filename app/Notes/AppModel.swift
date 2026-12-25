@@ -1401,6 +1401,15 @@ final class AppModel {
       && Decisions.takesLockPress(canLock: canLock, seal: session?.seal)
   }
 
+  /// The note that the menu's Delete Note takes: the selected one, where its row can be seen. The menu is there under a
+  /// sheet too, over which nothing in the list is pressed.
+  private var noteToDeleteByTheMenu: Note? {
+    guard let session, session.serverSwitch == nil, lockSheet == nil else { return nil }
+    return visibleNotes.first { $0.id == session.selected?.id }
+  }
+
+  var isDeleteNoteEnabled: Bool { noteToDeleteByTheMenu != nil }
+
   /// A note is written only inside a session: one written before it begins is discarded by the session's start.
   var isNewNoteEnabled: Bool {
     session != nil
@@ -3037,6 +3046,11 @@ final class AppModel {
     if selectedNoteID == row.id { editor?.finishComposing() }
     guard let pressed = beginDelete(of: row) else { return }
     act { await self.delete(row, pressed) }
+  }
+
+  func pressDeleteOfTheSelectedNote() {
+    guard let note = noteToDeleteByTheMenu else { return }
+    pressDelete(note)
   }
 
   private func beginDelete(of row: Note) -> UUID? {

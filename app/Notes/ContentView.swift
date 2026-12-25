@@ -18,13 +18,6 @@ struct ContentView: View {
             }
         }
       }
-      #if os(macOS)
-        // The Edit menu's Delete and the key, on the row that is selected
-        .onDeleteCommand(
-          perform: model.visibleNotes.first { $0.id == model.selectedNoteID }.map { note in
-            { model.pressDelete(note) }
-          })
-      #endif
       .searchable(text: $model.searchQuery)
       .navigationTitle("Notes")
       .overlay {
