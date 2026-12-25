@@ -1245,10 +1245,10 @@ and a change whose tree is recorded is merged on that record.
 4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. The fake `NotesAPI` that applies the
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
    `NotesCore/Tests/NotesSyncAcceptanceTests`, unit tests in `NotesCore/Tests/NotesSyncTests`. End-to-end test
-   (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
-   `notes-rehearsal` of its own checkout on boss over ssh, starts it (a port the system picks, a database in its own
-   directory) and runs two `Sync` instances with separate stores against it. The server is ended there as well, its
-   database copied, served and written on, put back and served again, and the two devices go on.
+   (`NOTES_E2E=worker1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
+   `notes-rehearsal` of its own checkout over ssh on the machine named so, starts it (a port the system picks, a database
+   in its own directory) and runs two `Sync` instances with separate stores against it. The server is ended there as
+   well, its database copied, served and written on, put back and served again, and the two devices go on.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
    Unit tests in `app/NotesTests`, UI tests in `app/UITests`. No test asks the real server: a UI test starts the app

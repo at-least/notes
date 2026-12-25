@@ -46,9 +46,9 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
 - The app's half of the gate: `on-mini one-gate test`. The iOS UI tests in it take about 15 minutes; run nothing heavy
   on the mini beside them, as a UI test fails under load. The gate outlives a 10-minute background shell:
   `nohup on-mini one-gate test > gate.log 2>&1 &`, then wait for that process to end and read the log's last lines.
-- The rehearsal, `EndToEndTests`: two devices against the checkout's server, which the test builds and starts on boss
-  over ssh. No gate runs it. In `app/NotesCore`:
-  `on-mini env NOTES_E2E=1 swift test --filter twoDevicesSyncThroughBossServer`.
+- The rehearsal, `EndToEndTests`: two devices against the checkout's server, which the test builds and starts over ssh
+  on the machine that `NOTES_E2E` names, a worker. No gate runs it. In `app/NotesCore`:
+  `on-mini env NOTES_E2E=worker1 swift test --filter twoDevicesSyncThroughAServerOnAnotherMachine`.
 - The macOS UI tests, which no gate runs either: a run takes the mini's one screen for about ten minutes and, at a test
   that fails over products on the external volume, where the gate builds, stands still at a question (below).
   `on-mini xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS -derivedDataPath /private/tmp/notes-macos-ui-<run> test`,
