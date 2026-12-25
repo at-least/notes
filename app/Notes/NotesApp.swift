@@ -149,7 +149,7 @@ struct NotesApp: App {
     #if os(macOS)
       // A Window with an id of its own, not a WindowGroup: SwiftUI saves a WindowGroup window under the root
       // view's whole type, and after a change to that type restoration opens none.
-      Window("Notes", id: "main") { root }
+      Window("Notes", id: "main") { root.focusedSceneValue(\.isNotesWindow, true) }
         .windowResizability(.contentMinSize)
         .commands {
           CommandGroup(replacing: .newItem) {
@@ -165,12 +165,7 @@ struct NotesApp: App {
             }
             .keyboardShortcut("l")
             .disabled(model?.isLockNoteEnabled != true)
-            // No key, and no onDeleteCommand, which answers the Delete key: a key held down is sent over and over, each
-            // delete selects the next note, and Undo brings the last one back alone.
-            Button("Delete Note") {
-              model?.pressDeleteOfTheSelectedNote()
-            }
-            .disabled(model?.isDeleteNoteEnabled != true)
+            DeleteNoteMenuItem(model: model)
           }
           CommandGroup(replacing: .appSettings) {
             ChangePasswordMenuItem()
@@ -330,6 +325,28 @@ private struct AppRootView: View {
   }
 
   private let changePasswordWindowID = "change-password"
+
+  extension FocusedValues {
+    /// Set by the Notes window alone: there while that is the key window, and nil under another window or with the Notes
+    /// window minimized or closed. A plain value, not the model (AppRootView says what an observable one did).
+    @Entry fileprivate var isNotesWindow: Bool?
+  }
+
+  /// The menu is there whatever window is in front, and a delete whose Undo is out of sight is not offered.
+  ///
+  /// No key, and no onDeleteCommand, which answers the Delete key: a key held down is sent over and over, each delete
+  /// selects the next note, and Undo brings the last one back alone.
+  private struct DeleteNoteMenuItem: View {
+    let model: AppModel?
+    @FocusedValue(\.isNotesWindow) private var isNotesWindow
+
+    var body: some View {
+      Button("Delete Note") {
+        model?.pressDeleteOfTheSelectedNote()
+      }
+      .disabled(isNotesWindow != true || model?.isDeleteNoteEnabled != true)
+    }
+  }
 
   private struct ChangePasswordMenuItem: View {
     @Environment(\.openWindow) private var openWindow

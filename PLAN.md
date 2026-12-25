@@ -1001,27 +1001,27 @@ waiting to sync show nothing; they resolve on their own.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the File menu's Delete Note too, which
   no key presses (a key held down is sent over and over, each delete selects the next note, and Undo brings the last one
-  back alone), with a five-second Undo offer, which ends as Undo is pressed and stands again where the store refuses it,
-  with no end but the next Undo or delete, as its sentence says to try again — a locked note
-  like any other, whether the session holds a copy open or not (the delete closes the copy); the Undo brings it back
-  (Editing) and selects it at once when the delete had cleared the selection: a locked one shows its locked state, the
-  prompt or the automatic open, with no wait for a sync; on macOS a delete of the open note selects the note that stands
-  at its place then, but none where the search had hidden the deleted one, and leaves a note chosen meanwhile) and a
-  plain-text Markdown editor with a Preview toggle that every change of the selection, and New Note, turns back to the
-  editor. An empty list says "No Notes" on the list's background, not in a row. Change Password is one form that closes
-  when a change finishes, with one entry point on iPhone, the list's toolbar (a key glyph, "Change Password"; a gear
-  promises a list of settings): the open note's toolbar keeps New Note and the note's own buttons. It is a sheet on iOS,
-  a window of its own on macOS (titled "Change Password"), opened by the app menu's "Change Password…" (⌘,) in place of
-  the stock "Settings…" (a Settings scene keeps that item beside a replacement); the sheet's title is inline in its bar,
-  since the form's own button says "Change Password"; both close on a change that finishes, and both go with the notes
-  screen when its session ends. The macOS window holds the form only while the notes screen stands; opened on another
-  screen it says why there is no form: "Notes has no password yet. Create one in the Notes window." on setup, "Notes
-  can't reach the server. Connect to your tailnet to change the password." on the no-connection screen, and "Unlock
-  Notes in its window to change the password." on every other. macOS starts on the newest note and carries New Note and
-  Lock in the File menu (New Note ⌘N, then Lock Note ⌘L); New Note writes a note only inside a session, so the menu's is
-  disabled on the setup and unlock screens. New Note over an empty note already open writes nothing and focuses that
-  note's editor, wherever the focus was. The sync status is the attention line at the bottom of the note list (see
-  Status).
+  back alone) and which is on only while the Notes window is the key one, as its Undo is seen there alone, with a
+  five-second Undo offer, which ends as Undo is pressed and stands again where the store refuses it, with no end but the
+  next Undo or delete, as its sentence says to try again — a locked note like any other, whether the session holds a
+  copy open or not (the delete closes the copy); the Undo brings it back (Editing) and selects it at once when the
+  delete had cleared the selection: a locked one shows its locked state, the prompt or the automatic open, with no wait
+  for a sync; on macOS a delete of the open note selects the note that stands at its place then, but none where the
+  search had hidden the deleted one, and leaves a note chosen meanwhile) and a plain-text Markdown editor with a Preview
+  toggle that every change of the selection, and New Note, turns back to the editor. An empty list says "No Notes" on
+  the list's background, not in a row. Change Password is one form that closes when a change finishes, with one entry
+  point on iPhone, the list's toolbar (a key glyph, "Change Password"; a gear promises a list of settings): the open
+  note's toolbar keeps New Note and the note's own buttons. It is a sheet on iOS, a window of its own on macOS (titled
+  "Change Password"), opened by the app menu's "Change Password…" (⌘,) in place of the stock "Settings…" (a Settings
+  scene keeps that item beside a replacement); the sheet's title is inline in its bar, since the form's own button says
+  "Change Password"; both close on a change that finishes, and both go with the notes screen when its session ends. The
+  macOS window holds the form only while the notes screen stands; opened on another screen it says why there is no form:
+  "Notes has no password yet. Create one in the Notes window." on setup, "Notes can't reach the server. Connect to your
+  tailnet to change the password." on the no-connection screen, and "Unlock Notes in its window to change the password."
+  on every other. macOS starts on the newest note and carries New Note and Lock in the File menu (New Note ⌘N, then Lock
+  Note ⌘L); New Note writes a note only inside a session, so the menu's is disabled on the setup and unlock screens. New
+  Note over an empty note already open writes nothing and focuses that note's editor, wherever the focus was. The sync
+  status is the attention line at the bottom of the note list (see Status).
 - Every list row is two lines: the title, then the row's relative date (the one the sync's and the left-notes
   sentences use) followed by the note's second line when it has one. A locked row reads "Locked Note", or "Locked
   Conflicted Copy" (Crypto), over a `lock.fill` glyph before its date, so both its lines start at a plain row's edge. A
