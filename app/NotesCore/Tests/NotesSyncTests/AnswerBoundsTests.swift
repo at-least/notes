@@ -61,7 +61,7 @@ func aLargePutOnASlowLineIsNotTakenForAHungConnection() async throws {
 }
 
 @Test func theLargestPutAndItsAnswerHaveTheTimeTheyTakeOnTheSlowestLine() {
-  let bytes = ServerStandIn.mostBytesOfABody + URLSessionNotesAPI.mostBytesOfAnAnswer
+  let bytes = URLSessionNotesAPI.mostBytesOfABody + URLSessionNotesAPI.mostBytesOfAnAnswer
   let session = URLSessionNotesAPI.appSession.configuration
   #expect(
     session.timeoutIntervalForResource >= URLSessionNotesAPI.secondsOnTheSlowestLine(bytes))

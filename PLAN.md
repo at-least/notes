@@ -151,8 +151,9 @@ created by clients (`UUID().uuidString.lowercased()`), sent as made: the local s
 conflict copy, pulled row) refuses an id with a capital (`NoteIDNotLowercase`), so the id in a blob's authenticated data
 is the one on the wire. An id not matching `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` is 400
 `{"error":"id must be a lowercase UUID"}`, and the app's fake server refuses it the same way. Every request body is at
-most 4 MiB; larger is 413, and the rest of it is read before the connection's next request, so that caddy may keep the
-connection.
+most `maxBodyBytes` of Server.swift, 4 MiB, a number that the app has too (`mostBytesOfABody` in URLSessionNotesAPI.swift)
+and a test of the app's holds to it; larger is 413, and the rest of it is read before the connection's next request, so
+that caddy may keep the connection.
 
 A request body is JSON in ASCII, as every text the contract has in one is: each byte is from 0x01 to 0x7F, and no
 character is written as a `\u` escape, in a name or a value the contract does not know either. Any other body is 400, with

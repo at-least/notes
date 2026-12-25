@@ -32,9 +32,6 @@
     public static let pageSize = 500
     public static let pageBytes = 1 << 20
 
-    /// The server's own bound of a request's body (`maxBodyBytes` in its Server.swift).
-    public static let mostBytesOfABody = 4 << 20
-
     public private(set) var notes: [String: Row] = [:]
     private var keyringVersion = 0
     private var keyringBlob: Data?
@@ -200,7 +197,7 @@
       guard let sent = try? JSONEncoder().encode(body) else {
         fatalError("the body \(body) did not encode as JSON")
       }
-      guard sent.count <= mostBytesOfABody else { throw .tooLarge }
+      guard sent.count <= URLSessionNotesAPI.mostBytesOfABody else { throw .tooLarge }
     }
 
     // MARK: What a request does not do

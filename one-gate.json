@@ -262,7 +262,7 @@
             "targets": ["NotesCryptoTests", "NotesSyncAcceptanceTests", "NotesSyncTests"]
           },
           "stops-after": 600,
-          "reads": ["app/NotesCore", "note-put-cases.json"]
+          "reads": ["app/NotesCore", "note-put-cases.json", "server/Sources/NotesHTTP/Server.swift"]
         },
         {
           "step": "release-builds",

@@ -4,12 +4,15 @@ public struct URLSessionNotesAPI: NotesAPI {
   private let baseURL: URL
   private let session: URLSession
 
+  /// The most bytes that a request's body may have, which is the server's to say: `maxBodyBytes` in its Server.swift. The
+  /// test `theMostBytesOfABodyAreTheServersNumber` reads that line and refuses another number here.
+  public static let mostBytesOfABody = 4 << 20
+
   /// The most bytes that an answer's body may have. The largest right one holds one row, that of the largest put the server
-  /// takes: its body has at most 4 MiB (`maxBodyBytes` in the server's Server.swift), and the row's base64 and versions are
-  /// no longer in an answer than they were in it. The 1 KiB is for what the answer writes that the put did not: the note's
+  /// takes, and the row's base64 and versions are no longer in an answer than they were in the put's body. The 1 KiB is for what the answer writes that the put did not: the note's
   /// id, the number of the save itself, the edit time and the fields of a page, under 300 bytes. A page of more rows than
   /// one is far smaller, 1 MiB of blobs and versions at most (`mostBytesOfAPage` in the server's Store.swift).
-  static let mostBytesOfAnAnswer = (4 << 20) + (1 << 10)
+  static let mostBytesOfAnAnswer = mostBytesOfABody + (1 << 10)
 
   /// The longest that nothing comes or goes: a hung connection holds the editor and every form that long, and the
   /// default of 60 s was too long (measured 2026-12-05). A body to send adds its own time (`secondsOnTheSlowestLine`).

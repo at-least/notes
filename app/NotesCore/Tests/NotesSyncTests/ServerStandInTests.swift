@@ -23,6 +23,32 @@ import Testing
   }
 }
 
+/// `path` is from the repository's root. The gate's step app/core runs the tests that read such a file only where its `reads`
+/// in one-gate.json name it.
+private func fileOfTheRepository(_ path: String) throws -> Data {
+  let root = (1...5).reduce(URL(fileURLWithPath: #filePath)) { folder, _ in
+    folder.deletingLastPathComponent()
+  }
+  return try Data(contentsOf: root.appendingPathComponent(path))
+}
+
+/// The server is another package, which this one cannot import, so its number is read from the line that sets it.
+@Test func theMostBytesOfABodyAreTheServersNumber() throws {
+  let server = "server/Sources/NotesHTTP/Server.swift"
+  let source = String(decoding: try fileOfTheRepository(server), as: UTF8.self)
+  // Found outside the expectation, whose failure would else print the whole pattern as a program
+  let found = source.firstMatch(of: /(?m)^public let maxBodyBytes = ([0-9]+) << ([0-9]+)$/)
+  let line = try #require(
+    found,
+    "\(server) has no line `public let maxBodyBytes = <number> << <number>`: write the server's bound that way there, or change what this test looks for"
+  )
+  let (number, shift) = (try #require(Int(line.1)), try #require(Int(line.2)))
+  #expect(
+    URLSessionNotesAPI.mostBytesOfABody == number << shift,
+    "mostBytesOfABody in app/NotesCore/Sources/NotesAPI/URLSessionNotesAPI.swift is not maxBodyBytes in \(server), which decides: write \(number) << \(shift) in URLSessionNotesAPI.swift"
+  )
+}
+
 /// One case of note-put-cases.json, whose `about` says what each field is.
 private struct PutCase: Decodable, CustomTestStringConvertible {
   struct Row: Decodable {
@@ -62,10 +88,7 @@ private struct PutCase: Decodable, CustomTestStringConvertible {
   /// The list of cases that values can be made of, whole.
   static func all() throws -> [PutCase] {
     struct Table: Decodable { let cases: [PutCase] }
-    let root = (1...5).reduce(URL(fileURLWithPath: #filePath)) { folder, _ in
-      folder.deletingLastPathComponent()
-    }
-    let file = try Data(contentsOf: root.appendingPathComponent("note-put-cases.json"))
+    let file = try fileOfTheRepository("note-put-cases.json")
     let cases = try JSONDecoder().decode(Table.self, from: file).cases
     try #require(!cases.isEmpty, "note-put-cases.json: cases is empty, so none would be run")
     return cases

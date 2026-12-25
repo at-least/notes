@@ -395,7 +395,7 @@ struct URLSessionNotesAPITests {
   /// most room. A blob of zeros has no slash in its base64, which this app would write as two bytes.
   @Test func theLargestRightAnswerIsTaken() async throws {
     let start = String(repeating: "e", count: 32)
-    let most = ServerStandIn.mostBytesOfABody
+    let most = URLSessionNotesAPI.mostBytesOfABody
     let around = #"{"base":{},"blob":"","deleted":false,"epoch":"\#(start)","same_as_base":false}"#
     let blob = Data(count: (most - around.utf8.count) / 4 * 3)
     stub.answer = (200, Data(#"{"versions":{"\#(start)":1}}"#.utf8))
