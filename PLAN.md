@@ -439,7 +439,12 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   equally unreadable. Rejected: keeping a recovery wrap — two secrets to record outweighs one recovery path.
 - **Keychain**: the master key's 32 bytes under the service `com.newlix.notesapp`,
   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, `kSecAttrSynchronizable` false. A key that replaces another is an
-  update of the item, which names the key alone: the accessibility is the one the add gave.
+  update of the item, which names the key alone: the accessibility is the one the add gave. On the iPhone the two
+  attributes keep the key on this device: it is in no iCloud Keychain, and a backup restored on another device has no
+  readable one. On the Mac they do not reach as far: an app signed for no team has the login keychain, a file, where
+  Apple says that an accessibility is not supported. What holds there is that the item is not synchronizable, so it
+  never goes to iCloud Keychain, and that the keychain file is sealed under the login password; a copy of that file, a
+  backup's too, carries the item.
 
 ### Flows
 

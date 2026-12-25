@@ -110,6 +110,37 @@ struct MasterKeychainTests {
     #expect(await system.read() == .key(key), "the item still holds the key the save replaced")
   }
 
+  /// Of what the system is given, and of the item that it made of it.
+  @Test
+  func theMasterKeysItemIsOnThisDeviceAloneAndNeverInICloudKeychain() async throws {
+    defer { system.delete() }
+    let given = OSAllocatedUnfairLock<[(accessible: String?, isSynchronizable: Bool?)]>(
+      initialState: [])
+    var calls = SecItemCalls.system
+    calls.add = { item in
+      let accessible = item[kSecAttrAccessible as String] as? String
+      let isSynchronizable = item[kSecAttrSynchronizable as String] as? Bool
+      given.withLock { $0.append((accessible, isSynchronizable)) }
+      return SecItemCalls.system.add(item)
+    }
+    await MasterKeychain(service: service, calls: calls).save(key)
+
+    let add = try #require(given.withLock { $0 }.first)
+    let thisDeviceOnly = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+    #expect(add.accessible == thisDeviceOnly)
+    #expect(add.isSynchronizable == false)
+    var found: AnyObject?
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+      kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+      kSecReturnAttributes as String: true,
+    ]
+    try #require(SecItemCalls.system.copy(query, &found) == errSecSuccess)
+    let item = try #require(found as? [String: Any])
+    #expect(item[kSecAttrAccessible as String] as? String == thisDeviceOnly)
+    #expect((item[kSecAttrSynchronizable as String] as? Bool ?? false) == false)
+  }
+
   /// The item has its accessibility from its add. Named in an update too, it could have the whole update refused, and the
   /// next launch would read the key before.
   @Test
