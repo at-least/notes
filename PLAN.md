@@ -122,8 +122,9 @@ checks/                 Swift package of what the gate runs that one-gate.json c
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
 scripts/build-release.sh
                         the release binary that is deployed, as the gate builds it to test it
-scripts/deploy.sh       run on boss: install that very file as ~/.local/bin/notes, restart notes.service, and record how
-                        it ended
+scripts/fetch-release.sh
+                        run on boss: bring that very file from the worker whose gate built and tested it
+scripts/deploy.sh       run on boss: install it as ~/.local/bin/notes, restart notes.service, and record how it ended
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -1174,17 +1175,19 @@ and a change whose tree is recorded is merged on that record.
         `sudo systemctl stop notes`, then `sudo systemctl reset-failed notes`, and it prints `inactive`;
       - `curl -sS -o /dev/null -w '%{http_code}\n' https://notes.example.com/healthz`, with the real host in its place, prints
         `502`: Caddy has read the block, and no server is behind it yet.
-   4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted: `one-gate test
-      --all`. It keeps the file that steps 5 and 6 take, for that commit and on this machine alone, so the checkout stays at
-      that commit until step 6 is done, and a pass of GitHub's or of another machine's does not do.
+   4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted:
+      `on-worker --on worker1 one-gate test --all`. It keeps the file that steps 5 and 6 take, for that commit and on that
+      worker alone, so the checkout stays at that commit until step 6 is done, both steps name the same worker, and a pass
+      of GitHub's or of another machine's does not do. worker2 does as well, named in all three.
    5. In the same checkout the database is made, with the file that step 6 installs, as no start makes one:
-      `(folder=; trap 'rm -rf "$folder"' EXIT; trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database)`.
+      `(folder=; trap 'rm -rf "$folder"' EXIT; trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && scripts/fetch-release.sh worker1 "$folder" && "$folder/notes" make-new-database)`.
       It ends with status 0 once the database is made. After any other status something may be at its path all the same, as
       where an interrupt came late or the disk was full once the file was opened. Once what the lines above name is
       mended, the line is run again: where nothing is there it makes the database, and where something is, it changes
       nothing, and says so and what to do with it. The temporary folder is gone however the line ends, but by a SIGKILL
       or a SIGQUIT.
-   6. In the same checkout: `scripts/deploy.sh`. Its last line says that the commit is deployed, or at which step it failed.
+   6. In the same checkout: `scripts/deploy.sh worker1`. Its last line says that the commit is deployed, or at which step
+      it failed.
    7. Gate: from the mini, `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
       `systemctl is-active notes` on boss prints `active`.
 
@@ -1192,10 +1195,12 @@ and a change whose tree is recorded is merged on that record.
    looked for, and once found it is put in place as one that goes back is, below; `make-new-database` is no way out of that.
 
    What is deployed is the very file that the gate tested: the step `release` of `one-gate.json` builds it, a static binary
-   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. `scripts/deploy.sh`
-   takes it with `one-gate shipped`, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the
-   server does not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had
-   it removed).
+   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. The build names no
+   processor, so it is for any x86-64 one: a worker's is Intel's, boss's is AMD's. `scripts/fetch-release.sh` has
+   `one-gate shipped` give the file on the worker, brings it to boss and compares its sha256 on both. `scripts/deploy.sh`
+   takes it by that script, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the server does
+   not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had it
+   removed).
 
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
    Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
