@@ -152,6 +152,7 @@ struct AppModelTests {
       api: line,
       store: try await openStore(at: storeFolder.appendingPathComponent("notes.sqlite")),
       keychain: keychain, idiom: idiom, now: now, runAfter: time.runAfter,
+      timeGoneBy: { [time] in time.now },
       beforeDerivation: { [derivations] in await derivations.pass() },
       beforeListRead: { [listReads] in await listReads.pass() })
   }
@@ -725,7 +726,7 @@ struct AppModelTests {
     try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
     #expect(quit.actsLeftAtItsEnd == 2)
     let said = try await log.lines(with: "the quit's line") {
-      $0.contains("did not end in time: acts left: 2;")
+      $0.contains("did not end in time: waited 15.0 seconds; acts left: 2;")
         && $0.contains("typing was not written: \(id)")
     }
     #expect(!said.contains { $0.contains("private word") })
@@ -810,7 +811,8 @@ struct AppModelTests {
     timeIsUp()
     #expect(ios.givenBack == 1, "iOS ends an app that keeps its time")
     let said = try await log.lines(with: "the line of its end") {
-      $0.contains("iOS stops the app over what did not end in time: acts left: 2;")
+      $0.contains(
+        "iOS stops the app over what did not end in time: waited 0.0 seconds; acts left: 2;")
         && $0.contains("typing was not written: \(id)")
     }
     #expect(!said.contains { $0.contains("private word") })
@@ -899,12 +901,53 @@ struct AppModelTests {
     try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
     #expect(try await stored(id)?.isLocked == false)
     let said = try await log.lines(with: "the quit's line") {
-      $0.contains("did not end in time: acts left: 0;")
+      $0.contains("did not end in time: waited 15.0 seconds; acts left: 0;")
         && $0.contains("typing was not written: none")
         && $0.contains("lock was not written: \(id)")
     }
     #expect(!said.contains { $0.contains("private word") })
     await line.releaseHeldRead()
+  }
+
+  /// The press has ended by then, and the note is shown locked: what is waited for is the clear of the store's files.
+  @Test(arguments: [false, true])
+  func timeThatIsUpOverTheClearOfALockedNotesTextNamesTheNoteAndHowLongWasWaited(isAQuit: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "private word")
+    await time.pass(Waits.standard.syncDelay)
+    let release = try await holdTheClears()
+    try await locked(model, id: id)
+    try #require(try storeFiles(at: storePath, holding: "private word") != [])
+    let log = SystemLog(of: "store")
+
+    if isAQuit {
+      let quit = QuitWait(
+        try #require(model.finishWritingBeforeQuit(), "the quit goes on over the clear"), of: model)
+      try await time.endTheLastWait(of: Waits.standard.quit)
+      try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
+    } else {
+      let ios = TimeOutOfSight()
+      model.finishWritingOutOfSight(ios.ask)
+      let timeIsUp = try #require(ios.isUp, "the app is stopped over the clear")
+      await time.pass(.seconds(1))
+      timeIsUp()
+    }
+    let said = try await log.lines(with: "the line of its end") {
+      $0.contains("the store's files: \(id);")
+    }
+    let line = try #require(said.first { $0.contains("the store's files: \(id);") })
+    #expect(
+      line.hasPrefix(
+        isAQuit
+          ? "the app quits over what did not end in time: waited 15.0 seconds; acts left: 0;"
+          : "iOS stops the app over what did not end in time: waited 1.0 seconds; acts left: 0;"),
+      "\(line)")
+    #expect(line.contains("lock was not written: none;"), "a note that is locked is said not to be")
+    #expect(!said.contains { $0.contains("private word") })
+    try await release()
   }
 
   @Test
@@ -2681,6 +2724,32 @@ struct AppModelTests {
     }
     for await _ in begins { break }
     return { end.signal() }
+  }
+
+  /// Reads the store's file from another connection until the answered act is called, which returns once the read has ended.
+  /// A clear of the texts that left the store waits for it.
+  private func holdTheClears() async throws -> () async throws -> Void {
+    let reader = try SQLiteDatabase(path: storePath.path, file: .mustExist)
+    let (begins, begin) = AsyncStream.makeStream(of: Void.self)
+    let end = DispatchSemaphore(value: 0)
+    let held = Task {
+      defer { begin.finish() }
+      try await reader.read { tx in
+        let _: Int? = try tx.value("SELECT count(*) FROM notes")
+        begin.yield()
+        end.wait()
+      }
+    }
+    try TemporaryFolder.ofThisTest().atTheTestsEnd {
+      end.signal()
+      _ = await held.result
+      await reader.close()
+    }
+    for await _ in begins { break }
+    return {
+      end.signal()
+      try await held.value
+    }
   }
 
   @Test
@@ -5676,27 +5745,13 @@ struct AppModelTests {
     let words = "words nobody is to read"
     let id = try await noted(model, words)
     await model.syncNow()
-    let reader = try SQLiteDatabase(path: storePath.path, file: .mustExist)
-    try TemporaryFolder.ofThisTest().atTheTestsEnd { await reader.close() }
-    let (reading, isReading) = AsyncStream<Void>.makeStream()
-    let mayEnd = DispatchSemaphore(value: 0)
-    defer { mayEnd.signal() }
-    let read = Task {
-      defer { isReading.finish() }
-      try await reader.read { tx in
-        let _: Int? = try tx.value("SELECT count(*) FROM notes")
-        isReading.finish()
-        mayEnd.wait()
-      }
-    }
-    for await _ in reading {}
+    let release = try await holdTheClears()
 
     try await locked(model, id: id)
     #expect(model.detail == .lockedLook(LockedLine()))
     try #require(try storeFiles(at: storePath, holding: words) != [], "the read held nothing")
 
-    mayEnd.signal()
-    try await read.value
+    try await release()
     try await waitUntil("the text to leave the store's files") {
       try storeFiles(at: storePath, holding: words) == []
     }

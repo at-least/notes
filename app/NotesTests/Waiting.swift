@@ -52,8 +52,8 @@ func theNextMillisecond() async {
 /// The time by which the models of one test wait (`RunAfter`): it stands until the test lets some of it pass.
 @MainActor
 final class TestTime {
-  private var now = Duration.zero
-  private var waits: [(end: Duration, work: @MainActor () async -> Void)] = []
+  private(set) var now = Duration.zero
+  private var waits: [(length: Duration, end: Duration, work: @MainActor () async -> Void)] = []
 
   /// Runs once, as the model next asks for a wait and before it goes on: a test stands there at a place in the model's work
   /// that may be neither an act nor a derivation, which it can hold.
@@ -62,7 +62,7 @@ final class TestTime {
   nonisolated init() {}
 
   func runAfter(_ wait: Duration, _ work: @escaping @MainActor () async -> Void) {
-    waits.append((now + wait, work))
+    waits.append((wait, now + wait, work))
     let standing = asTheNextWaitIsAskedFor
     asTheNextWaitIsAskedFor = nil
     standing?()
@@ -80,6 +80,17 @@ final class TestTime {
       await wait.work()
     }
     now = end
+  }
+
+  /// Ends the wait of `length` that was asked for last, and none of those that are over before it: `pass` would run them
+  /// first, and one whose work the test holds keeps it from this one, which in the app goes on beside it.
+  func endTheLastWait(of length: Duration) async throws {
+    guard let last = waits.lastIndex(where: { $0.length == length }) else {
+      throw DidNot("the model asked for no wait of \(length)")
+    }
+    let wait = waits.remove(at: last)
+    now = wait.end
+    await wait.work()
   }
 }
 

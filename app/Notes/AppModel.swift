@@ -227,6 +227,17 @@ typealias RunAfter =
 /// the system takes it first, and gives it back too.
 typealias AskForTime = @MainActor (_ isUp: @escaping @MainActor () -> Void) -> @MainActor () -> Void
 
+/// The time gone by since some moment that stays the same as long as the app runs, by which the model says how long it
+/// waited. The model's is given at its making: `timeGoneByOnTheSystemClock` in the app, and in a unit test one that stands
+/// where the test puts it.
+typealias TimeGoneBy = @MainActor () -> Duration
+
+/// A clock that goes on while the machine sleeps and that nobody sets, as the one of `Date` is set.
+let timeGoneByOnTheSystemClock: TimeGoneBy = {
+  let start = ContinuousClock.now
+  return { ContinuousClock.now - start }
+}()
+
 @MainActor
 func runAfterBySystemClock(_ wait: Duration, _ work: @escaping @MainActor () async -> Void) {
   Task {
@@ -1256,6 +1267,7 @@ final class AppModel {
   private let idiom: Idiom
   private let waits: Waits
   private let runAfter: RunAfter
+  private let timeGoneBy: TimeGoneBy
   /// Awaited before each derivation, off the main actor: a unit test holds one here.
   private let beforeDerivation: @Sendable () async -> Void
   /// Awaited before each read of the list in a session: a unit test holds one here.
@@ -1273,6 +1285,7 @@ final class AppModel {
     locale: Locale = .autoupdatingCurrent,
     calendar: Calendar = .autoupdatingCurrent, waits: Waits = .standard,
     runAfter: @escaping RunAfter = runAfterBySystemClock,
+    timeGoneBy: @escaping TimeGoneBy = timeGoneByOnTheSystemClock,
     beforeDerivation: @escaping @Sendable () async -> Void = {},
     beforeListRead: @escaping @Sendable () async -> Void = {}
   ) {
@@ -1285,6 +1298,7 @@ final class AppModel {
     self.calendar = calendar
     self.waits = waits
     self.runAfter = runAfter
+    self.timeGoneBy = timeGoneBy
     self.beforeDerivation = beforeDerivation
     self.beforeListRead = beforeListRead
     sync = Sync(
@@ -2356,6 +2370,7 @@ final class AppModel {
   func finishWritingBeforeQuit() -> Task<Void, Never>? {
     editor?.finishComposing()
     guard isWriting else { return nil }
+    let began = timeGoneBy()
     let (ends, end) = AsyncStream.makeStream(of: Bool.self)
     func waitForTheWrites() {
       Task {
@@ -2371,7 +2386,7 @@ final class AppModel {
     runAfter(waits.quit) { end.yield(false) }
     return Task {
       for await isInTime in ends {
-        guard isInTime else { return logUnwritten("the app quits") }
+        guard isInTime else { return logUnwritten("the app quits", waitedSince: began) }
         // Words begun while this waited
         editor?.finishComposing()
         guard isWriting else { return }
@@ -2387,8 +2402,9 @@ final class AppModel {
   /// be stopped before the locked notes are moved.
   func finishWritingOutOfSight(_ askForTime: AskForTime) {
     guard isWriting || changeAttempt != nil, givesTimeBack == nil else { return }
+    let began = timeGoneBy()
     givesTimeBack = askForTime { [weak self] in
-      self?.logUnwritten("iOS stops the app")
+      self?.logUnwritten("iOS stops the app", waitedSince: began)
       self?.giveTimeBack()
     }
     Task {
@@ -2423,12 +2439,19 @@ final class AppModel {
     await session?.commitLanding?.value
   }
 
-  private func logUnwritten(_ whatHappens: String) {
-    let unwritten = Set(editsToWrite).sorted()
-    let unlocked = lockPresses.values.filter { !$0.hasEnded }.map(\.noteID).sorted()
-    let undeleted = deletesBetweenTwoActs.map(\.noteID).sorted()
+  /// Names all that `isWriting` waits for, and a password change that has sent nothing yet, which iOS's time is held for.
+  private func logUnwritten(_ whatHappens: String, waitedSince began: Duration) {
+    func named(_ ids: [String]) -> String {
+      ids.isEmpty ? "none" : Set(ids).sorted().joined(separator: " ")
+    }
+    let waited = timeGoneBy() - began
+    let unwritten = named(editsToWrite)
+    let unlocked = named(lockPresses.values.filter { !$0.hasEnded }.map(\.noteID))
+    // One that ended is there still only while the store clears its files of the text it sealed (`startSeal`)
+    let uncleared = named(lockPresses.values.filter(\.hasEnded).map(\.noteID))
+    let undeleted = named(deletesBetweenTwoActs.map(\.noteID))
     storeLog.error(
-      "\(whatHappens, privacy: .public) over what did not end in time: acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public); the notes whose delete still looked at another device's lock: \(undeleted.isEmpty ? "none" : undeleted.joined(separator: " "), privacy: .public); a password change was still moving the locked notes: \(self.isMovingNotes, privacy: .public); a password change was asked for and had sent nothing yet: \(self.changeAttempt?.hasSentItsRecord == false, privacy: .public)"
+      "\(whatHappens, privacy: .public) over what did not end in time: waited \(String(describing: waited), privacy: .public); acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten, privacy: .public); the notes whose lock was not written: \(unlocked, privacy: .public); the notes that are locked and whose former text may still be in the store's files: \(uncleared, privacy: .public); the notes whose delete still looked at another device's lock: \(undeleted, privacy: .public); a password change was still moving the locked notes: \(self.isMovingNotes, privacy: .public); a password change was asked for and had sent nothing yet: \(self.changeAttempt?.hasSentItsRecord == false, privacy: .public)"
     )
   }
 

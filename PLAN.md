@@ -657,8 +657,9 @@ off. The words are then an edit as any other. A selection lands the moment it is
 and the detail read as an act. A quit of the Mac's app has the editor finish an input method's composing, waits until no
 act is left and no delete is between two, no Lock press is at work and no password change is between the send of its
 keyring and the end of its settle, and asks again for the words begun meanwhile, until asking makes no act, for
-`Waits.quit` at most: AppKit would end the program over them. Where that bound ends the wait, the log names the notes
-whose typing was not written, those whose lock was not and those whose delete was not decided, and says whether a change
+`Waits.quit` at most: AppKit would end the program over them. Where that bound ends the wait, the log says how long was
+waited, names the notes whose typing was not written, those whose lock was not, those that are locked and whose former
+text may still be in the store's files (Removed texts) and those whose delete was not decided, and says whether a change
 was still moving notes, and whether one was asked for that had sent nothing yet. iOS stops an app some seconds after it
 leaves the screen, and can end it then: an app that leaves with any of this under way, or with a password change that
 has sent nothing yet, holds time of iOS's (`beginBackgroundTask`) until it is done, and where iOS takes the time first,
@@ -1258,8 +1259,9 @@ and a change whose tree is recorded is merged on that record.
    that the iOS scheme runs that plan alone and the plan names every iOS test target.
    Of the tests that open a store only so many run at once as the files a process may hold open allow (`Places` in
    `NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift`).
-   The model takes what runs its waits (`RunAfter`) and what stands before its derivations from its maker, so that a unit
-   test ends the one and holds the other itself, by no clock. A test that reaches the store's file from outside the
+   The model takes what runs its waits (`RunAfter`), the clock by which it says how long it waited (`TimeGoneBy`) and what
+   stands before its derivations from its maker, so that a unit test ends the first, sets the second and holds the third
+   itself, by no clock of the system's. A test that reaches the store's file from outside the
    store does so through OneSQLite too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's part `app` (`one-gate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs
