@@ -662,20 +662,16 @@ private func keepTyped(
   guard let lock = locked.note?.content else {
     fatalError("the deleted note \(locked.id) was given as a locked one")
   }
-  if let copy = try locked.typedCopy.flatMap({ try readNote($0, in: tx) })?.note {
-    func copied(_ typed: Content) -> Content {
-      SyncDecisions.conflictCopy(
-        of: typed, metIn: lock, editedAt: copy.updatedAt, timeZone: timeZone)
-    }
-    if copy.content == copied(typedOver) {
-      let columns = StoredNote.Body.living(copied(.text(text))).columns
-      try tx.execute(
-        """
-        UPDATE notes SET text = \(sql: columns.text), waiting = 'edited', revision = \(nextRevision(tx))
-          WHERE id = \(copy.id)
-        """)
-      return copy.id
-    }
+  if let copy = try plainTypedCopy(of: locked, in: tx), case .text(let copied) = copy.content,
+    case .text(let held) = typedOver,
+    let rewritten = SyncDecisions.conflictCopyText(copied, holding: held, takes: text)
+  {
+    try tx.execute(
+      """
+      UPDATE notes SET text = \(rewritten), waiting = 'edited', revision = \(nextRevision(tx))
+        WHERE id = \(copy.id)
+      """)
+    return copy.id
   }
   let copyID = try insertConflictCopy(
     tx, of: .text(text), metIn: lock, editedAt: locked.updatedAt, timeZone: timeZone)

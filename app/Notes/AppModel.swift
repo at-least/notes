@@ -2993,7 +2993,7 @@ final class AppModel {
   private func holds(_ blob: LockedNote, _ text: String, under password: String) async -> Bool {
     do {
       return try await runCrypto {
-        try NotesCrypto.unlockLockedNote(blob, password: password).text == text
+        try NotesCrypto.unlockLockedNote(blob, password: password).text.isSameText(as: text)
       }
     } catch {
       logFailure(error)

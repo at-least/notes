@@ -686,7 +686,8 @@ an edit does that meets another device's at a push (Push, the table):
 - The row is locked ("text / locked") and the text was typed into a plain note: the row stays as it is, and a new note,
   made and dated the same way, holds the typed text. One spell of typing has one such copy: the locked row names it
   (`typed_copy`), whether the edit made it or the table's row of a push or a pull did, and what is typed on goes into it
-  while it holds what the edit was typed over; a copy that was changed since stays, and a new one is made and named.
+  while what stands under its line is what the edit was typed over. The line stays as it was made, with the title and the
+  time of then, wherever the device is by now. A copy whose text was changed since stays, and a new one is made and named.
   A Lock press on the note seals the copy that the row names under a key of its own, as its text was meant to be locked,
   and the note the other device locked stays as it is. A press that locked its note, or found it locked by another
   device, leaves no editor over its text: it ends in the landing that shows the note locked in the list
@@ -838,8 +839,12 @@ meet as any two texts, the note goes on with the older one, and the newer one, m
 The table never makes a loop: a conflict copy is a new note with an empty base, which the server accepts, and what it
 leaves waiting is pushed again in the same sync, once (one more conflict in that push waits for the next sync). A row is
 opened only when its content is taken or compared. A 409's `current` and a page's rows are read under the id this device
-asked for: a 409 whose `current` names another note, and a page that names one twice, are bad responses. Two texts are the
-same as Swift's `String` compares them: a character spelled in two ways makes no copy, and what the server has stays.
+asked for: a 409 whose `current` names another note, and a page that names one twice, are bad responses.
+
+Two texts are the same where their bytes are, here and wherever a store, a delete or an editor asks (`isSameText`,
+Note.swift). An accent typed as one character or as two is one text to Swift's `String` and two here, and makes a copy: a
+password, a path or a command that a note keeps in the one form does not do for the other, and two devices that each took
+theirs for the other's would hold different texts under one version, with nothing left to say so.
 
 **Push**: the snapshot is the waiting notes' ids: those with an empty base first, then the oldest edit first (ties by
 id). So a conflict copy is on the server before the note it was made from replaces its text there, however the sync

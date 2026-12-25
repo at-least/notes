@@ -263,7 +263,21 @@ enum SyncDecisions {
     formatter.timeZone = timeZone
     formatter.dateFormat = "yyyy-MM-dd HH:mm"
     let date = Date(timeIntervalSince1970: Double(editedAt) / 1000)
-    return "Conflicted copy of “\(localTitle)”, \(formatter.string(from: date))\n\n\(copied)"
+    // A title can hold line breaks, as `&#10;` is read as one, and the line ends at the first
+    let title = localTitle.split(whereSeparator: \.isNewline).joined(separator: " ")
+    return "Conflicted copy of “\(title)”, \(formatter.string(from: date))\(underTheLine)\(copied)"
+  }
+
+  private static let underTheLine = "\n\n"
+
+  /// The conflict copy `copy` with `text` under its line, which stays as it is; nil where anything but `held` stands under
+  /// it by now. The line is dated in the time zone of the device as it made it, so it is not made again to be compared.
+  static func conflictCopyText(_ copy: String, holding held: String, takes text: String) -> String?
+  {
+    guard let gap = copy.utf8.firstRange(of: underTheLine.utf8),
+      copy.utf8[gap.upperBound...].elementsEqual(held.utf8)
+    else { return nil }
+    return String(copy[..<gap.upperBound]) + text
   }
 
   static func pullWrites(

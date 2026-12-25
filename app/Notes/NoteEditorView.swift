@@ -111,7 +111,7 @@ private struct MarkdownPreview: View {
 
     func updateUIView(_ textView: UITextView, context: Context) {
       context.coordinator.parent = self
-      if textView.text != text {
+      if !textView.text.isSameText(as: text) {
         textView.text = text
         textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
       }
@@ -324,7 +324,8 @@ private struct MarkdownPreview: View {
       /// Gives the view the note's text where it has another, once no input method composes in it: its words would go
       /// with the text replaced. They come as an edit of the text shown (textDidChange), and both texts are kept.
       func showTheNotesText() {
-        guard let textView, parent.text != exchangedText, !textView.hasMarkedText() else { return }
+        guard let textView, !parent.text.isSameText(as: exchangedText), !textView.hasMarkedText()
+        else { return }
         exchangedText = parent.text
         textView.string = parent.text
         textView.setSelectedRange(
@@ -336,7 +337,7 @@ private struct MarkdownPreview: View {
       func textDidChange(_ notification: Notification) {
         guard let textView = notification.object as? NSTextView else { return }
         // A composing that ended with nothing typed
-        guard textView.string != exchangedText else { return showTheNotesText() }
+        guard !textView.string.isSameText(as: exchangedText) else { return showTheNotesText() }
         let shown = exchangedText
         exchangedText = textView.string
         // Until the next update brings it: the text before the edit is not the note's any more

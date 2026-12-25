@@ -2608,6 +2608,21 @@ struct AppModelTests {
     #expect(try await stored(id) == nil, "the second delete left the note")
   }
 
+  /// "é" as one character, and as an "e" with an accent after it: a password that a note keeps in the one form is not the
+  /// one it keeps in the other.
+  @Test
+  func aDeleteOfALockedNoteSealedAnewElsewhereWithItsTextInOtherBytesLeavesItOnce() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "caf\u{E9}")
+    let elsewhere = try await replaceTheRow(of: id, with: "cafe\u{301}")
+
+    model.pressDelete(try #require(model.selectedNote))
+    await model.settled()
+    #expect(try await stored(id)?.blob == elsewhere, "the delete took a text never shown")
+    #expect(model.attentionLine == .changedBeforeDelete)
+  }
+
   /// The refused edit stands in the place of the other device's text, which the note was opened again with. It goes as the
   /// note is left, and the text has been on no screen all the same.
   @Test(arguments: [false, true])
@@ -3376,6 +3391,29 @@ struct AppModelTests {
     editor.insertText("!")
     await model.settled()
     #expect(model.notes.first { $0.id == id }?.text == "A, phone!")
+    #expect(copiedTexts(model) == [])
+  }
+
+  @Test
+  func theEditorShowsAPulledTextThatDiffersInItsBytesAlone() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "caf\u{E9}")
+    await model.syncNow()
+    let editor = try await editorOnScreen(of: model)
+    try #require(Array(editor.text.utf8) == Array("caf\u{E9}".utf8))
+    let key = try #require(try await keychain.masterKey())
+    try await api.saveElsewhere(
+      id, blob: try NotesCrypto.encryptNote("cafe\u{301}", id: id, key: key))
+
+    await model.syncNow()
+    try await waitUntil("the pulled bytes in the editor") {
+      Array(editor.text.utf8) == Array("cafe\u{301}".utf8)
+    }
+    editor.insertText("!")
+    await model.settled()
+    let typed = try #require(model.notes.first { $0.id == id }?.text)
+    #expect(Array(typed.utf8) == Array("cafe\u{301}!".utf8))
     #expect(copiedTexts(model) == [])
   }
 

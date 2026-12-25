@@ -977,7 +977,7 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   let second = try await typed("typed on", over: "# typed")
   #expect(second == first)
   let rewritten = try #require(try await store.storedNote(id: first))
-  #expect(rewritten.text == "Conflicted copy of “typed on”, 2023-11-14 22:13\n\ntyped on")
+  #expect(rewritten.text == "Conflicted copy of “typed”, 2023-11-14 22:13\n\ntyped on")
   #expect(rewritten.base == v(1))
   #expect(rewritten.isWaiting)
   #expect(

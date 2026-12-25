@@ -3,10 +3,27 @@ public import Foundation
 import NotesAPI
 public import NotesCrypto
 
-/// What a note that is there holds.
+/// What a note that is there holds. Two contents are the same where their bytes are.
 public enum Content: Equatable, Sendable {
   case text(String)
   case locked(LockedNote)
+
+  public static func == (one: Content, other: Content) -> Bool {
+    switch (one, other) {
+    case (.text(let one), .text(let other)): one.isSameText(as: other)
+    case (.locked(let one), .locked(let other)): one == other
+    case (.text, .locked), (.locked, .text): false
+    }
+  }
+}
+
+extension String {
+  /// Whether the two are the same bytes. `==` takes two spellings of a character for one ("é", and "e" with an accent after
+  /// it): of two devices that held one each, neither would send its own, and in a password, a path or a command that a note
+  /// keeps the two differ.
+  public func isSameText(as other: String) -> Bool {
+    utf8.elementsEqual(other.utf8)
+  }
 }
 
 /// A note that is there: one whose delete waits to go up is none, and only the store and the sync know of it.

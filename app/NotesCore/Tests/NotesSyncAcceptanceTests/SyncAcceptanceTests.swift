@@ -771,7 +771,7 @@ func whatWasTypedIntoANoteAPullLockedReachesEveryDeviceInOneCopyAndTheLockStands
     #expect(try await store.note(id: id)?.blob == blob)
     let others = try await store.notes().compactMap(\.text)
     #expect(others.count == 1, "one spell of typing made \(others)")
-    #expect(others.first?.hasPrefix("Conflicted copy of “Axy”, ") == true)
+    #expect(others.first?.hasPrefix("Conflicted copy of “Ax”, ") == true)
     #expect(others.first?.hasSuffix("\n\nAxy") == true)
     #expect(try await store.notes().allSatisfy { !$0.isWaiting })
   }
