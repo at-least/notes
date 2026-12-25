@@ -435,6 +435,18 @@ enum Decisions {
     }
   }
 
+  /// The Mac's window closes as this turns false: the form went with the notes screen, or the model ended it with the change
+  /// that finished.
+  static func changePasswordWindowStands(_ pane: ChangePasswordPane, form: ChangeForm?) -> Bool {
+    pane == .form && form?.isShown != false
+  }
+
+  /// Whether the File menu's Delete Note can be pressed. Nil is a window that is not the Notes one, and an app whose store
+  /// is not open.
+  static func offersDeleteNote(isNotesWindowTheKeyOne: Bool?, canDeleteANote: Bool?) -> Bool {
+    isNotesWindowTheKeyOne == true && canDeleteANote == true
+  }
+
   /// The button shows the note's state: an open locked note shows its lock open, and the press shuts it.
   static func lockToolbarGlyph(noteIsLocked: Bool) -> String {
     noteIsLocked ? "lock.open" : "lock"

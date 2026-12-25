@@ -134,7 +134,10 @@ app/
                         exist for the UI tests, UITestPasswordSetUp sets a password up for
                         those not about the setup, DebugLaunch tells a test's launch from a person's
   NotesTests/           unit tests of the app's decisions and of the model over a store of its own, run beside each
-                        other in one process
+                        other in one process, in the iPhone's app
+  Package.swift         the Mac app's code with no app around it, for the tests in NotesMacTests alone: it holds neither
+                        the app's entry nor the system's Keychain calls (SystemKeychain.swift)
+  NotesMacTests/        unit tests of what the Mac's code alone does, run by `swift test` with no window on the screen
   UITests/              XCUITests, one source set shared by both platforms
   NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
                         target); no UI, and one dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests
@@ -1252,11 +1255,12 @@ and a change whose tree is recorded is merged on that record.
    database copied, served and written on, put back and served again, and the two devices go on.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
-   Unit tests in `app/NotesTests`, UI tests in `app/UITests`. No test asks the real server: a UI test starts the app
-   with the fake one, and the app the unit tests are loaded into opens no store and makes no API client
-   (`app/Notes/DebugLaunch.swift`). The unit tests run beside each other in one process, and the UI tests, which share the
-   simulator's screen, one after another: `app/Notes-iOS.xctestplan` says so, and the gate's check `test-plan` holds it, and
-   that the iOS scheme runs that plan alone and the plan names every iOS test target.
+   Unit tests in `app/NotesTests`, those of what the Mac's code alone does in `app/NotesMacTests`, UI tests in
+   `app/UITests`. No test asks the real server: a UI test starts the app with the fake one, and the app the unit tests
+   are loaded into opens no store and makes no API client (`app/Notes/DebugLaunch.swift`). The unit tests run beside
+   each other in one process, and the UI tests, which share the simulator's screen, one after another:
+   `app/Notes-iOS.xctestplan` says so, and the gate's check `test-plan` holds it, and that the iOS scheme runs that plan
+   alone and the plan names every iOS test target.
    Of the tests that open a store only so many run at once as the files a process may hold open allow (`Places` in
    `NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift`).
    The model takes what runs its waits (`RunAfter`), the clock by which it says how long it waited (`TimeGoneBy`) and what
@@ -1265,10 +1269,12 @@ and a change whose tree is recorded is merged on that record.
    store does so through OneSQLite too (a file an earlier build left, a trigger that refuses a write): the unit-test
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's part `app` (`one-gate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs
-   NotesCore's tests, a build of both apps in the Release configuration, which is refused when it holds what only a UI
-   test is to reach (its flags, the fake server, the password set up for it) or goes through without its server's host,
-   the iOS unit tests and the iOS UI tests, each a step of its own. The macOS UI tests stay out, for the reason in
-   AGENTS.md.
+   NotesCore's tests, those of `app/NotesMacTests`, a build of both apps in the Release configuration, which is refused
+   when it holds what only a UI test is to reach (its flags, the fake server, the password set up for it) or goes
+   through without its server's host, the iOS unit tests and the iOS UI tests, each a step of its own. The Mac's tests
+   are run by `swift test`, in a process that is no app: their windows are made and never shown, and their Keychain item
+   is in memory, as an item of the system's would be in the login keychain of whoever is signed in. The macOS UI tests
+   stay out, for the reason in AGENTS.md.
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.

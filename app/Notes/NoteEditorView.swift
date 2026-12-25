@@ -260,7 +260,7 @@ private struct MarkdownPreview: View {
 #if os(macOS)
   /// NSTextView, not TextEditor: SwiftUI's `disabled` leaves TextEditor's text view taking keys, and a TextEditor offers
   /// no other way to hold it (macOS 27.2, measured 2026-12-22).
-  private struct MarkdownEditor: NSViewRepresentable {
+  struct MarkdownEditor: NSViewRepresentable {
     var text: String
     var onEdit: EditHandler
     var onMake: (any ComposingEditor) -> Void
@@ -362,7 +362,7 @@ private struct MarkdownPreview: View {
     }
   }
 
-  private final class FocusTextView: NSTextView {
+  final class FocusTextView: NSTextView {
     /// Called as an input method takes back the words it composed, where the delegate hears nothing (macOS 27.3,
     /// 2026-12-23).
     var onComposingCancelled: (() -> Void)?

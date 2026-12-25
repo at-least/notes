@@ -1,7 +1,11 @@
 import Foundation
 import NotesSync
 
-@testable import Notes_iOS
+#if os(macOS)
+  @testable import Notes
+#else
+  @testable import Notes_iOS
+#endif
 
 // The tests of this target run beside each other and share the main actor, so how long a thing took says nothing. A test
 // waits for what happens, ends the model's own waits itself, and looks for what must not happen once the thing behind
