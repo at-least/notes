@@ -3067,6 +3067,9 @@ final class AppModel {
         // Of the text that was shown, what was typed behind the press goes with it; else it goes on with the note
         if !holdsTheShownText, pressed.isTypedOn {
           self.land(generation) { _ = $0.takePressedDelete(pressed.token) }
+          storeLog.log(
+            "note \(row.id, privacy: .public) was not deleted: another device's lock in it does not hold what the screen showed, and something was typed into the note since the press"
+          )
           return
         }
         let shown = holdsTheShownText ? pressed.found : nil

@@ -3233,6 +3233,52 @@ struct AppModelTests {
     _ = await attempt?.value
   }
 
+  /// Nothing on the screen says it, as the typed text goes on in the note.
+  @Test
+  func aDeleteThatEndsWithNothingDoneAsTheNoteWasTypedIntoHasItsLineInTheLog() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    _ = try await replaceTheRow(of: id, with: "secret, phone")
+    let start = Date.now
+    let release = holdTheActs(of: model)
+    model.pressDelete(try #require(model.selectedNote))
+    try type("secret, typed on", into: id, of: model)
+    release()
+    await model.settled()
+    try #require(try await sealedText(id) == "secret, typed on")
+    try #require(model.attentionLine == nil)
+    _ = try await SystemLog(of: "store", since: start).lines(with: "the line of the delete") {
+      $0.contains("note \(id) was not deleted: another device's lock in it")
+    }
+  }
+
+  /// The prompt stood over the first lock. The sentence that the cancelled sheet leaves is said of the second one.
+  @Test
+  func aDeleteBehindTheSentenceOfACancelledLockSheetTakesTheLockThatItIsSaidOf() async throws {
+    defer { keychain.delete() }
+    _ = try await noted(try await launched(), "other")
+    let model = try await relaunched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    _ = try await lockElsewhere(id, "from elsewhere")
+    try await edit("Ax", into: id, of: model)
+    model.pressLock()
+    await model.syncNow()
+    let second = try await lockElsewhere(id, "from elsewhere, later")
+    await model.syncNow()
+    try #require(model.selectedNote?.blob == second)
+    await line.set(.keyringReadsFail)
+    await model.submitLockSheet(noteID: id, password: "pw")
+    model.lockSheetDismissed()
+    await model.settled()
+    try #require(model.lockPress == LockPress(noteID: id, failure: .lockedElsewhereFirst))
+
+    await delete(try #require(model.selectedNote), of: model)
+    #expect(try await stored(id) == nil, "the delete asks once more for what the sentence said")
+    #expect(model.attentionLine == .undoOffer)
+  }
+
   /// What had the note gone from the list, before another device's lock of a changed text brought it back.
   enum GoneBefore: CaseIterable {
     case theDeleteOfThePlainNote

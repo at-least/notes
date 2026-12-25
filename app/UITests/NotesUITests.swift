@@ -1735,6 +1735,58 @@ final class NotesUITests: XCTestCase {
   }
 
   #if os(iOS)
+    /// The two rows change places behind the swipe, so that the other one stands where the swiped one stood.
+    func testASwipesDeleteTakesTheNoteThatWasSwipedThoughTheRowsMoveBeforeThePress() throws {
+      let app = try launchWithPasswordSetUp()
+      createNote(app, text: "Moves up")
+      XCTAssertTrue(showList(app), "list did not reappear")
+      let first = try XCTUnwrap(
+        waitForServerPush(), "the pushed note never reached the fake server")
+      let movesUp = try XCTUnwrap(first.keys.first, "no note id on the server")
+      createNote(app, text: "Swiped")
+      XCTAssertTrue(showList(app), "list did not reappear")
+      let both = try XCTUnwrap(
+        pollServerNotes(until: { $0.count == 2 }), "the second note never reached the fake server")
+      let swiped = try XCTUnwrap(both.keys.first { $0 != movesUp }, "no second id on the server")
+
+      terminateRunningApp()
+      var state = try XCTUnwrap(readServerState(), "server state unreadable at the edit")
+      state["edits"] = [movesUp: "Moved up"]
+      state["locks"] = [
+        Self.arrivingLockedNoteID: ["bytes": Self.arrivingLockedNoteBytes, "updatedAt": 1]
+      ]
+      state[Hold.secondPage.rawValue] = true
+      try writeServerState(state)
+      let relaunched = try launchApp()
+      XCTAssertTrue(
+        waitUntilHeld(.secondPage, timeout: 30), "the app never read the page behind the edit")
+      let row = rowTextElement(relaunched, "Swiped")
+      let below = rowTextElement(relaunched, "Moves up")
+      XCTAssertTrue(row.appears(within: 30) && below.exists, "the list does not show the two notes")
+      XCTAssertLessThan(row.frame.midY, below.frame.midY, "the swiped note is not the first row")
+
+      row.swipeLeft()
+      let delete = relaunched.buttons["Delete"]
+      XCTAssertTrue(delete.appears(within: 30), "the list offered no Delete for the row")
+      try release(.secondPage)
+      let above = rowTextElement(relaunched, "Moved up")
+      XCTAssertTrue(
+        comesTrue(within: 30) { above.exists && above.frame.midY < row.frame.midY },
+        "the rows did not change places\n\(relaunched.debugDescription)")
+      // Where the list has shut the swipe, there is nothing to press: that refuses it.
+      let isPressed = delete.exists
+      if isPressed { click(delete) }
+
+      XCTAssertEqual(
+        comesTrue(within: isPressed ? 30 : 2) { !row.exists }, isPressed,
+        "the press did not delete the swiped note, or no press did\n\(relaunched.debugDescription)")
+      XCTAssertTrue(above.exists, "another note than the swiped one went")
+      let left = pollServerNotes(until: { ($0[swiped]?["deleted"] as? Bool ?? false) == isPressed })
+      XCTAssertEqual(left?[swiped]?["deleted"] as? Bool ?? false, isPressed)
+      XCTAssertEqual(left?[movesUp]?["deleted"] as? Bool ?? false, false)
+      add(XCTAttachment(string: "the press was \(isPressed ? "taken" : "refused")"))
+    }
+
     func testAPulledDeleteClosesTheOpenNote() throws {
       let app = try launchWithPasswordSetUp()
       createNote(app, text: "Gone elsewhere")
