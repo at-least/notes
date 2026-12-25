@@ -771,8 +771,9 @@ kind that lands (an edit's also when its note is left, an undo's also when its o
 already, or that leaves it for another device's change, has landed too). Only the sync trigger waits 2 s. Deleting a
 note whose `base` and `sent` are both empty removes the local row; any other becomes a tombstone (`deleted = 1`, no
 content), as a put that got no answer may have made the note on the server.
-A delete takes the content that the screen showed as it was pressed, and none that the screen did not show: `deleteNote`
-is given that content, and a row that holds another by its transaction stays as it is. The screen shows the row's, and
+A delete takes the content that the screen showed as it was pressed, and none that the screen did not show: the press
+keeps it by its digest, `deleteNote` is given what the store holds where that is it, and a row that holds another by its
+transaction stays as it is. The screen shows the row's, and
 the attention line (Status) says "This note was changed on another device. To delete it anyway, delete it again." The
 next delete is one of what is shown then, so a change that arrives between the two asks once more. A sync that brought
 the same content on other versions or with another edit time changed nothing. What this device wrote or sealed since the
@@ -781,16 +782,16 @@ stays, an edit that the store refused gives way to its text, and the log says so
 and ends the sentence.
 Of a note that is behind a lock the screen shows no text, and a sync or a Lock press can have put another one under that
 lock since the last one was shown, with the list's date alone as its sign. So the session keeps what the screen showed
-last of each such note, from the lock that hid it on (`shownBehindLock`), and a delete takes that alone, wherever it is
-pressed; it keeps it of a deleted note too, which another device's edit can bring back behind a lock. The record ends as
-the note's text is on the screen again. Where the screen says that another device locked or changed the note, by a
-prompt that comes with that lock, by the sentence of a Lock press or by that of a delete, the lock that it says it of is
-what was shown, and one that comes behind it is not. A note whose text this device has not shown since the launch has no
-record, and is deleted as the list has it. Another device's lock of the text that was shown last is the same note: the
-password that the session held at the press opens it to that text, between the act that found the lock and the one that
-deletes. What this device writes between the two is its own: a password change moves the lock, and an edit goes with the
-note that is deleted, or on with the one that stays, with no sentence. A lock that the password does not open is another
-content, as nothing here says what it holds.
+last of each such note, from the lock that hid it on (`shownBehindLock`, digests alone, as a text can be long), and a
+delete takes that alone, wherever it is pressed; it keeps it of a deleted note too, which another device's edit can
+bring back behind a lock. The record ends as the note's text is on the screen again. Where the screen says that another
+device locked or changed the note, by a prompt that comes with that lock, by the sentence of a Lock press or by that of
+a delete, the lock that it says it of is what was shown, and one that comes behind it is not. A note whose text the
+screen has not shown in this session has no record, and is deleted as the list has it. Another device's lock of the text
+that was shown last is the same note: the password that the session held at the press opens it to that text, between the
+act that found the lock and the one that deletes. What this device writes between the two is its own: a password change
+moves the lock, and an edit goes with the note that is deleted, or on with the one that stays, with no sentence. A lock
+that the password does not open is another content, as nothing here says what it holds.
 `deleteNote` deletes a living row alone and returns what it took, one value that `restore` alone takes: a delete of a
 row already deleted here (a tombstone waiting to upload) writes nothing, says nothing and offers no undo. The undo
 writes the content, the date, `base`, `sent` and `typed_copy` as they were, waiting as `edited`, where there is no row
