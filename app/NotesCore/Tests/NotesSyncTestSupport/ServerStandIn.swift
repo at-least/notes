@@ -104,7 +104,7 @@
       id: String, base: SavedVersions, sameAsBase: Bool, content: NoteContent,
       epoch actedOn: String,
       now: Int
-    ) throws(NotesAPIError) -> PutNoteOutcome {
+    ) throws -> PutNoteOutcome {
       let sent: Data? = if case .live(let blob) = content { blob } else { nil }
       try Self.refuseTooLarge(
         NoteBody(
@@ -112,35 +112,29 @@
       guard Self.isEpoch(actedOn),
         id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil,
         content != .live(Data()), !sameAsBase || (!base.isEmpty && content != .deleted)
-      else { throw .badRequest }
+      else { throw NotesAPIError.badRequest }
       guard actedOn == epoch else { return .otherEpoch }
       let standing = notes[id]
       if let standing, !base.covers(standing.versions) {
         return .conflict(current: Self.noteRow(id, standing))
       }
-      var numbers = Self.numbers(of: base)
+      var numbers = try Self.numbers(of: base)
       let (number, overflows) = max(standing?.saveNumber ?? 0, numbers[epoch, default: 0])
         .addingReportingOverflow(1)
-      guard !overflows else { throw .badRequest }
+      guard !overflows else { throw NotesAPIError.badRequest }
       if !sameAsBase { numbers[epoch] = number }
-      let versions = Self.versions(numbers)
+      let versions = try Self.versions(numbers)
       place(id: id, versions: versions, saveNumber: number, blob: sent, now: now)
       return .applied(versions)
     }
 
     // `SavedVersions` gives its numbers to nobody, and what the server counts with them it counts here
-    private static func numbers(of versions: SavedVersions) -> [String: Int] {
-      guard
-        let numbers = try? JSONDecoder().decode([String: Int].self, from: Data(versions.json.utf8))
-      else { fatalError("the versions \(versions.json) are no object of numbers") }
-      return numbers
+    private static func numbers(of versions: SavedVersions) throws -> [String: Int] {
+      try JSONDecoder().decode([String: Int].self, from: Data(versions.json.utf8))
     }
 
-    private static func versions(_ numbers: [String: Int]) -> SavedVersions {
-      guard let data = try? JSONEncoder().encode(numbers),
-        let versions = try? JSONDecoder().decode(SavedVersions.self, from: data)
-      else { fatalError("\(numbers) are no saved versions") }
-      return versions
+    private static func versions(_ numbers: [String: Int]) throws -> SavedVersions {
+      try JSONDecoder().decode(SavedVersions.self, from: JSONEncoder().encode(numbers))
     }
 
     private static func isEpoch(_ epoch: String) -> Bool {
@@ -213,7 +207,7 @@
 
     /// Another device's save, made from the row that stands: its blob, or nil for its delete.
     public mutating func saveElsewhere(id: String, blob: Data?, now: Int) {
-      let answer = Result { () throws(NotesAPIError) in
+      let answer = Result {
         try putNote(
           id: id, base: notes[id]?.versions ?? .none, sameAsBase: false,
           content: blob.map(NoteContent.live) ?? .deleted, epoch: epoch, now: now)

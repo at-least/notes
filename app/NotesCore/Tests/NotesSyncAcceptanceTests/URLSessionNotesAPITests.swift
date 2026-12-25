@@ -212,7 +212,7 @@ struct URLSessionNotesAPITests {
     stub.answer = (200, Data(#"{"versions":{"e1":4}}"#.utf8))
     let outcome = try await stub.api().putNote(
       id: "abc", base: saved(["e1": 3]), sameAsBase: false, content: .deleted, epoch: "e1")
-    #expect(outcome == .applied(saved(["e1": 4])))
+    #expect(try outcome == .applied(saved(["e1": 4])))
   }
 
   @Test func putNoteConflictIsAnOutcomeCarryingTheCurrentRow() async throws {
@@ -224,7 +224,7 @@ struct URLSessionNotesAPITests {
     let outcome = try await stub.api().putNote(
       id: "abc", base: saved(["e1": 1]), sameAsBase: false, content: .live(Data()), epoch: "e1")
     #expect(
-      outcome
+      try outcome
         == .conflict(
           current: NoteRow(
             id: "0b79ec50-1111-4fbd-8654-4566a6b1a111", versions: saved(["e1": 2]),
@@ -453,7 +453,7 @@ struct URLSessionNotesAPITests {
     let blob = Data(repeating: 0xFF, count: 6)
     stub.answer = (200, Data(#"{"versions":{"e1":1}}"#.utf8))
     for content in [NoteContent.live(blob), .deleted] {
-      for base in [SavedVersions.none, saved(["e1": 3, "9f": 5])] {
+      for base in [SavedVersions.none, try saved(["e1": 3, "9f": 5])] {
         _ = try await stub.api().putNote(
           id: "abc", base: base, sameAsBase: false, content: content, epoch: "e1")
       }

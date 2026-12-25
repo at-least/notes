@@ -10,17 +10,18 @@ import Testing
 /// A server whose page is reckoned from the point it is asked from.
 private actor PagesAsReckoned: NotesAPI {
   private let keyringBlob: Data
-  private let page: @Sendable (_ since: Int) -> ChangesResponse
+  private let page: @Sendable (_ since: Int) throws -> ChangesResponse
   private(set) var asked = 0
 
-  init(key: SymmetricKey, page: @escaping @Sendable (_ since: Int) -> ChangesResponse) throws {
+  init(key: SymmetricKey, page: @escaping @Sendable (_ since: Int) throws -> ChangesResponse) throws
+  {
     keyringBlob = try makeKeyringData(key: key)
     self.page = page
   }
 
   func changes(since: Int) async throws -> ChangesResponse {
     asked += 1
-    return page(since)
+    return try page(since)
   }
   func keyring() async throws -> KeyringRead {
     KeyringRead(epoch: "e1", keyring: .present(KeyringResponse(version: 1, blob: keyringBlob)))
@@ -34,7 +35,7 @@ private actor PagesAsReckoned: NotesAPI {
 }
 
 private func run(
-  on store: LocalStore, _ page: @escaping @Sendable (_ since: Int) -> ChangesResponse
+  on store: LocalStore, _ page: @escaping @Sendable (_ since: Int) throws -> ChangesResponse
 ) async throws -> (run: SyncRun, asked: Int) {
   let key = SymmetricKey(size: .bits256)
   let api = try PagesAsReckoned(key: key, page: page)
@@ -79,11 +80,12 @@ func aPageOfNoRowsEndsWhereItWasAskedFrom(hasMore: Bool) {
 {
   let store = try await openStore(at: tempStoreURL("no-end"))
   let most = Sync.mostPagesOfARun
-  let pages: @Sendable (Int) -> ChangesResponse = { since in
+  let pages: @Sendable (Int) throws -> ChangesResponse = { since in
     ChangesResponse(
       epoch: "e1",
       notes: [
-        NoteRow(id: testID(), versions: saved(["e1": since + 1]), content: .deleted, updatedAt: 1)
+        NoteRow(
+          id: testID(), versions: try saved(["e1": since + 1]), content: .deleted, updatedAt: 1)
       ], next: since + 1, hasMore: since < 2 * most)
   }
 

@@ -110,7 +110,7 @@ private func thePutOfANoteAnswersAsTheServersTableOfCasesSays(_ test: PutCase) t
   let before = server.notes[id]
 
   let content = test.put.blob.map(NoteContent.live) ?? .deleted
-  let answer = Result { () throws(NotesAPIError) in
+  let answer = Result {
     try server.putNote(
       id: id, base: test.put.base, sameAsBase: test.put.sameAsBase, content: content,
       epoch: test.put.epoch, now: 2)
@@ -127,7 +127,7 @@ private func thePutOfANoteAnswersAsTheServersTableOfCasesSays(_ test: PutCase) t
     #expect(current.versions == test.row?.versions)
     #expect(current.content == (before?.blob.map(NoteContent.live) ?? .deleted))
     #expect(after == before, "a refused put wrote")
-  case (412, .success(.otherEpoch)), (400, .failure(.badRequest)):
+  case (412, .success(.otherEpoch)), (400, .failure(NotesAPIError.badRequest)):
     #expect(after == before, "a refused put wrote")
   default:
     Issue.record("the answer is \(answer), and the table's is \(test.answer.status)")
@@ -140,7 +140,7 @@ private func thePutOfANoteAnswersAsTheServersTableOfCasesSays(_ test: PutCase) t
   let ids = (1...3).map { "0000000\($0)-0000-4000-8000-000000000000" }
   // Ten bytes each: `{"e1":1}` and a blob of two
   for id in ids {
-    server.place(id: id, versions: saved(["e1": 1]), saveNumber: 1, blob: Data([1, 2]), now: 1)
+    server.place(id: id, versions: try saved(["e1": 1]), saveNumber: 1, blob: Data([1, 2]), now: 1)
   }
   func page(since: Int, rows: Int = 500, bytes: Int = 1 << 20) -> (ids: [String], more: Bool) {
     let page = server.changes(since: since, pageSize: rows, pageBytes: bytes)

@@ -1449,7 +1449,7 @@ private final class ConflictsFirst: NotesAPI {
     if number <= conflicts {
       return .conflict(
         current: NoteRow(
-          id: id, versions: saved(["e9": number]), content: .deleted, updatedAt: number))
+          id: id, versions: try saved(["e9": number]), content: .deleted, updatedAt: number))
     }
     return try await inner.putNote(
       id: id, base: base, sameAsBase: sameAsBase, content: content, epoch: epoch)
@@ -1688,7 +1688,7 @@ private func aRefusedNoteWithALongFirstLineIsNamedByItsBeginning(_ long: LongLin
   let (store, sync) = try await makeClient(fake: fake, key: key)
   let id = "0B79EC50-1111-4FBD-8654-4566A6B1A111"
   await fake.placeRow(
-    id: id, versions: saved(["e1": 1]), saveNumber: 1,
+    id: id, versions: try saved(["e1": 1]), saveNumber: 1,
     blob: try NotesCrypto.encryptNote("x", id: id, key: key))
 
   _ = await sync.syncNow()

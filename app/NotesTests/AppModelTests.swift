@@ -1046,7 +1046,7 @@ struct AppModelTests {
     #expect(try await keyringVersion() == 2, "the retry sent the keyring again")
     let blob = try #require(try await stored(id)?.blob)
     #expect(blob != sealedUnderOld)
-    #expect(throws: (any Error).self) {
+    #expect(throws: NotesCrypto.Error.authenticationFailed) {
       try NotesCrypto.unlockLockedNote(sealedUnderOld, password: "pw2")
     }
     _ = try NotesCrypto.unlockLockedNote(blob, password: "pw2")

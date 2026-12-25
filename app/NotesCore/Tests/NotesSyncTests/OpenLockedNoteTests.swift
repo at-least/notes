@@ -40,7 +40,7 @@ import Testing
     }
   }
 
-  private static let base = saved(["e2": 4])
+  private static var base: SavedVersions { get throws { try saved(["e2": 4]) } }
 
   private func locked(_ text: String, _ password: String) throws -> OpenLock {
     let (blob, key) = try makeLockedNote(text, password: password)
@@ -83,7 +83,7 @@ import Testing
     let row = try #require(try await opened.store.storedNote(id: opened.id))
     let isOfTheRow = copyHeld == .ofTheRowsBlob
     #expect(try text(row.blob, isOfTheRow ? "changed" : "pw") == "typed")
-    #expect(row.base == Self.base)
+    #expect(try row.base == Self.base)
     #expect(row.isWaiting)
     let copies = try await opened.copies()
     let copy = try #require(copies.first)
@@ -146,9 +146,10 @@ import Testing
       }
     }
 
-    await #expect(throws: (any Error).self) {
+    let refusal = await #expect(throws: SQLiteError.self) {
       _ = try await opened.type("typed", current: opened.open)
     }
+    #expect(refusal?.wordsOfTheConstraint == "refused")
     #expect(try await opened.store.note(id: opened.id)?.blob == theirs.blob)
   }
 

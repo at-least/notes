@@ -24,9 +24,10 @@ struct SameTextTests {
       key: key, timeZone: .gmt, newID: { "copy" })
   }
 
-  private func note(_ id: String, _ text: String, sent: [SentHash] = []) -> StoredNote {
+  private func note(_ id: String, _ text: String, sent: [SentHash] = []) throws -> StoredNote {
     StoredNote(
-      id: id, body: .living(.text(text)), updatedAt: 100, base: saved(["e1": 2]), waiting: .edited,
+      id: id, body: .living(.text(text)), updatedAt: 100, base: try saved(["e1": 2]),
+      waiting: .edited,
       sent: sent, typedCopy: nil, revision: 7)
   }
 
@@ -35,7 +36,7 @@ struct SameTextTests {
     let store = try await openStore(at: tempStoreURL("same-text"))
     let id = testID()
     try await store.writePullPage(naming: [], resume: 1, epoch: "e1", walk: nil) { _ in
-      [.insert(id: id, .text(text), base: saved(["e1": 3]), editedAt: 1)]
+      [.insert(id: id, .text(text), base: try saved(["e1": 3]), editedAt: 1)]
     }
     return (store, id)
   }
@@ -95,7 +96,10 @@ struct SameTextTests {
     let deleted = try #require(try await deleteNote(store, id, now: 5))
     let row = try #require(try await store.storedNote(id: id))
     try await store.writePullPage(naming: [], resume: 2, epoch: "e1", walk: nil) { _ in
-      [.change(read: row, .take(.text(decomposed), on: saved(["e1": 4]), editedAt: 6), copy: nil)]
+      [
+        .change(
+          read: row, .take(.text(decomposed), on: try saved(["e1": 4]), editedAt: 6), copy: nil)
+      ]
     }
     let answer = try await store.restore(deleted, timeZone: .gmt)
     #expect(answer != .isThereAlready)

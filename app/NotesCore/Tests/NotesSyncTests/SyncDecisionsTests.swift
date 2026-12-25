@@ -29,7 +29,7 @@ private func sealed(_ locked: LockedNote, id: String = noteID, under key: Symmet
 }
 
 private func note(
-  _ body: StoredNote.Body = .living(.text("here")), base: SavedVersions = saved(["e1": 2]),
+  _ body: StoredNote.Body = .living(.text("here")), base: SavedVersions,
   _ waiting: Waiting = .edited, sent: [SentHash] = []
 ) -> StoredNote {
   StoredNote(
@@ -37,8 +37,15 @@ private func note(
     typedCopy: nil, revision: 7)
 }
 
-private func note(_ waiting: Waiting) -> StoredNote {
-  note(.living(.text("here")), waiting)
+private func note(
+  _ body: StoredNote.Body = .living(.text("here")), _ waiting: Waiting = .edited,
+  sent: [SentHash] = []
+) throws -> StoredNote {
+  note(body, base: try base, waiting, sent: sent)
+}
+
+private func note(_ waiting: Waiting) throws -> StoredNote {
+  try note(.living(.text("here")), waiting)
 }
 
 private func row(_ versions: SavedVersions, _ content: NoteContent) -> NoteRow {
@@ -76,18 +83,19 @@ private func pulled(_ local: [StoredNote], _ rows: NoteRow...) throws -> [NoteWr
     timeZone: .gmt, newID: { "copy" })
 }
 
-private let base = saved(["e1": 2])
-private let newer = saved(["e1": 2, "e2": 3])
-private let older = saved(["e1": 1])
-private let parted = saved(["e1": 1, "e2": 2])
-private let both = saved(["e1": 2, "e2": 2])
+private var base: SavedVersions { get throws { try saved(["e1": 2]) } }
+private var newer: SavedVersions { get throws { try saved(["e1": 2, "e2": 3]) } }
+private var older: SavedVersions { get throws { try saved(["e1": 1]) } }
+private var parted: SavedVersions { get throws { try saved(["e1": 1, "e2": 2]) } }
+private var both: SavedVersions { get throws { try saved(["e1": 2, "e2": 2]) } }
 
-@Test(arguments: [
-  (base, base, RowStanding.same), (newer, base, .newer), (saved(["e1": 3]), base, .newer),
-  (older, base, .serverWentBack), (base, newer, .serverWentBack), (parted, base, .parted),
-  // A number says nothing beside one of another epoch
-  (saved(["e2": 1]), base, .parted), (saved(["e2": 9]), base, .parted), (base, .none, .newer),
-])
+@Test(
+  arguments: try [
+    (base, base, RowStanding.same), (newer, base, .newer), (saved(["e1": 3]), base, .newer),
+    (older, base, .serverWentBack), (base, newer, .serverWentBack), (parted, base, .parted),
+    // A number says nothing beside one of another epoch
+    (saved(["e2": 1]), base, .parted), (saved(["e2": 9]), base, .parted), (base, .none, .newer),
+  ])
 func aRowStandsToABaseByEachEpochsNumber(
   row: SavedVersions, base: SavedVersions, standing: RowStanding
 ) {
@@ -97,7 +105,7 @@ func aRowStandsToABaseByEachEpochsNumber(
 @Test(arguments: [Waiting.no, .lost, .rewrapped])
 func aNoteWithNoEditTakesANewerRowAndGoesWithADeletedOne(_ waiting: Waiting) throws {
   for body: StoredNote.Body in try [.living(.text("here")), .living(.locked(lockHere))] {
-    let read = note(body, waiting)
+    let read = try note(body, waiting)
     #expect(
       try met(read, by: row(newer, sealed("there")))
         == Decided(edit: .take(.text("there"), on: newer, editedAt: 55)))
@@ -124,12 +132,16 @@ func aNoteWithNoEditTakesANewerRowAndGoesWithADeletedOne(_ waiting: Waiting) thr
 
 /// The table of PLAN.md, "What a sync decides", for each note it is for: one with an edit, and one without where the two
 /// parted. The base of a note that waits covers no row that it meets (`aRefusedPutWhoseBaseCoversTheRowIsABadAnswer`).
-private let meetings: [(waiting: Waiting, versions: SavedVersions, both: SavedVersions)] = [
-  (.edited, newer, newer), (.edited, parted, both),
-  (.no, parted, both), (.lost, parted, both), (.rewrapped, parted, both),
-]
+private func meetings() throws -> [(
+  waiting: Waiting, versions: SavedVersions, both: SavedVersions
+)] {
+  try [
+    (.edited, newer, newer), (.edited, parted, both),
+    (.no, parted, both), (.lost, parted, both), (.rewrapped, parted, both),
+  ]
+}
 
-@Test(arguments: meetings)
+@Test(arguments: try meetings())
 func theSameContentOnBothSidesStandsOnTheRowsVersions(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
@@ -141,11 +153,11 @@ func theSameContentOnBothSidesStandsOnTheRowsVersions(
       == Decided(edit: .stand(on: versions)))
 }
 
-@Test(arguments: meetings)
+@Test(arguments: try meetings())
 func twoTextsStayTheRowsInACopyDatedByIt(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
-  let read = note(.living(.text("# Trip\nhere")), waiting)
+  let read = try note(.living(.text("# Trip\nhere")), waiting)
   #expect(
     try met(read, by: row(versions, sealed("there")))
       == Decided(
@@ -155,7 +167,7 @@ func twoTextsStayTheRowsInACopyDatedByIt(
           editedAt: 55, met: versions)))
 }
 
-@Test(arguments: meetings)
+@Test(arguments: try meetings())
 func aLivingNoteStaysOverADeletedRow(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
@@ -166,11 +178,11 @@ func aLivingNoteStaysOverADeletedRow(
   }
 }
 
-@Test(arguments: meetings.filter { $0.waiting == .edited })
+@Test(arguments: try meetings().filter { $0.waiting == .edited })
 func aWaitingDeleteTakesALivingRowAndEndsAtADeletedOne(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
-  let read = note(.deleted)
+  let read = try note(.deleted)
   #expect(
     try met(read, by: row(versions, sealed("there")))
       == Decided(edit: .take(.text("there"), on: versions, editedAt: 55)))
@@ -180,7 +192,7 @@ func aWaitingDeleteTakesALivingRowAndEndsAtADeletedOne(
   #expect(try met(read, by: row(versions, .deleted)) == Decided(edit: .remove))
 }
 
-@Test(arguments: meetings)
+@Test(arguments: try meetings())
 func aTextMeetingALockTakesItAndGoesIntoACopy(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
@@ -194,7 +206,7 @@ func aTextMeetingALockTakesItAndGoesIntoACopy(
           editedAt: 55, met: versions)))
 }
 
-@Test(arguments: meetings)
+@Test(arguments: try meetings())
 func aLockMeetingATextStaysAndTheTextGoesIntoACopyNamedByItself(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
@@ -209,7 +221,7 @@ func aLockMeetingATextStaysAndTheTextGoesIntoACopyNamedByItself(
           editedAt: 55, met: versions)))
 }
 
-@Test(arguments: meetings)
+@Test(arguments: try meetings())
 func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
@@ -263,7 +275,7 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
 /// The id in a blob's authenticated data is the one this device put, never one that an answer names.
 @Test func aRefusedPutThatNamesAnotherNoteIsABadAnswer() throws {
   let other = "bbbbbbbb-0000-4000-8000-000000000000"
-  let named = NoteRow(id: other, versions: newer, content: .deleted, updatedAt: 55)
+  let named = NoteRow(id: other, versions: try newer, content: .deleted, updatedAt: 55)
   #expect(throws: RuledOutAnswer.rowOfAnotherNote(asked: noteID, named: other)) {
     try answered(note(), .conflict(current: named))
   }
@@ -279,7 +291,7 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
     note(sent: [SentHash(of: sent)]),
   ]
   for read in reads {
-    for versions in [base, older] {
+    for versions in [try base, try older] {
       for content in [there, .deleted, .live(sent)] {
         #expect(
           throws: RuledOutAnswer.rowCoveredByTheBaseOfAWaitingNote(
@@ -296,8 +308,8 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
 /// or would go up as the version it was not made from.
 @Test(arguments: [Waiting.edited, .rewrapped, .lost])
 func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) throws {
-  let read = note(.living(.locked(try lockHere)), waiting)
-  for versions in [base, older] {
+  let read = try note(.living(.locked(try lockHere)), waiting)
+  for versions in [try base, try older] {
     let refusal = #expect(throws: RuledOutAnswer.self) {
       try met(read, by: row(versions, sealed(lockThere)))
     }
@@ -314,7 +326,7 @@ func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) thr
     return "copy"
   }
   for content in [try sealed("here"), .deleted] {
-    for versions in [newer, parted] {
+    for versions in [try newer, try parted] {
       _ = try SyncDecisions.write(
         over: note(), row: row(versions, content), key: key, timeZone: .gmt, newID: draw)
     }
@@ -323,7 +335,7 @@ func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) thr
 }
 
 @Test func aRowTheKeyCannotOpenEndsTheSyncWhereItsContentIsTakenOrCompared() throws {
-  let refusal = SyncEnd.undecryptable(id: noteID, versions: newer, editedAt: 55)
+  let refusal = SyncEnd.undecryptable(id: noteID, versions: try newer, editedAt: 55)
   let ofAnotherKind = try NotesCrypto.encryptNote("there", id: noteID, key: key).dropFirst()
   for unreadable in [
     try sealed("there", under: NotesCrypto.makeMasterKey()), try sealed("there", id: "another-id"),
@@ -347,7 +359,7 @@ func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) thr
   ]
   for read in reads {
     for content in [NoteContent.live(blob), try sealed("there"), .deleted] {
-      let there = row(newer, content)
+      let there = row(try newer, content)
       #expect(
         try pulled([read], there).map { try decided($0, over: read) }
           == [try answered(read, .conflict(current: there))])
@@ -375,25 +387,26 @@ func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) thr
 
 /// Each row is decided against the note as it was read, which a second row of it would not find.
 @Test func aPageThatNamesANoteTwiceIsAProblemOfTheServer() throws {
-  for local in [[], [note(.no)]] {
+  for local in [[], [try note(.no)]] {
     #expect(throws: RuledOutAnswer.pageNamingANoteTwice(note: noteID)) {
       try pulled(local, row(newer, sealed("v3")), row(saved(["e1": 2, "e2": 4]), sealed("v4")))
     }
   }
 }
 
-@Test func whatALandedWriteLeavesToGoUpIsSaidByOneRule() {
-  let copy = ConflictCopy(id: "copy", content: .text("there"), editedAt: 55, met: newer)
+@Test func whatALandedWriteLeavesToGoUpIsSaidByOneRule() throws {
+  let copy = ConflictCopy(id: "copy", content: .text("there"), editedAt: 55, met: try newer)
   let edits: [(edit: Edit, waits: Bool)] = [
-    (.accepted(on: newer), false), (.ownSave(on: newer), true), (.stand(on: newer), false),
-    (.keep(on: newer, as: .edited), true), (.keep(on: base, as: .lost), true),
-    (.take(.text("there"), on: newer, editedAt: 55), false), (.remove, false),
+    (.accepted(on: try newer), false), (.ownSave(on: try newer), true),
+    (.stand(on: try newer), false),
+    (.keep(on: try newer, as: .edited), true), (.keep(on: try base, as: .lost), true),
+    (.take(.text("there"), on: try newer, editedAt: 55), false), (.remove, false),
   ]
   for (edit, waits) in edits {
-    #expect(NoteWrite.change(read: note(), edit, copy: nil).leavesSomethingWaiting == waits)
-    #expect(NoteWrite.change(read: note(), edit, copy: copy).leavesSomethingWaiting)
+    #expect(try NoteWrite.change(read: note(), edit, copy: nil).leavesSomethingWaiting == waits)
+    #expect(try NoteWrite.change(read: note(), edit, copy: copy).leavesSomethingWaiting)
   }
-  let inserted = NoteWrite.insert(id: noteID, .text("there"), base: newer, editedAt: 55)
+  let inserted = NoteWrite.insert(id: noteID, .text("there"), base: try newer, editedAt: 55)
   #expect(!inserted.leavesSomethingWaiting)
 }
 
@@ -413,7 +426,7 @@ func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) thr
 /// By their bytes, not by the numbers in them: the form of the server's file and of the logs of both.
 @Test func versionsAreWrittenWithTheirEpochsInOrder() throws {
   #expect(
-    saved(["e2": 1, "e10": 2, "9f": 3, "10a": 4]).json == #"{"10a":4,"9f":3,"e10":2,"e2":1}"#)
+    try saved(["e2": 1, "e10": 2, "9f": 3, "10a": 4]).json == #"{"10a":4,"9f":3,"e10":2,"e2":1}"#)
 }
 
 @Test(arguments: [

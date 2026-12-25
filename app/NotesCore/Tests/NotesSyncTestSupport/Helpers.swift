@@ -158,10 +158,8 @@ public struct DidNot: Error, CustomStringConvertible {
   }
 }
 
-/// The versions a server gave: `SavedVersions` is made of its JSON alone.
-public func saved(_ numbers: [String: Int]) -> SavedVersions {
-  guard let data = try? JSONEncoder().encode(numbers),
-    let versions = try? JSONDecoder().decode(SavedVersions.self, from: data)
-  else { fatalError("\(numbers) are no saved versions") }
-  return versions
+/// The versions a server gave: `SavedVersions` is made of its JSON alone. Numbers that are none of a server's are an error that
+/// names the one at fault.
+public func saved(_ numbers: [String: Int]) throws -> SavedVersions {
+  try JSONDecoder().decode(SavedVersions.self, from: JSONEncoder().encode(numbers))
 }

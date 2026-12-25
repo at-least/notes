@@ -57,7 +57,7 @@ func aLargePutOnASlowLineIsNotTakenForAHungConnection() async throws {
   let answer = try await api.putNote(
     id: testID(), base: .none, sameAsBase: false, content: .live(Data(count: 3 << 20)), epoch: "e1")
 
-  #expect(answer == .applied(saved(["e1": 1])))
+  #expect(try answer == .applied(saved(["e1": 1])))
 }
 
 @Test func theLargestPutAndItsAnswerHaveTheTimeTheyTakeOnTheSlowestLine() {
