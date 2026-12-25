@@ -955,7 +955,9 @@ offered: it would duplicate the automatic triggers and has no gesture on macOS.
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its words are
 the first of these that stands: the sentence of a note that a delete left (Editing; red, the answer to the last press,
 until the next delete, Undo or New Note is pressed, the note is typed into or gone, or another one is selected; its note
-stays in the list whatever the search says, and an open note has the sentence under it only as its own), a sync
+stays in the list whatever the search says, and an open note has the sentence under it only as its own), that a password
+change failed whose form was closed by then, and why (red; until another note is selected or the form is opened again;
+that the server does not have the notes is said by the server's own line below), a sync
 failure's message (red where the user must act or the sync stopped, secondary where the next sync heals it), that of a
 server without this device's notes among them, red, with "Use This Server…" at the row's trailing edge (Flows), the
 store's refusal of a create, delete or undo, or of a read while no note is open (red; `Decisions.refusalSaidFirst` says
@@ -966,12 +968,13 @@ the locked notes a password change left on the old password (red; it names each 
 the wrap of a left one: what is typed into it, a conflict copy of it and an undone delete keep the wrap, and a move to
 another password, here or on another device, makes another; so a delete, an undo and a pull change it with no action of
 their own; a change that fails leaves it, a relaunch and the move to another server end it, and it yields to every line
-above), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo
-button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a delete's five
-seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with
-the search field. On a compact width, where the open note covers the list, the same row stands under the open note while
-that shows no lock failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline
-device and a note waiting to sync show nothing; they resolve on their own.
+above), "Notes changed the password." where the form of a change that left none was closed by then (secondary, and as
+long as the failed one's), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer
+stands, the Undo button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a
+delete's five seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left
+and right with the search field. On a compact width, where the open note covers the list, the same row stands under the
+open note while that shows no lock failure and no store refusal; a regular width has the list's row alone. A healthy
+sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
@@ -1031,7 +1034,8 @@ device and a note waiting to sync show nothing; they resolve on their own.
 - One Lock press and one Unlock press at a time: the toolbar's Lock Note, the menu's and the locked detail's Unlock
   are disabled while their flow runs, and the editor takes no typing while a press does. Each form has its own
   working state and failure line, cleared before each attempt and when the form closes, so the form opens with no
-  sentence. A change whose form is closed while it runs goes on, and its failure is dropped.
+  sentence. While a change runs, its sheet's Cancel is disabled and no swipe closes the sheet, as the lock sheet has it.
+  The Mac's window can be closed all the same: the change goes on, and the attention line says how it ended (Status).
 - A lock's keyring read that fails for transport says "Notes can't reach the server to lock this note. Connect to your
   tailnet and try again."; any other answer says "Notes couldn't lock the note. Try again." A keyring that does not
   parse says the keyring sentence (Flows), and a server without this device's notes says that sentence, on the press's

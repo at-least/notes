@@ -1976,6 +1976,31 @@ final class NotesUITests: XCTestCase {
   }
 
   #if os(iOS)
+    func testTheChangeSheetHasNoWayOutWhileTheChangeRuns() throws {
+      let fresh = try launchWithPasswordSetUp()
+      try hold(.put)
+      try submitChangePassword(fresh, current: Self.password, new: "harbor window lamp")
+      XCTAssertTrue(waitUntilHeld(.put, timeout: 30), "the keyring PUT was never held")
+      let cancel = fresh.buttons["Cancel"]
+      // exists is checked too: a sheet that left reads the same as a disabled button.
+      XCTAssertTrue(
+        comesTrue(within: 30) { cancel.exists && !cancel.isEnabled },
+        "the sheet's Cancel stayed enabled while the change ran\n\(fresh.debugDescription)")
+
+      // The drag starts on the sheet's bar, above the form: a swipe inside the form is the form's own scroll.
+      let onTheBar = cancel.coordinate(withNormalizedOffset: CGVector(dx: 2, dy: 0.5))
+      let below = fresh.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+      onTheBar.press(forDuration: 0.1, thenDragTo: below)
+      XCTAssertFalse(
+        cancel.leaves(within: 2),
+        "the swipe-down closed the sheet while the change ran\n\(fresh.debugDescription)")
+      XCTAssertFalse(cancel.isEnabled, "the sheet was read back after the change, not during it")
+      try release(.put)
+      XCTAssertTrue(
+        cancel.leaves(within: 60),
+        "the sheet did not leave after the change\n\(fresh.debugDescription)")
+    }
+
     func testTheLockSheetsSwipeDownIsDisabledWhileTheSealRuns() throws {
       let fresh = try launchWithPasswordSetUp()
       try hold(.read)

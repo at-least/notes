@@ -15,7 +15,7 @@ private func logFailure(_ error: any Error, in function: String = #function) {
     "\(function, privacy: .public) failed: \(String(describing: error), privacy: .public)")
 }
 
-enum Message: Equatable {
+enum Message: Equatable, Sendable {
   case noConnection
   case noConnectionScreen
   /// Sync says it of a sync (SyncMessages.otherForm).
@@ -23,6 +23,9 @@ enum Message: Equatable {
   case wrongPassword
   case couldNotSetUp
   case couldNotChangePassword
+  /// How a change ended whose form was gone by then.
+  case passwordChanged
+  indirect case changeDidNotFinish(because: Message)
   case couldNotLock
   /// Another device's lock is in the note, and the copy of what was typed into it here could not be locked.
   case lockedElsewhereFirst
@@ -77,6 +80,12 @@ enum Message: Equatable {
       return "Notes couldn't set your password. Try again."
     case .couldNotChangePassword:
       return "Notes couldn't change the password. Try again."
+    case .passwordChanged:
+      return "Notes changed the password."
+    case .changeDidNotFinish(.couldNotChangePassword):
+      return Message.couldNotChangePassword.text
+    case .changeDidNotFinish(because: let why):
+      return "The password change didn't finish. " + why.text
     case .couldNotLock:
       return "Notes couldn't lock the note. Try again."
     case .lockedElsewhereFirst:
@@ -550,23 +559,31 @@ enum StoreRefusal: Equatable {
 enum AttentionLine: Equatable {
   /// A delete left its note, which holds another content than the screen showed.
   case changedBeforeDelete
+  /// A password change failed whose form was gone by then.
+  case changeFailed(Message)
   case sync(String, needsAction: Bool)
   /// With the button "Use This Server…".
   case serverWithoutTheNotes
   case storeFailure(Message)
   case changeNotFinished
   case leftNotes(updatedAt: [Int])
+  /// A password change finished whose form was gone by then, and left no note to name.
+  case passwordChanged
   case undoOffer
 
   /// The first line that stands, in this order, or nil when none does.
   init?(
-    isChangedBeforeDelete: Bool, status: SyncStatus, listFailure: Message?, changeNotFinished: Bool,
-    leftNotesUpdatedAt: [Int],
+    isChangedBeforeDelete: Bool, unseenChangeEnd: UnseenChangeEnd?, status: SyncStatus,
+    listFailure: Message?, changeNotFinished: Bool, leftNotesUpdatedAt: [Int],
     isUndoOffered: Bool
   ) {
     // The answer to the last press, which a sync's sentence that stands for days would leave unsaid
     if isChangedBeforeDelete {
       self = .changedBeforeDelete
+      return
+    }
+    if case .failed(let why) = unseenChangeEnd {
+      self = .changeFailed(why)
       return
     }
     switch status {
@@ -588,6 +605,8 @@ enum AttentionLine: Equatable {
       self = .changeNotFinished
     } else if !leftNotesUpdatedAt.isEmpty {
       self = .leftNotes(updatedAt: leftNotesUpdatedAt)
+    } else if unseenChangeEnd == .finished {
+      self = .passwordChanged
     } else if isUndoOffered {
       self = .undoOffer
     } else {
@@ -599,9 +618,9 @@ enum AttentionLine: Equatable {
     switch self {
     case .sync(_, let needsAction):
       return needsAction
-    case .changedBeforeDelete, .serverWithoutTheNotes, .storeFailure, .leftNotes:
+    case .changedBeforeDelete, .changeFailed, .serverWithoutTheNotes, .storeFailure, .leftNotes:
       return true
-    case .changeNotFinished, .undoOffer:
+    case .changeNotFinished, .passwordChanged, .undoOffer:
       return false
     }
   }
@@ -630,6 +649,15 @@ struct ChangeForm: Equatable {
   var isShown = false
   var isWorking = false
   var failure: Message?
+  /// Of the last change, where it ended with the form gone: it stands until another note is selected or the form is
+  /// opened again.
+  var unseenEnd: UnseenChangeEnd?
+}
+
+/// How a password change ended that no form was there to show.
+enum UnseenChangeEnd: Equatable {
+  case finished
+  case failed(Message)
 }
 
 /// The one clock rows are dated by, the fake server's included.
@@ -766,6 +794,7 @@ struct Session {
   @MainActor
   mutating func select(_ id: String?) {
     selected = id.map { Selected(id: $0) }
+    change.unseenEnd = nil
     if let id { endTheRecordIfItsTextShows(id) }
   }
 
@@ -1333,6 +1362,7 @@ final class AppModel {
     guard let session else { return nil }
     return AttentionLine(
       isChangedBeforeDelete: isChangedBeforeDelete,
+      unseenChangeEnd: session.change.unseenEnd,
       status: session.status,
       listFailure: Decisions.refusalSaidFirst(
         session.storeRefusals, isUndoRefused: session.undoOffer?.isRefused == true,
@@ -1625,6 +1655,7 @@ final class AppModel {
     land(routeGeneration) {
       $0.change.isShown = true
       $0.change.failure = nil
+      $0.change.unseenEnd = nil
     }
   }
 
@@ -1640,6 +1671,7 @@ final class AppModel {
     land(generation) {
       $0.change.isWorking = true
       $0.change.failure = nil
+      $0.change.unseenEnd = nil
     }
     let token = UUID()
     let task = Task {
@@ -1815,7 +1847,8 @@ final class AppModel {
     landChange(.finished, generation)
   }
 
-  /// A form closed while its change ran keeps no failure: nothing would show it, and the next opening starts clean.
+  /// A form closed while its change ran keeps no failure, as the next opening starts clean: the attention line says how
+  /// the change ended.
   @discardableResult
   private func landChange(_ end: ChangeEnd, _ generation: UInt) -> Bool {
     isChangeUnanswered = false
@@ -1825,7 +1858,11 @@ final class AppModel {
         generation, password: outcome.password,
         { session in
           session.change.isWorking = outcome.isWorking
-          session.change.failure = session.change.isShown ? outcome.failure : nil
+          if session.change.isShown {
+            session.change.failure = outcome.failure
+          } else {
+            session.change.unseenEnd = Decisions.unseenChangeEnd(outcome)
+          }
           session.change.isShown = session.change.isShown && !outcome.closesForm
           if end == .beaten { session.sayWhoWasFirst() }
         })

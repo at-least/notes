@@ -1147,7 +1147,7 @@ struct AppModelTests {
   }
 
   @Test
-  func aChangeWhoseFormClosedWhileItWasBeingSentGoesOnAndEndsAsALeftNotesSentence() async throws {
+  func aChangeWhoseFormIsClosedWhileItIsBeingSentGoesOnAndNamesTheNotesItLeft() async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let stubborn = try await noted(model, "sealed elsewhere")
@@ -2298,10 +2298,14 @@ struct AppModelTests {
     #expect(model.changeForm?.failure == nil, "the form opened on the last attempt's sentence")
   }
 
+  /// The Mac's window can be closed while its change runs.
   @Test
-  func aChangeFailingAfterItsFormClosedStandsNoSentenceAtTheFormsNextOpening() async throws {
+  func aChangeThatFailsOnceItsFormIsClosedSaysSoBelowTheListAndNotAtTheFormsNextOpening()
+    async throws
+  {
     defer { keychain.delete() }
     let model = try await launched()
+    let id = try await noted(model, "kept")
     await line.set(.keyringPutNeverArrives)
     let (formOpen, formClosed) = AsyncStream.makeStream(of: Void.self)
     await line.beforeNextKeyringPut { for await _ in formOpen {} }
@@ -2312,9 +2316,36 @@ struct AppModelTests {
     formClosed.finish()
     await attempt.value
     #expect(model.changeForm?.failure == nil, "a failure landed for a form that was gone")
+    #expect(model.attentionLine == .changeFailed(.noConnection), "the change failed unsaid")
 
+    model.select(nil)
+    try #require(id != model.selectedNoteID)
+    #expect(model.changeForm?.unseenEnd == nil, "the sentence outlived the next selection")
     model.openChangeForm()
     #expect(model.changeForm?.failure == nil, "a failure stood at the form's next opening")
+  }
+
+  @Test
+  func aChangeThatFinishesOnceItsFormIsClosedSaysSoBelowTheListUntilTheFormOpensAgain()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    await line.holdNextKeyringPut()
+    model.openChangeForm()
+    let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
+    try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
+    model.closeChangeForm()
+    #expect(model.attentionLine == nil, "the change is said to have ended while it runs")
+    await line.releaseHeldPut()
+    await attempt.value
+    #expect(model.attentionLine == .passwordChanged)
+
+    model.openChangeForm()
+    #expect(model.attentionLine == nil)
+    await model.changePassword(current: "pw2", new: "pw3")
+    #expect(model.changeForm?.isShown == false)
+    #expect(model.attentionLine == nil, "the form's closing said it already")
   }
 
   @Test
@@ -8959,6 +8990,15 @@ struct AppModelTests {
     ),
     (Message.serversPasswordPrompt, "Enter this server's password."),
     (Message.couldNotUseThisServer, "Notes couldn't use this server. Try again."),
+    (Message.passwordChanged, "Notes changed the password."),
+    (
+      Message.changeDidNotFinish(because: .couldNotChangePassword),
+      "Notes couldn't change the password. Try again."
+    ),
+    (
+      Message.changeDidNotFinish(because: .wrongPassword),
+      "The password change didn't finish. That password is incorrect. Try again."
+    ),
   ])
   func theScreensSentencesAreByteExact(message: Message, sentence: String) {
     #expect(message.text == sentence)

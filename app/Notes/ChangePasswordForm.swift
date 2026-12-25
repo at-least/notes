@@ -59,7 +59,9 @@ struct ChangePasswordSheet: View {
       #endif
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
+          // A Cancel while the change runs would leave it to end behind a sheet already gone.
           Button("Cancel") { dismiss() }
+            .disabled(model.changeForm?.isWorking == true)
         }
       }
     }

@@ -149,6 +149,7 @@ struct ContentView: View {
           set: { $0 ? model.openChangeForm() : model.closeChangeForm() })
       ) {
         ChangePasswordSheet(model: model)
+        .interactiveDismissDisabled(model.changeForm?.isWorking == true)
       }
     #endif
     .sheet(
@@ -278,6 +279,8 @@ private struct AttentionRow: View {
     switch line {
     case .changedBeforeDelete:
       return Message.changedBeforeDelete.text
+    case .changeFailed(let why):
+      return Message.changeDidNotFinish(because: why).text
     case .sync(let message, _):
       return message
     case .serverWithoutTheNotes:
@@ -288,6 +291,8 @@ private struct AttentionRow: View {
       return Message.changeNotFinished.text
     case .leftNotes(updatedAt: let times):
       return model.leftNotesMessage(updatedAt: times).text
+    case .passwordChanged:
+      return Message.passwordChanged.text
     case .undoOffer:
       return "Note deleted."
     }

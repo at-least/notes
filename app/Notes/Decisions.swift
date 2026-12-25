@@ -410,6 +410,14 @@ enum Decisions {
     }
   }
 
+  /// What the attention line says of a change whose form was gone as it ended. That the server does not have the notes is
+  /// said there by the sync that the change's end starts, with the button that goes with it.
+  static func unseenChangeEnd(_ outcome: ChangeOutcome) -> UnseenChangeEnd? {
+    if outcome.closesForm { return .finished }
+    guard let failure = outcome.failure, failure != .serverWithoutTheNotes else { return nil }
+    return .failed(failure)
+  }
+
   enum ChangePasswordPane: Equatable {
     case form
     case unavailable(Message)

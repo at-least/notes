@@ -512,40 +512,58 @@ struct DecisionsTests {
   }
 
   @Test(arguments: [
-    (false, SyncStatus.idle, nil as Message?, false, [] as [Int], false, nil as AttentionLine?),
-    (false, .needsUnlock, nil, false, [], false, nil),
     (
-      false, .serverWithoutTheNotes(.noKeyring), .couldNotDelete, true, [7], true,
+      false, nil as UnseenChangeEnd?, SyncStatus.idle, nil as Message?, false, [] as [Int], false,
+      nil as AttentionLine?
+    ),
+    (false, nil, .needsUnlock, nil, false, [], false, nil),
+    (
+      false, nil, .serverWithoutTheNotes(.noKeyring), .couldNotDelete, true, [7], true,
       .serverWithoutTheNotes
     ),
     (
-      false, .failed("stopped"), .couldNotDelete, true, [], true,
+      false, nil, .failed("stopped"), .couldNotDelete, true, [], true,
       .sync("stopped", needsAction: true)
     ),
     (
-      false, .retrying("later"), .couldNotDelete, true, [], true, .sync("later", needsAction: false)
+      false, nil, .retrying("later"), .couldNotDelete, true, [], true,
+      .sync("later", needsAction: false)
     ),
-    (false, .idle, .couldNotUndo, true, [], true, .storeFailure(.couldNotUndo)),
-    (false, .needsUnlock, .couldNotCreate, false, [], false, .storeFailure(.couldNotCreate)),
-    (false, .idle, .couldNotDelete, false, [7], false, .storeFailure(.couldNotDelete)),
-    (false, .failed("stopped"), nil, true, [7], false, .sync("stopped", needsAction: true)),
-    (false, .retrying("later"), nil, false, [7], false, .sync("later", needsAction: false)),
-    (false, .idle, nil, true, [7], true, .changeNotFinished),
-    (false, .idle, nil, false, [7], true, .leftNotes(updatedAt: [7])),
-    (false, .idle, nil, false, [7], false, .leftNotes(updatedAt: [7])),
-    (false, .idle, nil, false, [], true, .undoOffer),
-    (true, .failed("stopped"), .couldNotDelete, true, [7], true, .changedBeforeDelete),
+    (false, nil, .idle, .couldNotUndo, true, [], true, .storeFailure(.couldNotUndo)),
+    (false, nil, .needsUnlock, .couldNotCreate, false, [], false, .storeFailure(.couldNotCreate)),
+    (false, nil, .idle, .couldNotDelete, false, [7], false, .storeFailure(.couldNotDelete)),
+    (false, nil, .failed("stopped"), nil, true, [7], false, .sync("stopped", needsAction: true)),
+    (false, nil, .retrying("later"), nil, false, [7], false, .sync("later", needsAction: false)),
+    (false, nil, .idle, nil, true, [7], true, .changeNotFinished),
+    (false, nil, .idle, nil, false, [7], true, .leftNotes(updatedAt: [7])),
+    (false, nil, .idle, nil, false, [7], false, .leftNotes(updatedAt: [7])),
+    (false, nil, .idle, nil, false, [], true, .undoOffer),
+    (true, nil, .failed("stopped"), .couldNotDelete, true, [7], true, .changedBeforeDelete),
+    (true, .failed(.noConnection), .idle, nil, false, [], false, .changedBeforeDelete),
+    (
+      false, .failed(.noConnection), .failed("stopped"), .couldNotDelete, true, [7], true,
+      .changeFailed(.noConnection)
+    ),
+    (
+      false, .finished, .retrying("later"), nil, false, [], false,
+      .sync("later", needsAction: false)
+    ),
+    (false, .finished, .idle, nil, true, [], false, .changeNotFinished),
+    (false, .finished, .idle, nil, false, [7], false, .leftNotes(updatedAt: [7])),
+    (false, .finished, .idle, nil, false, [], true, .passwordChanged),
   ])
   func
-    theAttentionLineShowsTheChangedNoteThenTheSyncThenTheRefusalThenTheKeptCommitThenTheLeftNotesThenTheOffer(
-      changed: Bool, status: SyncStatus, refusal: Message?, keptCommit: Bool, left: [Int],
+    theAttentionLineShowsTheChangedNoteThenAFailedChangeThenTheSyncTheRefusalTheKeptCommitTheLeftNotesAFinishedChangeAndTheOffer(
+      changed: Bool, unseen: UnseenChangeEnd?, status: SyncStatus, refusal: Message?,
+      keptCommit: Bool, left: [Int],
       offered: Bool,
       expected: AttentionLine?
     )
   {
     #expect(
       AttentionLine(
-        isChangedBeforeDelete: changed, status: status, listFailure: refusal,
+        isChangedBeforeDelete: changed, unseenChangeEnd: unseen, status: status,
+        listFailure: refusal,
         changeNotFinished: keptCommit,
         leftNotesUpdatedAt: left,
         isUndoOffered: offered) == expected)
@@ -555,6 +573,8 @@ struct DecisionsTests {
     #expect(AttentionLine.sync("stopped", needsAction: true).isError)
     #expect(AttentionLine.changedBeforeDelete.isError)
     #expect(AttentionLine.serverWithoutTheNotes.isError)
+    #expect(AttentionLine.changeFailed(.wrongPassword).isError)
+    #expect(!AttentionLine.passwordChanged.isError)
     #expect(AttentionLine.storeFailure(.couldNotRead).isError)
     #expect(AttentionLine.leftNotes(updatedAt: [7]).isError)
     #expect(!AttentionLine.sync("later", needsAction: false).isError)
