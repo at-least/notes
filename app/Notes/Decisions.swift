@@ -467,6 +467,17 @@ enum Decisions {
       preview: second.isEmpty ? nil : second)
   }
 
+  /// The refusal of the store that the attention line says. An Undo's comes first, as the button beside the line is its own;
+  /// then the newest one of a press; and a read's, which nobody pressed for, last. That stands under an open note, where
+  /// one is.
+  static func refusalSaidFirst(
+    _ refusals: [StoreRefusal], isUndoRefused: Bool, isNoteOpen: Bool
+  ) -> Message? {
+    if isUndoRefused { return .couldNotUndo }
+    if let pressed = refusals.last(where: { $0 != .read }) { return pressed.message }
+    return !isNoteOpen && refusals.contains(.read) ? .couldNotRead : nil
+  }
+
   static func selectionAfterDelete(deletedID: String, in visible: [String], selectedID: String?)
     -> String?
   {

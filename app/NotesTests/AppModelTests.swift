@@ -333,7 +333,7 @@ struct AppModelTests {
 
     try await allowWrites()
     try await edit("typed more!", into: id, of: model)
-    #expect(model.storeFailure == nil)
+    #expect(model.storeFailures.isEmpty)
     #expect(try await stored(id)?.text == "typed more!")
     _ = try #require(model.selectedNote)
     #expect(
@@ -379,13 +379,13 @@ struct AppModelTests {
     try await refuseWrites()
 
     await model.openNewNote()
-    #expect(model.storeFailure == .create, "the store's refusal lost the attempt it refused")
+    #expect(model.storeFailures.last == .create, "the store's refusal lost the attempt it refused")
     #expect(model.attentionLine == .storeFailure(Message.couldNotCreate))
     #expect(model.noteStoreFailure == nil)
     #expect(try await storedRows().count == 1)
 
     await delete(try #require(model.notes.first), of: model)
-    #expect(model.storeFailure == .delete, "the store's refusal lost the attempt it refused")
+    #expect(model.storeFailures.last == .delete, "the store's refusal lost the attempt it refused")
     #expect(model.attentionLine == .storeFailure(Message.couldNotDelete))
     #expect(try await stored(id) != nil, "the refused delete removed the row")
     #expect(model.undoOffer == nil)
@@ -412,7 +412,7 @@ struct AppModelTests {
     model.undoDelete()
     await model.settled()
     #expect(model.undoOffer == nil)
-    #expect(model.storeFailure == nil)
+    #expect(model.storeFailures.isEmpty)
     #expect(try await stored(id)?.text == "one")
   }
 
@@ -437,7 +437,7 @@ struct AppModelTests {
     #expect(model.undoOffer?.note.id == one, "Try again is said beside another note's Undo")
 
     await model.openNewNote()
-    #expect(model.storeFailure == .create)
+    #expect(model.storeFailures.last == .create)
     #expect(
       model.attentionLine == .storeFailure(.couldNotUndo),
       "a refused New Note is said beside the Undo of a delete")
@@ -458,7 +458,7 @@ struct AppModelTests {
     try await exec("DROP TABLE notes")
 
     await model.syncNow()
-    #expect(model.storeFailure == .read, "the store's refusal lost the attempt it refused")
+    #expect(model.storeFailures.last == .read, "the store's refusal lost the attempt it refused")
     #expect(model.noteStoreFailure == Message.couldNotRead)
     #expect(model.notes.map(\.text) == ["kept"], "the refused read changed the list")
   }
@@ -475,7 +475,7 @@ struct AppModelTests {
     await line.set(.keyringReadsFail)
 
     await model.syncNow()
-    #expect(model.storeFailure == .read, "the store's refusal lost the attempt it refused")
+    #expect(model.storeFailures.last == .read, "the store's refusal lost the attempt it refused")
     #expect(
       model.noteStoreFailure == nil, "the read's sentence stands under a note that is not open")
     #expect(
@@ -871,7 +871,7 @@ struct AppModelTests {
     #expect(row.blob == blob)
     #expect(row.text == nil)
     #expect(copiedTexts(model) == ["secret, typed over the lock"])
-    #expect(model.storeFailure == nil)
+    #expect(model.storeFailures.isEmpty)
     #expect(model.selectedNote?.isLocked == true, "the screen still shows the note as plain")
     #expect(model.detail == .opening(LockedLine(isWorking: true)))
     await derivations.open()
@@ -2075,7 +2075,7 @@ struct AppModelTests {
     try await refuseWrites()
 
     await model.openNewNote()
-    #expect(model.storeFailure == .create)
+    #expect(model.storeFailures.last == .create)
     model.select(one)
     await model.settled()
     #expect(
@@ -2083,7 +2083,7 @@ struct AppModelTests {
       "a selection change ended a refused create's sentence")
 
     await delete(try #require(model.notes.first { $0.id == two }), of: model)
-    #expect(model.storeFailure == .delete)
+    #expect(model.storeFailures.last == .delete)
     model.select(two)
     await model.settled()
     #expect(
@@ -2132,13 +2132,13 @@ struct AppModelTests {
     let model = try await launched()
     try await refuseWrites()
     await model.openNewNote()
-    #expect(model.storeFailure == .create)
+    #expect(model.storeFailures.last == .create)
 
     try await allowWrites()
     await model.openNewNote()
     #expect(model.selectedNoteID != nil, "the create did not land")
     #expect(
-      model.storeFailure == nil, "a create that landed left the refused one's sentence standing")
+      model.storeFailures.isEmpty, "a create that landed left the refused one's sentence standing")
   }
 
   @Test
@@ -2151,13 +2151,74 @@ struct AppModelTests {
     try await exec("ALTER TABLE notes RENAME TO aside")
     await line.set(.keyringReadsFail)
     await model.syncNow()
-    #expect(model.storeFailure == .read)
+    #expect(model.storeFailures.last == .read)
 
     try await exec("ALTER TABLE aside RENAME TO notes")
     await model.syncNow()
     #expect(
-      model.storeFailure == nil, "a read that landed left the refused one's sentence standing")
+      model.storeFailures.isEmpty, "a read that landed left the refused one's sentence standing")
     #expect(model.notes.map(\.text) == ["kept"])
+  }
+
+  @Test
+  func aRefusedDeletesSentenceStandsThroughAReadThatIsRefusedAndTheOneThatLandsAfterIt()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "kept")
+    try await refuseWrites()
+    await delete(try #require(model.notes.first { $0.id == id }), of: model)
+    try #require(model.attentionLine == .storeFailure(.couldNotDelete))
+    await line.set(.keyringReadsFail)
+
+    try await exec("ALTER TABLE notes RENAME TO aside")
+    await model.syncNow()
+    #expect(model.noteStoreFailure == .couldNotRead)
+    #expect(model.attentionLine == .storeFailure(.couldNotDelete), "the read took its place")
+    try await exec("ALTER TABLE aside RENAME TO notes")
+    await model.syncNow()
+    #expect(model.noteStoreFailure == nil)
+    #expect(model.attentionLine == .storeFailure(.couldNotDelete), "a read ended a delete's")
+
+    try await allowWrites()
+    try await deleteInTheStore(id)
+    await delete(try #require(model.notes.first { $0.id == id }), of: model)
+    #expect(model.attentionLine == nil, "the note is gone and the line says it was not deleted")
+  }
+
+  /// The first read counts for long before it comes to a date that is none, and the edit's read lands meanwhile.
+  @Test
+  func aRefusedReadOfTheListThatALaterOneOvertookSaysNothing() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "kept")
+    await line.set(.keyringReadsAnswer500)
+    await model.syncNow()
+    try #require(model.status != .idle)
+    await line.set(.keyringReadsFail)
+    try await exec(
+      "ALTER TABLE notes RENAME TO aside",
+      """
+      CREATE VIEW notes AS SELECT id, text, blob, base, deleted, waiting, sent, typed_copy, revision,
+        (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000000)
+          SELECT 'no time' || max(i) FROM n) AS edited_at
+        FROM aside
+      """)
+    var hasEnded = false
+    let first = Task {
+      await model.syncNow()
+      hasEnded = true
+    }
+    // The sync's answer lands in the turn that asks for the read
+    try await waitUntil("the first read") { model.status == .idle }
+    try await exec("DROP VIEW notes", "ALTER TABLE aside RENAME TO notes")
+    try type("kept, typed on", into: id, of: model)
+    try await waitUntil("the later read") { model.notes.map(\.text) == ["kept, typed on"] }
+    try #require(!hasEnded, "the first read ended before the later one")
+
+    await first.value
+    #expect(model.noteStoreFailure == nil, "a list that is current is said not to have loaded")
   }
 
   @Test
@@ -2195,7 +2256,7 @@ struct AppModelTests {
     #expect(
       model.attentionLine == nil, "a sentence of the ended session stands in the attention line")
     #expect(model.lockPress == nil, "a refused press's line outlived its session")
-    #expect(model.storeFailure == nil, "a store refusal outlived its session")
+    #expect(model.storeFailures.isEmpty, "a store refusal outlived its session")
     #expect(model.changeForm?.failure == nil, "a refused change's sentence outlived its session")
 
     await model.unlock(with: "pw")
@@ -2220,7 +2281,7 @@ struct AppModelTests {
     let two = try await noted(model, "two")
     await delete(try #require(model.selectedNote), of: model)
     #expect(model.undoOffer?.note.id == two)
-    #expect(model.storeFailure == nil, "the refused undo's sentence outlived its offer")
+    #expect(model.storeFailures.isEmpty, "the refused undo's sentence outlived its offer")
     #expect(model.attentionLine == .undoOffer)
   }
 
@@ -3599,7 +3660,7 @@ struct AppModelTests {
     #expect(try await rowCount(id) == 0, "the edit brought back a note deleted here")
     #expect(model.notes.isEmpty)
     #expect(model.noteStoreFailure == nil)
-    #expect(model.storeFailure == nil)
+    #expect(model.storeFailures.isEmpty)
     let said = try await SystemLog(of: "store", since: start).lines(with: "the edit's line") {
       $0.contains(id) && $0.contains("was not written: the note was deleted")
     }
@@ -8477,7 +8538,7 @@ struct AppModelTests {
 
     model.select(nil)
     await model.settled()
-    #expect(model.storeFailure == .delete, "a discard the store refused said nothing")
+    #expect(model.storeFailures.last == .delete, "a discard the store refused said nothing")
     #expect(model.attentionLine == .storeFailure(Message.couldNotDelete))
   }
 
@@ -8677,12 +8738,12 @@ struct AppModelTests {
     let two = try await noted(model, "two")
     try await refuseWrites()
     await delete(try #require(model.notes.first { $0.id == one }), of: model)
-    try #require(model.storeFailure == .delete, "the delete was not refused")
+    try #require(model.storeFailures.last == .delete, "the delete was not refused")
 
     try await allowWrites()
     await delete(try #require(model.notes.first { $0.id == two }), of: model)
     #expect(
-      model.storeFailure == nil, "a delete that landed left the refused one's sentence standing")
+      model.storeFailures.isEmpty, "a delete that landed left the refused one's sentence standing")
     #expect(model.attentionLine == .undoOffer)
   }
 
@@ -9032,7 +9093,7 @@ struct AppModelTests {
 
     await delete(listed, of: model)
     #expect(model.undoOffer == nil, "a delete of a row already deleted offered an undo")
-    #expect(model.storeFailure == nil)
+    #expect(model.storeFailures.isEmpty)
     #expect(model.notes.isEmpty)
   }
 

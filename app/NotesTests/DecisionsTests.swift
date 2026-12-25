@@ -435,6 +435,21 @@ struct DecisionsTests {
   }
 
   @Test(arguments: [
+    ([StoreRefusal.delete, .create, .read], true, false, Message.couldNotUndo as Message?),
+    ([.delete, .create, .read], false, false, .couldNotCreate),
+    ([.create, .delete, .read], false, true, .couldNotDelete),
+    ([.read], false, false, .couldNotRead),
+    ([.read], false, true, nil), ([], false, false, nil),
+  ])
+  func anUndosRefusalIsSaidFirstThenTheNewestPressesThenARead(
+    refusals: [StoreRefusal], isUndoRefused: Bool, isNoteOpen: Bool, said: Message?
+  ) {
+    #expect(
+      Decisions.refusalSaidFirst(refusals, isUndoRefused: isUndoRefused, isNoteOpen: isNoteOpen)
+        == said)
+  }
+
+  @Test(arguments: [
     ("b", ["a", "b", "c"], "b" as String?, "c"), ("a", ["a", "b", "c"], "a", "b"),
     ("c", ["a", "b", "c"], "c", "b"),
     ("a", ["a"], "a", nil), ("x", ["x", "y"], "x", "y"), ("b", ["a", "b", "c"], nil, nil),

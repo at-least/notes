@@ -1067,7 +1067,18 @@ struct Session {
   /// A kept commit's write and settle while they run: a change pressed meanwhile waits for them.
   var commitLanding: Task<Void, Never>?
   var undoOffer: UndoOffer?
-  var storeRefusal: StoreRefusal?
+  /// What the store refused and has not taken since, each kind once, the newest last.
+  private(set) var storeRefusals: [StoreRefusal] = []
+
+  mutating func refuse(_ attempt: StoreRefusal) {
+    endRefusal(of: attempt)
+    storeRefusals.append(attempt)
+  }
+
+  mutating func endRefusal(of attempt: StoreRefusal) {
+    storeRefusals.removeAll { $0 == attempt }
+  }
+
   var status: SyncStatus = .idle
   /// The last edit's wait: an edit after it restarts the wait.
   var syncWait: UUID?
@@ -1287,8 +1298,8 @@ final class AppModel {
     session?.undoOffer
   }
 
-  var storeFailure: StoreRefusal? {
-    session?.storeRefusal
+  var storeFailures: [StoreRefusal] {
+    session?.storeRefusals ?? []
   }
 
   var status: SyncStatus {
@@ -1305,7 +1316,7 @@ final class AppModel {
     if session.typing[selected.id]?.isRefused == true {
       return .couldNotEdit
     }
-    return session.storeRefusal == .read ? .couldNotRead : nil
+    return session.storeRefusals.contains(.read) ? .couldNotRead : nil
   }
 
   var attentionLine: AttentionLine? {
@@ -1320,13 +1331,12 @@ final class AppModel {
 
   private func attentionLine(isChangedBeforeDelete: Bool) -> AttentionLine? {
     guard let session else { return nil }
-    let isUnderNote = session.storeRefusal == .read && session.selected != nil
-    // The refused Undo's first: the button beside the line is its own
-    let refusal = isUnderNote ? nil : session.storeRefusal?.message
     return AttentionLine(
       isChangedBeforeDelete: isChangedBeforeDelete,
       status: session.status,
-      listFailure: session.undoOffer?.isRefused == true ? .couldNotUndo : refusal,
+      listFailure: Decisions.refusalSaidFirst(
+        session.storeRefusals, isUndoRefused: session.undoOffer?.isRefused == true,
+        isNoteOpen: session.selected != nil),
       changeNotFinished: session.keptCommit != nil,
       leftNotesUpdatedAt: leftNotesStillInList(session.notes),
       isUndoOffered: session.undoOffer != nil)
@@ -2114,18 +2124,18 @@ final class AppModel {
   }
 
   private func recordRefusal(_ attempt: StoreRefusal, _ error: any Error, _ generation: UInt) {
+    logRefusal(attempt, error)
+    land(generation) { $0.refuse(attempt) }
+  }
+
+  private func logRefusal(_ attempt: StoreRefusal, _ error: any Error) {
     storeLog.error(
       "the store refused the \(String(describing: attempt), privacy: .public): \(String(describing: error), privacy: .public)"
     )
-    land(generation) { $0.storeRefusal = attempt }
   }
 
   private func endRefusal(of attempt: StoreRefusal, _ generation: UInt) {
-    land(generation) { session in
-      if session.storeRefusal == attempt {
-        session.storeRefusal = nil
-      }
-    }
+    land(generation) { $0.endRefusal(of: attempt) }
   }
 
   /// True when an empty note was discarded.
@@ -3034,6 +3044,7 @@ final class AppModel {
       return
     }
     land(generation) { _ = $0.takePressedDelete(pressed.token) }
+    endRefusal(of: .delete, generation)
     let deleted: DeletedNote
     switch answer {
     case .changed(let note):
@@ -3044,7 +3055,6 @@ final class AppModel {
         logUnwrittenEdit(
           of: row.id, "the store had refused it, and its note was then to be deleted")
       }
-      endRefusal(of: .delete, generation)
       land(generation) { $0.showChangedBeforeDelete(note) }
       await readList(generation)
       await setUpDetail(generation)
@@ -3059,7 +3069,6 @@ final class AppModel {
       land(generation) { $0.noteDeletedHere(row.id) }
       deleted = note
     }
-    endRefusal(of: .delete, generation)
     let clearedSelection = selectedNoteID == row.id
     let offer = UndoOffer(note: deleted, clearedSelection: clearedSelection)
     land(generation) { $0.undoOffer = offer }
@@ -3356,6 +3365,11 @@ final class AppModel {
         session.takeList(rows)
       }
     } catch {
+      guard read == lastListRead else {
+        // The later read says how the list stands
+        logRefusal(.read, error)
+        return
+      }
       recordRefusal(.read, error, generation)
       return
     }
