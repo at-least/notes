@@ -714,13 +714,13 @@ struct AppModelTests {
     let release = holdTheActs(of: model)
     defer { release() }
     try type("private word", into: id, of: model)
-    let start = Date.now
+    let log = SystemLog(of: "store")
 
     let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
     await time.pass(Waits.standard.quit)
     try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
     #expect(quit.actsLeftAtItsEnd == 2)
-    let said = try await SystemLog(of: "store", since: start).lines(with: "the quit's line") {
+    let said = try await log.lines(with: "the quit's line") {
       $0.contains("did not end in time: acts left: 2;")
         && $0.contains("typing was not written: \(id)")
     }
@@ -798,14 +798,14 @@ struct AppModelTests {
     let id = try await noted(model, "A")
     let release = holdTheActs(of: model)
     try type("private word", into: id, of: model)
-    let start = Date.now
+    let log = SystemLog(of: "store")
     let ios = TimeOutOfSight()
     model.finishWritingOutOfSight(ios.ask)
 
     let timeIsUp = try #require(ios.isUp)
     timeIsUp()
     #expect(ios.givenBack == 1, "iOS ends an app that keeps its time")
-    let said = try await SystemLog(of: "store", since: start).lines(with: "the line of its end") {
+    let said = try await log.lines(with: "the line of its end") {
       $0.contains("iOS stops the app over what did not end in time: acts left: 2;")
         && $0.contains("typing was not written: \(id)")
     }
@@ -854,13 +854,13 @@ struct AppModelTests {
     await line.holdNextKeyringRead()
     model.pressLock()
     try await waitUntil("the press at the record") { await line.heldReadCount == 1 }
-    let start = Date.now
+    let log = SystemLog(of: "store")
 
     let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
     await time.pass(Waits.standard.quit)
     try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
     #expect(try await stored(id)?.isLocked == false)
-    let said = try await SystemLog(of: "store", since: start).lines(with: "the quit's line") {
+    let said = try await log.lines(with: "the quit's line") {
       $0.contains("did not end in time: acts left: 0;")
         && $0.contains("typing was not written: none")
         && $0.contains("lock was not written: \(id)")
@@ -880,12 +880,12 @@ struct AppModelTests {
     let release = holdTheActs(of: model)
     model.editTyped(id: id, in: .plain, from: "A", to: "private word")
     defer { release() }
-    let start = Date.now
+    let log = SystemLog(of: "store")
 
     let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
     await time.pass(Waits.standard.quit)
     try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
-    let said = try await SystemLog(of: "store", since: start).lines(with: "the quit's line") {
+    let said = try await log.lines(with: "the quit's line") {
       $0.contains("typing was not written: \(id)")
     }
     #expect(!said.contains { $0.contains("private word") })
@@ -3240,7 +3240,7 @@ struct AppModelTests {
     let model = try await launched()
     let id = try await openLocked(model, "secret")
     _ = try await replaceTheRow(of: id, with: "secret, phone")
-    let start = Date.now
+    let log = SystemLog(of: "store")
     let release = holdTheActs(of: model)
     model.pressDelete(try #require(model.selectedNote))
     try type("secret, typed on", into: id, of: model)
@@ -3248,7 +3248,7 @@ struct AppModelTests {
     await model.settled()
     try #require(try await sealedText(id) == "secret, typed on")
     try #require(model.attentionLine == nil)
-    _ = try await SystemLog(of: "store", since: start).lines(with: "the line of the delete") {
+    _ = try await log.lines(with: "the line of the delete") {
       $0.contains("note \(id) was not deleted: another device's lock in it")
     }
   }
@@ -3896,7 +3896,7 @@ struct AppModelTests {
     if isTypedBefore { try type("Ax", into: id, of: model) }
     try type("", into: id, of: model)
     await model.syncNow()
-    let start = Date.now
+    let log = SystemLog(of: "store")
 
     release()
     await model.settled()
@@ -3912,7 +3912,7 @@ struct AppModelTests {
       #expect(try await stored(id)?.text == "", "the note that is back takes the edit as any other")
     }
     guard !isTypedBefore else { return }
-    _ = try await SystemLog(of: "store", since: start).lines(with: "the edit's line") {
+    _ = try await log.lines(with: "the edit's line") {
       $0.contains("an edit of note \(id) was not written: it left no text")
     }
   }
@@ -3927,7 +3927,7 @@ struct AppModelTests {
     let id = try await noted(model, "typed")
     if isUploaded { await model.syncNow() }
     let row = try #require(model.selectedNote)
-    let start = Date.now
+    let log = SystemLog(of: "store")
     let releaseTheDelete = holdTheActs(of: model)
     model.pressDelete(row)
     let releaseTheEdit = holdTheActs(of: model)
@@ -3943,7 +3943,7 @@ struct AppModelTests {
     #expect(model.notes.isEmpty)
     #expect(model.noteStoreFailure == nil)
     #expect(model.storeFailures.isEmpty)
-    let said = try await SystemLog(of: "store", since: start).lines(with: "the edit's line") {
+    let said = try await log.lines(with: "the edit's line") {
       $0.contains(id) && $0.contains("was not written: the note was deleted")
     }
     #expect(!said.contains { $0.contains("private word") })
@@ -4499,7 +4499,7 @@ struct AppModelTests {
     }
     let blob = try await lockElsewhere(id, "from elsewhere")
     try await edit("Ax, private", into: id, of: model)
-    let began = Date.now
+    let log = SystemLog(of: "store")
 
     switch push {
     case .answeredWhileTheSheetIsUp:
@@ -4526,10 +4526,9 @@ struct AppModelTests {
     let isOfThePress = { (line: String) in
       line.contains(id) && line.contains(copy.id) && line.contains("is locked")
     }
-    let log = try await SystemLog(of: "store", since: began).lines(
-      with: "the press's line", where: isOfThePress)
-    #expect(log.filter(isOfThePress).count == 1)
-    #expect(!log.contains { $0.contains("private") }, "the log holds what was typed")
+    let said = try await log.lines(with: "the press's line", where: isOfThePress)
+    #expect(said.filter(isOfThePress).count == 1)
+    #expect(!said.contains { $0.contains("private") }, "the log holds what was typed")
   }
 
   enum StoreOfTheFirstEdit: CaseIterable {
@@ -4889,11 +4888,10 @@ struct AppModelTests {
       try type("private word", into: id, of: model)
       releaseTheDelete()
     }
-    let start = Date.now
+    let log = SystemLog(of: "store")
     if row != .isDeletedOnThisDevice { try type("private word", into: id, of: model) }
     await model.settled()
 
-    let log = SystemLog(of: "store", since: start)
     guard row != .isDeletedOnThisDevice else {
       #expect(try await stored(id) == nil, "the edit undid the person's delete")
       let said = try await log.lines(with: "the edit's line") {
@@ -6650,7 +6648,7 @@ struct AppModelTests {
     await model.syncNow()
     model.askToUseThisServer()
     model.continueToUseThisServer(.noKeyring)
-    let start = Date.now
+    let log = SystemLog(of: "session")
     let form = Task { await model.useThisServer(password: "new") }
     try await waitUntil("the server's new keyring") {
       if case .present = try await api.keyring().keyring { true } else { false }
@@ -6659,7 +6657,7 @@ struct AppModelTests {
       throw DidNot("the server's new keyring is gone")
     }
     let newKey = try NotesCrypto.keyringKeyID(keyring.blob)
-    _ = try await SystemLog(of: "session", since: start).lines(with: "the key's wait") {
+    _ = try await log.lines(with: "the key's wait") {
       $0 == "the server's key \(newKey) waits for the end of a password change"
     }
     #expect(
@@ -7140,7 +7138,7 @@ struct AppModelTests {
       model.select(id)
       await model.settled()
     }
-    let start = Date.now
+    let log = SystemLog(of: "session")
     let release = holdTheActs(of: model)
     model.pressLock()
     let sheet =
@@ -7158,7 +7156,7 @@ struct AppModelTests {
       sessionHoldsPassword
       ? "the session no longer holds the password it was pressed with"
       : "the session holds another password than the one typed"
-    _ = try await SystemLog(of: "session", since: start).lines(with: "why the press ended") {
+    _ = try await log.lines(with: "why the press ended") {
       $0.contains(id) && $0.contains(why)
     }
     if sessionHoldsPassword {
@@ -8153,9 +8151,9 @@ struct AppModelTests {
       try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
       try #require(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
     case .byAnOpen:
-      let start = Date.now
+      let log = SystemLog(of: "session")
       model.select(id)
-      try await waitForTheRecordsRefusal(of: id, since: start)
+      try await waitForTheRecordsRefusal(of: id, in: log)
       try #require(model.detail == prompt)
       try #require(model.hasVerifiedPassword)
     case .byAnOpenBeforeTheChange:
@@ -8178,8 +8176,8 @@ struct AppModelTests {
 
   /// The look at the record that an open of `id` leaves beside its prompt has the answer that the record refuses the
   /// password.
-  private func waitForTheRecordsRefusal(of id: String, since start: Date) async throws {
-    _ = try await SystemLog(of: "session", since: start).lines(with: "the record's refusal") {
+  private func waitForTheRecordsRefusal(of id: String, in log: SystemLog) async throws {
+    _ = try await log.lines(with: "the record's refusal") {
       $0.contains("the record refuses the password that did not open note \(id)")
     }
   }
@@ -8218,9 +8216,9 @@ struct AppModelTests {
     let attempt = Task { await change(model, current: "pw2", new: "pw3") }
     try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
 
-    let start = Date.now
+    let log = SystemLog(of: "session")
     model.select(left.id)
-    try await waitForTheRecordsRefusal(of: left.id, since: start)
+    try await waitForTheRecordsRefusal(of: left.id, in: log)
     #expect(model.detail?.lockedLine?.failure == .lockedWithAnotherPassword)
     #expect(model.hasVerifiedPassword)
     if isTyped {
@@ -8430,12 +8428,12 @@ struct AppModelTests {
         SELECT RAISE(IGNORE);
       END
       """)
-    let start = Date.now
+    let log = SystemLog(of: "store")
 
     #expect(await change(model, current: "pw", new: "pw2"))
     #expect(try await stored(arriving)?.blob == moved)
     #expect(model.attentionLine == .leftNotes(updatedAt: [1]), "the note is left and not named")
-    _ = try await SystemLog(of: "store", since: start).lines(with: "the note's name") {
+    _ = try await log.lines(with: "the note's name") {
       $0.contains("a change left the locked note \(arriving)")
     }
     try await exec("DROP TRIGGER move_meanwhile")
@@ -8474,7 +8472,7 @@ struct AppModelTests {
     await line.holdNextKeyringPutAnswer()
     let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
     try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
-    let start = Date.now
+    let log = SystemLog(of: "store")
     // By this note the line is told from another test's
     let release = holdTheActs(of: model)
     try type("typed on during the change!", into: other, of: model)
@@ -8482,7 +8480,7 @@ struct AppModelTests {
     let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
     await time.pass(Waits.standard.quit)
     try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
-    _ = try await SystemLog(of: "store", since: start).lines(with: "the quit's line") {
+    _ = try await log.lines(with: "the quit's line") {
       $0.contains("typing was not written: \(other)")
         && $0.contains("a password change was still moving the locked notes: true")
     }
