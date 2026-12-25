@@ -32,7 +32,7 @@ These are settled; do not reopen them in code or in questions.
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
 | boss has Swift 6.4.3, installed by swiftly | measured 2026-12-22 |
 | notes is not installed on boss: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled. Nothing of it is carried over, nor any account or app's store of before: notes starts over, every device gets the new app fresh, and that copy is the owner's to delete | told 2026-12-14, the starting over 2026-12-23 |
-| A hung connection holds the editor and the forms for at most 20 s (the app's own `URLSession`, idle between packets) | guessed 2026-12-05 |
+| A hung connection, on which nothing comes or goes, holds the editor and the forms for at most `longestIdle` of `URLSessionNotesAPI`, 20 s, and longer by the time that what the request sends takes on the slowest line served, 56 kbit/s, as the session sees nothing go while a piece of up to 2 MiB does. One on which something trickles holds them, and a sync, until `longestRequest` there, 30 minutes, which the largest put and its answer have time in on the slowest line served. Either ends a sync in silence, as a lost connection does | the bounds are set in the app's own `URLSession` and held by tests; that 20 s are short enough is guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
 | Opening the lock sheet with its field focused as the sheet began to slide in, the keyboard's change of field included, holds the main thread for 209 ms at the median of 74 openings and 290 ms at most. A key derivation takes 62 to 80 ms, off the main thread; on it, a Keychain read takes 12 ms at most and the seal of a keystroke 0.02 ms | measured 2026-12-16 on an iPhone 17 Pro simulator of the mini, iOS 27.2; no iPhone was measured |
 | In a UI test `waitForExistence`, `waitForNonExistence` and an expectation with a predicate each take 1.02 to 1.10 s on a condition that is true already; `exists` takes 0.013 s | measured 2026-12-17 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
@@ -286,6 +286,13 @@ Responses carry no `seq`: the server keeps the global `seq` column internally as
 anchor, and the client's resume point comes from `next`. The client reads every answer from the server itself: its
 session keeps no response cache, no cookies and no credentials.
 
+The client takes no more of an answer than the largest right one has (`mostBytesOfAnAnswer` in URLSessionNotesAPI.swift,
+which says how it is reckoned): what comes past it is refused as it comes, and the reading stopped. A note's `id`, an
+`epoch` and each name in `versions` are looked at byte by byte, for their length and their form, before anything puts them
+in a set or a dictionary or compares them (`WireForm`), and as a decoder of JSON hashes each name before any code of the
+client sees it, the bytes that are no ASCII are written out before the body is decoded. Such an answer is a bad response,
+whose line in the log names the field and the beginning of what it held, or the bound and what came.
+
 `GET /v1/changes?since=<seq>`: `since` is required, from 0 to 9223372036854775807 in digits alone, with no sign and none
 of them percent-encoded, else 400 with words that name what was sent, as it was sent. There is no `limit` parameter. → 200
 `{"epoch", "notes":[row…] ordered by seq, "next":<seq of last row, or since>, "more":<bool>}`.
@@ -438,7 +445,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 - **Setup screen**: `GET /v1/keyring`. `"keyring": null` → first device; a keyring → another device; anything else →
   the no-connection screen, the short label "Can't Reach the Server" over "Connect to your tailnet. Notes will keep
   trying." (the screen retries itself every 5 s); the same failure on a form says "Notes can't reach the server. Connect
-  to your tailnet and try again."
+  to your tailnet and try again." Both say so of a certificate not to trust too, as the server was not asked; a sync says
+  that it is the certificate (Push).
 - **A server of another form**: a 404, on whichever path, says that the server does not know what this app asks
   (Endpoints), and is never read as a server out of reach or as one with no keyring. The no-connection screen then says
   "The server and this app are of different versions." under "Can't Use the Server", and so does each form that asked
@@ -890,11 +898,15 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   name it by its edit time, as the undecryptable sentence does: "A locked note last edited <relative date> is too large
   to sync. Shorten it or split it." and "A locked note last edited <relative date> couldn't sync. Copy its text into a
   new note."
-- Network error: end the sync silent; nothing is lost, the next trigger retries — unless the server already refused
+- Network error (`connectionLostCodes` in URLSessionNotesAPI.swift: the device is offline, or the connection broke, while
+  it was being secured too): end the sync silent; nothing is lost, the next trigger retries — unless the server already refused
   a note in this sync: the too-large or rejected message is shown even when the pull, or a later run of the sync, then
   goes offline, since that note will not sync until the user acts. What a run was refused stands in the runs after it,
   until the note's next put is answered otherwise or the note waits no more. 5xx or a bad response: end it with "Notes couldn't sync. The
-  server had a problem. It will try again.". A 404: "A server of another form" (Flows).
+  server had a problem. It will try again.". A 404: "A server of another form" (Flows). A certificate not to trust
+  (`untrustedServerCodes`, beside the others): "Notes couldn't sync. The server's identity couldn't be verified. Notes will
+  try again." (red), as nobody is offline then and it ends only once somebody sees to it. A server that breaks every
+  connection as it is being secured shows no certificate, cannot be told from a line that breaks, and is silent.
 - Anything else that ends a sync — the store failing on this device, a 400 or 413 outside a note's own upload — ends
   it with "Notes couldn't sync. It will try again." (secondary: the next sync tries the same again). The key reader
   throws the Keychain's failure alone (a typed throw), which ends it with its own sentence above.

@@ -4,18 +4,42 @@ public struct URLSessionNotesAPI: NotesAPI {
   private let baseURL: URL
   private let session: URLSession
 
-  /// The app's session, a request timing out at 20 s: the default 60 s held the editor and every form that long on a
-  /// hung connection (measured 2026-12-05).
-  static let appSession: URLSession = {
+  /// The most bytes that an answer's body may have. The largest right one holds one row, that of the largest put the server
+  /// takes: its body has at most 4 MiB (`maxBodyBytes` in the server's Server.swift), and the row's base64 and versions are
+  /// no longer in an answer than they were in it. The 1 KiB is for what the answer writes that the put did not: the note's
+  /// id, the number of the save itself, the edit time and the fields of a page, under 300 bytes. A page of more rows than
+  /// one is far smaller, 1 MiB of blobs and versions at most (`mostBytesOfAPage` in the server's Store.swift).
+  static let mostBytesOfAnAnswer = (4 << 20) + (1 << 10)
+
+  /// The longest that nothing comes or goes: a hung connection holds the editor and every form that long, and the
+  /// default of 60 s was too long (measured 2026-12-05). A body to send adds its own time (`secondsOnTheSlowestLine`).
+  static let longestIdle: TimeInterval = 20
+
+  /// The longest that a request takes with its answer, whatever trickles in meanwhile: the largest put and an answer as
+  /// large take 25 minutes on the slowest line.
+  static let longestRequest: TimeInterval = 30 * 60
+
+  /// What `bytes` take on the slowest line served, 56 kbit/s, with a quarter added.
+  static func secondsOnTheSlowestLine(_ bytes: Int) -> TimeInterval {
+    Double(bytes) * 8 / 56_000 * 1.25
+  }
+
+  static let appSession = URLSession(
+    configuration: configuration(longestIdle: longestIdle, longestRequest: longestRequest))
+
+  static func configuration(longestIdle: TimeInterval, longestRequest: TimeInterval)
+    -> URLSessionConfiguration
+  {
     let configuration = URLSessionConfiguration.default
-    configuration.timeoutIntervalForRequest = 20
+    configuration.timeoutIntervalForRequest = longestIdle
+    configuration.timeoutIntervalForResource = longestRequest
     configuration.urlCache = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     configuration.httpCookieStorage = nil
     configuration.httpShouldSetCookies = false
     configuration.urlCredentialStorage = nil
-    return URLSession(configuration: configuration)
-  }()
+    return configuration
+  }
 
   public init(baseURL: URL) {
     self.init(baseURL: baseURL, session: Self.appSession)
@@ -99,29 +123,65 @@ public struct URLSessionNotesAPI: NotesAPI {
     return url
   }
 
-  private func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
-    let body: Data
-    let response: URLResponse
+  private func send(_ request: URLRequest) async throws(NotesAPIError) -> (status: Int, body: Data)
+  {
+    var request = request
+    // The system takes a body in pieces of up to 2 MiB, and while one goes out over a slow line the session sees nothing go
+    // (measured 2026-12-25 on the mini)
+    request.timeoutInterval =
+      session.configuration.timeoutIntervalForRequest
+      + Self.secondsOnTheSlowestLine(request.httpBody?.count ?? 0)
+    let task = session.dataTask(with: request)
+    let (chunks, coming) = AsyncThrowingStream<Data, any Error>.makeStream()
+    // Of a caller that was cancelled, and of a body whose reading was stopped, too
+    coming.onTermination = { _ in task.cancel() }
+    task.delegate = AnswerDelegate(coming)
+    task.resume()
+    var body = Data()
     do {
-      (body, response) = try await session.data(for: request)
+      for try await chunk in chunks {
+        let came = body.count + chunk.count
+        guard came <= Self.mostBytesOfAnAnswer else {
+          throw NotesAPIError.refusedAnswer(.tooLarge(most: Self.mostBytesOfAnAnswer, came: came))
+        }
+        body.append(chunk)
+        task.resume()
+      }
+    } catch let refused as NotesAPIError {
+      throw refused
     } catch let error as URLError {
-      if error.code == .cancelled { throw NotesAPIError.cancelled }
-      throw Self.connectionLostCodes.contains(error.code)
-        ? NotesAPIError.network : NotesAPIError.badResponse
+      throw Self.error(of: error.code)
     } catch {
-      throw NotesAPIError.badResponse
+      throw .badResponse
     }
-    guard let http = response as? HTTPURLResponse else {
-      throw NotesAPIError.badResponse
-    }
+    // The chunks end early for a caller that was cancelled, as they do after the last
+    if Task.isCancelled { throw .cancelled }
+    guard let http = task.response as? HTTPURLResponse else { throw .badResponse }
     return (http.statusCode, body)
   }
 
-  /// The codes that mean the network is down; every other code reads as badResponse.
+  private static func error(of code: URLError.Code) -> NotesAPIError {
+    switch code {
+    case .cancelled: .cancelled
+    case _ where connectionLostCodes.contains(code): .network
+    case _ where untrustedServerCodes.contains(code): .untrustedServer(code: code.rawValue)
+    default: .badResponse
+    }
+  }
+
+  /// The codes that mean that the device is offline, or that the connection broke, while it was being secured too
+  /// (`secureConnectionFailed`, which says nothing of a certificate).
   private static let connectionLostCodes: Set<URLError.Code> = [
     .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
     .notConnectedToInternet, .networkConnectionLost, .secureConnectionFailed,
-    .serverCertificateUntrusted,
+    .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+  ]
+
+  /// The codes that mean that the certificate shown is not one to trust. `clientCertificateRejected` and
+  /// `clientCertificateRequired` are of a certificate of the app's, which has none.
+  private static let untrustedServerCodes: Set<URLError.Code> = [
+    .serverCertificateHasBadDate, .serverCertificateUntrusted,
+    .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
   ]
 
   private func httpError(_ status: Int) -> NotesAPIError {
@@ -136,10 +196,33 @@ public struct URLSessionNotesAPI: NotesAPI {
 
   private func decode<T: Decodable>(_ type: T.Type, from body: Data) throws -> T {
     do {
-      return try JSONDecoder().decode(type, from: body)
+      return try JSONDecoder().decode(type, from: WireForm.asciiAlone(body))
+    } catch let refused as RefusedAnswer {
+      throw NotesAPIError.refusedAnswer(refused)
     } catch {
       throw NotesAPIError.badResponse
     }
+  }
+}
+
+/// Hands the body of one answer on as it comes. The task is held after each piece until its reader has taken it and resumes
+/// the task, so what waits to be read does not grow with the body.
+private final class AnswerDelegate: NSObject, URLSessionDataDelegate {
+  private let coming: AsyncThrowingStream<Data, any Error>.Continuation
+
+  init(_ coming: AsyncThrowingStream<Data, any Error>.Continuation) {
+    self.coming = coming
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    dataTask.suspend()
+    coming.yield(data)
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?
+  ) {
+    coming.finish(throwing: error)
   }
 }
 

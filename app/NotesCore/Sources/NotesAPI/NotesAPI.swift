@@ -15,7 +15,9 @@ public struct NoteRow: Decodable, Sendable, Equatable {
 
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    id = try container.decode(String.self, forKey: .id)
+    id = try WireForm.noteID(
+      container.decode(String.self, forKey: .id),
+      in: WireForm.name(of: CodingKeys.id, at: container.codingPath))
     versions = try container.decodeOfASave(forKey: .versions)
     let deleted = try container.decode(Bool.self, forKey: .deleted)
     guard container.contains(.blob) else {
@@ -126,6 +128,9 @@ public enum NotesAPIError: Error, Sendable, Equatable {
   case network
   case serverError(Int)
   case badResponse
+  case refusedAnswer(RefusedAnswer)
+  /// Whoever answered did not show that it is the server: `code` is the URL error's, and nothing was sent.
+  case untrustedServer(code: Int)
   /// A path of this app's form is none of the server's: the two are of different forms (PLAN.md, Endpoints).
   case otherForm
   /// The caller's task was cancelled before the server answered: nothing is known about the server.

@@ -163,10 +163,11 @@ enum Decisions {
   }
 
   /// A request that failed for transport alone leaves the server out of reach, and a path the server does not have is
-  /// one of another form; any other failure says nothing about the record.
+  /// one of another form; any other failure says nothing about the record. Behind a certificate not to trust
+  /// the server was not asked, so it is out of reach too.
   static func missingRecord(readFailed error: any Error) -> MissingRecord {
     switch error as? NotesAPIError {
-    case .network:
+    case .network, .untrustedServer:
       return .unreachable
     case .otherForm:
       return .otherForm

@@ -314,19 +314,118 @@ struct URLSessionNotesAPITests {
   }
 
   /// Every put with it would be a 400, and the sentence of a 400 names a note, which is not at fault.
-  @Test(arguments: ["", #""epoch":"","#, #""epoch":"E1","#, #""epoch":null,"#])
-  func aKeyringsAnswerWithNoEpochOfTheFormIsABadResponse(field: String) async throws {
+  @Test(arguments: ["", #""epoch":null,"#])
+  func aKeyringsAnswerWithNoEpochIsABadResponse(field: String) async throws {
     stub.answer = (200, Data("{\(field)\"keyring\":null}".utf8))
     await #expect(throws: NotesAPIError.badResponse) { try await stub.api().keyring() }
   }
 
-  /// Compared with the run's alone, it would be taken for another start of the server.
-  @Test(arguments: ["", #""epoch":"","#, #""epoch":"E1","#])
-  func aPageWithNoEpochOfTheFormIsABadResponse(field: String) async throws {
-    stub.answer = (200, Data("{\(field)\"notes\":[],\"next\":0,\"more\":false}".utf8))
-    await #expect(throws: NotesAPIError.badResponse) {
-      _ = try await stub.api().changes(since: 0)
+  /// A page's, compared with the run's alone, would be taken for another start of the server.
+  @Test(arguments: ["", "E1", String(repeating: "e", count: 33), "e 1", "e1\n"])
+  func anEpochOfAnotherFormIsRefusedByItsField(epoch: String) async throws {
+    let written = epoch.replacing("\n", with: #"\n"#)
+    let refusal = NotesAPIError.refusedAnswer(
+      .field("epoch", found: "\"\(epoch)\"", wanted: "an epoch, 1 to 32 characters of a-z and 0-9"))
+    stub.answer = (200, Data(#"{"epoch":"\#(written)","keyring":null}"#.utf8))
+    await #expect(throws: refusal) { try await stub.api().keyring() }
+    stub.answer = (200, Data(#"{"epoch":"\#(written)","notes":[],"next":0,"more":false}"#.utf8))
+    await #expect(throws: refusal) { try await stub.api().changes(since: 0) }
+  }
+
+  @Test func aPageWithoutAnEpochIsABadResponse() async throws {
+    stub.answer = (200, Data(#"{"notes":[],"next":0,"more":false}"#.utf8))
+    await #expect(throws: NotesAPIError.badResponse) { try await stub.api().changes(since: 0) }
+  }
+
+  @Test(arguments: [
+    "", "0B79EC50-1111-4FBD-8654-4566A6B1A111", "0b79ec50-1111-4fbd-8654-4566a6b1a11",
+    "0b79ec5001111-4fbd-8654-4566a6b1a111", "0b79ec50-1111-4fbd-8654-4566a6b1a11g",
+  ])
+  func aRowWhoseIDIsNoLowercaseUUIDIsRefusedByItsPlace(id: String) async throws {
+    func refusal(_ field: String) -> NotesAPIError {
+      .refusedAnswer(.field(field, found: "\"\(id)\"", wanted: "a note's id, a lowercase UUID"))
     }
+    let (right, wrong) = (row(), row(id: id))
+    stub.answer = (200, page(of: right, wrong))
+    await #expect(throws: refusal("notes[1].id")) { try await stub.api().changes(since: 0) }
+    stub.answer = (409, Data(#"{"current":\#(wrong)}"#.utf8))
+    await #expect(throws: refusal("current.id")) { try await putAnything() }
+  }
+
+  @Test func versionsOfAnotherFormAreRefusedByTheNameOrTheNumberAtFault() async throws {
+    let (epoch, number) = ("an epoch, 1 to 32 characters of a-z and 0-9", "a whole number from 1")
+    let cases: [(versions: String, field: String, found: String, wanted: String)] = [
+      (#"{"e1":1,"E2":3}"#, "versions, a name in it,", #""E2""#, epoch),
+      (#"{"":3}"#, "versions, a name in it,", #""""#, epoch),
+      (#"{"e1":1,"e2":0}"#, "versions.e2", "0", number),
+      (#"{"e2":-7}"#, "versions.e2", "-7", number),
+      (#"{"e2":"3"}"#, "versions.e2", "no whole number", number),
+      (#"{"e2":9223372036854775808}"#, "versions.e2", "no whole number", number),
+    ]
+    for (versions, field, found, wanted) in cases {
+      func refusal(_ place: String) -> NotesAPIError {
+        .refusedAnswer(.field(place + field, found: found, wanted: wanted))
+      }
+      stub.answer = (200, page(of: row(versions: versions)))
+      await #expect(throws: refusal("notes[0]."), "\(versions)") {
+        try await stub.api().changes(since: 0)
+      }
+      stub.answer = (200, Data(#"{"versions":\#(versions)}"#.utf8))
+      await #expect(throws: refusal(""), "\(versions)") { try await putAnything() }
+    }
+  }
+
+  /// A name of these two marks in turn, 1 MiB of it, took the decoder up to 21 s (measured
+  /// 2026-12-25 on the mini, a debug build of Swift 6.4.3), as it hashes each name in one Unicode
+  /// form, which takes the square of the length. Written as it came or as escapes, it is refused at once.
+  @Test(.timeLimit(.minutes(1)), arguments: ["\u{301}\u{316}", #"\u0301\u0316"#])
+  func aNameOfAMebibyteOfAccentsIsRefusedBeforeAnythingHashesIt(marks: String) async throws {
+    let name = String(repeating: marks, count: (1 << 20) / 4)
+    let shown = marks == #"\u0301\u0316"# ? marks : "<CC><81><CC><96>"
+    let held = String(String(repeating: shown, count: 10).prefix(40))
+    let refusal = NotesAPIError.refusedAnswer(
+      .field(
+        "notes[0].versions, a name in it,", found: "\"\(held)\" and more",
+        wanted: "an epoch, 1 to 32 characters of a-z and 0-9"))
+    stub.answer = (200, page(of: row(versions: #"{"\#(name)":1}"#)))
+    await #expect(throws: refusal) { try await stub.api().changes(since: 0) }
+  }
+
+  /// The largest row there is came in the largest put the server takes, on a base of no version, which leaves its blob the
+  /// most room. A blob of zeros has no slash in its base64, which this app would write as two bytes.
+  @Test func theLargestRightAnswerIsTaken() async throws {
+    let start = String(repeating: "e", count: 32)
+    let most = ServerStandIn.mostBytesOfABody
+    let around = #"{"base":{},"blob":"","deleted":false,"epoch":"\#(start)","same_as_base":false}"#
+    let blob = Data(count: (most - around.utf8.count) / 4 * 3)
+    stub.answer = (200, Data(#"{"versions":{"\#(start)":1}}"#.utf8))
+    _ = try await stub.api().putNote(
+      id: "abc", base: .none, sameAsBase: false, content: .live(blob), epoch: start)
+    let put = try stub.onlyRequest().sentBody().count
+    #expect((most - 3...most).contains(put), "the put has \(put) bytes, and is to be the largest")
+
+    let largest = Int.max
+    let row =
+      #"{"blob":"\#(blob.base64EncodedString())","deleted":false,"id":"\#(rowID)","updated_at":\#(largest),"versions":{"\#(start)":\#(largest)}}"#
+    let page = Data(
+      (#"{"epoch":"\#(start)","more":false,"next":\#(largest),"notes":[\#(row)]}"# + "\n").utf8)
+    #expect(
+      page.count > most, "the answer is no larger than the put, and shows nothing of the bound")
+    stub.answer = (200, page)
+    let read = try await stub.api().changes(since: 0)
+    #expect(read.notes.map(\.content) == [.live(blob)])
+    stub.answer = (409, Data((#"{"current":\#(row)}"# + "\n").utf8))
+    #expect(try await putAnything() == .conflict(current: try #require(read.notes.first)))
+  }
+
+  private let rowID = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
+
+  private func row(id: String? = nil, versions: String = #"{"e1":1}"#) -> String {
+    #"{"id":"\#(id ?? rowID)","versions":\#(versions),"deleted":false,"blob":"AAEC","updated_at":1}"#
+  }
+
+  private func page(of rows: String...) -> Data {
+    Data(#"{"epoch":"e1","notes":[\#(rows.joined(separator: ","))],"next":9,"more":false}"#.utf8)
   }
 
   @Test func keyringReturnsTheKeyringAndTheEpochOfTheStartThatAnswered() async throws {
@@ -379,30 +478,40 @@ struct URLSessionNotesAPITests {
       try await stub.api().putKeyring(baseVersion: 1, blob: Data([9]), epoch: "e1") == .conflict)
   }
 
-  @Test func connectionLostTransportCodesAreNetworkErrors() async throws {
-    let codes: [URLError.Code] = [
-      .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
-      .notConnectedToInternet, .networkConnectionLost, .secureConnectionFailed,
-      .serverCertificateUntrusted,
-    ]
-    for code in codes {
-      stub.failure = URLError(code)
-      do {
-        let keyring = try await stub.api().keyring()
-        Issue.record("expected a network error for \(code), got \(keyring)")
-      } catch let error as NotesAPIError {
-        #expect(error == .network)
-      }
+  /// A sync that ends on one of these says nothing: the device is offline, or the connection broke, while it was being
+  /// secured too.
+  @Test(arguments: [
+    URLError.Code.timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+    .notConnectedToInternet, .networkConnectionLost, .secureConnectionFailed,
+    .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+  ])
+  func aCodeOfADeviceOfflineOrOfABrokenConnectionIsANetworkError(code: URLError.Code) async throws {
+    stub.failure = URLError(code)
+    await #expect(throws: NotesAPIError.network) { try await stub.api().keyring() }
+  }
+
+  @Test(arguments: [
+    URLError.Code.serverCertificateHasBadDate, .serverCertificateUntrusted,
+    .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+  ])
+  func aCodeOfACertificateNotToTrustSaysSo(code: URLError.Code) async throws {
+    stub.failure = URLError(code)
+    await #expect(throws: NotesAPIError.untrustedServer(code: code.rawValue)) {
+      try await stub.api().keyring()
     }
   }
 
-  @Test func aTransportCodeOutsideTheConnectionLostSetIsABadResponse() async throws {
-    stub.failure = URLError(.badServerResponse)
-    do {
-      let keyring = try await stub.api().keyring()
-      Issue.record("expected a bad response, got \(keyring)")
-    } catch let error as NotesAPIError {
-      #expect(error == .badResponse)
+  /// From -1206 to -995 are those of a request, a connection and a certificate.
+  @Test func noOtherCodeIsSilentOrOfTheServersCertificate() async throws {
+    let named = [
+      -1001, -1003, -1004, -1005, -1006, -1009, -1018, -1019, -1020, -1200, -1201, -1202, -1203,
+      -1204, URLError.Code.cancelled.rawValue,
+    ]
+    for code in (-1210)...(-990) where !named.contains(code) {
+      stub.failure = URLError(URLError.Code(rawValue: code))
+      await #expect(throws: NotesAPIError.badResponse, "the code \(code)") {
+        try await stub.api().keyring()
+      }
     }
   }
 

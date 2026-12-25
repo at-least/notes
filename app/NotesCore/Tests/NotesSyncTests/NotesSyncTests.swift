@@ -149,6 +149,8 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
     "The server's password record is damaged. "
     + "Notes can't sync, lock, unlock or change a password until it is repaired."
   let server = "Notes couldn't sync. The server had a problem. It will try again."
+  let untrusted =
+    "Notes couldn't sync. The server's identity couldn't be verified. Notes will try again."
   let couldNot = "Notes couldn't sync. It will try again."
   let tooLarge = SyncStatus.failed("“Big” is too large to sync. Shorten it or split it.")
   let rejected = SyncStatus.failed("“Bad” couldn't sync. Copy its text into a new note.")
@@ -173,6 +175,8 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
     (.keyringUnusable(why: "a keyring of format 2"), big, .failed(keyring)),
     (.serverProblem, Refusals(), .retrying(server)),
     (.serverProblem, big, .retrying(server)),
+    (.untrustedServer, Refusals(), .failed(untrusted)),
+    (.untrustedServer, big, .failed(untrusted)),
     (.cantSync, Refusals(), .retrying(couldNot)),
     (.cantSync, big, .retrying(couldNot)),
     (
@@ -196,6 +200,8 @@ func theStatusOfASyncIsChosenByItsEndAndItsRefusals(
   (NotesAPIError.network, SyncEnd.offline),
   (.serverError(500), .serverProblem),
   (.badResponse, .serverProblem),
+  (.refusedAnswer(.tooLarge(most: 1, came: 2)), .serverProblem),
+  (.untrustedServer(code: -1202), .untrustedServer),
   (.badRequest, .cantSync),
   (.tooLarge, .cantSync),
   (.cancelled, .cantSync),
@@ -337,7 +343,10 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
   #expect(refusals == Refusals(rejected: bad))
 }
 
-@Test(arguments: [NotesAPIError.network, .serverError(500), .badResponse, .cancelled])
+@Test(arguments: [
+  NotesAPIError.network, .serverError(500), .badResponse, .cancelled,
+  .refusedAnswer(.tooLarge(most: 1, came: 2)), .untrustedServer(code: -1202),
+])
 func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
   #expect(
     Refusals(tooLarge: refused("Big"), rejected: refused("Bad")).refusing(error, refused("Third"))

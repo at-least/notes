@@ -33,6 +33,7 @@ enum SyncEnd: Error, Equatable {
   case keyringUnusable(why: String)
   case undecryptable(id: String, versions: SavedVersions, editedAt: Int)
   case otherForm
+  case untrustedServer
   /// The server was started since this run read its keyring, on another database it may be: what the run looked at says
   /// nothing of what the server has now.
   case serverStartedAgain
@@ -41,8 +42,10 @@ enum SyncEnd: Error, Equatable {
     switch error {
     case .network:
       self = .offline
-    case .serverError, .badResponse:
+    case .serverError, .badResponse, .refusedAnswer:
       self = .serverProblem
+    case .untrustedServer:
+      self = .untrustedServer
     case .otherForm:
       self = .otherForm
     case .badRequest, .tooLarge, .cancelled:
@@ -98,7 +101,8 @@ struct Refusals: Equatable {
       refused.tooLarge = refused.tooLarge ?? note
     case .badRequest:
       refused.rejected = refused.rejected ?? note
-    case .network, .serverError, .badResponse, .otherForm, .cancelled:
+    case .network, .serverError, .badResponse, .refusedAnswer, .untrustedServer, .otherForm,
+      .cancelled:
       return nil
     }
     return refused
@@ -135,6 +139,8 @@ extension SyncStatus {
       self = .failed(SyncMessages.keyringUnusable)
     case .otherForm:
       self = .failed(SyncMessages.otherForm)
+    case .untrustedServer:
+      self = .failed(SyncMessages.untrustedServer)
     case .serverProblem, .serverStartedAgain:
       self = .retrying(SyncMessages.serverProblem)
     case .cantSync:
@@ -159,6 +165,9 @@ enum SyncMessages {
     "The server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired."
   static let otherForm =
     "Notes couldn't sync. The server and this app are of different versions."
+
+  static let untrustedServer =
+    "Notes couldn't sync. The server's identity couldn't be verified. Notes will try again."
 
   static let couldNotSync = "Notes couldn't sync. It will try again."
   static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."

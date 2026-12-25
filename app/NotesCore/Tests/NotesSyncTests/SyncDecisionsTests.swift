@@ -421,7 +421,7 @@ func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) thr
   "{\"\(String(repeating: "a", count: 33))\":1}",
 ])
 func versionsOfAnotherFormAreRefused(json: String) throws {
-  #expect(throws: DecodingError.self) { try SavedVersions(json: json) }
+  #expect(throws: RefusedAnswer.self) { try SavedVersions(json: json) }
   #expect(throws: Never.self) {
     try SavedVersions(json: "{\"\(String(repeating: "a", count: 32))\":1}")
   }

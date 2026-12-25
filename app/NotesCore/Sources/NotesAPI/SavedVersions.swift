@@ -14,22 +14,34 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     self.numbers = numbers
   }
 
-  /// Of a JSON object of epochs and numbers from 1; it throws for any other.
+  /// Of a JSON object of epochs and numbers from 1; for any other it throws, naming the epoch or the number at fault.
   public init(from decoder: any Decoder) throws {
-    let container = try decoder.singleValueContainer()
-    numbers = try container.decode([String: Int].self)
-    guard numbers.allSatisfy({ epoch, number in Self.isEpoch(epoch) && number >= 1 }) else {
-      throw DecodingError.dataCorruptedError(
-        in: container,
-        debugDescription:
-          "an epoch is not 1 to 32 characters of a-z and 0-9, or a number is below 1")
+    let container = try decoder.container(keyedBy: Epoch.self)
+    let place = decoder.codingPath.last.map {
+      WireForm.name(of: $0, at: Array(decoder.codingPath.dropLast()))
     }
+    var numbers: [String: Int] = [:]
+    for key in container.allKeys {
+      let epoch = try WireForm.epoch(key.stringValue, in: "\(place ?? "versions"), a name in it,")
+      let field = "\(place ?? "versions").\(epoch)"
+      let wanted = "a whole number from 1"
+      guard let number = try? container.decode(Int.self, forKey: key) else {
+        throw RefusedAnswer.field(field, found: "no whole number", wanted: wanted)
+      }
+      guard number >= 1 else {
+        throw RefusedAnswer.field(field, found: String(number), wanted: wanted)
+      }
+      numbers[epoch] = number
+    }
+    self.numbers = numbers
   }
 
-  /// Whether `epoch` has the form of a start's of the server: 1 to 32 characters of a-z and 0-9.
-  static func isEpoch(_ epoch: String) -> Bool {
-    (1...32).contains(epoch.utf8.count)
-      && epoch.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
+  private struct Epoch: CodingKey {
+    let stringValue: String
+    let intValue: Int? = nil
+
+    init(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
   }
 
   public func encode(to encoder: any Encoder) throws {
@@ -79,11 +91,7 @@ extension KeyedDecodingContainer {
   }
 
   func decodeEpoch(forKey key: Key) throws -> String {
-    let epoch = try decode(String.self, forKey: key)
-    guard SavedVersions.isEpoch(epoch) else {
-      throw DecodingError.dataCorruptedError(
-        forKey: key, in: self, debugDescription: "an epoch is 1 to 32 characters of a-z and 0-9")
-    }
-    return epoch
+    try WireForm.epoch(
+      decode(String.self, forKey: key), in: WireForm.name(of: key, at: codingPath))
   }
 }

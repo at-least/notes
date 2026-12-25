@@ -236,6 +236,9 @@ struct DecisionsTests {
   @Test
   func aReadThatFailedSaysTheServerIsOutOfReachOrOfAnotherFormAndAnyOtherFailureSaysNothing() {
     #expect(Decisions.missingRecord(readFailed: NotesAPIError.network) == .unreachable)
+    #expect(
+      Decisions.missingRecord(readFailed: NotesAPIError.untrustedServer(code: -1202))
+        == .unreachable)
     #expect(Decisions.missingRecord(readFailed: NotesAPIError.otherForm) == .otherForm)
     #expect(
       Decisions.missingRecord(readFailed: NotesAPIError.serverError(500)) == .sayingNothing

@@ -22,6 +22,8 @@ enum LocalStoreError: Error, Equatable, CustomStringConvertible, LocalizedError 
   case noRevisionCounter
   /// A page's write was decided on a note that its own transaction does not find: on none, or one of another revision or base.
   case pageWriteFoundNoNote(id: String)
+  /// `why` says what the column held.
+  case damagedBase(id: String, why: String)
 
   var description: String {
     switch self {
@@ -31,6 +33,8 @@ enum LocalStoreError: Error, Equatable, CustomStringConvertible, LocalizedError 
       "sync_state holds no \"\(revisionKey)\", which is written as the store file is made"
     case .pageWriteFoundNoNote(let id):
       "the page's write to note \(id) found no such row, though it was decided on the note as the same transaction read it: nothing of the page is written; look at what decided it (SyncDecisions.pullWrites)"
+    case .damagedBase(let id, let why):
+      "the table notes of the store file is damaged in the column base of note \(id): \(why); what it held cannot be known, so look at what wrote it (LocalStore)"
     }
   }
 
@@ -467,13 +471,23 @@ public final class LocalStore: Sendable {
 private func readNote(_ row: SQLiteRow) throws -> StoredNote {
   let deleted: Int = try row["deleted"]
   let sent: String = try row["sent"]
+  let id: String = try row["id"]
   return StoredNote(
-    id: try row["id"], body: deleted == 1 ? .deleted : .living(try readContent(row)),
+    id: id, body: deleted == 1 ? .deleted : .living(try readContent(row)),
     updatedAt: try row["edited_at"],
-    base: try SavedVersions(json: try row["base"]), waiting: try readWaiting(row),
+    base: try readBase(row, of: id), waiting: try readWaiting(row),
     sent: try JSONDecoder().decode([SentHash].self, from: Data(sent.utf8)),
     typedCopy: try row["typed_copy"],
     revision: try row["revision"])
+}
+
+private func readBase(_ row: SQLiteRow, of id: String) throws -> SavedVersions {
+  let base: String = try row["base"]
+  do {
+    return try SavedVersions(json: base)
+  } catch {
+    throw LocalStoreError.damagedBase(id: id, why: String(describing: error))
+  }
 }
 
 /// Of a living note's row.

@@ -32,8 +32,8 @@
     public static let pageSize = 500
     public static let pageBytes = 1 << 20
 
-    /// The server's own bound of a request's body.
-    private static let mostBytesOfABody = 4 << 20
+    /// The server's own bound of a request's body (`maxBodyBytes` in its Server.swift).
+    public static let mostBytesOfABody = 4 << 20
 
     public private(set) var notes: [String: Row] = [:]
     private var keyringVersion = 0
