@@ -231,10 +231,10 @@ private struct AttentionRow: View {
   var body: some View {
     HStack {
       Text(words).foregroundStyle(line.isError ? Color.red : Color.secondary)
-      if line == .serverWithoutTheNotes || model.undoOffer != nil {
+      if line.offersToUseThisServer || model.undoOffer != nil {
         Spacer()
       }
-      if line == .serverWithoutTheNotes {
+      if line.offersToUseThisServer {
         Button {
           model.askToUseThisServer()
         } label: {
@@ -278,6 +278,9 @@ private struct AttentionRow: View {
       return message
     case .serverWithoutTheNotes:
       return Message.serverWithoutTheNotes.text
+    case .serverWithoutTheNotesAndChangeFailed(let why):
+      return Message.serverWithoutTheNotes.text + " "
+        + Message.changeDidNotFinish(because: why).text
     case .storeFailure(let failure):
       return failure.text
     case .changeNotFinished:

@@ -84,6 +84,9 @@ enum Message: Equatable, Sendable {
       return "Notes changed the password."
     case .changeDidNotFinish(.couldNotChangePassword):
       return Message.couldNotChangePassword.text
+    case .changeDidNotFinish(.serverWithoutTheNotes):
+      // The server's own line says why, as long as it is so
+      return "The password change didn't finish."
     case .changeDidNotFinish(because: let why):
       return "The password change didn't finish. " + why.text
     case .couldNotLock:
@@ -564,13 +567,15 @@ struct UndoOffer: Equatable {
 enum StoreRefusal: Equatable {
   case create
   case delete
+  /// Of an empty note, which is deleted as it is left and as the notes screen is entered, with no press of Delete.
+  case discard
   case read
 
   var message: Message {
     switch self {
     case .create:
       return .couldNotCreate
-    case .delete:
+    case .delete, .discard:
       return .couldNotDelete
     case .read:
       return .couldNotRead
@@ -581,11 +586,13 @@ enum StoreRefusal: Equatable {
 enum AttentionLine: Equatable {
   /// A delete left its note, which holds another content than the screen showed.
   case changedBeforeDelete
+  /// With the button "Use This Server…".
+  case serverWithoutTheNotes
+  /// The same, and behind its words that a password change failed whose form was gone by then.
+  case serverWithoutTheNotesAndChangeFailed(Message)
   /// A password change failed whose form was gone by then.
   case changeFailed(Message)
   case sync(String, needsAction: Bool)
-  /// With the button "Use This Server…".
-  case serverWithoutTheNotes
   case storeFailure(Message)
   case changeNotFinished
   case leftNotes(updatedAt: [Int])
@@ -605,7 +612,12 @@ enum AttentionLine: Equatable {
       return
     }
     if case .failed(let why) = unseenChangeEnd {
-      self = .changeFailed(why)
+      self =
+        if case .serverWithoutTheNotes = status {
+          .serverWithoutTheNotesAndChangeFailed(why)
+        } else {
+          .changeFailed(why)
+        }
       return
     }
     switch status {
@@ -636,11 +648,22 @@ enum AttentionLine: Equatable {
     }
   }
 
+  var offersToUseThisServer: Bool {
+    switch self {
+    case .serverWithoutTheNotes, .serverWithoutTheNotesAndChangeFailed:
+      return true
+    case .changedBeforeDelete, .changeFailed, .sync, .storeFailure, .changeNotFinished, .leftNotes,
+      .passwordChanged, .undoOffer:
+      return false
+    }
+  }
+
   var isError: Bool {
     switch self {
     case .sync(_, let needsAction):
       return needsAction
-    case .changedBeforeDelete, .changeFailed, .serverWithoutTheNotes, .storeFailure, .leftNotes:
+    case .changedBeforeDelete, .serverWithoutTheNotes, .serverWithoutTheNotesAndChangeFailed,
+      .changeFailed, .storeFailure, .leftNotes:
       return true
     case .changeNotFinished, .passwordChanged, .undoOffer:
       return false
@@ -671,8 +694,8 @@ struct ChangeForm: Equatable {
   var isShown = false
   var isWorking = false
   var failure: Message?
-  /// Of the last change, where it ended with the form gone: it stands until another note is selected or the form is
-  /// opened again.
+  /// Of the last change, where it ended with the form gone: it stands until the next press that a list's sentence ends
+  /// with (`Session.endWhatThePressesBeforeLeftSaid`), or the form is opened again.
   var unseenEnd: UnseenChangeEnd?
 }
 
@@ -799,7 +822,6 @@ struct Session {
 
   mutating func select(_ id: String?) {
     selected = id.map { Selected(id: $0) }
-    change.unseenEnd = nil
   }
 
   @MainActor
@@ -918,7 +940,7 @@ struct Session {
 
   @MainActor
   mutating func pressDelete(of note: Note) -> UUID {
-    changedBeforeDelete = nil
+    endWhatThePressesBeforeLeftSaid()
     let press = PressedDelete(noteID: note.id, shown: shown(of: note), password: password)
     pressedDeletes.append(press)
     return press.token
@@ -993,8 +1015,11 @@ struct Session {
     changedBeforeDelete = note.id
   }
 
-  mutating func endChangedBeforeDelete(notOf selected: String? = nil) {
+  /// A delete, an Undo, a New Note or a selection is pressed: the list's line is for its answer now, and no longer for that
+  /// of a delete that left its note, but where that is the note selected, nor for the end of a password change.
+  mutating func endWhatThePressesBeforeLeftSaid(selecting selected: String? = nil) {
     if changedBeforeDelete != selected { changedBeforeDelete = nil }
+    change.unseenEnd = nil
   }
 
   /// Takes the list a read gave. It was read after every edit the store took, so each such typing ends, whatever its
@@ -1006,6 +1031,10 @@ struct Session {
     typing = typing.filter { $0.value.isRefused || $0.value.run.waiting > 0 }
     deletedHere.subtract(ids)
     if let left = changedBeforeDelete, !ids.contains(left) { changedBeforeDelete = nil }
+    if !notDiscarded.isEmpty {
+      notDiscarded.formIntersection(rows.filter { $0.text == "" }.map(\.id))
+      if notDiscarded.isEmpty { endRefusal(of: .discard) }
+    }
   }
 
   /// The screen says under the selected note, or in its prompt, that another device locked it or changed its lock: that
@@ -1133,13 +1162,24 @@ struct Session {
   /// What the store refused and has not taken since, each kind once, the newest last.
   private(set) var storeRefusals: [StoreRefusal] = []
 
+  /// The empty notes whose discard the store refused since one landed. Once none of them is there and empty, by a delete, a
+  /// key typed or a sync, nothing is left to discard and its sentence ends as by a discard that lands.
+  private var notDiscarded: Set<String> = []
+
   mutating func refuse(_ attempt: StoreRefusal) {
     endRefusal(of: attempt)
     storeRefusals.append(attempt)
   }
 
+  mutating func refuseDiscard(of id: String) {
+    let before = notDiscarded
+    refuse(.discard)
+    notDiscarded = before.union([id])
+  }
+
   mutating func endRefusal(of attempt: StoreRefusal) {
     storeRefusals.removeAll { $0 == attempt }
+    if attempt == .discard { notDiscarded = [] }
   }
 
   var status: SyncStatus = .idle
@@ -1618,11 +1658,12 @@ final class AppModel {
   private func enterNotes(password: String?) async {
     let generation = routeGeneration
     var rows: [Note] = []
-    var refused: [(attempt: StoreRefusal, error: any Error)] = []
+    var refusedRead: (any Error)?
+    var refusedDiscards: [(id: String, error: any Error)] = []
     do {
       rows = try await store.notes()
     } catch {
-      refused.append((.read, error))
+      refusedRead = error
     }
     var shown: [Note] = []
     var discarded = false
@@ -1635,13 +1676,14 @@ final class AppModel {
         }
       } catch {
         shown.append(note)
-        refused.append((.delete, error))
+        refusedDiscards.append((note.id, error))
       }
     }
     guard generation == routeGeneration else { return }
     enter(.notes(Session(password: password, notes: shown)))
-    for refusal in refused {
-      recordRefusal(refusal.attempt, refusal.error, routeGeneration)
+    if let refusedRead { recordRefusal(.read, refusedRead, routeGeneration) }
+    for refused in refusedDiscards {
+      recordRefusedDiscard(of: refused.id, refused.error, routeGeneration)
     }
     if discarded {
       scheduleSync(routeGeneration)
@@ -2015,6 +2057,7 @@ final class AppModel {
     if !kept.movesItsOwnNotesAlone { haveNotesMoved = true }
     land(generation) { session in
       session.keptCommit = nil
+      if session.change.unseenEnd == .failed(.changeNotFinished) { session.change.unseenEnd = nil }
       session.adopt(written, movedBy: kept.notes)
       if written.contains(where: { $0.id == session.selected?.id }) {
         session.endTheLastOpensSentence()
@@ -2160,7 +2203,7 @@ final class AppModel {
     let left = session.selected?.id
     land(generation) { session in
       session.select(id)
-      session.endChangedBeforeDelete(notOf: id)
+      session.endWhatThePressesBeforeLeftSaid(selecting: id)
       if let left { session.dropRefusedTypingIfLeft(of: left) }
       if case .refused(let refused, _) = session.seal, refused == left {
         session.seal = nil
@@ -2181,7 +2224,7 @@ final class AppModel {
     let generation = routeGeneration
     land(generation) { session in
       session.search = ""
-      session.endChangedBeforeDelete()
+      session.endWhatThePressesBeforeLeftSaid()
     }
     if let open = selectedNote, open.text == "" {
       land(generation) { session in
@@ -2211,6 +2254,11 @@ final class AppModel {
     land(generation) { $0.refuse(attempt) }
   }
 
+  private func recordRefusedDiscard(of id: String, _ error: any Error, _ generation: UInt) {
+    logRefusal(.discard, error)
+    land(generation) { $0.refuseDiscard(of: id) }
+  }
+
   private func logRefusal(_ attempt: StoreRefusal, _ error: any Error) {
     storeLog.error(
       "the store refused the \(String(describing: attempt), privacy: .public): \(String(describing: error), privacy: .public)"
@@ -2224,9 +2272,11 @@ final class AppModel {
   /// True when an empty note was discarded.
   private func discard(_ id: String, _ generation: UInt) async -> Bool {
     do {
-      return try await store.discardEmptyNote(id: id, now: now())
+      guard try await store.discardEmptyNote(id: id, now: now()) else { return false }
+      endRefusal(of: .discard, generation)
+      return true
     } catch {
-      recordRefusal(.delete, error, generation)
+      recordRefusedDiscard(of: id, error, generation)
       return false
     }
   }
@@ -3231,7 +3281,7 @@ final class AppModel {
     guard let offer = session?.undoOffer else { return }
     land(routeGeneration) { session in
       session.undoOffer = nil
-      session.endChangedBeforeDelete()
+      session.endWhatThePressesBeforeLeftSaid()
     }
     act { await self.undo(offer) }
   }
@@ -3479,6 +3529,8 @@ final class AppModel {
       session.serverSwitch = nil
       session.status = .idle
       session.endTheSentenceOfAServerWithoutTheNotes()
+      // Of the other server's password, which is no longer this device's
+      session.change.unseenEnd = nil
       session.keptCommit?.movesItsOwnNotesAlone = true
     }
     await syncNow()

@@ -428,7 +428,7 @@ struct DecisionsTests {
 
   @Test(arguments: [
     (StoreRefusal.create, Message.couldNotCreate), (.delete, .couldNotDelete),
-    (.read, .couldNotRead),
+    (.discard, .couldNotDelete), (.read, .couldNotRead),
   ])
   func aStoreRefusalsSentenceFollowsItsKind(refusal: StoreRefusal, message: Message) {
     #expect(refusal.message == message)
@@ -438,6 +438,7 @@ struct DecisionsTests {
     ([StoreRefusal.delete, .create, .read], true, false, Message.couldNotUndo as Message?),
     ([.delete, .create, .read], false, false, .couldNotCreate),
     ([.create, .delete, .read], false, true, .couldNotDelete),
+    ([.create, .discard, .read], false, false, .couldNotDelete),
     ([.read], false, false, .couldNotRead),
     ([.read], false, true, nil), ([], false, false, nil),
   ])
@@ -545,6 +546,14 @@ struct DecisionsTests {
       .changeFailed(.noConnection)
     ),
     (
+      false, .failed(.noConnection), .serverWithoutTheNotes(.noKeyring), .couldNotDelete, true, [7],
+      true, .serverWithoutTheNotesAndChangeFailed(.noConnection)
+    ),
+    (
+      false, .finished, .serverWithoutTheNotes(.noKeyring), nil, false, [], false,
+      .serverWithoutTheNotes
+    ),
+    (
       false, .finished, .retrying("later"), nil, false, [], false,
       .sync("later", needsAction: false)
     ),
@@ -573,6 +582,7 @@ struct DecisionsTests {
     #expect(AttentionLine.sync("stopped", needsAction: true).isError)
     #expect(AttentionLine.changedBeforeDelete.isError)
     #expect(AttentionLine.serverWithoutTheNotes.isError)
+    #expect(AttentionLine.serverWithoutTheNotesAndChangeFailed(.wrongPassword).isError)
     #expect(AttentionLine.changeFailed(.wrongPassword).isError)
     #expect(!AttentionLine.passwordChanged.isError)
     #expect(AttentionLine.storeFailure(.couldNotRead).isError)
@@ -581,6 +591,15 @@ struct DecisionsTests {
     #expect(
       !AttentionLine.changeNotFinished.isError, "a kept commit lands with no action of the user's")
     #expect(!AttentionLine.undoOffer.isError)
+  }
+
+  @Test func theButtonThatUsesThisServerIsAtEachLineOfAServerWithoutTheNotesAndAtNoOther() {
+    #expect(AttentionLine.serverWithoutTheNotes.offersToUseThisServer)
+    #expect(
+      AttentionLine.serverWithoutTheNotesAndChangeFailed(.serverWithoutTheNotes)
+        .offersToUseThisServer)
+    #expect(!AttentionLine.changeFailed(.serverWithoutTheNotes).offersToUseThisServer)
+    #expect(!AttentionLine.sync("stopped", needsAction: true).offersToUseThisServer)
   }
 
   @Test func theChangePasswordPaneHoldsTheFormOnlyWhileTheNotesScreenStands() {

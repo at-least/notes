@@ -2414,6 +2414,118 @@ struct AppModelTests {
     #expect(model.changeForm?.failure == nil, "a failure stood at the form's next opening")
   }
 
+  /// A change that ends with its form gone, as the Mac's window can be closed while it runs. It is held at its first read
+  /// of the keyring until then.
+  private func changeUnseen(_ model: AppModel, current: String, new: String) async throws {
+    await line.holdNextKeyringRead()
+    model.openChangeForm()
+    let attempt = Task { await model.changePassword(current: current, new: new) }
+    try await waitUntil("the change at its read") { await line.heldReadCount > 0 }
+    model.closeChangeForm()
+    await line.releaseHeldRead()
+    await attempt.value
+  }
+
+  enum PressAfterAnUnseenChange: CaseIterable {
+    case delete
+    case undo
+    case newNote
+  }
+
+  @Test(arguments: PressAfterAnUnseenChange.allCases)
+  func thePressAfterAChangeThatFailedUnseenEndsItsSentenceAndIsAnsweredInItsPlace(
+    _ press: PressAfterAnUnseenChange
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "kept")
+    if press == .undo { await delete(try #require(model.selectedNote), of: model) }
+    try await changeUnseen(model, current: "typo", new: "pw2")
+    #expect(model.attentionLine == .changeFailed(.wrongPassword))
+
+    try await refuseWrites()
+    let refused: Message
+    switch press {
+    case .delete:
+      await delete(try #require(model.notes.first { $0.id == id }), of: model)
+      refused = .couldNotDelete
+    case .undo:
+      model.undoDelete()
+      await model.settled()
+      refused = .couldNotUndo
+    case .newNote:
+      await model.openNewNote()
+      refused = .couldNotCreate
+    }
+    #expect(model.attentionLine == .storeFailure(refused), "the press is answered unsaid")
+  }
+
+  @Test
+  func aKeyTypedAfterAChangeThatFailedUnseenLeavesItsSentence() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "kept")
+    try await changeUnseen(model, current: "typo", new: "pw2")
+    try await edit("kept, typed on", into: id, of: model)
+    #expect(model.attentionLine == .changeFailed(.wrongPassword))
+  }
+
+  /// The change before it moved the server's password and not this device's notes, and this one found the store refusing
+  /// them still.
+  @Test
+  func theSentenceOfAnUnseenChangeOverNotesThatWaitToBeMovedEndsAsASyncMovesThem() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    try await refuseWrites()
+    await change(model, current: "pw", new: "pw2")
+    try #require(model.hasPendingCommit)
+    model.openChangeForm()
+    let release = holdTheActs(of: model)
+    let attempt = Task { await model.changePassword(current: "pw2", new: "pw3") }
+    try await waitUntil("the change's start") { model.changeForm?.isWorking == true }
+    model.closeChangeForm()
+    release()
+    await attempt.value
+    #expect(model.attentionLine == .changeFailed(.changeNotFinished))
+
+    try await allowWrites()
+    await model.syncNow()
+    try #require(!model.hasPendingCommit)
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
+    #expect(model.attentionLine == nil, "the notes are moved and the line says that they are not")
+  }
+
+  /// The server's line has the button for it, and stands as long as the server is so.
+  @Test(arguments: [false, true])
+  func aChangeThatFailedUnseenOnAServerWithoutTheNotesIsSaidBehindTheServersOwnLine(isUsed: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    _ = try await noted(model, "kept")
+    await model.syncNow()
+    let own = await api.copy()
+    try await api.empty()
+    try await changeUnseen(model, current: "pw", new: "pw2")
+    try await waitUntil("the sync the change's end began") {
+      model.attentionLine == .serverWithoutTheNotesAndChangeFailed(.serverWithoutTheNotes)
+    }
+
+    if isUsed {
+      model.askToUseThisServer()
+      model.continueToUseThisServer(.noKeyring)
+      await model.useThisServer(password: "new")
+      #expect(model.attentionLine == nil, "the change was of the other server's password")
+    } else {
+      try await api.restore(own)
+      await model.syncNow()
+      #expect(model.attentionLine == .changeFailed(.serverWithoutTheNotes))
+    }
+  }
+
   @Test
   func aChangeThatFinishesOnceItsFormIsClosedSaysSoBelowTheListUntilTheFormOpensAgain()
     async throws
@@ -8843,8 +8955,71 @@ struct AppModelTests {
 
     model.select(nil)
     await model.settled()
-    #expect(model.storeFailures.last == .delete, "a discard the store refused said nothing")
+    #expect(model.storeFailures.last == .discard, "a discard the store refused said nothing")
     #expect(model.attentionLine == .storeFailure(Message.couldNotDelete))
+  }
+
+  enum NothingLeftToDiscard: CaseIterable {
+    case byADiscardThatLands
+    case byTheDiscardOfAnotherEmptyNote
+    case byADelete
+    case byAKey
+  }
+
+  @Test(arguments: NothingLeftToDiscard.allCases)
+  func aRefusedDiscardsSentenceStandsUntilADiscardLandsOrNothingIsLeftToDiscard(
+    _ ended: NothingLeftToDiscard
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    await model.openNewNote()
+    let empty = try #require(model.selectedNoteID)
+    try await refuseWrites()
+    model.select(other)
+    await model.settled()
+    try await allowWrites()
+    model.select(nil)
+    await model.settled()
+    #expect(
+      model.attentionLine == .storeFailure(.couldNotDelete),
+      "a note with a text was left, and the empty one is there still")
+
+    switch ended {
+    case .byADiscardThatLands:
+      model.select(empty)
+      model.select(nil)
+    case .byTheDiscardOfAnotherEmptyNote:
+      model.select(other)
+      await model.openNewNote()
+      try #require(model.selectedNoteID != empty)
+      model.select(nil)
+    case .byADelete:
+      model.pressDelete(try #require(model.notes.first { $0.id == empty }))
+    case .byAKey:
+      model.select(empty)
+      await model.settled()
+      try type("typed", into: empty, of: model)
+    }
+    await model.settled()
+    #expect(model.storeFailures == [], "the sentence outlived what it is said of")
+  }
+
+  @Test
+  func aRefusedDeletesSentenceAndARefusedDiscardsEachEndByTheirOwn() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "kept")
+    await model.openNewNote()
+    try await refuseWrites()
+    await delete(try #require(model.notes.first { $0.id == id }), of: model)
+    model.select(id)
+    await model.settled()
+    #expect(model.storeFailures == [.delete, .discard])
+
+    try await allowWrites()
+    await delete(try #require(model.notes.first { $0.id == id }), of: model)
+    #expect(model.storeFailures == [.discard], "a delete that landed ended a discard's sentence")
   }
 
   @Test
@@ -9272,6 +9447,10 @@ struct AppModelTests {
     (
       Message.changeDidNotFinish(because: .wrongPassword),
       "The password change didn't finish. That password is incorrect. Try again."
+    ),
+    (
+      Message.changeDidNotFinish(because: .serverWithoutTheNotes),
+      "The password change didn't finish."
     ),
   ])
   func theScreensSentencesAreByteExact(message: Message, sentence: String) {

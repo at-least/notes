@@ -768,37 +768,36 @@ undo the delete. Try again.") says it in the attention line instead, where it ha
 open note, or in the attention line when none is open. A refused read that a later one overtook says nothing, as the
 later one says how the list stands. The kinds stand beside each other, and each ends with the next attempt of its own
 kind that lands (an edit's also when its note is left, an undo's also when its offer ends; a delete whose note is gone
-already, or that leaves it for another device's change, has landed too). Only the sync trigger waits 2 s. Deleting a
-note whose `base` and `sent` are both empty removes the local row; any other becomes a tombstone (`deleted = 1`, no
-content), as a put that got no answer may have made the note on the server.
-A delete takes the content that the screen showed as it was pressed, and none that the screen did not show: the press
-keeps it by its digest, `deleteNote` is given what the store holds where that is it, and a row that holds another by its
-transaction stays as it is. The screen shows the row's, and
-the attention line (Status) says "This note was changed on another device. To delete it anyway, delete it again." The
-next delete is one of what is shown then, so a change that arrives between the two asks once more. A sync that brought
-the same content on other versions or with another edit time changed nothing. What this device wrote or sealed since the
-press is its own (`PressedDelete`), and what was typed here and is not written yet goes with the note. Where the note
-stays, an edit that the store refused gives way to its text, and the log says so, and one typed since the press goes on
-and ends the sentence.
-Of a note that is behind a lock the screen shows no text, and a sync or a Lock press can have put another one under that
-lock since the last one was shown, with the list's date alone as its sign. So the session keeps what the screen showed
-last of each such note, from the lock that hid it on (`shownBehindLock`, digests alone, as a text can be long), and a
-delete takes that alone, wherever it is pressed; it keeps it of a deleted note too, which another device's edit can
-bring back behind a lock. The record ends as the note's text is on the screen again. Where the screen says that another
-device locked or changed the note, by a prompt that comes with that lock, by the sentence of a Lock press or by that of
-a delete, the lock that it says it of is what was shown, and one that comes behind it is not. A note whose text the
-screen has not shown in this session has no record, and is deleted as the list has it. Another device's lock of the text
-that was shown last is the same note: the password that the session held at the press opens it to that text, between the
-act that found the lock and the one that deletes. What this device writes between the two is its own: a password change
-moves the lock, and an edit goes with the note that is deleted, or on with the one that stays, with no sentence. A lock
-that the password does not open is another content, as nothing here says what it holds.
-`deleteNote` deletes a living row alone and returns what it took, one value that `restore` alone takes: a delete of a
-row already deleted here (a tombstone waiting to upload) writes nothing, says nothing and offers no undo. The undo
-writes the content, the date, `base`, `sent` and `typed_copy` as they were, waiting as `edited`, where there is no row
-or a tombstone.
-Where the note is there again by then (another device's edit met the delete, and a pull brought it), that one stands,
-and what the delete took becomes a conflict copy, a locked one for a locked note, unless the note holds the same: the
-versions do not say whether it was made from the text that was deleted.
+already, or that leaves it for another device's change, has landed too). The discard of an empty note is a kind of its
+own, which nobody pressed for: refused, it says the delete's sentence, until a discard lands or none of the notes it was
+refused of is there and empty. Only the sync trigger waits 2 s. Deleting a note whose `base` and `sent` are both empty
+removes the local row; any other becomes a tombstone (`deleted = 1`, no content), as a put that got no answer may have
+made the note on the server. A delete takes the content that the screen showed as it was pressed, and none that the
+screen did not show: the press keeps it by its digest, `deleteNote` is given what the store holds where that is it, and
+a row that holds another by its transaction stays as it is. The screen shows the row's, and the attention line (Status)
+says "This note was changed on another device. To delete it anyway, delete it again." The next delete is one of what is
+shown then, so a change that arrives between the two asks once more. A sync that brought the same content on other
+versions or with another edit time changed nothing. What this device wrote or sealed since the press is its own
+(`PressedDelete`), and what was typed here and is not written yet goes with the note. Where the note stays, an edit that
+the store refused gives way to its text, and the log says so, and one typed since the press goes on and ends the
+sentence. Of a note that is behind a lock the screen shows no text, and a sync or a Lock press can have put another one
+under that lock since the last one was shown, with the list's date alone as its sign. So the session keeps what the
+screen showed last of each such note, from the lock that hid it on (`shownBehindLock`, digests alone, as a text can be
+long), and a delete takes that alone, wherever it is pressed; it keeps it of a deleted note too, which another device's
+edit can bring back behind a lock. The record ends as the note's text is on the screen again. Where the screen says that
+another device locked or changed the note, by a prompt that comes with that lock, by the sentence of a Lock press or by
+that of a delete, the lock that it says it of is what was shown, and one that comes behind it is not. A note whose text
+the screen has not shown in this session has no record, and is deleted as the list has it. Another device's lock of the
+text that was shown last is the same note: the password that the session held at the press opens it to that text,
+between the act that found the lock and the one that deletes. What this device writes between the two is its own: a
+password change moves the lock, and an edit goes with the note that is deleted, or on with the one that stays, with no
+sentence. A lock that the password does not open is another content, as nothing here says what it holds. `deleteNote`
+deletes a living row alone and returns what it took, one value that `restore` alone takes: a delete of a row already
+deleted here (a tombstone waiting to upload) writes nothing, says nothing and offers no undo. The undo writes the
+content, the date, `base`, `sent` and `typed_copy` as they were, waiting as `edited`, where there is no row or a
+tombstone. Where the note is there again by then (another device's edit met the delete, and a pull brought it), that one
+stands, and what the delete took becomes a conflict copy, a locked one for a locked note, unless the note holds the
+same: the versions do not say whether it was made from the text that was deleted.
 
 **Guarded writes**: what an answer to a put makes of a note is written by `UPDATE … WHERE id = ? AND revision = ?`, with
 the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the next sync
@@ -965,25 +964,27 @@ offered: it would duplicate the automatic triggers and has no gesture on macOS.
 the first of these that stands: the sentence of a note that a delete left (Editing; red, the answer to the last press,
 until the next delete, Undo or New Note is pressed, the note is typed into or gone, or another one is selected; its note
 stays in the list whatever the search says, and an open note has the sentence under it only as its own), that a password
-change failed whose form was closed by then, and why (red; until another note is selected or the form is opened again;
-that the server does not have the notes is said by the server's own line below), a sync
-failure's message (red where the user must act or the sync stopped, secondary where the next sync heals it), that of a
-server without this device's notes among them, red, with "Use This Server…" at the row's trailing edge (Flows), the
-store's refusal of a create, delete or undo, or of a read while no note is open (red; `Decisions.refusalSaidFirst` says
-which of several is said: a refused restore's sentence stands where "Note deleted." stood, ahead of any other, with the
-button and as long as it: until the next Undo or delete; then the newest of a create's and a delete's; a read's last), a
-kept commit's sentence (Crypto, Change Password; secondary: it lands with no action of the user's), the sentence naming
-the locked notes a password change left on the old password (red; it names each locked note in the list whose blob has
-the wrap of a left one: what is typed into it, a conflict copy of it and an undone delete keep the wrap, and a move to
-another password, here or on another device, makes another; so a delete, an undo and a pull change it with no action of
-their own; a change that fails leaves it, a relaunch and the move to another server end it, and it yields to every line
-above), "Notes changed the password." where the form of a change that left none was closed by then (secondary, and as
-long as the failed one's), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer
-stands, the Undo button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a
-delete's five seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left
-and right with the search field. On a compact width, where the open note covers the list, the same row stands under the
-open note while that shows no lock failure and no store refusal; a regular width has the list's row alone. A healthy
-sync, an offline device and a note waiting to sync show nothing; they resolve on their own.
+change failed whose form was closed by then, "The password change didn't finish." and why (red; until the next delete,
+Undo or New Note is pressed, another note is selected or the form is opened again; that the locked notes here wait to be
+moved, only until they are; on a server without this device's notes it stands behind that one's sentence in the same
+row, with its button, and has no why of its own where that is it), a sync failure's message (red where the user must act
+or the sync stopped, secondary where the next sync heals it), that of a server without this device's notes among them,
+red, with "Use This Server…" at the row's trailing edge (Flows), the store's refusal of a create, delete or undo, or of
+a read while no note is open (red; `Decisions.refusalSaidFirst` says which of several is said: a refused restore's
+sentence stands where "Note deleted." stood, ahead of any other, with the button and as long as it: until the next Undo
+or delete; then the newest of a create's and a delete's; a read's last), a kept commit's sentence (Crypto, Change
+Password; secondary: it lands with no action of the user's), the sentence naming the locked notes a password change left
+on the old password (red; it names each locked note in the list whose blob has the wrap of a left one: what is typed
+into it, a conflict copy of it and an undone delete keep the wrap, and a move to another password, here or on another
+device, makes another; so a delete, an undo and a pull change it with no action of their own; a change that fails leaves
+it, a relaunch and the move to another server end it, and it yields to every line above), "Notes changed the password."
+where the form of a change that left none was closed by then (secondary, and as long as the failed one's), and — for the
+five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo button sits at the row's
+trailing edge whatever the words: a sync message that stays up never takes a delete's five seconds back with it. On
+iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with the search field. On a
+compact width, where the open note covers the list, the same row stands under the open note while that shows no lock
+failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline device and a note
+waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
