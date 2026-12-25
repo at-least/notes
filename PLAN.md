@@ -987,7 +987,8 @@ alone. A healthy sync, an offline device and a note waiting to sync show nothing
   the next Undo or delete, as its sentence says to try again — a locked note
   like any other, whether the session holds a copy open or not (the delete closes the copy); the Undo brings it back
   (Editing) and selects it at once when the delete had cleared the selection: a locked one shows its locked state, the
-  prompt or the automatic open, with no wait for a sync) and a
+  prompt or the automatic open, with no wait for a sync; on macOS a delete of the open note selects the note that stands
+  at its place then, but none where the search had hidden the deleted one, and leaves a note chosen meanwhile) and a
   plain-text Markdown editor with a Preview toggle that every change of the selection, and New Note, turns back to the
   editor. An empty list says "No Notes" on the list's background, not in a row. Change Password is one form that closes
   when a change finishes, with one entry point on iPhone, the list's toolbar (a key glyph, "Change Password"; a gear

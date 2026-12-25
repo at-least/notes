@@ -438,6 +438,7 @@ struct DecisionsTests {
     ("b", ["a", "b", "c"], "b" as String?, "c"), ("a", ["a", "b", "c"], "a", "b"),
     ("c", ["a", "b", "c"], "c", "b"),
     ("a", ["a"], "a", nil), ("x", ["x", "y"], "x", "y"), ("b", ["a", "b", "c"], nil, nil),
+    ("hidden by the search", ["a", "b"], "hidden by the search", nil),
     ("b", ["a", "b", "c"], "a", nil),
   ])
   func deletingTheSelectedNoteSelectsTheNoteNowAtItsPlace(

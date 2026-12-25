@@ -473,7 +473,8 @@ enum Decisions {
     guard selectedID == deletedID else { return nil }
     let remaining = visible.filter { $0 != deletedID }
     guard !remaining.isEmpty else { return nil }
-    let index = visible.firstIndex { $0 == deletedID } ?? 0
+    // A search hides it: no row stood at its place
+    guard let index = visible.firstIndex(of: deletedID) else { return nil }
     return remaining[min(index, remaining.count - 1)]
   }
 }

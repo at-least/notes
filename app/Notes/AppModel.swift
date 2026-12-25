@@ -3067,7 +3067,8 @@ final class AppModel {
     land(generation) { $0.closeCopy(row.id) }
     await readList(generation)
     await setUpDetail(generation)
-    if clearedSelection, generation == routeGeneration {
+    // The person can have chosen a note, or left this one, as the list was read
+    if clearedSelection, generation == routeGeneration, selectedNoteID == row.id {
       select(neighbor)
     }
     scheduleSync(generation)

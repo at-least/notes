@@ -4823,6 +4823,40 @@ struct AppModelTests {
     #expect(try await sealedText(id) == "secretㄓㄨ")
   }
 
+  /// The delete has read what is selected, and reads the list before it selects the neighbour.
+  @Test(arguments: [Idiom.mac, .phone])
+  func aNoteChosenWhileADeleteReadsTheListStaysChosenAndTakesWhatIsTyped(idiom: Idiom) async throws
+  {
+    defer { keychain.delete() }
+    _ = try await noted(try await launched(), "chosen meanwhile")
+    let model = try await relaunched(idiom: idiom)
+    let chosen = try #require(model.notes.first?.id)
+    for text in ["the neighbour", "deleted"] {
+      await theNextMillisecond()
+      _ = try await noted(model, text)
+    }
+    let deleted = try #require(model.selectedNoteID)
+    time.asTheNextWaitIsAskedFor = { model.select(chosen) }
+
+    await delete(try #require(model.selectedNote), of: model)
+    try #require(try await stored(deleted) == nil)
+    #expect(model.selectedNoteID == chosen, "the delete took the selection made meanwhile")
+    try await edit("chosen meanwhile, typed on", into: chosen, of: model)
+    #expect(try await stored(chosen)?.text == "chosen meanwhile, typed on")
+  }
+
+  @Test
+  func aDeleteOfANoteThatTheSearchHidesSelectsNoOther() async throws {
+    defer { keychain.delete() }
+    _ = try await noted(try await launched(), "apple")
+    let model = try await relaunched(idiom: .mac)
+    let id = try await noted(model, "banana")
+    model.searchQuery = "apple"
+    try #require(!model.visibleNotes.contains { $0.id == id })
+    await delete(try #require(model.selectedNote), of: model)
+    #expect(model.selectedNoteID == nil, "a note that nobody chose is open")
+  }
+
   @Test
   func aSelectionMadeWhileADeleteWritesStands() async throws {
     defer { keychain.delete() }
