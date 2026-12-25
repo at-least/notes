@@ -5199,6 +5199,56 @@ struct AppModelTests {
     #expect(model.detail?.text == "secret")
   }
 
+  /// What this device writes over another device's lock of a note that it had sealed before.
+  enum WrittenOverTheirLock: CaseIterable {
+    case aPasswordChange
+    case anEdit
+    /// Typed over this session's own blob, before the screen has shown that another one is in the row.
+    case anEditTypedBeforeItWasShown
+  }
+
+  @Test(arguments: WrittenOverTheirLock.allCases)
+  func aNoteSealedHereThatAnotherDeviceReplacedOpensByItselfWhateverThisDeviceWritesToItSince(
+    written: WrittenOverTheirLock
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "another note")
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    if written == .anEditTypedBeforeItWasShown { await model.openLockedNote(id: id) }
+    let theirs = try await replaceTheRow(of: id, with: "secret, phone")
+    switch written {
+    case .aPasswordChange:
+      model.select(other)
+      await model.syncNow()
+      await model.settled()
+      try #require(model.notes.first { $0.id == id }?.blob == theirs)
+      try #require(await change(model, current: "pw", new: "pw2"))
+    case .anEdit:
+      await model.syncNow()
+      try await waitUntil("the open of what the other device locked") {
+        model.detail?.text == "secret, phone"
+      }
+      try await edit("secret, phone, typed on", into: id, of: model)
+      model.pressLock()
+    case .anEditTypedBeforeItWasShown:
+      try await edit("secret, typed on", into: id, of: model)
+      model.pressLock()
+    }
+    await model.settled()
+    model.select(nil)
+    await model.settled()
+    try #require(!model.isOpen(id))
+
+    model.select(id)
+    await model.settled()
+    try #require(
+      model.detail != .lockedLook(LockedLine()),
+      "the other device's lock counts as this session's own again")
+    try await waitUntil("the open") { model.isOpen(id) }
+  }
+
   @Test
   func aNoteSealedHereOpenedEditedAndLockedAgainStaysOnTheJustSealedLookOnceLeft() async throws {
     defer { keychain.delete() }

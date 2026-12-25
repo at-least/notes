@@ -976,7 +976,7 @@ struct Session {
     showWritten(rows)
     let taken = Set(rows.map(\.id))
     for change in changes where taken.contains(change.id) {
-      if sealedHere[change.id] != nil { sealedHere[change.id] = change.new.blob }
+      moveSeal(of: change.id, from: change.oldBlob, to: change.new.blob)
       moveRuns(of: change.id, from: .locked(change.oldBlob), to: change.new)
       guard openCopies[change.id]?.lock.blob == change.oldBlob else { continue }
       openCopies[change.id]?.lock = change.new
@@ -1039,14 +1039,21 @@ struct Session {
     if selected?.id == sealed.id { selected?.locked = LockedState() }
   }
 
+  /// A note that this session sealed is sealed here still in the blob that this device put in that one's place. One in the
+  /// place of another device's blob is not: that blob had ended it.
+  private mutating func moveSeal(of id: String, from replaced: LockedNote, to blob: LockedNote) {
+    if sealedHere[id] == replaced { sealedHere[id] = blob }
+  }
+
   /// The store took an edit of an open locked note: the copy, where it is open still, is of what the row holds now.
+  /// `replaced` is the content that the row held before, nil where that was not what the edit was typed over.
   @MainActor
   mutating func takeLockedEdit(
-    _ row: Note, _ text: String, under key: LockedNoteKey, in run: EditRun
+    _ row: Note, _ text: String, over replaced: Content?, under key: LockedNoteKey, in run: EditRun
   ) {
     showWritten([row])
     guard let blob = row.blob else { return }
-    if sealedHere[row.id] != nil { sealedHere[row.id] = blob }
+    if case .locked(let old) = replaced { moveSeal(of: row.id, from: old, to: blob) }
     if openCopies[row.id] != nil {
       openCopies[row.id] = OpenCopy(lock: OpenLock(blob: blob, key: key), text: text, run: run)
     }
@@ -2287,11 +2294,13 @@ final class AppModel {
     if case .broughtBack = answer { lookAtTheNoteThatIsBack(id, generation) }
     switch answer {
     case .written(let row, let key, _), .broughtBack(let row, let key):
+      let replaced: Content? =
+        if case .written(_, _, replacedIn: nil) = answer { run.held } else { nil }
       run.end(storing: row.content, under: key)
       land(generation) { session in
         session.showWrittenEdit(of: id, Shown(row.content, reading: text))
         session.takeEdit(of: id, in: run)
-        if let key { session.takeLockedEdit(row, text, under: key, in: run) }
+        if let key { session.takeLockedEdit(row, text, over: replaced, under: key, in: run) }
       }
     case .keptInCopy(id: let copy):
       run.end(storing: .text(text))

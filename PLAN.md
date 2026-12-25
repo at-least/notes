@@ -1014,14 +1014,14 @@ alone. A healthy sync, an offline device and a note waiting to sync show nothing
   read as nothing happening. That Unlock is a prominent button on iPhone like the forms' submits. Left and selected
   again in the same session, a note this session sealed stays on that look: nothing opens it by itself, a sync or a
   finished password change included, while the row is the one this device sealed. A pull that replaces it (another
-  device opened the note and locked it again) ends that: the note is no longer one this session sealed, and selected,
-  it opens by itself. The one exception is a note that a Lock press found locked by another device: it has this same
-  look from the press on, whichever password it was locked with, and nothing but its Unlock opens it until it is left.
-  An open the session's password starts on its own (a locked note selected from the list) shows no button while it
-  works; when the store will not give up the row or the blob is in a format this build does not read, its sentence
-  stands with this Unlock under it, which tries the open again; a blob that refuses the password asks for the one it was
-  locked with (below). Each time a note becomes locked while it is selected, its locked state starts fresh, with no
-  sentence from an earlier spell.
+  device opened the note and locked it again) ends that: the note is no longer one this session sealed, whatever this
+  device writes to it since, and selected, it opens by itself. The one exception is a note that a Lock press found
+  locked by another device: it has this same look from the press on, whichever password it was locked with, and nothing
+  but its Unlock opens it until it is left. An open the session's password starts on its own (a locked note selected
+  from the list) shows no button while it works; when the store will not give up the row or the blob is in a format this
+  build does not read, its sentence stands with this Unlock under it, which tries the open again; a blob that refuses
+  the password asks for the one it was locked with (below). Each time a note becomes locked while it is selected, its
+  locked state starts fresh, with no sentence from an earlier spell.
 - An open locked note's Lock Note button shows the `lock.open` glyph (a press locks it again); a plain note's shows
   `lock`.
 - One Lock press and one Unlock press at a time: the toolbar's Lock Note, the menu's and the locked detail's Unlock
