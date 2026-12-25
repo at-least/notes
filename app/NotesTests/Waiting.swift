@@ -83,7 +83,8 @@ final class TestTime {
   }
 }
 
-/// Stands before each derivation of a test's models, which else ends in a time of its own.
+/// Stands before each derivation of a test's models, or before each of their reads of the list, which else ends in a time
+/// of its own.
 actor DerivationGate {
   private var isClosed = false
   private var held: [CheckedContinuation<Void, Never>] = []
@@ -96,6 +97,9 @@ actor DerivationGate {
     isClosed = false
     letTheHeldGoOn()
   }
+
+  /// Those held now stay so, and none after them is held.
+  func letTheNextOnesPass() { isClosed = false }
 
   /// Ends the wait of those held now; the gate stays as it is, so the next derivation is held by a closed one.
   func letTheHeldGoOn() {

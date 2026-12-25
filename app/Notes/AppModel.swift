@@ -1255,6 +1255,8 @@ final class AppModel {
   private let runAfter: RunAfter
   /// Awaited before each derivation, off the main actor: a unit test holds one here.
   private let beforeDerivation: @Sendable () async -> Void
+  /// Awaited before each read of the list in a session: a unit test holds one here.
+  private let beforeListRead: @Sendable () async -> Void
   /// The clock, locale and calendar every date the app writes is read by: sync's sentences, the list's rows and the
   /// left-notes sentence name a note by one date, and a conflict copy's line is dated in one zone.
   private let now: @Sendable () -> Int
@@ -1268,7 +1270,8 @@ final class AppModel {
     locale: Locale = .autoupdatingCurrent,
     calendar: Calendar = .autoupdatingCurrent, waits: Waits = .standard,
     runAfter: @escaping RunAfter = runAfterBySystemClock,
-    beforeDerivation: @escaping @Sendable () async -> Void = {}
+    beforeDerivation: @escaping @Sendable () async -> Void = {},
+    beforeListRead: @escaping @Sendable () async -> Void = {}
   ) {
     self.api = api
     self.keychain = keychain
@@ -1280,6 +1283,7 @@ final class AppModel {
     self.waits = waits
     self.runAfter = runAfter
     self.beforeDerivation = beforeDerivation
+    self.beforeListRead = beforeListRead
     sync = Sync(
       store: store, api: api, locale: locale, calendar: calendar, now: now,
       masterKey: { () async throws(KeychainReadFailure) -> SymmetricKey? in
@@ -3544,6 +3548,7 @@ final class AppModel {
     guard generation == routeGeneration else { return }
     lastListRead &+= 1
     let read = lastListRead
+    await beforeListRead()
     do {
       let rows = try await store.notes()
       // Superseded by a read issued after it in the same session, which lands a list at least as new.

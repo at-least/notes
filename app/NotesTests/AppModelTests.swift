@@ -29,6 +29,7 @@ struct AppModelTests {
   /// The app's own sync after an edit, the end of an Undo offer, a recheck and a quit's bound come as a test lets them.
   private let time = TestTime()
   private let derivations = DerivationGate()
+  private let listReads = DerivationGate()
   private let storePath: URL
 
   init() throws {
@@ -45,6 +46,8 @@ struct AppModelTests {
     folder.atTheTestsEnd { await api.stop() }
     let derivations = derivations
     folder.atTheTestsEnd { await derivations.open() }
+    let listReads = listReads
+    folder.atTheTestsEnd { await listReads.open() }
     line = Line(to: api)
     storePath = directory.appendingPathComponent("notes.sqlite")
   }
@@ -149,7 +152,8 @@ struct AppModelTests {
       api: line,
       store: try await openStore(at: storeFolder.appendingPathComponent("notes.sqlite")),
       keychain: keychain, idiom: idiom, now: now, runAfter: time.runAfter,
-      beforeDerivation: { [derivations] in await derivations.pass() })
+      beforeDerivation: { [derivations] in await derivations.pass() },
+      beforeListRead: { [listReads] in await listReads.pass() })
   }
 
   private func screen(_ model: AppModel) -> String {
@@ -2310,38 +2314,38 @@ struct AppModelTests {
     #expect(model.attentionLine == nil, "the note is gone and the line says it was not deleted")
   }
 
-  /// The first read counts for long before it comes to a date that is none, and the edit's read lands meanwhile.
+  /// The first read is held as it is issued, and the edit's read lands meanwhile.
   @Test
   func aRefusedReadOfTheListThatALaterOneOvertookSaysNothing() async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let id = try await noted(model, "kept")
-    await line.set(.keyringReadsAnswer500)
-    await model.syncNow()
-    try #require(model.status != .idle)
     await line.set(.keyringReadsFail)
+    let log = SystemLog(of: "store")
+    await listReads.close()
+    let first = Task { await model.syncNow() }
+    try await waitUntil("the first read") { await listReads.heldCount == 1 }
+    await listReads.letTheNextOnesPass()
+    try type("kept, typed on", into: id, of: model)
+    try await waitUntil("the later read") { model.notes.map(\.text) == ["kept, typed on"] }
+    await model.settled()
+    try #require(await listReads.heldCount == 1, "the first read ended before the later one")
+
+    // The store's error names the column, by which the line is told from another test's
+    let missing = "missing_" + UUID().uuidString.replacing("-", with: "")
     try await exec(
       "ALTER TABLE notes RENAME TO aside",
       """
       CREATE VIEW notes AS SELECT id, text, blob, base, deleted, waiting, sent, typed_copy, revision,
-        (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000000)
-          SELECT 'no time' || max(i) FROM n) AS edited_at
-        FROM aside
+        \(missing) AS edited_at FROM aside
       """)
-    var hasEnded = false
-    let first = Task {
-      await model.syncNow()
-      hasEnded = true
-    }
-    // The sync's answer lands in the turn that asks for the read
-    try await waitUntil("the first read") { model.status == .idle }
-    try await exec("DROP VIEW notes", "ALTER TABLE aside RENAME TO notes")
-    try type("kept, typed on", into: id, of: model)
-    try await waitUntil("the later read") { model.notes.map(\.text) == ["kept, typed on"] }
-    try #require(!hasEnded, "the first read ended before the later one")
-
+    await listReads.open()
     await first.value
+    _ = try await log.lines(with: "the first read's refusal") {
+      $0.contains("the store refused the read") && $0.contains(missing)
+    }
     #expect(model.noteStoreFailure == nil, "a list that is current is said not to have loaded")
+    #expect(model.storeFailures == [])
   }
 
   @Test
