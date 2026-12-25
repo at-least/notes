@@ -890,13 +890,17 @@ struct Session {
   /// It ends as the note's text is on the screen again. Where the screen says that another device locked or changed the
   /// note, that lock is what it showed. A note is not in it whose text the screen has not shown in this session.
   ///
+  /// `recordWhatIsHidden` begins and ends the entries after each change that lands. The changes that say another content of
+  /// a hidden note on the screen, or write one themselves, put that in its entry first: an edit that is written, a note that
+  /// was changed before its delete, a password change that moves the note, a seal.
+  ///
   /// An entry is some digests long, whatever the note is, and there is one for a note at most.
   private var shownBehindLock: [String: Shown] = [:]
   /// The note of which the screen says, by the change that lands, that another device locked it or changed its lock.
   private var lockedElsewhere: String?
 
   /// Keeps the record by what a change of the session took off the screen and put on it: `before` is the session as it
-  /// was. `land` alone calls it, after every change. What a change said itself of a note that it hid stands.
+  /// was. `land` calls it after every change, and nothing else does. What a change put in the record itself stands.
   @MainActor
   mutating func recordWhatIsHidden(since before: Session) {
     var hidden = before.openCopies.keys.filter { openCopies[$0] == nil }
@@ -1224,7 +1228,6 @@ final class AppModel {
   private var lastAct: Task<Void, Never>?
   /// The acts asked for that have not ended: no view reads it.
   @ObservationIgnored private(set) var actsLeft = 0
-  /// The deletes that are between two acts, each by its press: no view reads it.
   /// What runs beside the acts and has not ended (`beside`): no view reads it.
   @ObservationIgnored private(set) var besideTheActsLeft = 0
   /// The note of each edit whose write has not ended, in the session's typing or not: one typed as the session had ended,
