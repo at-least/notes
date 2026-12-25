@@ -5151,6 +5151,31 @@ struct AppModelTests {
     #expect(try await lockedCopyTexts() == [])
   }
 
+  /// The third place that loses such an edit, the write of one into a note deleted here, is held above.
+  @Test(arguments: [false, true])
+  func anEditOfAnOpenLockedNoteThatTheStoreRefusedHasItsLineInTheLogAndOnceMoreWhereADeleteEndsIt(
+    isDeleted: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    let log = SystemLog(of: "store")
+    try await refuseWrites()
+    try await edit("private word", into: id, of: model)
+    try await allowWrites()
+    var why = "the store refused it: "
+    if isDeleted {
+      _ = try await replaceTheRow(of: id, with: "from elsewhere")
+      await delete(try #require(model.selectedNote), of: model)
+      try #require(model.attentionLine == .changedBeforeDelete, "the delete took the note")
+      why = "the store had refused it, and its note was then to be deleted"
+    }
+    let said = try await log.lines(with: "the edit's line") {
+      $0.hasPrefix("an edit of note \(id) was not written: \(why)")
+    }
+    #expect(!said.contains { $0.contains("private word") })
+  }
+
   @Test
   func aLockPressBehindAnEditThatFindsTheRowMovedClosesTheNoteWithBothTextsLocked() async throws {
     defer { keychain.delete() }
