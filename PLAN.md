@@ -30,7 +30,6 @@ These are settled; do not reopen them in code or in questions.
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
-| boss has Swift 6.4.3, installed by swiftly | measured 2026-12-22 |
 | notes is not installed on boss: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled. Nothing of it is carried over, nor any account or app's store of before: notes starts over, every device gets the new app fresh, and that copy is the owner's to delete | told 2026-12-14, the starting over 2026-12-23 |
 | A hung connection, on which nothing comes or goes, holds the editor and the forms for at most `longestIdle` of `URLSessionNotesAPI`, 20 s, and longer by the time that what the request sends takes on the slowest line served, 56 kbit/s, as the session sees nothing go while a piece of up to 2 MiB does. One on which something trickles holds them until `longestRequest` there, 30 minutes, which the largest put and its answer have time in on the slowest line served. Both are bounds of one request. A sync makes many, one for each page and for each note that it sends, and has no bound of its own: it goes on for as long as each of them ends in time, and the first that does not ends it in silence, as a lost connection does | the bounds are set in the app's own `URLSession` and held by tests; that 20 s are short enough is guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
@@ -73,14 +72,14 @@ what an install builds again, by the numbered steps in Stages, 2. Deploy, and in
 
 ## Repository layout
 
-One repo, kept on boss; the mini runs macOS's half of the gate on what boss's checkout holds (AGENTS.md, "On macOS"). On
-the mini the gate runs every part (the app builds and tests on macOS alone), on boss and on GitHub's machine the rules
-and the server's part.
+One repo, kept on boss, where nothing of it is built or tested: a worker runs Linux's half of the gate on what boss's
+checkout holds, the mini macOS's half (AGENTS.md, "Gates" and "On macOS"). On the mini the gate runs every part (the app
+builds and tests on macOS alone), on a worker and on GitHub's machine the rules and the server's part.
 
 ```
 README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
-server/                 Swift package `notes-server`, built and tested on the mini and on boss
+server/                 Swift package `notes-server`, built and tested on the mini and on a worker
   Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
@@ -1138,13 +1137,12 @@ waiting to sync show nothing; they resolve on their own.
 
 ## Stages
 
-Each stage ends with its gate passing, then a commit. Stage 2 runs on boss, 3–6 on the mini.
+Each stage ends with its gate passing, then a commit. Stage 1 is gated on a worker, 2 is done on boss with the file that a
+worker built, 3–6 are gated on the mini.
 
-The gate is `one-gate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
-(`.github/workflows/gate.yml`), macOS's on the mini, by its `one-gate test-main`. By hand it is run
-once before an app release, and on boss before a deploy (2. Deploy, step 4), also of a commit that has passed on both
-systems, as that run alone keeps the file that is installed. Nobody else runs the whole suite: a builder runs
-`one-gate test`, every check and the test steps whose files changed. A format, build or rule
+The gate is `one-gate test --all`, the whole suite once for every change ready; where and when it runs, and what a builder
+runs instead, is in AGENTS.md, "Gates". A deploy has a run of its own (2. Deploy, step 4), also of a commit that has
+passed on both systems, as the file that is installed is kept where that run was. A format, build or rule
 check that fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows
 every failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree,
 and a change whose tree is recorded is merged on that record.
@@ -1153,7 +1151,7 @@ and a change whose tree is recorded is merged on that record.
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
-   `one-gate test` on boss.
+   `on-worker one-gate test`.
 2. **Deploy**. Before the server is deployed the app's half of the Server contract is in the app, every device has that
    app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it. Each
    put of it is a 400, as it sends no `epoch`: it can neither set a password nor send a note, and it would go on trying.
@@ -1309,11 +1307,10 @@ What is kept, and the query that reads it:
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,save_number,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh boss "journalctl -u notes -g 'built from'"`).
-- Gate passes: the full run on each system (Linux's on GitHub's machine, by `.github/workflows/gate.yml`; macOS's on the
-  mini, by its `one-gate test-main`) writes a git note of its pass on the commit and pushes it (`refs/notes/gate/linux`
-  and `refs/notes/gate/macos`). `one-gate passed [<commit>]` refuses until both are there. A run that failed on GitHub
-  writes `refs/notes/gate-failed` instead, with the run's address and the end of what it printed: `gh run list --workflow
-  gate`.
+- Gate passes: the full run on each system (AGENTS.md, "Gates") writes a git note of its pass on the commit and pushes it
+  (`refs/notes/gate/linux` and `refs/notes/gate/macos`). `one-gate passed [<commit>]` refuses until both are there. A run
+  that failed on GitHub writes `refs/notes/gate-failed` instead, with the run's address and the end of what it printed:
+  `gh run list --workflow gate`.
 - The iOS test runs' output: of a run that failed, what xcodebuild printed and the run's `.xcresult`, its screenshots
   with it, in `~/.cache/one-gate/failures` on the mini, for some days. The tests that took longest in the newest whole
   run: `one-gate times`. The gate takes the app's stacks (`sample`) when it ends a run that printed nothing for ten
