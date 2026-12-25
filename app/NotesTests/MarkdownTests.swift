@@ -17,12 +17,44 @@ struct MarkdownTests {
     Markdown.apply(tool, text: text, selection: range)
   }
 
-  private func typing(_ typed: String, into edited: Markdown.Edited) -> Markdown.Edited {
-    let text = edited.text as NSString
-    return Markdown.Edited(
-      text: text.replacingCharacters(in: edited.selection, with: typed),
-      selection: NSRange(
-        location: edited.selection.location + (typed as NSString).length, length: 0))
+  /// What an editor holds: a text and its selection, written as one line with the selection in ⟦ ⟧ and a caret as ‸.
+  private struct Shown: Equatable, CustomStringConvertible {
+    var text: String
+    var selection: NSRange
+
+    init(text: String, selection: NSRange) {
+      (self.text, self.selection) = (text, selection)
+    }
+
+    init(_ line: String) {
+      let start = (line as NSString).rangeOfCharacter(from: ["⟦", "‸"]).location
+      let end = (line as NSString).range(of: "⟧").location
+      text = line.filter { !"⟦⟧‸".contains($0) }
+      selection = NSRange(location: start, length: end == NSNotFound ? 0 : end - start - 1)
+    }
+
+    var description: String {
+      let text = text as NSString
+      let selected = text.substring(with: selection)
+      return text.replacingCharacters(
+        in: selection, with: selected.isEmpty ? "‸" : "⟦\(selected)⟧")
+    }
+
+    /// As the editor does it: the part that the press changes is replaced, and the selection set.
+    func pressing(_ tool: Tool) -> Shown {
+      let edited = Markdown.apply(tool, text: text, selection: selection)
+      return Shown(
+        text: (text as NSString).replacingCharacters(
+          in: edited.replaced, with: edited.replacement),
+        selection: edited.selection)
+    }
+
+    func typing(_ typed: String) -> Shown {
+      Shown(
+        text: (text as NSString).replacingCharacters(in: selection, with: typed),
+        selection: NSRange(
+          location: selection.location + (typed as NSString).length, length: 0))
+    }
   }
 
   private func caret(_ edited: Markdown.Edited) -> Int {
@@ -64,7 +96,7 @@ struct MarkdownTests {
   @Test func aLinkOverASelectionMovesTheSelectionOntoTheURL() {
     let edited = apply(.link, "see example.com now", selecting: NSRange(location: 4, length: 11))
     #expect(edited.text == "see [example.com](url) now")
-    #expect(edited.selection == NSRange(location: 17, length: 3))
+    #expect(edited.selection == NSRange(location: 18, length: 3), "not on the letters url")
   }
 
   @Test func aListPrefixesTheCaretsLineAndShiftsTheSelection() {
@@ -73,9 +105,67 @@ struct MarkdownTests {
     #expect(edited.selection == NSRange(location: 7, length: 2))
   }
 
-  @Test func aSecondListPressInsertsASecondPrefix() {
-    let first = apply(.list, "one", caret: 0)
-    #expect(apply(.list, first.text, caret: caret(first)).text == "- - one")
+  /// Each button over each kind of selection: what stands before, after a press, and after a second one.
+  @Test(arguments: [
+    (Tool.bold, "a‸ b", "a**‸** b", "a‸ b"), (.bold, "one ⟦two⟧", "one **⟦two⟧**", "one ⟦two⟧"),
+    (.bold, "a\n⟦one two⟧\nb", "a\n**⟦one two⟧**\nb", "a\n⟦one two⟧\nb"),
+    (.bold, "⟦one\ntwo⟧\nb", "**⟦one\ntwo⟧**\nb", "⟦one\ntwo⟧\nb"),
+    (.bold, "end‸", "end**‸**", "end‸"),
+    (.italic, "a‸ b", "a*‸* b", "a‸ b"), (.italic, "one ⟦two⟧", "one *⟦two⟧*", "one ⟦two⟧"),
+    (.italic, "a\n⟦one two⟧\nb", "a\n*⟦one two⟧*\nb", "a\n⟦one two⟧\nb"),
+    (.italic, "⟦one\ntwo⟧\nb", "*⟦one\ntwo⟧*\nb", "⟦one\ntwo⟧\nb"),
+    (.italic, "end‸", "end*‸*", "end‸"),
+    (.code, "a‸ b", "a`‸` b", "a‸ b"), (.code, "one ⟦two⟧", "one `⟦two⟧`", "one ⟦two⟧"),
+    (.code, "a\n⟦one two⟧\nb", "a\n`⟦one two⟧`\nb", "a\n⟦one two⟧\nb"),
+    (.code, "⟦one\ntwo⟧\nb", "`⟦one\ntwo⟧`\nb", "⟦one\ntwo⟧\nb"), (.code, "end‸", "end`‸`", "end‸"),
+    (.link, "a‸ b", "a[⟦text⟧](url) b", "a‸ b"),
+    (.link, "one ⟦two⟧", "one [two](⟦url⟧)", "one two‸"),
+    (.link, "a\n⟦one [1]⟧\nb", "a\n[one [1]](⟦url⟧)\nb", "a\none [1]‸\nb"),
+    (.link, "⟦one\ntwo⟧\nb", "[one\ntwo](⟦url⟧)\nb", "one\ntwo‸\nb"),
+    (.link, "end‸", "end[⟦text⟧](url)", "end‸"),
+    (.heading, "a\none‸ two", "a\n### one‸ two", "a\none‸ two"),
+    (.heading, "one ⟦two⟧", "### one ⟦two⟧", "one ⟦two⟧"),
+    (.heading, "a\n⟦one two⟧\nb", "a\n### ⟦one two⟧\nb", "a\n⟦one two⟧\nb"),
+    (.heading, "⟦one\ntwo⟧\nb", "### ⟦one\ntwo⟧\nb", "⟦one\ntwo⟧\nb"),
+    (.heading, "a\n‸", "a\n### ‸", "a\n‸"),
+    (.list, "a\none‸ two", "a\n- one‸ two", "a\none‸ two"),
+    (.list, "one ⟦two⟧", "- one ⟦two⟧", "one ⟦two⟧"),
+    (.list, "a\n⟦one two⟧\nb", "a\n- ⟦one two⟧\nb", "a\n⟦one two⟧\nb"),
+    (.list, "⟦one\ntwo⟧\nb", "- ⟦one\n- two⟧\nb", "⟦one\ntwo⟧\nb"),
+    (.list, "⟦one\ntwo\n⟧b", "- ⟦one\n- two\n⟧b", "⟦one\ntwo\n⟧b"),
+    (.list, "a\n‸", "a\n- ‸", "a\n‸"),
+  ])
+  private func aPressKeepsWhatWasSelectedAndASecondOneTakesItsMarksAway(
+    tool: Tool, before: String, once: String, twice: String
+  ) {
+    let first = Shown(before).pressing(tool)
+    #expect(first.description == once)
+    #expect(first.pressing(tool).description == twice)
+  }
+
+  @Test(arguments: [
+    // The selection holds the marks, or one of them
+    (Tool.bold, "a ⟦**b**⟧", "a ⟦b⟧"), (.bold, "⟦**b⟧**", "⟦b⟧"), (.code, "⟦`b`⟧", "⟦b⟧"),
+    // It is a part of what is marked
+    (.bold, "**one‸ two**", "one‸ two"), (.italic, "*one ⟦two⟧*", "one ⟦two⟧"),
+    (.bold, "**hi‸**", "hi‸"),
+    // The other mark of the same character stays
+    (.italic, "**⟦a⟧**", "***⟦a⟧***"), (.italic, "***⟦a⟧***", "**⟦a⟧**"),
+    (.bold, "***⟦a⟧***", "*⟦a⟧*"),
+    (.bold, "*⟦a⟧*", "***⟦a⟧***"),
+    // A part of the selection is marked: all of it is
+    (.bold, "⟦**a** b⟧", "**⟦a b⟧**"), (.bold, "**a ⟦b** c⟧", "**a ⟦b c⟧**"),
+    // Characters that mark nothing
+    (.italic, "⟦2 * 3 * 4⟧", "*⟦2 * 3 * 4⟧*"), (.italic, "* on‸e", "* on*‸*e"),
+    (.link, "[⟦site⟧](a.b/c_(d))", "⟦site⟧ a.b/c_(d)"), (.link, "⟦[site](url)⟧", "⟦site⟧"),
+    (.link, "[x](url) an‸d", "[x](url) an[⟦text⟧](url)d"),
+    (.heading, "⟦### Title⟧", "⟦Title⟧"), (.heading, "##‸# Title", "‸Title"),
+    (.heading, "- ### on‸e", "- on‸e"), (.list, "### - on‸e", "### on‸e"),
+    (.list, "⟦- one\ntwo\n  - three⟧", "⟦- one\n- two\n  - three⟧"),
+    (.list, "  on‸e", "  - on‸e"),
+  ])
+  private func aPressReadsTheMarksThatStandThereAlready(tool: Tool, before: String, after: String) {
+    #expect(Shown(before).pressing(tool).description == after)
   }
 
   @Test func aPlainLineGainsOneHeadingLevel() {
@@ -114,37 +204,28 @@ struct MarkdownTests {
     #expect(edited.selection == NSRange(location: 0, length: 0))
   }
 
-  @Test func theElevenStepTraceHoldsItsTextAndCarets() {
-    var edited = Markdown.Edited(text: "", selection: NSRange(location: 0, length: 0))
-    edited = apply(.bold, edited.text, caret: caret(edited))
-    #expect(edited.text == "****", "1. Bold on a new note")
-    #expect(edited.selection == NSRange(location: 2, length: 0))
-    edited = typing("hi", into: edited)
-    #expect(edited.text == "**hi**", "2. Type hi")
-    edited = typing("\n", into: edited)
-    #expect(edited.text == "**hi\n**", "3. Type a newline")
-    edited = apply(.italic, edited.text, caret: caret(edited))
-    #expect(edited.text == "**hi\n****", "4. Italic")
-    #expect(edited.selection == NSRange(location: 6, length: 0))
-    edited = typing("yo", into: edited)
-    #expect(edited.text == "**hi\n*yo***", "5. Type yo")
-    edited = apply(.heading, edited.text, caret: caret(edited))
-    #expect(edited.text == "**hi\n### *yo***", "6. Heading on")
-    #expect(edited.selection == NSRange(location: 12, length: 0))
-    edited = apply(.heading, edited.text, caret: caret(edited))
-    #expect(edited.text == "**hi\n*yo***", "7. Heading off")
-    edited = apply(.heading, edited.text, caret: caret(edited))
-    #expect(edited.text == "**hi\n### *yo***", "8. Heading on again")
-    edited = apply(.link, edited.text, caret: caret(edited))
-    #expect(edited.text == "**hi\n### *yo[text](url)***", "9. Link")
-    #expect(edited.selection == NSRange(location: 13, length: 4), "9. text selected")
-    edited = typing("example.com", into: edited)
-    #expect(edited.text == "**hi\n### *yo[example.com](url)***", "10. Type example.com")
-    #expect(edited.selection == NSRange(location: 24, length: 0), "10. the caret before ](url)")
-    edited = apply(.list, edited.text, caret: caret(edited))
-    #expect(edited.text == "**hi\n- ### *yo[example.com](url)***", "11. List")
-    #expect(
-      edited.selection == NSRange(location: 26, length: 0), "11. the caret moved with the line")
+  @Test func aNoteWrittenWithTheButtonsHoldsItsTextAndCarets() {
+    var shown = Shown("‸")
+    for (step, after) in [
+      (Step.press(.bold), "**‸**"), (.type("hi"), "**hi‸**"), (.type("\n"), "**hi\n‸**"),
+      (.press(.italic), "**hi\n*‸***"), (.type("yo"), "**hi\n*yo‸***"),
+      (.press(.heading), "**hi\n### *yo‸***"), (.press(.heading), "**hi\n*yo‸***"),
+      (.press(.heading), "**hi\n### *yo‸***"), (.press(.link), "**hi\n### *yo[⟦text⟧](url)***"),
+      (.type("example.com"), "**hi\n### *yo[example.com‸](url)***"),
+      (.press(.list), "**hi\n- ### *yo[example.com‸](url)***"),
+      (.press(.code), "**hi\n- ### *yo[example.com`‸`](url)***"),
+    ] {
+      switch step {
+      case .press(let tool): shown = shown.pressing(tool)
+      case .type(let typed): shown = shown.typing(typed)
+      }
+      #expect(shown.description == after, "\(step)")
+    }
+  }
+
+  private enum Step {
+    case press(Tool)
+    case type(String)
   }
 
   @Test func aHeadingRendersWithoutItsMarkersAtItsLevelsSize() {

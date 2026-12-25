@@ -1103,8 +1103,12 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
 - Quotes and dashes stay as they are typed on the iPhone and on the Mac, whatever the system's settings say, as a curly
   quote or a long dash is another character in Markdown; the text replacements a person set up there are made in a note
   as anywhere, as each is that person's word.
-- On iPhone a bar over the keyboard inserts Markdown (heading, bold, italic, code, link, list); its glyphs take the
-  label colour, not the accent, as text-formatting glyphs do.
+- On iPhone a bar over the keyboard marks up what is selected (heading, bold, italic, code, link, list); its glyphs take
+  the label colour, not the accent, as text-formatting glyphs do. Each button is a toggle: over what it has marked it
+  takes its marks away, and where only a part is marked it marks all first. What was selected stays selected; after Link
+  over a selection the address is, as it is typed next. List marks every line that the selection touches, Heading the
+  one that it starts on. A link whose address was typed gives both back, the label and the address, as both are the
+  person's words. An undo takes a press back as one step.
 - Every password form (setup, unlock, the lock sheet, the locked note's prompt) hangs from the top of its screen
   and the leading edge of a 400 pt column, not centred: a failure line that appears or changes length stands under
   the button and moves nothing above it: not the prompt, the field the typing goes back to or the button. On iPhone

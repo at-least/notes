@@ -3694,6 +3694,16 @@ struct AppModelTests {
     #expect(copiedTexts(model) == ["A, phone"])
   }
 
+  /// Presses a button of the bar over the keyboard.
+  private func press(_ button: String, over editor: UITextView) throws {
+    func buttons(in view: UIView) -> [UIButton] {
+      view.subviews.flatMap { ($0 as? UIButton).map { [$0] } ?? buttons(in: $0) }
+    }
+    let bar = try #require(editor.inputAccessoryView)
+    let pressed = buttons(in: bar).first { $0.accessibilityIdentifier == button }
+    try #require(pressed, "no button \(button)").sendActions(for: .touchUpInside)
+  }
+
   /// A curly quote or a long dash is another character in Markdown.
   @Test
   func quotesAndDashesStayAsTheyAreTyped() async throws {
@@ -3703,6 +3713,73 @@ struct AppModelTests {
     let editor = try await editorOnScreen(of: model)
     #expect(editor.smartQuotesType == .no)
     #expect(editor.smartDashesType == .no)
+  }
+
+  @Test(arguments: [false, true])
+  func aMarkdownButtonPressedInANewNoteIsWritten(hasKeyboard: Bool) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    await model.openNewNote()
+    let editor = try await editorOnScreen(of: model)
+    if hasKeyboard {
+      try await waitUntil("the focus") { editor.isFirstResponder }
+    } else {
+      editor.resignFirstResponder()
+    }
+    try press("Markdown Bold", over: editor)
+    #expect(editor.text == "****")
+    #expect(editor.selectedRange == NSRange(location: 2, length: 0))
+    #expect(model.detail?.text == "****")
+    editor.insertText("hi")
+    await model.settled()
+    #expect(model.selectedNote?.text == "**hi**")
+  }
+
+  @Test
+  func undoTakesBackAMarkdownButtonsPressAndThenWhatWasTypedBeforeIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "one two")
+    let editor = try await editorOnScreen(of: model)
+    editor.insertText("!")
+    await model.settled()
+    editor.selectedRange = NSRange(location: 4, length: 3)
+    try press("Markdown Bold", over: editor)
+    #expect(editor.text == "one **two**!")
+    await model.settled()
+    #expect(model.notes.first { $0.id == id }?.text == "one **two**!")
+
+    let history = try #require(editor.undoManager)
+    history.undo()
+    #expect(editor.text == "one two!", "the undo took away something else than the marks")
+    #expect(editor.selectedRange == NSRange(location: 4, length: 3))
+    history.redo()
+    #expect(editor.text == "one **two**!")
+    history.undo()
+    history.undo()
+    #expect(editor.text == "one two")
+    await model.settled()
+    #expect(model.notes.first { $0.id == id }?.text == "one two", "the undo is not in the note")
+  }
+
+  @Test
+  func anUndoAfterTheSyncBroughtAnotherTextChangesNothingInIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "one two")
+    let editor = try await editorOnScreen(of: model)
+    editor.insertText(" three")
+    await model.settled()
+    await model.syncNow()
+    let key = try #require(try await keychain.masterKey())
+    try await api.saveElsewhere(id, blob: try NotesCrypto.encryptNote("A, phone", id: id, key: key))
+    await model.syncNow()
+    try await waitUntil("the pulled text in the editor") { editor.text == "A, phone" }
+
+    let history = try #require(editor.undoManager)
+    if history.canUndo { history.undo() }
+    #expect(editor.text == "A, phone", "the undo is of an edit of the text before")
+    #expect(copiedTexts(model) == [])
   }
 
   /// What the server's row of `id` holds of a locked note, nil where it holds none.

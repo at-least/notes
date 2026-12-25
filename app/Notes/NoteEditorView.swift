@@ -117,6 +117,8 @@ private struct MarkdownPreview: View {
       if !textView.text.isSameText(as: text) {
         textView.text = text
         textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        // Its undos are of edits of the text replaced: one takes away what stands at its place now
+        textView.undoManager?.removeAllActions()
       }
       context.coordinator.exchangedText = text
       if focusRequest != context.coordinator.answeredRequest {
@@ -156,13 +158,9 @@ private struct MarkdownPreview: View {
       }
 
       func textViewDidChange(_ textView: UITextView) {
-        hand(textView.text)
-      }
-
-      private func hand(_ text: String) {
         let shown = exchangedText
-        exchangedText = text
-        parent.onEdit(shown, text)
+        exchangedText = textView.text
+        parent.onEdit(shown, textView.text)
       }
 
       /// A UITextView hands the words over as they are composed: this leaves none to change after it.
@@ -175,11 +173,17 @@ private struct MarkdownPreview: View {
         MarkdownBar.make { [weak self] tool in self?.transform(tool) }
       }
 
-      /// Setting textView.text resets the selection: `selection` always goes last.
+      /// As typed over what the press changes, and not set as the view's text: that leaves the undos of the text before,
+      /// which then take away what stands at their places now. The view hands the text over as for a key, and moves the
+      /// selection, which so goes last.
       private func apply(_ edited: Markdown.Edited) {
-        guard let textView else { return }
-        textView.text = edited.text
-        hand(edited.text)
+        guard let textView,
+          let start = textView.position(
+            from: textView.beginningOfDocument, offset: edited.replaced.location),
+          let end = textView.position(from: start, offset: edited.replaced.length),
+          let replaced = textView.textRange(from: start, to: end)
+        else { return }
+        textView.replace(replaced, withText: edited.replacement)
         textView.selectedRange = edited.selection
       }
 
