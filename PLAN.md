@@ -1106,10 +1106,14 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   as anywhere, as each is that person's word.
 - On iPhone a bar over the keyboard marks up what is selected (heading, bold, italic, code, link, list); its glyphs take
   the label colour, not the accent, as text-formatting glyphs do. Each button is a toggle: over what it has marked it
-  takes its marks away, and where only a part is marked it marks all first. What was selected stays selected; after Link
-  over a selection the address is, as it is typed next. List marks every line that the selection touches, Heading the
-  one that it starts on. A link whose address was typed gives both back, the label and the address, as both are the
-  person's words. An undo takes a press back as one step.
+  takes its marks away, and where only a part is marked it marks all first. The characters of a mark are typed for
+  themselves too (`5*3`), and those stay: two are a pair where they stand right beside the selection, as a press writes
+  them, or where the first can but open, the second can but close and none is between them. In doubt a press writes its
+  own marks, which a second press takes away. What was selected stays selected; after Link over a selection the address
+  is, as it is typed next. List marks every line that the selection touches, Heading the one that it starts on, at the
+  line's very start, as it makes a heading nowhere else; each finds its mark behind the other's. A caret beside a link
+  is not in it. A link whose address was typed gives both back, the label and the address, as both are the person's
+  words. An undo takes a press back as one step.
 - Every password form (setup, unlock, the lock sheet, the locked note's prompt) hangs from the top of its screen
   and the leading edge of a 400 pt column, not centred: a failure line that appears or changes length stands under
   the button and moves nothing above it: not the prompt, the field the typing goes back to or the button. On iPhone

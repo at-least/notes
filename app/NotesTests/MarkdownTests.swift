@@ -143,22 +143,59 @@ struct MarkdownTests {
     #expect(first.pressing(tool).description == twice)
   }
 
+  /// The first press writes its marks beside those that are there, and the second gives the text back.
+  @Test(arguments: [
+    // One can both open and close, and the other opens another pair
+    (Tool.italic, "5*3 = 15, ⟦so⟧ *this*", "5*3 = 15, *⟦so⟧* *this*"),
+    (.italic, "5*3 = 15, so‸ *this*", "5*3 = 15, so*‸* *this*"),
+    (.bold, "2**8 = 256, ⟦so⟧ **big**", "2**8 = 256, **⟦so⟧** **big**"),
+    (.bold, "2**8 = 256, so‸ **big**", "2**8 = 256, so**‸** **big**"),
+    (.italic, "⟦2*3⟧ and *c*", "*⟦2*3⟧* and *c*"),
+    (.italic, "5*3, ⟦so 😀 e\u{301}⟧ *this*", "5*3, *⟦so 😀 e\u{301}⟧* *this*"),
+    // Both can do both, or one of them can
+    (.italic, "5*3 = 15, ⟦so⟧ 4*5", "5*3 = 15, *⟦so⟧* 4*5"),
+    (.italic, "a*b ⟦c⟧ d*", "a*b *⟦c⟧* d*"), (.italic, "*a ⟦b⟧ 5*3", "*a *⟦b⟧* 5*3"),
+    (.italic, "(a+b)*c ⟦and⟧ d*(e+f)", "(a+b)*c *⟦and⟧* d*(e+f)"),
+    (.italic, "*a ⟦b⟧ 5*.3", "*a *⟦b⟧* 5*.3"),
+    (.code, "a`b ⟦c⟧ d`e", "a`b `⟦c⟧` d`e"),
+    // One that can do both stands between the two
+    (.italic, "*a 5*3 ⟦b⟧ c*", "*a 5*3 *⟦b⟧* c*"),
+    // The caret is beside a character that was typed
+    (.italic, "5*‸3", "5**‸*3"), (.bold, "5*‸3", "5***‸**3"), (.italic, "2**‸8", "2***‸*8"),
+    (.italic, "*note: 5 ‸* 3", "*note: 5 *‸** 3"),
+  ])
+  private func aPressTakesNoCharacterThatWasTypedAndASecondOneGivesTheTextBack(
+    tool: Tool, before: String, once: String
+  ) {
+    let first = Shown(before).pressing(tool)
+    #expect(first.description == once)
+    #expect(first.pressing(tool).description == before)
+  }
+
   @Test(arguments: [
     // The selection holds the marks, or one of them
     (Tool.bold, "a ⟦**b**⟧", "a ⟦b⟧"), (.bold, "⟦**b⟧**", "⟦b⟧"), (.code, "⟦`b`⟧", "⟦b⟧"),
     // It is a part of what is marked
     (.bold, "**one‸ two**", "one‸ two"), (.italic, "*one ⟦two⟧*", "one ⟦two⟧"),
-    (.bold, "**hi‸**", "hi‸"),
+    (.bold, "**hi‸**", "hi‸"), (.bold, "a **hi ‸**", "a hi ‸"),
+    (.italic, "5*3 (*one‸ two*).", "5*3 (one‸ two)."),
+    (.italic, "*one‸ two*, 5*3", "one‸ two, 5*3"),
+    (.bold, "（**一‸ 二**）。", "（一‸ 二）。"),
     // The other mark of the same character stays
     (.italic, "**⟦a⟧**", "***⟦a⟧***"), (.italic, "***⟦a⟧***", "**⟦a⟧**"),
     (.bold, "***⟦a⟧***", "*⟦a⟧*"),
     (.bold, "*⟦a⟧*", "***⟦a⟧***"),
     // A part of the selection is marked: all of it is
     (.bold, "⟦**a** b⟧", "**⟦a b⟧**"), (.bold, "**a ⟦b** c⟧", "**a ⟦b c⟧**"),
+    (.bold, "⟦a **b⟧ c**", "**⟦a b⟧ c**"), (.bold, "**a ⟦b** c **d⟧ e**", "**a ⟦b c d⟧ e**"),
+    (.italic, "⟦2*3 and *c*⟧", "*⟦2*3 and c⟧*"),
     // Characters that mark nothing
     (.italic, "⟦2 * 3 * 4⟧", "*⟦2 * 3 * 4⟧*"), (.italic, "* on‸e", "* on*‸*e"),
     (.link, "[⟦site⟧](a.b/c_(d))", "⟦site⟧ a.b/c_(d)"), (.link, "⟦[site](url)⟧", "⟦site⟧"),
     (.link, "[x](url) an‸d", "[x](url) an[⟦text⟧](url)d"),
+    // A caret beside a link is in none
+    (.link, "[x](a.b)‸", "[x](a.b)[⟦text⟧](url)"), (.link, "‸[x](a.b)", "[⟦text⟧](url)[x](a.b)"),
+    (.link, "[x](a.b‸)", "x a.b‸"), (.link, "[‸x](a.b)", "‸x a.b"),
     (.heading, "⟦### Title⟧", "⟦Title⟧"), (.heading, "##‸# Title", "‸Title"),
     (.heading, "- ### on‸e", "- on‸e"), (.list, "### - on‸e", "### on‸e"),
     (.list, "⟦- one\ntwo\n  - three⟧", "⟦- one\n- two\n  - three⟧"),
@@ -166,6 +203,25 @@ struct MarkdownTests {
   ])
   private func aPressReadsTheMarksThatStandThereAlready(tool: Tool, before: String, after: String) {
     #expect(Shown(before).pressing(tool).description == after)
+  }
+
+  /// A heading's mark makes one at the line's start alone, so it goes in front of the indentation.
+  @Test(arguments: [
+    ("  - on‸e", "###   - on‸e", "###   on‸e", "  on‸e"),
+    ("\t- ⟦one⟧", "### \t- ⟦one⟧", "### \t⟦one⟧", "\t⟦one⟧"),
+    ("- on‸e", "### - on‸e", "### on‸e", "on‸e"),
+    ("  on‸e", "###   on‸e", "- ###   on‸e", "-   on‸e"),
+  ])
+  func onAnIndentedLineHeadingAndListEachFindTheOthersMark(
+    before: String, heading: String, thenList: String, thenHeading: String
+  ) {
+    let first = Shown(before).pressing(.heading)
+    #expect(first.description == heading)
+    #expect(Markdown.render(line: first.text).isHeading)
+    #expect(first.pressing(.heading).description == before)
+    let second = first.pressing(.list)
+    #expect(second.description == thenList)
+    #expect(second.pressing(.heading).description == thenHeading)
   }
 
   @Test func aPlainLineGainsOneHeadingLevel() {

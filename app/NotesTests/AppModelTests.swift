@@ -3735,6 +3735,31 @@ struct AppModelTests {
     #expect(model.selectedNote?.text == "**hi**")
   }
 
+  /// The caret stands behind the words, or in them as where an input method lets one of them be chosen anew.
+  @Test(arguments: [
+    ("Markdown Bold", 2, "one ㄓㄨ**hi**"), ("Markdown Bold", 1, "one ㄓ**hi**ㄨ"),
+    ("Markdown Italic", 2, "one ㄓㄨ*hi*"), ("Markdown Code", 2, "one ㄓㄨ`hi`"),
+    ("Markdown Link", 2, "one ㄓㄨ[hi](url)"), ("Markdown Heading", 2, "### one ㄓㄨhi"),
+    ("Markdown Heading", 1, "### one ㄓhiㄨ"), ("Markdown List", 2, "- one ㄓㄨhi"),
+  ])
+  func wordsBeingComposedAsAMarkdownButtonIsPressedStayAndTheNextKeyTakesNoneOfThem(
+    button: String, caret: Int, written: String
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "one ")
+    let editor = try await editorOnScreen(of: model)
+    try #require(editor.becomeFirstResponder())
+    editor.setMarkedText("ㄓㄨ", selectedRange: NSRange(location: caret, length: 0))
+    try #require(editor.markedTextRange != nil, "the simulator's editor composes nothing")
+
+    try press(button, over: editor)
+    #expect(editor.markedTextRange == nil, "the press left the words being composed")
+    editor.insertText("hi")
+    await model.settled()
+    #expect(try await stored(id)?.text == written)
+  }
+
   @Test
   func undoTakesBackAMarkdownButtonsPressAndThenWhatWasTypedBeforeIt() async throws {
     defer { keychain.delete() }
