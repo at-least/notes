@@ -400,18 +400,28 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
 private let composedPassword = "Caf\u{E9} \u{AC01} 1234"
 private let decomposedPassword = "Cafe\u{301} \u{1100}\u{1161}\u{11A8} 1234"
 
-@Test(arguments: [
-  (composedPassword, decomposedPassword), (decomposedPassword, composedPassword),
-])
+/// One password with a letter of two accents, in each of the five ways that "ệ" is written: whole, with the one accent or
+/// the other apart, and with both apart in either order.
+private let passwordsWithTwoAccents = [
+  "\u{1EC7}", "\u{1EB9}\u{302}", "\u{EA}\u{323}", "e\u{323}\u{302}", "e\u{302}\u{323}",
+].map { "Vi\($0)t 1234" }
+
+/// Each way that a password is made against each other way that the same one is typed.
+private let samePasswords: [(made: String, typed: String)] =
+  [[composedPassword, decomposedPassword], passwordsWithTwoAccents].flatMap { spellings in
+    spellings.indices.flatMap { made in
+      spellings.indices.filter { $0 != made }.map { (spellings[made], spellings[$0]) }
+    }
+  }
+
+@Test(arguments: samePasswords)
 func aKeyringOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, typed: String) throws {
   let masterKey = NotesCrypto.makeMasterKey()
   let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: made, iterations: 100)
   #expect(bytes(try NotesCrypto.unwrapKeyring(keyring, password: typed)) == bytes(masterKey))
 }
 
-@Test(arguments: [
-  (composedPassword, decomposedPassword), (decomposedPassword, composedPassword),
-])
+@Test(arguments: samePasswords)
 func aLockedNoteOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, typed: String) throws
 {
   let key = try NotesCrypto.makeLockedNoteKey(password: made, form: .note, iterations: 100)
@@ -419,14 +429,21 @@ func aLockedNoteOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, ty
   #expect(try NotesCrypto.unlockLockedNote(note, password: typed).text == "secret")
 }
 
-/// The answer was reckoned outside this code, by Python's `hashlib.pbkdf2_hmac` over the UTF-8 of the password in
+/// The answers were reckoned outside this code, by Python's `hashlib.pbkdf2_hmac` over the UTF-8 of the password in
 /// Unicode's form C. Another answer is another form: no keyring and no locked note made before it opens again.
 @Test func aPasswordsKeyIsThatOfItsFormCAndNeverAnother() throws {
-  for password in [composedPassword, decomposedPassword] {
-    let key = try NotesCrypto.deriveKey(
-      password: password, salt: Data(0..<16), iterations: 1000)
-    #expect(
-      bytes(key).hexEncoded == "7208346513c49c719d99919f3f2f50333618759565ee087bab2627b44d0b8773")
+  for (passwords, answer) in [
+    (
+      [composedPassword, decomposedPassword],
+      "7208346513c49c719d99919f3f2f50333618759565ee087bab2627b44d0b8773"
+    ),
+    (passwordsWithTwoAccents, "dec1dce21390395bd5a3c2be0e930fc5d2cf03b9c1cb07ffc3bad9068cfce55f"),
+  ] {
+    for password in passwords {
+      let key = try NotesCrypto.deriveKey(
+        password: password, salt: Data(0..<16), iterations: 1000)
+      #expect(bytes(key).hexEncoded == answer, "\(password.unicodeScalars.map(\.value))")
+    }
   }
 }
 
