@@ -816,6 +816,40 @@ struct AppModelTests {
     #expect(ios.givenBack == 1)
   }
 
+  /// What is typed names the note by which the line is told from another test's.
+  @Test(arguments: [false, true])
+  func timeThatIsUpOverAPasswordChangeThatHasSentNothingSaysSoInTheLog(isAQuit: Bool) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    await time.pass(Waits.standard.syncDelay)
+    await line.holdNextKeyringRead()
+    let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
+    try await waitUntil("the change at its read") { await line.heldReadCount == 1 }
+    let release = holdTheActs(of: model)
+    try type("Ab", into: id, of: model)
+    let log = SystemLog(of: "store")
+
+    if isAQuit {
+      let quit = QuitWait(try #require(model.finishWritingBeforeQuit()), of: model)
+      await time.pass(Waits.standard.quit)
+      try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
+    } else {
+      let ios = TimeOutOfSight()
+      model.finishWritingOutOfSight(ios.ask)
+      let timeIsUp = try #require(ios.isUp)
+      timeIsUp()
+    }
+    _ = try await log.lines(with: "the line of its end") {
+      $0.contains("typing was not written: \(id)")
+        && $0.contains("still moving the locked notes: false")
+        && $0.contains("a password change was asked for and had sent nothing yet: true")
+    }
+    release()
+    await line.releaseHeldRead()
+    await attempt.value
+  }
+
   @Test(arguments: [true, false])
   func aQuitWaitsForALockPressThatIsAtWork(sessionHoldsPassword: Bool) async throws {
     defer { keychain.delete() }
@@ -8620,6 +8654,7 @@ struct AppModelTests {
     _ = try await log.lines(with: "the quit's line") {
       $0.contains("typing was not written: \(other)")
         && $0.contains("a password change was still moving the locked notes: true")
+        && $0.contains("had sent nothing yet: false")
     }
     release()
     await line.releaseHeldPut()

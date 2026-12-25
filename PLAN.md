@@ -659,17 +659,18 @@ act is left and no delete is between two, no Lock press is at work and no passwo
 keyring and the end of its settle, and asks again for the words begun meanwhile, until asking makes no act, for
 `Waits.quit` at most: AppKit would end the program over them. Where that bound ends the wait, the log names the notes
 whose typing was not written, those whose lock was not and those whose delete was not decided, and says whether a change
-was still moving notes. iOS stops an app some seconds after it leaves the screen, and can end it then: an app that
-leaves with any of this under way, or with a password change that has sent nothing yet, holds time of iOS's
-(`beginBackgroundTask`) until it is done, and where iOS takes the time first, the log has the same line. How much there
-is Apple does not say. The end of a session asks and waits the same way, with no bound, but for no Lock press that is
-not an act yet, which seals nothing. It waits for a password change, which would else leave notes on the old password
-with no word of it. An edit's text is shown the moment it is typed (`editTyped`), on an open copy as on a plain note and
-over a refused edit's text: the detail shows it until a read of the list lands with no edit of the note left waiting,
-whatever the row holds by then; a refused edit's stands until the store takes one, over a copy closed and opened again
-too. A read of the list lands only when no later one was issued in the session, the store's reads running side by side.
-The notes screen is entered only once its list is read and its empty notes discarded, so no frame shows it empty or
-without a selection. The close of the copies whose row a sync changed is an act, behind the edits typed by then.
+was still moving notes, and whether one was asked for that had sent nothing yet. iOS stops an app some seconds after it
+leaves the screen, and can end it then: an app that leaves with any of this under way, or with a password change that
+has sent nothing yet, holds time of iOS's (`beginBackgroundTask`) until it is done, and where iOS takes the time first,
+the log has the same line. How much there is Apple does not say. The end of a session asks and waits the same way, with
+no bound, but for no Lock press that is not an act yet, which seals nothing. It waits for a password change, which would
+else leave notes on the old password with no word of it. An edit's text is shown the moment it is typed (`editTyped`),
+on an open copy as on a plain note and over a refused edit's text: the detail shows it until a read of the list lands
+with no edit of the note left waiting, whatever the row holds by then; a refused edit's stands until the store takes
+one, over a copy closed and opened again too. A read of the list lands only when no later one was issued in the session,
+the store's reads running side by side. The notes screen is entered only once its list is read and its empty notes
+discarded, so no frame shows it empty or without a selection. The close of the copies whose row a sync changed is an
+act, behind the edits typed by then.
 
 ```sql
 CREATE TABLE notes (

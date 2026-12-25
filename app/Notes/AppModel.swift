@@ -512,6 +512,7 @@ private struct SealedNote {
 private struct ChangeAttempt {
   let token: UUID
   let task: Task<Void, Never>
+  var hasSentItsRecord = false
 }
 
 private struct SealingPress {
@@ -1838,6 +1839,7 @@ final class AppModel {
       generation == routeGeneration
     else { return }
     isChangeUnanswered = true
+    changeAttempt?.hasSentItsRecord = true
     let write = Task {
       await self.sendChange(updated, over: keyring, on: epoch, kept, generation)
       changeWrite = nil
@@ -2419,7 +2421,7 @@ final class AppModel {
     let unlocked = lockPresses.values.filter { !$0.hasEnded }.map(\.noteID).sorted()
     let undeleted = deletesBetweenTwoActs.map(\.noteID).sorted()
     storeLog.error(
-      "\(whatHappens, privacy: .public) over what did not end in time: acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public); the notes whose delete still looked at another device's lock: \(undeleted.isEmpty ? "none" : undeleted.joined(separator: " "), privacy: .public); a password change was still moving the locked notes: \(self.isMovingNotes, privacy: .public)"
+      "\(whatHappens, privacy: .public) over what did not end in time: acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public); the notes whose delete still looked at another device's lock: \(undeleted.isEmpty ? "none" : undeleted.joined(separator: " "), privacy: .public); a password change was still moving the locked notes: \(self.isMovingNotes, privacy: .public); a password change was asked for and had sent nothing yet: \(self.changeAttempt?.hasSentItsRecord == false, privacy: .public)"
     )
   }
 
