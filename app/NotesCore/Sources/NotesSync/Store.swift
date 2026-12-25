@@ -24,6 +24,8 @@ enum LocalStoreError: Error, Equatable, CustomStringConvertible, LocalizedError 
   case pageWriteFoundNoNote(id: String)
   /// `why` says what the column held.
   case damagedBase(id: String, why: String)
+  /// The rows of `sync_state` that say where the pull stands are written together, and one of them is not as it was written.
+  case damagedPullPoint(row: String, found: String, wanted: String)
 
   var description: String {
     switch self {
@@ -35,6 +37,8 @@ enum LocalStoreError: Error, Equatable, CustomStringConvertible, LocalizedError 
       "the page's write to note \(id) found no such row, though it was decided on the note as the same transaction read it: nothing of the page is written; look at what decided it (SyncDecisions.pullWrites)"
     case .damagedBase(let id, let why):
       "the table notes of the store file is damaged in the column base of note \(id): \(why); what it held cannot be known, so look at what wrote it (LocalStore)"
+    case .damagedPullPoint(let row, let found, let wanted):
+      "the table sync_state of the store file holds \(found) in its row \(row), and is to hold \(wanted) there: nothing was pulled; DELETE FROM sync_state WHERE key IN ('\(resumeKey)', '\(epochKey)', '\(resyncKey)') has the next sync pull every note again from the beginning, and takes nothing that is on this device"
     }
   }
 
@@ -416,7 +420,7 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// Nil before the first page landed.
+  /// Nil before the first page landed, where neither the point nor its epoch has a row.
   func pullPoint() async throws -> PullPoint? {
     try await database.read { tx in
       var state: [String: String] = [:]
@@ -424,10 +428,28 @@ public final class LocalStore: Sendable {
         let key: String = try row["key"]
         state[key] = try row["value"]
       }
-      guard let resume = state[resumeKey].flatMap({ Int($0) }), let epoch = state[epochKey] else {
-        return nil
+      if state[resumeKey] == nil, state[epochKey] == nil { return nil }
+      func read<Value>(_ key: String, _ wanted: String, as value: (String) -> Value?)
+        throws(LocalStoreError) -> Value
+      {
+        guard let held = state[key] else {
+          throw .damagedPullPoint(row: key, found: "nothing", wanted: wanted)
+        }
+        guard let value = value(held) else {
+          let shown = String(held.unicodeScalars.prefix(40))
+          let rest = shown.unicodeScalars.count < held.unicodeScalars.count ? " and more" : ""
+          throw .damagedPullPoint(row: key, found: "\"\(shown)\"\(rest)", wanted: wanted)
+        }
+        return value
       }
-      return PullPoint(resume: resume, epoch: epoch, isWalking: state[resyncKey] == "1")
+      return PullPoint(
+        resume: try read(resumeKey, "a whole number from 0") {
+          text in
+          // As it is written: "+3" and "03" are no number of this app's
+          Int(text).flatMap { $0 >= 0 && String($0) == text ? $0 : nil }
+        },
+        epoch: try read(epochKey, WireForm.epoch) { WireForm.isEpoch($0) ? $0 : nil },
+        isWalking: try read(resyncKey, "0 or 1") { ["0": false, "1": true][$0] })
     }
   }
 

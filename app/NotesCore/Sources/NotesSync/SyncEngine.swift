@@ -168,15 +168,16 @@ public actor Sync {
     key: SymmetricKey, epoch: String, timeZone: TimeZone, record: inout SyncRun
   ) async throws {
     var point = try await store.pullPoint()
-    var since = SyncDecisions.firstSince(epoch: epoch, point: point)
-    while true {
+    let first = SyncDecisions.firstSince(epoch: epoch, point: point)
+    var since = first
+    for _ in 0..<Self.mostPagesOfARun {
       let page = try await api.changes(since: since)
       guard page.epoch == epoch else { throw SyncEnd.serverStartedAgain }
       let walk: WalkPage?
       switch SyncDecisions.plan(for: page, since: since, point: point) {
       case .doesNotGoOn:
         throw RuledOutAnswer.pageThatDoesNotGoOn(
-          since: since, next: page.next, hasMore: page.hasMore)
+          rows: page.notes.count, since: since, next: page.next, hasMore: page.hasMore)
       case .apply(let walkPage):
         walk = walkPage
       }
@@ -194,7 +195,14 @@ public actor Sync {
       since = page.next
       if !page.hasMore { return }
     }
+    throw RuledOutAnswer.pullWithoutAnEnd(pages: Self.mostPagesOfARun, since: first, next: since)
   }
+
+  /// A page ends at 500 rows or at 1 MiB, so any two that follow each other have 500 rows or 1 MiB between them, and so many
+  /// hold 250,000 notes, or 500 MiB, or a part of each: far more than an account does. A pull past them is a server that
+  /// says "more" for ever, and an account that has as much all the same is pulled by the syncs after, each from where the
+  /// one before it stopped.
+  static let mostPagesOfARun = 1000
 }
 
 /// What one run did, which its log lines say.

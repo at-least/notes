@@ -918,11 +918,18 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   written, and the resume point never passes it.
 
 **Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then carried
-as a value; the pull is their only writer. Where the run's epoch is the stored one, the pull begins at `resume`. Where
+as a value; the pull is their only writer, and writes the three together. A file that has neither point nor epoch had no
+pull yet; one that lacks a row of the three beside another, or holds something else in one than a pull writes, is damaged:
+the pull does not begin, and the error names the row, what it held and how it is mended
+(`LocalStoreError.damagedPullPoint`). Where the run's epoch is the stored one, the pull begins at `resume`. Where
 it is another, this is a full resync: the pull begins at 0, and remembers every id it returns (a walk of one page starts
 its id list afresh before it sweeps). `GET /v1/changes?since=…` until `more` is false; a page of another epoch than the
 run's is not written, and ends the run (above); a page whose `next` is behind the point it was asked from, or on it with
-`more`, is a bad response, as versions of `{}` in an answer are. The page's local rows are read in one query
+`more`, is a bad response, as versions of `{}` in an answer are, and so is a page of no rows whose `next` is not the point
+it was asked from. A pull whose pages never end, each right by itself, is ended too: a run takes `mostPagesOfARun` of them,
+far more than an account has, and says "The server had a problem"; what it took is written, and the next sync goes on from
+there. Nothing else that a server answers keeps a sync going: a run puts each waiting note once, a sync pushes again once,
+and begins again once in a row where the server was started anew. The page's local rows are read in one query
 (`WHERE id IN (…)`), decided and written in one local transaction per page, which saves `resume = next` and `epoch` too.
 A write of the page that does not find its note as it was read there is a mistake of the app's own: the error names the
 note, and the sync ends with nothing of the page written. Per row: "What a sync decides" where the note is here, and

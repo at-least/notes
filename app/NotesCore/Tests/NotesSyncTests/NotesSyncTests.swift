@@ -2148,8 +2148,8 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
   let row = NoteRow(id: id, versions: v(1), content: .deleted, updatedAt: 5)
   let pages = [
     ("a page that names note \(id) twice", [row, row], 1, false),
-    ("a page asked from 0 that ends at -1, without more to come", [], -1, false),
-    ("a page asked from 0 that ends at 0, with more to come", [], 0, true),
+    ("a page of 0 rows asked from 0 that ends at -1, without more to come", [], -1, false),
+    ("a page of 0 rows asked from 0 that ends at 0, with more to come", [], 0, true),
   ]
   for (index, (line, notes, next, hasMore)) in pages.enumerated() {
     let page = ChangesResponse(epoch: "e1", notes: notes, next: next, hasMore: hasMore)

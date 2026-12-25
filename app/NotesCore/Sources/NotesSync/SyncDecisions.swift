@@ -92,8 +92,10 @@ enum RuledOutAnswer: Error, Equatable {
   /// alone, which covers no saved row.
   case rowCoveredByTheBaseOfAWaitingNote(note: String, base: SavedVersions, row: SavedVersions)
   case pageNamingANoteTwice(note: String)
-  /// The page ends behind the point it was asked from, or on it while it says that more follow.
-  case pageThatDoesNotGoOn(since: Int, next: Int, hasMore: Bool)
+  /// The page ends behind the point it was asked from, or on it while it says that more follow, or it has no row and ends
+  /// elsewhere than on it.
+  case pageThatDoesNotGoOn(rows: Int, since: Int, next: Int, hasMore: Bool)
+  case pullWithoutAnEnd(pages: Int, since: Int, next: Int)
 }
 
 extension RuledOutAnswer: CustomStringConvertible {
@@ -105,8 +107,10 @@ extension RuledOutAnswer: CustomStringConvertible {
       "a row on versions \(row.json) that met note \(note), which waits on base \(base.json): that base covers the row, and a row that meets a waiting note is to be one its base does not cover, as the server takes a put on a base that does; look at the server's answer to the put of this note (409), or, where none was refused, at what decided a page's row for a waiting note (SyncDecisions.pullWrites)"
     case .pageNamingANoteTwice(let note):
       "a page that names note \(note) twice"
-    case .pageThatDoesNotGoOn(let since, let next, let hasMore):
-      "a page asked from \(since) that ends at \(next), \(hasMore ? "with" : "without") more to come"
+    case .pullWithoutAnEnd(let pages, let since, let next):
+      "a pull of \(pages) pages from \(since) to \(next), with more to come: a run takes no more, and what it took is written, so the next goes on from \(next)"
+    case .pageThatDoesNotGoOn(let rows, let since, let next, let hasMore):
+      "a page of \(rows) rows asked from \(since) that ends at \(next), \(hasMore ? "with" : "without") more to come"
     }
   }
 }
@@ -330,6 +334,9 @@ enum SyncDecisions {
   static func plan(for page: ChangesResponse, since: Int, point: PullPoint?) -> PagePlan {
     let beginsWalk = page.epoch != point?.epoch
     if page.next < since || (page.hasMore && page.next == since) { return .doesNotGoOn }
+    // The server gives the point it was asked from where nothing is left, so another one would pass over rows, for ever
+    // where each such page says that more follow
+    if page.notes.isEmpty, page.next != since { return .doesNotGoOn }
     guard beginsWalk || point?.isWalking == true else { return .apply(nil) }
     return .apply(
       WalkPage(ids: page.notes.map(\.id), isFirst: beginsWalk, isLast: !page.hasMore))
