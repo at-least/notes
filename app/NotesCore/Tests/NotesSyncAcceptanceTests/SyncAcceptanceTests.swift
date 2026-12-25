@@ -584,7 +584,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
   #expect(
     await sync.syncNow()
-      == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+      == .retrying("Notes couldn't sync. The server had a problem. Notes will try again."))
   #expect(try #require(try await store.note(id: id)).isWaiting)
 
   await fake.setPutError(id: id, error: nil)
@@ -679,7 +679,7 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
 
   #expect(
     await sync.syncNow()
-      == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+      == .retrying("Notes couldn't sync. The server had a problem. Notes will try again."))
   #expect(await fake.changeCalls() == [0])
 }
 
@@ -1322,6 +1322,22 @@ func aRefusedLockedNoteIsNamedByItsEditTime(refusal: NotesAPIError, rest: String
   await fake.setPutError(id: id, error: refusal)
 
   #expect(await sync.syncNow() == .failed("A locked note last edited 2 days ago" + rest))
+}
+
+/// Its title would be that of a new note, and it has no text to shorten or to copy.
+@Test(.temporaryFolder, arguments: [NotesAPIError.tooLarge, .badRequest])
+func aRefusedDeleteIsSaidOfADeletedNote(refusal: NotesAPIError) async throws {
+  let key = NotesCrypto.makeMasterKey()
+  let fake = FakeNotesAPI()
+  await fake.setKeyring(try makeKeyringData(key: key))
+  let (store, sync) = try await makeClient(fake: fake, key: key)
+  let id = testID()
+  try await store.createNote(id: id, text: "typed", now: 1)
+  try #require(await sync.syncNow() == .idle)
+  _ = try #require(try await deleteNote(store, id, now: 2))
+  await fake.setPutError(id: id, error: refusal)
+
+  #expect(await sync.syncNow() == .failed("A deleted note couldn't sync."))
 }
 
 @Test(.temporaryFolder) func aRefusedNoteIsNamedAsTheListShowsIt() async throws {

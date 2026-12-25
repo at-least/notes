@@ -249,7 +249,7 @@ struct ExchangedServerAcceptanceTests {
 
     #expect(
       await phone.sync.syncNow()
-        == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+        == .retrying("Notes couldn't sync. The server had a problem. Notes will try again."))
     #expect(await fake.copy() == before)
     #expect(
       await fake.putCalls().count == puts + 2, "a run goes on past an answer of another start")
@@ -271,7 +271,7 @@ struct ExchangedServerAcceptanceTests {
 
     #expect(
       await phone.sync.syncNow()
-        == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+        == .retrying("Notes couldn't sync. The server had a problem. Notes will try again."))
     #expect(await fake.changeCalls().count == pages + 2)
     #expect(try await phone.texts() == [], "a page of another start was written")
 

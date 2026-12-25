@@ -55,7 +55,7 @@ enum SyncEnd: Error, Equatable {
 }
 
 /// How a refusal's sentence names its note: a locked note's title is unreadable, so it is named by its edit time, the
-/// time the list gives it.
+/// time the list gives it. A deleted note has neither here, and nobody finds it in the list.
 enum RefusedNote: Equatable {
   /// How much of a title's line is read, in Unicode scalars: far more than a sentence shows, as the markers in it are not
   /// shown, and far less than the line that a note too large to sync may be.
@@ -64,6 +64,7 @@ enum RefusedNote: Equatable {
   /// `lineGoesOn` where the title's line has more than was read of it.
   case titled(String, lineGoesOn: Bool = false)
   case locked(editedAt: Int)
+  case deleted
 
   init(_ note: StoredNote) {
     switch note.body {
@@ -72,7 +73,7 @@ enum RefusedNote: Equatable {
       let (title, lineGoesOn) = Note.beginningOfTitle(
         of: text, readingOfItsLine: Self.mostReadOfALine)
       self = .titled(title, lineGoesOn: lineGoesOn)
-    case .deleted: self = .titled(Note.title(of: nil))
+    case .deleted: self = .deleted
     }
   }
 }
@@ -164,29 +165,36 @@ enum SyncMessages {
   static let keyringUnusable =
     "The server's password record is damaged. Notes can't sync, lock, unlock or change a password until it is repaired."
   static let otherForm =
-    "Notes couldn't sync. The server and this app are of different versions."
+    "Notes couldn't sync. The server and this app are of different versions. Update the older one."
 
   static let untrustedServer =
     "Notes couldn't sync. The server's identity couldn't be verified. Notes will try again."
 
-  static let couldNotSync = "Notes couldn't sync. It will try again."
-  static let serverProblem = "Notes couldn't sync. The server had a problem. It will try again."
+  static let couldNotSync = "Notes couldn't sync. Notes will try again."
+  static let serverProblem = "Notes couldn't sync. The server had a problem. Notes will try again."
   static func undecryptable(editedAt: Int, now: Int, locale: Locale, calendar: Calendar) -> String {
     "A note last edited "
       + Note.relativeDate(of: editedAt, now: now, locale: locale, calendar: calendar)
-      + " couldn't be decrypted. Notes stopped syncing."
+      + " couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
   }
+
+  /// Of a delete that the server refused, whatever for: there is no text to shorten or to copy.
+  static let deleted = "A deleted note couldn't sync."
 
   static func tooLarge(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar) -> String
   {
-    name(note, now: now, locale: locale, calendar: calendar)
-      + " is too large to sync. Shorten it or split it."
+    guard let name = name(note, now: now, locale: locale, calendar: calendar) else {
+      return deleted
+    }
+    return name + " is too large to sync. Shorten it or split it."
   }
 
   static func rejected(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar) -> String
   {
-    name(note, now: now, locale: locale, calendar: calendar)
-      + " couldn't sync. Copy its text into a new note."
+    guard let name = name(note, now: now, locale: locale, calendar: calendar) else {
+      return deleted
+    }
+    return name + " couldn't sync. Copy its text into a new note."
   }
 
   /// The most characters of a title that a sentence shows: past them, what the person is to do would be out of sight.
@@ -196,9 +204,11 @@ enum SyncMessages {
   static let mostScalarsShownOfATitle = 600
 
   private static func name(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar)
-    -> String
+    -> String?
   {
     switch note {
+    case .deleted:
+      return nil
     case .titled(let title, let lineGoesOn):
       let shown = title.prefix(mostShownOfATitle).unicodeScalars.prefix(mostScalarsShownOfATitle)
       let isCut = shown.endIndex < title.endIndex || lineGoesOn

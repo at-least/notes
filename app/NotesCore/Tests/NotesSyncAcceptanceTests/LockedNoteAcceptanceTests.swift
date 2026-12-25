@@ -148,7 +148,9 @@ struct LockedNoteAcceptanceTests {
 
     #expect(
       await mac.sync.syncNow()
-        == .failed("A note last edited 2 days ago couldn't be decrypted. Notes stopped syncing."))
+        == .failed(
+          "A note last edited 2 days ago couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+        ))
     #expect(try await mac.store.notes() == before)
     #expect(await fake.row(id: id)?.blob == blob, "the device wrote over what it could not open")
   }
@@ -169,7 +171,7 @@ struct LockedNoteAcceptanceTests {
       now: { testNow }, masterKey: { [key] in key })
     #expect(
       await sync.syncNow()
-        == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+        == .retrying("Notes couldn't sync. The server had a problem. Notes will try again."))
     #expect(try await mac.store.notes() == before)
   }
 }

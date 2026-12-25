@@ -450,8 +450,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 - **A server of another form**: a 404, on whichever path, says that the server does not know what this app asks
   (Endpoints), and is never read as a server out of reach or as one with no keyring. The no-connection screen then says
   "The server and this app are of different versions." under "Can't Use the Server", and so does each form that asked
-  the server; a sync ends with "Notes couldn't sync. The server and this app are of different versions." (red). The
-  Keychain's key and the notes stay as they are.
+  the server; a sync ends with "Notes couldn't sync. The server and this app are of different versions. Update the older
+  one." (red). The Keychain's key and the notes stay as they are.
 - **First device**: password once → generate master key and the wrap → read the keyring, as the screen can stand for days
   → `PUT /v1/keyring` base 0, with the `epoch` of that read → store the master key in the Keychain. On 412 the server was
   started between the two, and both are done once more; a second 412 says "Notes couldn't set your password. Try
@@ -753,7 +753,7 @@ stays. A write the store refuses keeps the typed text on screen and says "Notes 
 this change. Your next change saves the note." — red, where the user is, no retry button: the next change writes the
 whole text again, and leaving the note drops it (the row too, once it is empty); an open locked note's refused write is
 the same: the copy stays open, the typing stays on screen. A read the store refuses keeps the list as it was and says
-"Notes couldn't load your notes. It will try again." The edit's stands under the open note; a refused create ("Notes
+"Notes couldn't load your notes. Notes will try again." The edit's stands under the open note; a refused create ("Notes
 couldn't create a note. Try again."), delete ("Notes couldn't delete the note. Try again.") or undo ("Notes couldn't
 undo the delete. Try again.") says it in the attention line instead, where it happened; a refused read stands under the
 open note, or in the attention line when none is open. Each ends with the next attempt of its own kind that lands (an
@@ -843,7 +843,7 @@ version.
 | Here | Server | Result |
 |---|---|---|
 | text, or locked | the same text, or the same blob | The note stands on the row's versions and does not wait. |
-| text | another text | The note keeps its text, on both, and waits. A new note (new id, base `{}`, waiting, `edited_at` = the row's) holds the server's text under the line `Conflicted copy of “<local title>”, <yyyy-MM-dd HH:mm>` (device-local time to the minute), separated from it by a blank line. |
+| text | another text | The note keeps its text, on both, and waits. A new note (new id, base `{}`, waiting, `edited_at` = the row's) holds the server's text under the line `Conflicted copy of “<local title>”, <yyyy-MM-dd HH:mm>` (device-local time to the minute), separated from it by a blank line; a line break in the title is a space there. |
 | anything living | deleted | The note stays, on both, and waits: its save undeletes it. |
 | deleted | living | The server's content wins: take the row. |
 | deleted | deleted | Remove the local row. |
@@ -897,24 +897,26 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   with the next note. A 413 anywhere in the sync makes its message win. A locked note's title is unreadable, so both
   name it by its edit time, as the undecryptable sentence does: "A locked note last edited <relative date> is too large
   to sync. Shorten it or split it." and "A locked note last edited <relative date> couldn't sync. Copy its text into a
-  new note."
+  new note." A delete has no text to shorten or to copy, and nobody finds its note in the list: both say "A deleted note
+  couldn't sync."
 - Network error (`connectionLostCodes` in URLSessionNotesAPI.swift: the device is offline, or the connection broke, while
   it was being secured too): end the sync silent; nothing is lost, the next trigger retries — unless the server already refused
   a note in this sync: the too-large or rejected message is shown even when the pull, or a later run of the sync, then
   goes offline, since that note will not sync until the user acts. What a run was refused stands in the runs after it,
   until the note's next put is answered otherwise or the note waits no more. 5xx or a bad response: end it with "Notes couldn't sync. The
-  server had a problem. It will try again.". A 404: "A server of another form" (Flows). A certificate not to trust
+  server had a problem. Notes will try again.". A 404: "A server of another form" (Flows). A certificate not to trust
   (`untrustedServerCodes`, beside the others): "Notes couldn't sync. The server's identity couldn't be verified. Notes will
   try again." (red), as nobody is offline then and it ends only once somebody sees to it. A server that breaks every
   connection as it is being secured shows no certificate, cannot be told from a line that breaks, and is silent.
 - Anything else that ends a sync — the store failing on this device, a 400 or 413 outside a note's own upload — ends
-  it with "Notes couldn't sync. It will try again." (secondary: the next sync tries the same again). The key reader
+  it with "Notes couldn't sync. Notes will try again." (secondary: the next sync tries the same again). The key reader
   throws the Keychain's failure alone (a typed throw), which ends it with its own sentence above.
 - A sync, once started, runs to its end in a task of its own: a caller's cancellation (a closed window, a keystroke
   that restarts the debounce) neither stops it nor takes the answer from the callers waiting on it.
 - A blob that fails to decrypt ends the sync with "A note last edited <relative date> couldn't be decrypted. Notes
-  stopped syncing." — the title is unreadable, so the row is named by its edit time, the time the list
-  gives it once the row is pulled, and the retry meets the same row, so no retry is promised; nothing past that row is
+  can't sync until it is repaired. What you write stays on this device." — the title is unreadable, so the row is named by
+  its edit time, the time the list gives it once the row is pulled, and the retry meets the same row, so no retry is
+  promised; nothing past that row is
   written, and the resume point never passes it.
 
 **Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then carried

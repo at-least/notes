@@ -153,7 +153,9 @@ import Testing
     return
   }
   #expect(
-    firstMessage == "A note last edited 2 days ago couldn't be decrypted. Notes stopped syncing.")
+    firstMessage
+      == "A note last edited 2 days ago couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+  )
   #expect(try await store.notes().isEmpty)
   #expect(await fake.changeCalls() == [0])
 
@@ -163,7 +165,9 @@ import Testing
     return
   }
   #expect(retriedMessage.hasPrefix("A note last edited "))
-  #expect(retriedMessage.hasSuffix("Notes stopped syncing."))
+  #expect(
+    retriedMessage.hasSuffix(
+      "Notes can't sync until it is repaired. What you write stays on this device."))
   #expect(await fake.changeCalls() == [0, 0])
 }
 
@@ -185,7 +189,9 @@ import Testing
     return
   }
   #expect(message.hasPrefix("A note last edited "))
-  #expect(message.hasSuffix("Notes stopped syncing."))
+  #expect(
+    message.hasSuffix(
+      "Notes can't sync until it is repaired. What you write stays on this device."))
   #expect(try await store.notes().isEmpty)
   #expect(await fake.putCalls().isEmpty)
   #expect(await fake.changeCalls() == [0])
@@ -812,7 +818,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
   let id = testID()
   try await store.createNote(id: id, text: "typed", now: 1)
 
-  #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
+  #expect(await sync.syncNow() == .retrying("Notes couldn't sync. Notes will try again."))
   #expect(try #require(try await store.note(id: id)).isWaiting == false)
 }
 
@@ -909,7 +915,7 @@ func aPlainEditMeetingAnotherDevicesLockKeepsTheLockAndUploadsTheEditAsACopyInOn
     locale: Locale(identifier: "en_US"),
     calendar: .current, now: { testNow }, masterKey: { key })
 
-  #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
+  #expect(await sync.syncNow() == .retrying("Notes couldn't sync. Notes will try again."))
 }
 
 /// A page ends at a number of bytes too, so one far shorter than the most rows has others behind it, and the last page

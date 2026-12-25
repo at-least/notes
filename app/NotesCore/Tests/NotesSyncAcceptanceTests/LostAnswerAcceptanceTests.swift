@@ -251,7 +251,9 @@ struct LostAnswerAcceptanceTests {
       calendar: .init(identifier: .gregorian), now: { testNow }, masterKey: { [key] in key })
     #expect(
       await sync.syncNow()
-        == .failed("Notes couldn't sync. The server and this app are of different versions."))
+        == .failed(
+          "Notes couldn't sync. The server and this app are of different versions. Update the older one."
+        ))
     #expect(try await mac.store.notes().map(\.content) == before.map(\.content))
     #expect(try await mac.store.notes().map(\.isWaiting) == before.map(\.isWaiting))
 

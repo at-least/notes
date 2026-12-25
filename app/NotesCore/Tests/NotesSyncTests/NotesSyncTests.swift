@@ -148,17 +148,18 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
   let keyring =
     "The server's password record is damaged. "
     + "Notes can't sync, lock, unlock or change a password until it is repaired."
-  let server = "Notes couldn't sync. The server had a problem. It will try again."
+  let server = "Notes couldn't sync. The server had a problem. Notes will try again."
   let untrusted =
     "Notes couldn't sync. The server's identity couldn't be verified. Notes will try again."
-  let couldNot = "Notes couldn't sync. It will try again."
+  let couldNot = "Notes couldn't sync. Notes will try again."
   let tooLarge = SyncStatus.failed("“Big” is too large to sync. Shorten it or split it.")
   let rejected = SyncStatus.failed("“Bad” couldn't sync. Copy its text into a new note.")
   let big = Refusals(tooLarge: refused("Big"))
   let bad = Refusals(rejected: refused("Bad"))
   let both = Refusals(tooLarge: refused("Big"), rejected: refused("Bad"))
   let undecryptable = SyncStatus.failed(
-    "A note last edited yesterday couldn't be decrypted. Notes stopped syncing.")
+    "A note last edited yesterday couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+  )
   return [
     (nil, Refusals(), .idle),
     (.offline, Refusals(), .idle),
@@ -274,14 +275,19 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
   }
   #expect(
     try await status(in: utcCalendar)
-      == .failed("A note last edited 2 days ago couldn't be decrypted. Notes stopped syncing."))
+      == .failed(
+        "A note last edited 2 days ago couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+      ))
   #expect(
     try await status(in: eastern)
-      == .failed("A note last edited yesterday couldn't be decrypted. Notes stopped syncing."))
+      == .failed(
+        "A note last edited yesterday couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+      ))
 }
 
 @Test func theUndecryptableSentenceIsWordedInTheLocalesLanguage() {
-  let sentence = "A note last edited 2 days ago couldn't be decrypted. Notes stopped syncing."
+  let sentence =
+    "A note last edited 2 days ago couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
   #expect(
     SyncMessages.undecryptable(editedAt: 0, now: 2 * day, locale: english, calendar: utcCalendar)
       == sentence)
@@ -300,10 +306,12 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
 
   #expect(
     SyncMessages.undecryptable(editedAt: editedAt, now: now, locale: english, calendar: utcCalendar)
-      == "A note last edited yesterday couldn't be decrypted. Notes stopped syncing.")
+      == "A note last edited yesterday couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+  )
   #expect(
     SyncMessages.undecryptable(editedAt: editedAt, now: now, locale: english, calendar: far)
-      == "A note last edited 2 days ago couldn't be decrypted. Notes stopped syncing.")
+      == "A note last edited 2 days ago couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+  )
 }
 
 @Test func theUndecryptableSentenceDatesTheRowsEditTimeInMilliseconds() {
@@ -311,7 +319,8 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
   #expect(
     SyncMessages.undecryptable(
       editedAt: editedAt, now: editedAt + day, locale: english, calendar: utcCalendar)
-      == "A note last edited yesterday couldn't be decrypted. Notes stopped syncing.")
+      == "A note last edited yesterday couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+  )
 }
 
 @Test func aRefusalKeepsTheFirstNoteOfItsKindAndLeavesTheOtherKindAlone() {
@@ -628,7 +637,9 @@ private func makeUnlockedClient() async throws -> (
 
   #expect(
     await sync.syncNow()
-      == .failed("A note last edited 2 days ago couldn't be decrypted. Notes stopped syncing."))
+      == .failed(
+        "A note last edited 2 days ago couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
+      ))
   #expect(try await store.pullPoint() == nil)
   #expect(await fake.changeCalls() == [0])
 }
@@ -664,7 +675,7 @@ private func makeUnlockedClient() async throws -> (
 
   #expect(
     await sync.syncNow()
-      == .retrying("Notes couldn't sync. The server had a problem. It will try again."))
+      == .retrying("Notes couldn't sync. The server had a problem. Notes will try again."))
   let note = try #require(try await store.storedNote(id: id))
   #expect(note.isWaiting)
   #expect(note.base == v(0))
@@ -837,7 +848,7 @@ private actor EditsArrivingAPI: NotesAPI {
     store: store, api: FailingAPI(), locale: english, calendar: utcCalendar, now: { testNow },
     masterKey: { key })
 
-  #expect(await sync.syncNow() == .retrying("Notes couldn't sync. It will try again."))
+  #expect(await sync.syncNow() == .retrying("Notes couldn't sync. Notes will try again."))
 }
 
 @Test(.temporaryFolder) func aNewNoteStartsNeverUploadedAndWaitingAtTheCallersEditTime()

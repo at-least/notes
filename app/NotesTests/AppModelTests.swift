@@ -7234,7 +7234,9 @@ struct AppModelTests {
     await model.syncNow()
     #expect(
       model.status
-        == .failed("Notes couldn't sync. The server and this app are of different versions."))
+        == .failed(
+          "Notes couldn't sync. The server and this app are of different versions. Update the older one."
+        ))
     #expect(try await stored(id) == before)
 
     model.openChangeForm()
@@ -8806,7 +8808,7 @@ struct AppModelTests {
       "This note was changed on another device. To delete it anyway, delete it again."
     ),
     (Message.couldNotUndo, "Notes couldn't undo the delete. Try again."),
-    (Message.couldNotRead, "Notes couldn't load your notes. It will try again."),
+    (Message.couldNotRead, "Notes couldn't load your notes. Notes will try again."),
     (Message.cantReachServer, "Can't Reach the Server"),
     (Message.cantUseServer, "Can't Use the Server"),
     (Message.cantOpenNotes, "Can't Open Notes"),

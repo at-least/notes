@@ -48,8 +48,8 @@ public struct Note: Identifiable, Sendable, Equatable {
 
   /// The first non-empty line as the list shows it, read without its Markdown markers.
   ///
-  /// A line that reads blank that way (`[](url)`) stays as written. The conflict copy's line quotes this same name, and
-  /// sync's sentences its beginning (`beginningOfTitle`).
+  /// A line that reads blank that way (`[](url)`) stays as written. The conflict copy's line quotes this same name, its line
+  /// breaks as spaces, and sync's sentences its beginning (`beginningOfTitle`).
   ///
   /// - Complexity: O(n) in the length of the text up to the end of that line.
   public static func title(of text: String?) -> String {

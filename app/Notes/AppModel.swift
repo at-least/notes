@@ -121,7 +121,7 @@ enum Message: Equatable {
     case .couldNotUndo:
       return "Notes couldn't undo the delete. Try again."
     case .couldNotRead:
-      return "Notes couldn't load your notes. It will try again."
+      return "Notes couldn't load your notes. Notes will try again."
     case .cantReachServer:
       return "Can't Reach the Server"
     case .cantUseServer:
