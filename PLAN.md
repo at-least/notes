@@ -1098,10 +1098,11 @@ sync, an offline device and a note waiting to sync show nothing; they resolve on
   (`mostShownOfATitle`).
 - The Mac's editor is a plain text view, as `scrollableTextView()` makes one and NSTextView's own init does not: a paste
   brings characters alone, in the body font and the colour of the system's text. It differs from the system's text views
-  in two things. Its undo history is its own and not the window's, so ⌘Z in the search field changes no note. Quotes and
-  dashes stay as they are typed, whatever System Settings says, as a curly quote or a long dash is another character in
-  Markdown; the text replacements a person set up there are made in a note as anywhere, as each is that person's word.
-  No test reaches the Mac's editor yet, so none holds this.
+  in two things. Its undo history is its own and not the window's, so ⌘Z in the search field changes no note. The other
+  is the next point's.
+- Quotes and dashes stay as they are typed on the iPhone and on the Mac, whatever the system's settings say, as a curly
+  quote or a long dash is another character in Markdown; the text replacements a person set up there are made in a note
+  as anywhere, as each is that person's word.
 - On iPhone a bar over the keyboard inserts Markdown (heading, bold, italic, code, link, list); its glyphs take the
   label colour, not the accent, as text-formatting glyphs do.
 - Every password form (setup, unlock, the lock sheet, the locked note's prompt) hangs from the top of its screen

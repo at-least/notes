@@ -3694,6 +3694,17 @@ struct AppModelTests {
     #expect(copiedTexts(model) == ["A, phone"])
   }
 
+  /// A curly quote or a long dash is another character in Markdown.
+  @Test
+  func quotesAndDashesStayAsTheyAreTyped() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    _ = try await noted(model, "typed")
+    let editor = try await editorOnScreen(of: model)
+    #expect(editor.smartQuotesType == .no)
+    #expect(editor.smartDashesType == .no)
+  }
+
   /// What the server's row of `id` holds of a locked note, nil where it holds none.
   private func uploadedLock(_ id: String) async throws -> LockedNote? {
     guard let blob = await api.row(id)?.blob, NotesCrypto.isLockedNote(blob) else { return nil }

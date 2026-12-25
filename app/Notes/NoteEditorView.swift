@@ -97,6 +97,9 @@ private struct MarkdownPreview: View {
       textView.backgroundColor = nil
       textView.textContainerInset = .zero
       textView.textContainer.lineFragmentPadding = 0
+      // Markdown's quotes and dashes are kept as they were typed: a curly quote or a long dash is another character.
+      textView.smartQuotesType = .no
+      textView.smartDashesType = .no
       textView.inputAccessoryView = context.coordinator.makeToolbar()
       context.coordinator.textView = textView
       onMake(context.coordinator)
