@@ -727,6 +727,95 @@ struct AppModelTests {
     #expect(!said.contains { $0.contains("private word") })
   }
 
+  /// The time that iOS gives an app out of sight, as the model asks for it and gives it back.
+  @MainActor
+  private final class TimeOutOfSight {
+    private(set) var asked = 0
+    private(set) var givenBack = 0
+    private(set) var isUp: (@MainActor () -> Void)?
+
+    func ask(_ isUp: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+      asked += 1
+      self.isUp = isUp
+      return { self.givenBack += 1 }
+    }
+  }
+
+  @Test
+  func theAppHoldsTimeOutOfSightUntilWhatWasTypedIsWritten() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    let ios = TimeOutOfSight()
+    model.finishWritingOutOfSight(ios.ask)
+    #expect(ios.asked == 0, "time is asked for with nothing to write")
+
+    let release = try await holdTheWriter()
+    try type("Ab", into: id, of: model)
+    model.finishWritingOutOfSight(ios.ask)
+    // The app is told that it is inactive, and then that it is in the background
+    model.finishWritingOutOfSight(ios.ask)
+    #expect(ios.asked == 1)
+    #expect(ios.givenBack == 0, "the time went back over an edit that waits")
+    release()
+    try await waitUntil("the time's return") { ios.givenBack == 1 }
+    #expect(try await stored(id)?.text == "Ab")
+
+    try type("Abc", into: id, of: model)
+    model.finishWritingOutOfSight(ios.ask)
+    #expect(ios.asked == 2, "the app leaves the screen again with something to write")
+    try await waitUntil("the time's return") { ios.givenBack == 2 }
+  }
+
+  /// Nothing of it is sent as the app leaves. Sent later, with the time given back, it could end between the server's new
+  /// password and the locked notes.
+  @Test
+  func theAppHoldsTimeOutOfSightForAPasswordChangeFromItsPressOn() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    await line.holdNextKeyringRead()
+    model.openChangeForm()
+    let attempt = Task { await model.changePassword(current: "pw", new: "pw2") }
+    try await waitUntil("the change at its read") { await line.heldReadCount == 1 }
+    let ios = TimeOutOfSight()
+    model.finishWritingOutOfSight(ios.ask)
+    #expect(ios.asked == 1, "the app is stopped over a change that goes on")
+
+    await line.releaseHeldRead()
+    try await waitUntil("the time's return") { ios.givenBack == 1 }
+    #expect(model.changeForm?.isWorking == false, "the time went back while the change ran")
+    await attempt.value
+    let blob = try #require(try await stored(id)?.blob)
+    #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
+  }
+
+  @Test
+  func timeOutOfSightThatIsUpIsGivenBackOnceAndTheLogSaysWhatWasLeft() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    let release = holdTheActs(of: model)
+    try type("private word", into: id, of: model)
+    let start = Date.now
+    let ios = TimeOutOfSight()
+    model.finishWritingOutOfSight(ios.ask)
+
+    let timeIsUp = try #require(ios.isUp)
+    timeIsUp()
+    #expect(ios.givenBack == 1, "iOS ends an app that keeps its time")
+    let said = try await SystemLog(of: "store", since: start).lines(with: "the line of its end") {
+      $0.contains("iOS stops the app over what did not end in time: acts left: 2;")
+        && $0.contains("typing was not written: \(id)")
+    }
+    #expect(!said.contains { $0.contains("private word") })
+    release()
+    await model.settled()
+    #expect(try await stored(id)?.text == "private word")
+    #expect(ios.givenBack == 1)
+  }
+
   @Test(arguments: [true, false])
   func aQuitWaitsForALockPressThatIsAtWork(sessionHoldsPassword: Bool) async throws {
     defer { keychain.delete() }

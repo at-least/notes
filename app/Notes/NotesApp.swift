@@ -6,6 +6,8 @@ import os
 
 #if canImport(AppKit)
   import AppKit
+#else
+  import UIKit
 #endif
 
 private let serverURL: URL = {
@@ -203,12 +205,35 @@ struct NotesApp: App {
       }
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active, let model {
+      guard let model else { return }
+      if phase == .active {
         Task { await model.appBecameActive() }
+      } else {
+        #if os(iOS)
+          model.finishWritingOutOfSight(askIOSForTime)
+        #endif
       }
     }
   }
 }
+
+#if os(iOS)
+  @MainActor
+  private func askIOSForTime(_ isUp: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+    let log = Logger(subsystem: "com.newlix.notesapp", category: "store")
+    let task = UIApplication.shared.beginBackgroundTask(
+      withName: "what is left to write", expirationHandler: isUp)
+    guard task != .invalid else {
+      log.error("iOS gives no time out of sight, and something is left to write")
+      return {}
+    }
+    log.info("the app leaves the screen with something left to write, and has iOS's time for it")
+    return {
+      log.info("iOS's time out of sight is given back")
+      UIApplication.shared.endBackgroundTask(task)
+    }
+  }
+#endif
 
 private struct CantOpenNotesView: View {
   let retry: @MainActor () async -> Void

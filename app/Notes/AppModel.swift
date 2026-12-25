@@ -220,6 +220,10 @@ typealias RunAfter =
     _ wait: Duration, _ work: @escaping @MainActor () async -> Void
   ) -> Void
 
+/// Asks the system for time to go on while the app is out of sight. The answer gives the time back; `isUp` is called where
+/// the system takes it first, and gives it back too.
+typealias AskForTime = @MainActor (_ isUp: @escaping @MainActor () -> Void) -> @MainActor () -> Void
+
 @MainActor
 func runAfterBySystemClock(_ wait: Duration, _ work: @escaping @MainActor () async -> Void) {
   Task {
@@ -1169,6 +1173,8 @@ final class AppModel {
   @ObservationIgnored private var isChangeUnanswered = false
   /// A password change from its press to its end: no view reads it.
   @ObservationIgnored private var changeAttempt: ChangeAttempt?
+  /// While the app holds time of iOS's to write in, out of sight.
+  @ObservationIgnored private var givesTimeBack: (@MainActor () -> Void)?
 
   private let store: LocalStore
   private let sync: Sync
@@ -2262,13 +2268,40 @@ final class AppModel {
     runAfter(waits.quit) { end.yield(false) }
     return Task {
       for await isInTime in ends {
-        guard isInTime else { return logUnwrittenAtQuit() }
+        guard isInTime else { return logUnwritten("the app quits") }
         // Words begun while this waited
         editor?.finishComposing()
         guard isWriting else { return }
         waitForTheWrites()
       }
     }
+  }
+
+  /// iOS stops an app that has left the screen after some seconds, and can end it then without a word: the time to write
+  /// is asked for as the app leaves, and given back once nothing is left.
+  ///
+  /// A change is waited for from its press, before it has sent anything: with the wait over it could send its record and
+  /// be stopped before the locked notes are moved.
+  func finishWritingOutOfSight(_ askForTime: AskForTime) {
+    guard isWriting || changeAttempt != nil, givesTimeBack == nil else { return }
+    givesTimeBack = askForTime { [weak self] in
+      self?.logUnwritten("iOS stops the app")
+      self?.giveTimeBack()
+    }
+    Task {
+      while isWriting || changeAttempt != nil {
+        await settled()
+        await lockPresses.values.first?.task.value
+        await waitForTheChange()
+        await changeAttempt?.task.value
+      }
+      giveTimeBack()
+    }
+  }
+
+  private func giveTimeBack() {
+    givesTimeBack?()
+    givesTimeBack = nil
   }
 
   /// Whether something the person did is still to be written: an act, a delete between two, the seal of a Lock press, which
@@ -2287,12 +2320,12 @@ final class AppModel {
     await session?.commitLanding?.value
   }
 
-  private func logUnwrittenAtQuit() {
+  private func logUnwritten(_ whatHappens: String) {
     let unwritten = Set(editsToWrite).sorted()
     let unlocked = lockPresses.values.filter { !$0.hasEnded }.map(\.noteID).sorted()
     let undeleted = deleteLooks.values.map(\.noteID).sorted()
     storeLog.error(
-      "the app quits over what did not end in time: acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public); the notes whose delete still looked at another device's lock: \(undeleted.isEmpty ? "none" : undeleted.joined(separator: " "), privacy: .public); a password change was still moving the locked notes: \(self.isMovingNotes, privacy: .public)"
+      "\(whatHappens, privacy: .public) over what did not end in time: acts left: \(self.actsLeft, privacy: .public); the notes whose typing was not written: \(unwritten.isEmpty ? "none" : unwritten.joined(separator: " "), privacy: .public); the notes whose lock was not written: \(unlocked.isEmpty ? "none" : unlocked.joined(separator: " "), privacy: .public); the notes whose delete still looked at another device's lock: \(undeleted.isEmpty ? "none" : undeleted.joined(separator: " "), privacy: .public); a password change was still moving the locked notes: \(self.isMovingNotes, privacy: .public)"
     )
   }
 
