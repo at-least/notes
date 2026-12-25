@@ -157,6 +157,7 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
   let big = Refusals(tooLarge: refused("Big"))
   let bad = Refusals(rejected: refused("Bad"))
   let both = Refusals(tooLarge: refused("Big"), rejected: refused("Bad"))
+  let gone = Refusals.Refused(id: "Gone", name: nil)
   let undecryptable = SyncStatus.failed(
     "A note last edited yesterday couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
   )
@@ -166,6 +167,10 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
     (nil, big, tooLarge),
     (nil, bad, rejected),
     (nil, both, tooLarge),
+    (nil, Refusals(tooLarge: refused("Big"), deleted: gone), tooLarge),
+    (nil, Refusals(rejected: refused("Bad"), deleted: gone), rejected),
+    (nil, Refusals(deleted: gone), .failed("A deleted note couldn't sync.")),
+    (.offline, Refusals(deleted: gone), .failed("A deleted note couldn't sync.")),
     (.offline, big, tooLarge),
     (.offline, bad, rejected),
     (.noKeyOnDevice, Refusals(), .needsUnlock),
@@ -332,6 +337,33 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
   #expect(both.refusing(.tooLarge, later) == both)
   #expect(both.refusing(.badRequest, later) == both)
   #expect(Refusals(rejected: bad).refusing(.tooLarge, big) == both)
+}
+
+/// The delete's sentence is still there once the server took the text: a later run says of the two what stands then.
+@Test(arguments: [NotesAPIError.tooLarge, .badRequest], [NotesAPIError.tooLarge, .badRequest])
+func aRefusedDeleteIsKeptBesideARefusedTextWhicheverWasFirst(
+  ofTheDelete: NotesAPIError, ofTheText: NotesAPIError
+) throws {
+  let (text, later) = (refused("Text"), refused("Later"))
+  let deleted = Refusals.Refused(id: "Deleted", name: RefusedNote(makeNote(body: .deleted)))
+  let laterDeleted = Refusals.Refused(id: "Later deleted", name: nil)
+  let wanted =
+    ofTheText == .tooLarge
+    ? Refusals(tooLarge: text, deleted: deleted) : Refusals(rejected: text, deleted: deleted)
+
+  let deleteFirst = try #require(
+    Refusals().refusing(ofTheDelete, deleted)?.refusing(ofTheText, text))
+  let textFirst = try #require(Refusals().refusing(ofTheText, text)?.refusing(ofTheDelete, deleted))
+  for both in [deleteFirst, textFirst] {
+    #expect(both == wanted)
+    #expect(both.refusing(ofTheText, later) == wanted)
+    #expect(both.refusing(ofTheDelete, laterDeleted) == wanted)
+    var accepted = both
+    accepted.forget(text.id)
+    #expect(accepted == Refusals(deleted: deleted))
+    accepted.keep(only: [text.id])
+    #expect(accepted == Refusals())
+  }
 }
 
 /// A sync puts a note again in each of its runs.

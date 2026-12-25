@@ -1340,6 +1340,47 @@ func aRefusedDeleteIsSaidOfADeletedNote(refusal: NotesAPIError) async throws {
   #expect(await sync.syncNow() == .failed("A deleted note couldn't sync."))
 }
 
+/// What two notes were refused for in one sync, and which of them it sent first.
+private let refusalsOfADeleteAndAText:
+  [(ofTheDelete: NotesAPIError, ofTheText: NotesAPIError, deleteGoesFirst: Bool)] =
+    [true, false].flatMap { goesFirst in
+      [NotesAPIError.tooLarge, .badRequest].flatMap { ofTheDelete in
+        [NotesAPIError.tooLarge, .badRequest].map { (ofTheDelete, $0, goesFirst) }
+      }
+    }
+
+/// The sentence of a text tells the person a way out, and that of a delete none.
+@Test(.temporaryFolder, arguments: refusalsOfADeleteAndAText)
+func aRefusedTextIsSaidBeforeARefusedDelete(
+  ofTheDelete: NotesAPIError, ofTheText: NotesAPIError, deleteGoesFirst: Bool
+) async throws {
+  let key = NotesCrypto.makeMasterKey()
+  let fake = FakeNotesAPI()
+  await fake.setKeyring(try makeKeyringData(key: key))
+  let (store, sync) = try await makeClient(fake: fake, key: key)
+  let (deleted, text) = (testID(), testID())
+  try await store.createNote(id: deleted, text: "typed", now: 1)
+  try await store.createNote(id: text, text: "Trip", now: 2)
+  try #require(await sync.syncNow() == .idle)
+  _ = try #require(try await deleteNote(store, deleted, now: 4))
+  try await editNote(store, text, to: "Trip\nday one", now: deleteGoesFirst ? 5 : 3)
+  await fake.setPutError(id: deleted, error: ofTheDelete)
+  await fake.setPutError(id: text, error: ofTheText)
+
+  #expect(
+    await sync.syncNow()
+      == .failed(
+        ofTheText == .tooLarge
+          ? "“Trip” is too large to sync. Shorten it or split it."
+          : "“Trip” couldn't sync. Copy its text into a new note."))
+
+  #expect(
+    await Array(fake.putCalls().suffix(2))
+      == (deleteGoesFirst ? [deleted, text] : [text, deleted]))
+  await fake.setPutError(id: text, error: nil)
+  #expect(await sync.syncNow() == .failed("A deleted note couldn't sync."))
+}
+
 @Test(.temporaryFolder) func aRefusedNoteIsNamedAsTheListShowsIt() async throws {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()

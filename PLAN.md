@@ -898,7 +898,8 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   name it by its edit time, as the undecryptable sentence does: "A locked note last edited <relative date> is too large
   to sync. Shorten it or split it." and "A locked note last edited <relative date> couldn't sync. Copy its text into a
   new note." A delete has no text to shorten or to copy, and nobody finds its note in the list: both say "A deleted note
-  couldn't sync."
+  couldn't sync.", and only where no note with a text or a lock was refused, before it or after it, as their sentences
+  tell the person a way out and this one does not.
 - Network error (`connectionLostCodes` in URLSessionNotesAPI.swift: the device is offline, or the connection broke, while
   it was being secured too): end the sync silent; nothing is lost, the next trigger retries — unless the server already refused
   a note in this sync: the too-large or rejected message is shown even when the pull, or a later run of the sync, then

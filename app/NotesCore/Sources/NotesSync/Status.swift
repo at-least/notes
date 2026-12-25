@@ -55,7 +55,7 @@ enum SyncEnd: Error, Equatable {
 }
 
 /// How a refusal's sentence names its note: a locked note's title is unreadable, so it is named by its edit time, the
-/// time the list gives it. A deleted note has neither here, and nobody finds it in the list.
+/// time the list gives it.
 enum RefusedNote: Equatable {
   /// How much of a title's line is read, in Unicode scalars: far more than a sentence shows, as the markers in it are not
   /// shown, and far less than the line that a note too large to sync may be.
@@ -64,32 +64,38 @@ enum RefusedNote: Equatable {
   /// `lineGoesOn` where the title's line has more than was read of it.
   case titled(String, lineGoesOn: Bool = false)
   case locked(editedAt: Int)
-  case deleted
 
-  init(_ note: StoredNote) {
+  /// Nil for a deleted note: it has neither here, and nobody finds it in the list.
+  init?(_ note: StoredNote) {
     switch note.body {
     case .living(.locked): self = .locked(editedAt: note.updatedAt)
     case .living(.text(let text)):
       let (title, lineGoesOn) = Note.beginningOfTitle(
         of: text, readingOfItsLine: Self.mostReadOfALine)
       self = .titled(title, lineGoesOn: lineGoesOn)
-    case .deleted: self = .deleted
+    case .deleted: return nil
     }
   }
 }
 
-/// What one sync says of the notes that the server refused, over all its runs: the first of each kind.
+/// What one sync says of the notes that the server refused, over all its runs: for each cause the first note that has a
+/// text, and the first deleted one. A deleted note is kept beside the others, whichever was refused first: it is said only
+/// where no text was refused, as its sentence tells the person no way out, and it is still there to be said once the
+/// server took the text.
 struct Refusals: Equatable {
   struct Refused: Equatable {
     let id: String
-    let name: RefusedNote
+    /// Nil for a deleted note.
+    let name: RefusedNote?
   }
 
   private(set) var tooLarge: Refused?
   private(set) var rejected: Refused?
+  /// Refused for either cause, which its one sentence does not tell apart.
+  private(set) var deleted: Refused?
 
-  init(tooLarge: Refused? = nil, rejected: Refused? = nil) {
-    (self.tooLarge, self.rejected) = (tooLarge, rejected)
+  init(tooLarge: Refused? = nil, rejected: Refused? = nil, deleted: Refused? = nil) {
+    (self.tooLarge, self.rejected, self.deleted) = (tooLarge, rejected, deleted)
   }
 
   /// Nil for an error that is not of the note alone.
@@ -98,10 +104,12 @@ struct Refusals: Equatable {
     var refused = self
     refused.forget(note.id)
     switch error {
-    case .tooLarge:
+    case .tooLarge where note.name != nil:
       refused.tooLarge = refused.tooLarge ?? note
-    case .badRequest:
+    case .badRequest where note.name != nil:
       refused.rejected = refused.rejected ?? note
+    case .tooLarge, .badRequest:
+      refused.deleted = refused.deleted ?? note
     case .network, .serverError, .badResponse, .refusedAnswer, .untrustedServer, .otherForm,
       .cancelled:
       return nil
@@ -113,11 +121,12 @@ struct Refusals: Equatable {
   mutating func forget(_ id: String) {
     if tooLarge?.id == id { tooLarge = nil }
     if rejected?.id == id { rejected = nil }
+    if deleted?.id == id { deleted = nil }
   }
 
   /// A note that waits no more has nothing that is refused.
   mutating func keep(only waiting: [String]) {
-    for note in [tooLarge, rejected].compactMap({ $0 }) where !waiting.contains(note.id) {
+    for note in [tooLarge, rejected, deleted].compactMap({ $0 }) where !waiting.contains(note.id) {
       forget(note.id)
     }
   }
@@ -152,6 +161,8 @@ extension SyncStatus {
         self = .failed(SyncMessages.tooLarge(note, now: now, locale: locale, calendar: calendar))
       } else if let note = refusals.rejected?.name {
         self = .failed(SyncMessages.rejected(note, now: now, locale: locale, calendar: calendar))
+      } else if refusals.deleted != nil {
+        self = .failed(SyncMessages.deleted)
       } else {
         self = .idle
       }
@@ -183,18 +194,14 @@ enum SyncMessages {
 
   static func tooLarge(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar) -> String
   {
-    guard let name = name(note, now: now, locale: locale, calendar: calendar) else {
-      return deleted
-    }
-    return name + " is too large to sync. Shorten it or split it."
+    name(note, now: now, locale: locale, calendar: calendar)
+      + " is too large to sync. Shorten it or split it."
   }
 
   static func rejected(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar) -> String
   {
-    guard let name = name(note, now: now, locale: locale, calendar: calendar) else {
-      return deleted
-    }
-    return name + " couldn't sync. Copy its text into a new note."
+    name(note, now: now, locale: locale, calendar: calendar)
+      + " couldn't sync. Copy its text into a new note."
   }
 
   /// The most characters of a title that a sentence shows: past them, what the person is to do would be out of sight.
@@ -204,11 +211,9 @@ enum SyncMessages {
   static let mostScalarsShownOfATitle = 600
 
   private static func name(_ note: RefusedNote, now: Int, locale: Locale, calendar: Calendar)
-    -> String?
+    -> String
   {
     switch note {
-    case .deleted:
-      return nil
     case .titled(let title, let lineGoesOn):
       let shown = title.prefix(mostShownOfATitle).unicodeScalars.prefix(mostScalarsShownOfATitle)
       let isCut = shown.endIndex < title.endIndex || lineGoesOn
