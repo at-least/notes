@@ -83,6 +83,8 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
   and its refusal says what to write. What it cannot see:
   - A line of the log is looked for by what is the test's own in it, a note's id or a key's: every test's lines are in
     the log. A line that holds nothing of the kind is given it in the app, or the test asks another thing than the log.
+    The system hands a line over late, so a test reads the log by `SystemLog` alone (`app/NotesTests/SystemLog.swift`):
+    `lines(with:where:)` waits for the line it looks for, `linesSoFar()` for all that was written before the call.
   - What a test names (a Keychain service, a file) has a UUID of the test's in its name or is in its `TemporaryFolder`,
     and nothing is kept in a static variable or in `UserDefaults`.
   - That a derivation or a sync is still at work is no fact a test can count on, unless the test holds it

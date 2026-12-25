@@ -12,16 +12,22 @@ struct DidNot: Error, CustomStringConvertible {
   init(_ description: String) { self.description = description }
 }
 
-/// Ends with the event; the bound only says when an event that never comes is given up, so it is wide.
+/// When an event that never comes is given up. No test passes or fails by it, so it is wide.
+let longestWait = Duration.seconds(60)
+
+/// Ends with the event, which is looked for once more as the bound is over.
 @MainActor
-func waitUntil(_ what: String, _ condition: @MainActor () async throws -> Bool) async throws {
-  let bound = Duration.seconds(60)
+func waitUntil(
+  _ what: String, within bound: Duration = longestWait,
+  _ condition: @MainActor () async throws -> Bool
+) async throws {
   let began = ContinuousClock.now
-  while ContinuousClock.now - began < bound {
+  while true {
+    let isLastLook = ContinuousClock.now - began >= bound
     if try await condition() { return }
+    guard !isLastLook else { throw DidNot("waited \(bound) for \(what), which did not come") }
     try await Task.sleep(for: .milliseconds(10))
   }
-  throw DidNot("waited \(bound) for \(what), which did not come")
 }
 
 /// Runs `work` beside the test and returns once it has ended. For what waits for the model while the test holds back a
