@@ -408,12 +408,17 @@ private struct MarkdownPreview: View {
 
     override var undoManager: UndoManager? { history }
 
+    // AppKit changes the text for an undo and a redo and does not always tell the delegate: a text view with TextKit 2, as
+    // this one is made, hears of neither, and one with TextKit 1 of both (macOS 27.3, 2026-12-25). Untold, the note would
+    // keep the text of before. Told twice, the delegate finds the text that it has.
     @objc func undo(_ sender: Any?) {
       history.undo()
+      didChangeText()
     }
 
     @objc func redo(_ sender: Any?) {
       history.redo()
+      didChangeText()
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {

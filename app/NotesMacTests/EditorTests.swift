@@ -61,6 +61,49 @@ struct EditorTests {
     #expect(editor.string == "one two", "the update took the undo history")
   }
 
+  /// AppKit tells the editor's delegate of an undo and of a redo where the view has a layout manager, and else of neither.
+  @Test(arguments: [false, true])
+  func anUndoAndARedoAreEachWrittenIntoTheNoteOnce(isToldByAppKit: Bool) async throws {
+    let notes = try await NotesOnAMac()
+    let id = try await notes.note("A")
+    let editor = try await notes.screen().editor(showing: "A")
+    if isToldByAppKit { _ = unsafe editor.layoutManager }
+    try #require((editor.textLayoutManager == nil) == isToldByAppKit)
+    editor.setSelectedRange(NSRange(location: 1, length: 0))
+    editor.type("b")
+    await notes.model.settled()
+    try #require(try await notes.text(of: id) == "Ab")
+
+    editor.undo(nil)
+    #expect(notes.model.actsLeft == 1, "the undo is not one edit")
+    await notes.model.settled()
+    #expect(try await notes.text(of: id) == "A")
+    editor.redo(nil)
+    #expect(notes.model.actsLeft == 1, "the redo is not one edit")
+    await notes.model.settled()
+    #expect(try await notes.store.notes().map(\.text) == ["Ab"], "a copy was made")
+  }
+
+  @Test
+  func anUndoIsInTheNoteThatIsLeftRightAfterIt() async throws {
+    let notes = try await NotesOnAMac()
+    let other = try await notes.note("other")
+    let id = try await notes.note("A")
+    let screen = try notes.screen()
+    let editor = try await screen.editor(showing: "A")
+    editor.setSelectedRange(NSRange(location: 1, length: 0))
+    editor.type("b")
+    await notes.model.settled()
+
+    editor.undo(nil)
+    notes.model.select(other)
+    _ = try await screen.editor(showing: "other")
+    await notes.model.settled()
+    #expect(try await notes.text(of: id) == "A")
+    #expect(try await notes.text(of: other) == "other")
+    #expect(try await notes.store.notes().count == 2, "a copy was made")
+  }
+
   @Test
   func wordsBeingComposedStayAsASyncBringsAnotherTextAndBothTextsAreKept() async throws {
     let notes = try await NotesOnAMac()
