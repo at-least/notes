@@ -169,8 +169,8 @@ private func statusCases() -> [(end: SyncEnd?, refusals: Refusals, status: SyncS
     (.serverWithoutTheNotes(.anotherKeyring), big, .serverWithoutTheNotes(.anotherKeyring)),
     (.keychainUnreadable, Refusals(), .failed(keychain)),
     (.keychainUnreadable, big, .failed(keychain)),
-    (.keyringUnusable, Refusals(), .failed(keyring)),
-    (.keyringUnusable, big, .failed(keyring)),
+    (.keyringUnusable(why: "a keyring of format 2"), Refusals(), .failed(keyring)),
+    (.keyringUnusable(why: "a keyring of format 2"), big, .failed(keyring)),
     (.serverProblem, Refusals(), .retrying(server)),
     (.serverProblem, big, .retrying(server)),
     (.cantSync, Refusals(), .retrying(couldNot)),
@@ -368,14 +368,24 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 }
 
 @Test func anUnreadableKeyringIsUnusableAndSaysNothingOfTheServersNotes() throws {
-  #expect(SyncDecisions.keyringCheck(blob: Data([1, 2, 3]), key: key) == .keyringUnusable)
+  let fields = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
+  #expect(
+    SyncDecisions.keyringCheck(blob: Data([1, 2, 3]), key: key)
+      == .keyringUnusable(
+        why: String(
+          describing: NotesCrypto.Error.unsupportedBlobFormat(
+            found: "a keyring that is no JSON object", reads: fields))))
   var otherFormat = try #require(
     JSONSerialization.jsonObject(with: try makeKeyringData(key: key)) as? [String: Any],
     "the keyring fixture is a JSON object")
   otherFormat["format"] = 2
   #expect(
     SyncDecisions.keyringCheck(
-      blob: try JSONSerialization.data(withJSONObject: otherFormat), key: key) == .keyringUnusable)
+      blob: try JSONSerialization.data(withJSONObject: otherFormat), key: key)
+      == .keyringUnusable(
+        why: String(
+          describing: NotesCrypto.Error.unsupportedBlobFormat(
+            found: "a keyring of format 2", reads: "1"))))
 }
 
 @Test func theConflictCopysLineDatesTheServersEditToTheMinuteInTheZoneGiven() throws {

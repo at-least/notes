@@ -74,16 +74,51 @@ extension KeyringBlob {
     return try encoder.encode(self)
   }
 
+  /// The most bytes of a keyring that is decoded, many times what one takes: the names in it are hashed then, which takes
+  /// the square of the length of a run of accents, and nobody vouches for them before a password opens the keyring.
+  private static let mostBytesRead = 4096
+
+  /// How much of a text that the keyring holds an error shows, in Unicode scalars, as a character has no greatest length.
+  private static let mostShown = 40
+
   fileprivate init(decoded blob: Data) throws {
+    guard blob.count <= Self.mostBytesRead else {
+      throw NotesCrypto.Error.unsupportedBlobFormat(
+        found: "a keyring of \(blob.count) bytes", reads: "at most \(Self.mostBytesRead) bytes")
+    }
     let keyring: KeyringBlob
     do {
       keyring = try JSONDecoder().decode(KeyringBlob.self, from: blob)
     } catch {
-      throw NotesCrypto.Error.unsupportedBlobFormat
+      throw NotesCrypto.Error.unsupportedBlobFormat(
+        found: "a keyring \(Self.damage(error))",
+        reads: "a JSON object of format, keyID, kdf, iterations, salt and sealed")
     }
-    guard keyring.format == NotesCrypto.keyringFormatVersion, keyring.kdf == Self.kdfName else {
-      throw NotesCrypto.Error.unsupportedBlobFormat
+    guard keyring.format == NotesCrypto.keyringFormatVersion else {
+      throw NotesCrypto.Error.unsupportedBlobFormat(
+        found: "a keyring of format \(keyring.format)",
+        reads: "\(NotesCrypto.keyringFormatVersion)")
+    }
+    guard keyring.kdf == Self.kdfName else {
+      let shown = keyring.kdf.unicodeScalars.prefix(Self.mostShown)
+      throw NotesCrypto.Error.unsupportedBlobFormat(
+        found: "the kdf \"\(String(shown))\(shown.endIndex < keyring.kdf.endIndex ? "…" : "")\"",
+        reads: "\"\(Self.kdfName)\"")
     }
     self = keyring
+  }
+
+  /// The field that did not decode, by its name alone: the decoder's own words may quote what the keyring holds.
+  private static func damage(_ error: any Error) -> String {
+    switch error {
+    case DecodingError.keyNotFound(let field, _):
+      "without \(field.stringValue)"
+    case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context),
+      DecodingError.dataCorrupted(let context):
+      context.codingPath.last.map { "whose \($0.stringValue) is of another kind" }
+        ?? "that is no JSON object"
+    default:
+      "that did not decode"
+    }
   }
 }

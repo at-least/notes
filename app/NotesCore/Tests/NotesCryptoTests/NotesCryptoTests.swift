@@ -58,7 +58,9 @@ private func keyringWith(_ field: String, setTo value: any Sendable) throws -> D
   let key = NotesCrypto.makeMasterKey()
   var blob = try NotesCrypto.encryptNote("text", id: noteID, key: key)
   blob[0] = 0x02
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(
+    throws: NotesCrypto.Error.unsupportedBlobFormat(found: "the format byte 0x02", reads: "0x01")
+  ) {
     try NotesCrypto.decryptNote(blob, id: noteID, key: key)
   }
 }
@@ -82,7 +84,7 @@ private func keyringWith(_ field: String, setTo value: any Sendable) throws -> D
 
 @Test func aDerivedKeyIsPBKDF2HMACSHA256Of256Bits() throws {
   let key = try NotesCrypto.deriveKey(
-    password: Data("password".utf8), salt: Data("salt".utf8), iterations: 1)
+    password: "password", salt: Data("salt".utf8), iterations: 1)
   #expect(key.bitCount == 256)
   #expect(
     bytes(key).hexEncoded == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
@@ -109,7 +111,7 @@ private func keyringWith(_ field: String, setTo value: any Sendable) throws -> D
     KeyringBlob.self,
     from: NotesCrypto.makeKeyring(masterKey: masterKey, password: password, iterations: 100))
   let wrappingKey = try NotesCrypto.deriveKey(
-    password: Data(password.utf8), salt: keyring.salt, iterations: 100)
+    password: password, salt: keyring.salt, iterations: 100)
   let opened = try openAsTheFormatDoes(
     keyring.sealed, key: wrappingKey, associatedData: "notes/v1/keyring/password")
   #expect(opened == bytes(masterKey))
@@ -141,20 +143,26 @@ private func keyringWith(_ field: String, setTo value: any Sendable) throws -> D
   #expect(record.kdf == "pbkdf2-sha256")
 }
 
-private let foreignFields: [(field: String, value: any Sendable)] = [
-  ("format", 2), ("kdf", "argon2id"),
+private let foreignFields: [(field: String, value: any Sendable, refusal: NotesCrypto.Error)] = [
+  ("format", 2, .unsupportedBlobFormat(found: "a keyring of format 2", reads: "1")),
+  (
+    "kdf", "argon2id",
+    .unsupportedBlobFormat(found: "the kdf \"argon2id\"", reads: "\"pbkdf2-sha256\"")
+  ),
 ]
 
 @Test(arguments: foreignFields)
-func aKeyringOfAnotherFormatOrKDFIsRefusedByEveryReader(field: String, value: any Sendable) throws {
+func aKeyringOfAnotherFormatOrKDFIsRefusedByEveryReader(
+  field: String, value: any Sendable, refusal: NotesCrypto.Error
+) throws {
   let foreign = try keyringWith(field, setTo: value)
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(throws: refusal) {
     try NotesCrypto.unwrapKeyring(foreign, password: password)
   }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(throws: refusal) {
     try NotesCrypto.keyringKeyID(foreign)
   }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(throws: refusal) {
     try NotesCrypto.changePassword(
       ofKeyring: foreign, currentPassword: password, newPassword: "q 12345678")
   }
@@ -163,10 +171,12 @@ func aKeyringOfAnotherFormatOrKDFIsRefusedByEveryReader(field: String, value: an
 @Test(arguments: [-1, 0, 4_294_967_296])
 func aKeyringWithAWorkFactorPBKDF2CannotTakeIsRefusedNotTrapped(iterations: Int) throws {
   let damaged = try keyringWith("iterations", setTo: iterations)
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  let refusal = NotesCrypto.Error.unsupportedBlobFormat(
+    found: "\(iterations) rounds of PBKDF2", reads: "1 to 12000000")
+  #expect(throws: refusal) {
     try NotesCrypto.unwrapKeyring(damaged, password: password)
   }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(throws: refusal) {
     try NotesCrypto.changePassword(
       ofKeyring: damaged, currentPassword: password, newPassword: "q 12345678")
   }
@@ -230,7 +240,7 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
   let (note, key) = try locked("text")
   let bytes = note.bytes
   let wrappingKey = try NotesCrypto.deriveKey(
-    password: Data(password.utf8), salt: bytes[1..<17], iterations: 100)
+    password: password, salt: bytes[1..<17], iterations: 100)
   #expect(
     try openAsTheFormatDoes(
       bytes[21..<81], key: wrappingKey, associatedData: "notes/v1/locked/key")
@@ -278,11 +288,15 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
   #expect(bytes.first == 0x03)
   #expect(try LockedNote(bytes: bytes).bytes == bytes)
   for foreign: UInt8 in [0x00, 0x01, 0x02, 0x05] {
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+    #expect(
+      throws: NotesCrypto.Error.unsupportedBlobFormat(
+        found: "the format byte 0x0\(foreign)", reads: "0x03 or 0x04")
+    ) {
       try LockedNote(bytes: Data([foreign]) + bytes.dropFirst())
     }
   }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) { try LockedNote(bytes: Data()) }
+  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat(found: "no byte", reads: "0x03 or 0x04"))
+  { try LockedNote(bytes: Data()) }
 }
 
 @Test func aLockedNoteShorterThanItsHeaderIsOfAnotherFormatAndOneOfTheHeaderAloneIsTampered()
@@ -290,7 +304,10 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
 {
   let bytes = try locked().note.bytes
   for length in [1, 30, lockedHeaderLength - 1] {
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat, "\(length) bytes") {
+    #expect(
+      throws: NotesCrypto.Error.unsupportedBlobFormat(
+        found: "a locked note of \(length) bytes", reads: "81 bytes or more"), "\(length) bytes"
+    ) {
       try NotesCrypto.unlockLockedNote(
         LockedNote(bytes: bytes.prefix(length)), password: password)
     }
@@ -358,10 +375,14 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
   let text = try NotesCrypto.encryptNote("text", id: noteID, key: key)
   let lock = try NotesCrypto.encryptLockedNote(locked().note, id: noteID, key: key)
   #expect(!NotesCrypto.isLockedNote(text))
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(
+    throws: NotesCrypto.Error.unsupportedBlobFormat(found: "the format byte 0x01", reads: "0x02")
+  ) {
     try NotesCrypto.decryptLockedNote(text, id: noteID, key: key)
   }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(
+    throws: NotesCrypto.Error.unsupportedBlobFormat(found: "the format byte 0x02", reads: "0x01")
+  ) {
     try NotesCrypto.decryptNote(lock, id: noteID, key: key)
   }
   // The format byte is outside the box, and the authenticated data tells the kinds apart
@@ -371,4 +392,153 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
   #expect(throws: NotesCrypto.Error.authenticationFailed) {
     try NotesCrypto.decryptLockedNote(Data([0x02]) + text.dropFirst(), id: noteID, key: key)
   }
+}
+
+// MARK: A password's one form
+
+/// One password as two keyboards give it: "é" and "각" as one character each, and as their parts.
+private let composedPassword = "Caf\u{E9} \u{AC01} 1234"
+private let decomposedPassword = "Cafe\u{301} \u{1100}\u{1161}\u{11A8} 1234"
+
+@Test(arguments: [
+  (composedPassword, decomposedPassword), (decomposedPassword, composedPassword),
+])
+func aKeyringOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, typed: String) throws {
+  let masterKey = NotesCrypto.makeMasterKey()
+  let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: made, iterations: 100)
+  #expect(bytes(try NotesCrypto.unwrapKeyring(keyring, password: typed)) == bytes(masterKey))
+}
+
+@Test(arguments: [
+  (composedPassword, decomposedPassword), (decomposedPassword, composedPassword),
+])
+func aLockedNoteOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, typed: String) throws
+{
+  let key = try NotesCrypto.makeLockedNoteKey(password: made, form: .note, iterations: 100)
+  let note = try NotesCrypto.sealLockedNote("secret", key: key)
+  #expect(try NotesCrypto.unlockLockedNote(note, password: typed).text == "secret")
+}
+
+/// The answer was reckoned outside this code, by Python's `hashlib.pbkdf2_hmac` over the UTF-8 of the password in
+/// Unicode's form C. Another answer is another form: no keyring and no locked note made before it opens again.
+@Test func aPasswordsKeyIsThatOfItsFormCAndNeverAnother() throws {
+  for password in [composedPassword, decomposedPassword] {
+    let key = try NotesCrypto.deriveKey(
+      password: password, salt: Data(0..<16), iterations: 1000)
+    #expect(
+      bytes(key).hexEncoded == "7208346513c49c719d99919f3f2f50333618759565ee087bab2627b44d0b8773")
+  }
+}
+
+@Test func nothingButTheFormOfAPasswordIsChangedForItsKey() throws {
+  func key(_ password: String) throws -> Data {
+    bytes(try NotesCrypto.deriveKey(password: password, salt: Data(0..<16), iterations: 1))
+  }
+  // A space at either end, a capital, a ligature and a full-width letter, which other forms than C would take away
+  for (one, other) in [
+    ("pass", " pass"), ("pass", "pass "), ("pass", "Pass"), ("\u{FB01}t", "fit"), ("\u{FF41}", "a"),
+  ] {
+    #expect(try key(one) != key(other), "\(one) and \(other)")
+  }
+}
+
+/// The app compares passwords as Strings, so two that `==` takes for one have to give one key, and two of one key to be one
+/// for it.
+@Test func whatSwiftTakesForOnePasswordGivesOneKeysBytes() {
+  var unlike: [String] = []
+  for number: UInt32 in 1...0x10FFFF {
+    guard let scalar = Unicode.Scalar(number) else { continue }
+    let whole = String(scalar)
+    let inParts = whole.decomposedStringWithCanonicalMapping
+    guard !whole.utf8.elementsEqual(inParts.utf8) else { continue }
+    let isOneKey = NotesCrypto.bytes(ofPassword: whole) == NotesCrypto.bytes(ofPassword: inParts)
+    if whole != inParts || !isOneKey {
+      unlike.append(String(number, radix: 16))
+    }
+  }
+  #expect(unlike == [])
+}
+
+// MARK: What a form that is not read says
+
+private func unreadForm(_ work: () throws -> Any) -> NotesCrypto.Error? {
+  do {
+    _ = try work()
+    return nil
+  } catch {
+    return error as? NotesCrypto.Error
+  }
+}
+
+/// Up to 20 times this build's own count is read. Above it a derivation would hold a processor for minutes, and nothing can
+/// end it: this test ends at once where it is refused before.
+@Test(arguments: [12_000_001, 4_294_967_295])
+func aCountOfRoundsFarAboveThisBuildsIsRefusedBeforeTheDerivation(rounds: Int) throws {
+  let refusal = NotesCrypto.Error.unsupportedBlobFormat(
+    found: "\(rounds) rounds of PBKDF2", reads: "1 to 12000000")
+  let keyring = try keyringWith("iterations", setTo: rounds)
+  #expect(unreadForm { try NotesCrypto.unwrapKeyring(keyring, password: password) } == refusal)
+
+  var bytes = try locked().note.bytes
+  let count = withUnsafeBytes(of: UInt32(rounds).bigEndian) { unsafe Data($0) }
+  bytes.replaceSubrange(17..<21, with: count)
+  let note = try LockedNote(bytes: bytes)
+  #expect(unreadForm { try NotesCrypto.unlockLockedNote(note, password: password) } == refusal)
+}
+
+@Test func theLargestCountOfRoundsThatIsReadIsTakenToTheDerivation() throws {
+  let keyring = try keyringWith("iterations", setTo: 12_000_000)
+  #expect(
+    unreadForm { try NotesCrypto.unwrapKeyring(keyring, password: password) }
+      == .authenticationFailed)
+}
+
+@Test func aRefusedFormSaysWhatWasFoundAndWhatThisBuildReads() throws {
+  let key = NotesCrypto.makeMasterKey()
+  let device = try locked().note.bytes
+  func found(_ found: String, _ reads: String, _ work: () throws -> Any) {
+    #expect(unreadForm(work) == .unsupportedBlobFormat(found: found, reads: reads))
+  }
+  found("the format byte 0x05", "0x01") {
+    try NotesCrypto.decryptNote(Data([5, 1]), id: noteID, key: key)
+  }
+  found("no byte", "0x01") { try NotesCrypto.decryptNote(Data(), id: noteID, key: key) }
+  found("the format byte 0x01", "0x02") {
+    try NotesCrypto.decryptLockedNote(Data([1, 1]), id: noteID, key: key)
+  }
+  found("the format byte 0xAB", "0x03 or 0x04") { try LockedNote(bytes: Data([0xAB])) }
+  found("a locked note of 30 bytes", "81 bytes or more") {
+    try NotesCrypto.unlockLockedNote(LockedNote(bytes: device.prefix(30)), password: password)
+  }
+  let fields = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
+  found("a keyring that is no JSON object", fields) {
+    try NotesCrypto.keyringKeyID(Data("damaged".utf8))
+  }
+  found("a keyring without format", fields) { try NotesCrypto.keyringKeyID(Data("{}".utf8)) }
+  found("a keyring whose iterations is of another kind", fields) {
+    try NotesCrypto.keyringKeyID(keyringWith("iterations", setTo: "many"))
+  }
+  found("a keyring whose salt is of another kind", fields) {
+    try NotesCrypto.keyringKeyID(keyringWith("salt", setTo: "~"))
+  }
+  found("a keyring of format 2", "1") {
+    try NotesCrypto.keyringKeyID(keyringWith("format", setTo: 2))
+  }
+  found("the kdf \"argon2id\"", "\"pbkdf2-sha256\"") {
+    try NotesCrypto.keyringKeyID(keyringWith("kdf", setTo: "argon2id"))
+  }
+  found("the kdf \"\(String(repeating: "k", count: 40))…\"", "\"pbkdf2-sha256\"") {
+    try NotesCrypto.keyringKeyID(keyringWith("kdf", setTo: String(repeating: "k", count: 41)))
+  }
+}
+
+/// The names in it are hashed as it is decoded, which takes the square of the length of a run of accents.
+@Test func aKeyringLongerThanAnyThisBuildMakesIsRefusedUndecoded() throws {
+  let long = Data("{\"\(String(repeating: "\u{301}\u{316}", count: 256 * 1024))\":1}".utf8)
+  let began = ContinuousClock.now
+  #expect(
+    unreadForm { try NotesCrypto.keyringKeyID(long) }
+      == .unsupportedBlobFormat(
+        found: "a keyring of \(long.count) bytes", reads: "at most 4096 bytes"))
+  #expect(ContinuousClock.now - began < .seconds(5), "it was decoded, which takes a minute or more")
 }

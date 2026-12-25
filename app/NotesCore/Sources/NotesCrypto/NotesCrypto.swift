@@ -6,7 +6,9 @@ public enum NotesCrypto: Sendable {
   private static let noteFormatVersion: UInt8 = 0x01
 
   public enum Error: Swift.Error, Equatable {
-    case unsupportedBlobFormat
+    /// A form that this build does not read, or a damaged one: what was found, and what this build reads in its place. It
+    /// holds no key, no password and no text.
+    case unsupportedBlobFormat(found: String, reads: String)
     case authenticationFailed
     case kdfFailed(Int32)
   }
@@ -21,9 +23,15 @@ public enum NotesCrypto: Sendable {
 
   public static func decryptNote(_ blob: Data, id: String, key: SymmetricKey) throws -> String {
     guard blob.first == noteFormatVersion else {
-      throw Error.unsupportedBlobFormat
+      throw Error.unsupportedBlobFormat(found: formatByte(of: blob), reads: "0x01")
     }
     return String(decoding: try open(blob.dropFirst(), key: key, aad: noteAAD(id)), as: UTF8.self)
+  }
+
+  /// The first byte of `bytes`, as an error names it.
+  static func formatByte(of bytes: Data) -> String {
+    guard let byte = bytes.first else { return "no byte" }
+    return "the format byte 0x" + Data([byte]).hexEncoded.uppercased()
   }
 
   private static func noteAAD(_ id: String) -> Data {
@@ -44,10 +52,27 @@ public enum NotesCrypto: Sendable {
 
   static let pbkdf2Iterations = 600_000
 
-  static func deriveKey(password: Data, salt: Data, iterations: Int) throws -> SymmetricKey {
-    guard let rounds = UInt32(exactly: iterations), rounds > 0 else {
-      throw Error.unsupportedBlobFormat
+  /// The most rounds that are derived. A count far above this build's own is a damaged one, and up to the 4,294,967,295
+  /// that it can say, a derivation holds a processor for minutes and nothing ends it.
+  static let mostIterationsRead = 20 * pbkdf2Iterations
+
+  /// The bytes that a password's key is derived from: its UTF-8 in Unicode's normal form C, as keyboards differ in how they
+  /// give an accent, and there is no way back to notes whose key was made of the other spelling. Nothing else of it is
+  /// changed. Another form here opens nothing that was made before (`aPasswordsKeyIsThatOfItsFormCAndNeverAnother`).
+  ///
+  /// The accents are parted first: a letter that Foundation parts and does not put together again (three of Unicode 16, on
+  /// macOS 27.3) would else have one key whole and another in its parts.
+  static func bytes(ofPassword password: String) -> Data {
+    Data(password.decomposedStringWithCanonicalMapping.precomposedStringWithCanonicalMapping.utf8)
+  }
+
+  static func deriveKey(password: String, salt: Data, iterations: Int) throws -> SymmetricKey {
+    guard (1...mostIterationsRead).contains(iterations), let rounds = UInt32(exactly: iterations)
+    else {
+      throw Error.unsupportedBlobFormat(
+        found: "\(iterations) rounds of PBKDF2", reads: "1 to \(mostIterationsRead)")
     }
+    let password = bytes(ofPassword: password)
     var output = [UInt8](repeating: 0, count: 32)
     // password, salt and output outlive the call, which reads the first two and fills the third
     let status = unsafe password.withUnsafeBytes { passwordBuffer -> Int32 in
@@ -94,16 +119,14 @@ public enum NotesCrypto: Sendable {
   static func seal(
     _ secret: Data, password: String, salt: Data, iterations: Int, aad: Data
   ) throws -> Data {
-    let wrappingKey = try deriveKey(
-      password: Data(password.utf8), salt: salt, iterations: iterations)
+    let wrappingKey = try deriveKey(password: password, salt: salt, iterations: iterations)
     return try seal(secret, key: wrappingKey, aad: aad)
   }
 
   static func open(
     _ sealed: Data, password: String, salt: Data, iterations: Int, aad: Data
   ) throws -> Data {
-    let wrappingKey = try deriveKey(
-      password: Data(password.utf8), salt: salt, iterations: iterations)
+    let wrappingKey = try deriveKey(password: password, salt: salt, iterations: iterations)
     return try open(sealed, key: wrappingKey, aad: aad)
   }
 }

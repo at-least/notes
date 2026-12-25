@@ -12,6 +12,8 @@ import Testing
 struct DecisionsTests {
   private let key = SymmetricKey(data: Data((0..<32).map(UInt8.init)))
   private let keyring = KeyringResponse(version: 2, blob: Data([0x01]))
+  private let unreadForm = NotesCrypto.Error.unsupportedBlobFormat(
+    found: "the format byte 0x05", reads: "0x01")
 
   @Test func anOpenCopyLocksAgainAtOnceWhateverTheSessionHolds() {
     #expect(Decisions.lockRoute(noteIsOpen: true, verifiedPassword: nil) == .relock)
@@ -111,7 +113,7 @@ struct DecisionsTests {
       Decisions.keyringFailure(NotesCrypto.Error.authenticationFailed, failed: .couldNotLock)
         == .wrongPassword)
     #expect(
-      Decisions.keyringFailure(NotesCrypto.Error.unsupportedBlobFormat, failed: .couldNotLock)
+      Decisions.keyringFailure(unreadForm, failed: .couldNotLock)
         == .keyringUnusable
     )
     #expect(
@@ -131,7 +133,7 @@ struct DecisionsTests {
     #expect(
       Decisions.sealEnd(verificationFailed: NotesCrypto.Error.authenticationFailed) == .refused)
     #expect(
-      Decisions.sealEnd(verificationFailed: NotesCrypto.Error.unsupportedBlobFormat) == .damaged)
+      Decisions.sealEnd(verificationFailed: unreadForm) == .damaged)
     #expect(Decisions.sealEnd(verificationFailed: NotesCrypto.Error.kdfFailed(-1)) == .failed)
   }
 
@@ -210,6 +212,15 @@ struct DecisionsTests {
     #expect(!Decisions.sealsUnder(.session("pw"), held: nil), "the session dropped it as stale")
   }
 
+  /// One password has one key however its accents were typed (NotesCrypto), so it is one to the session too.
+  @Test func aPasswordIsTheSessionsHoweverItsAccentsWereTyped() {
+    let (whole, inParts) = ("caf\u{E9}", "cafe\u{301}")
+    for password: KeyPassword in [.typed(inParts), .session(inParts)] {
+      #expect(Decisions.sealsUnder(password, held: whole))
+    }
+    #expect(PasswordEdit.stale(inParts).applied(to: whole) == nil)
+  }
+
   @Test(arguments: [
     (PasswordEdit.keep, "held" as String?, "held" as String?), (.keep, nil, nil),
     (.set("new"), "held", "new"),
@@ -242,7 +253,7 @@ struct DecisionsTests {
     #expect(
       Decisions.keyringCheck(unwrapFailed: NotesCrypto.Error.authenticationFailed) == .refuses)
     #expect(
-      Decisions.keyringCheck(unwrapFailed: NotesCrypto.Error.unsupportedBlobFormat) == .unusable)
+      Decisions.keyringCheck(unwrapFailed: unreadForm) == .unusable)
     #expect(Decisions.keyringCheck(unwrapFailed: NotesCrypto.Error.kdfFailed(-1)) == .unknown)
   }
 
@@ -264,7 +275,7 @@ struct DecisionsTests {
   }
 
   @Test func anUnknownFormatKeepsTheTypingAndEverythingElseRefusesThePassword() {
-    #expect(Decisions.openEnd(refusedBy: NotesCrypto.Error.unsupportedBlobFormat) == .unreadable)
+    #expect(Decisions.openEnd(refusedBy: unreadForm) == .unreadable)
     #expect(Decisions.openEnd(refusedBy: NotesCrypto.Error.authenticationFailed) == .wrongPassword)
     #expect(Decisions.openEnd(refusedBy: NotesCrypto.Error.kdfFailed(-1)) == .wrongPassword)
   }

@@ -331,7 +331,7 @@ enum Decisions {
   }
 
   static func openEnd(refusedBy error: any Error) -> OpenEnd {
-    error as? NotesCrypto.Error == .unsupportedBlobFormat ? .unreadable : .wrongPassword
+    if case NotesCrypto.Error.unsupportedBlobFormat = error { .unreadable } else { .wrongPassword }
   }
 
   struct OpenOutcome: Equatable {

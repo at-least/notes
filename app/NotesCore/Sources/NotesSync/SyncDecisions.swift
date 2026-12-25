@@ -129,7 +129,7 @@ enum SyncDecisions {
       let matches = try NotesCrypto.keyringKeyID(blob) == NotesCrypto.keyID(for: key)
       return matches ? nil : .serverWithoutTheNotes(.anotherKeyring)
     } catch {
-      return .keyringUnusable
+      return .keyringUnusable(why: String(describing: error))
     }
   }
 

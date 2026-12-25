@@ -125,19 +125,23 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 
   keyringFields["format"] = 2
   let formatTwo = try JSONSerialization.data(withJSONObject: keyringFields)
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  let two = NotesCrypto.Error.unsupportedBlobFormat(found: "a keyring of format 2", reads: "1")
+  #expect(throws: two) {
     try NotesCrypto.unwrapKeyring(formatTwo, password: fixturePassword)
   }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(throws: two) {
     try NotesCrypto.keyringKeyID(formatTwo)
   }
 
   keyringFields["format"] = nil
   let formatMissing = try JSONSerialization.data(withJSONObject: keyringFields)
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  let missing = NotesCrypto.Error.unsupportedBlobFormat(
+    found: "a keyring without format",
+    reads: "a JSON object of format, keyID, kdf, iterations, salt and sealed")
+  #expect(throws: missing) {
     try NotesCrypto.unwrapKeyring(formatMissing, password: fixturePassword)
   }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(throws: missing) {
     try NotesCrypto.keyringKeyID(formatMissing)
   }
 }
@@ -146,7 +150,9 @@ private func fixtureBytes(_ base64: String) throws -> Data {
   let key = NotesCrypto.makeMasterKey()
   let sealed = try NotesCrypto.encryptNote("plain", id: fixtureID, key: key)
 
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(
+    throws: NotesCrypto.Error.unsupportedBlobFormat(found: "the format byte 0x00", reads: "0x01")
+  ) {
     try NotesCrypto.decryptNote(Data([0x00]) + sealed.dropFirst(), id: fixtureID, key: key)
   }
   #expect(try NotesCrypto.decryptNote(sealed, id: fixtureID, key: key) == "plain")
@@ -162,7 +168,10 @@ private func fixtureBytes(_ base64: String) throws -> Data {
   for count in [0, -1, 4_294_967_297] {
     fields["iterations"] = count
     let damaged = try JSONSerialization.data(withJSONObject: fields)
-    #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+    #expect(
+      throws: NotesCrypto.Error.unsupportedBlobFormat(
+        found: "\(count) rounds of PBKDF2", reads: "1 to 12000000")
+    ) {
       try NotesCrypto.unwrapKeyring(damaged, password: "password 12")
     }
   }
@@ -197,10 +206,12 @@ private func fixtureBytes(_ base64: String) throws -> Data {
 
   fields["kdf"] = "scrypt"
   let otherKDF = try JSONSerialization.data(withJSONObject: fields)
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  let refusal = NotesCrypto.Error.unsupportedBlobFormat(
+    found: "the kdf \"scrypt\"", reads: "\"pbkdf2-sha256\"")
+  #expect(throws: refusal) {
     try NotesCrypto.unwrapKeyring(otherKDF, password: "test password 12")
   }
-  #expect(throws: NotesCrypto.Error.unsupportedBlobFormat) {
+  #expect(throws: refusal) {
     try NotesCrypto.keyringKeyID(otherKDF)
   }
 }

@@ -409,8 +409,18 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   device tell that its Keychain key is not the current one without trying to decrypt a note.
   `sealed` is the combined AES-GCM box of the master key's 32 bytes; salt is 16 random bytes; authenticated
   data `"notes/v1/keyring/password"`. Unwrapping reads `iterations` from the blob,
-  so a later raise needs no format change. Any other `format` or `kdf`, and an `iterations` PBKDF2 cannot take (below 1
-  or above a UInt32), and a blob that does not decode, is refused as `unsupportedBlobFormat` before the KDF runs.
+  so a later raise needs no format change. A form that this build does not read is refused before the KDF runs, as
+  `unsupportedBlobFormat`, which says what was found and what is read: any other `format` or `kdf`, a blob that does not
+  decode or is far longer than a keyring is, and, of a locked note as of the keyring, a count of rounds below 1 or far above
+  this build's own (`mostIterationsRead`). A damaged count would else hold a processor for up to ten minutes at each try,
+  and nothing ends a derivation. A raise past that bound would be refused by every build made before it.
+- **A password's form**: its key is derived from its UTF-8 in Unicode's normal form C, for the keyring and for a locked
+  note alike, taken in one place (`bytes(ofPassword:)`), as keyboards give an accent as one character or as two and a
+  paste brings either. It is nothing but the form: a space, a capital or a full-width letter counts as it was typed. The
+  form can never change, nor which characters it joins: there is no recovery, so a keyring or a locked note made before
+  would open under no password. Unicode promises that of each character it has assigned. The system's tables are what joins
+  them, and a character that they do not know yet, as one of a script added since, could get another key by an update.
+  Swift's `==` takes the same passwords for one, so the app compares them so.
 - **KDF**: PBKDF2-HMAC-SHA256 via `CCKeyDerivationPBKDF`, 600,000 iterations, 32-byte output. Rejected: Argon2id
   (OWASP's first choice) needs a vendored C library; PBKDF2 at the OWASP figure needs none. No minimum password
   length: the only rule is non-empty, because an empty password

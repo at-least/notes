@@ -20,7 +20,8 @@ public struct LockedNote: Sendable, Equatable {
   /// form this build does not know refuses the password.
   public init(bytes: Data) throws {
     guard let form = bytes.first.flatMap(Form.init) else {
-      throw NotesCrypto.Error.unsupportedBlobFormat
+      throw NotesCrypto.Error.unsupportedBlobFormat(
+        found: NotesCrypto.formatByte(of: bytes), reads: "0x03 or 0x04")
     }
     (self.bytes, self.form) = (bytes, form)
   }
@@ -111,7 +112,11 @@ extension NotesCrypto {
 
   private static func parts(of locked: LockedNote) throws -> (header: Data, box: Data) {
     let rest = Data(locked.bytes.dropFirst())
-    guard rest.count >= lockedHeaderLength else { throw Error.unsupportedBlobFormat }
+    guard rest.count >= lockedHeaderLength else {
+      throw Error.unsupportedBlobFormat(
+        found: "a locked note of \(locked.bytes.count) bytes",
+        reads: "\(1 + lockedHeaderLength) bytes or more")
+    }
     return (Data(rest.prefix(lockedHeaderLength)), Data(rest.dropFirst(lockedHeaderLength)))
   }
 
@@ -128,7 +133,9 @@ extension NotesCrypto {
   public static func decryptLockedNote(_ blob: Data, id: String, key: SymmetricKey) throws
     -> LockedNote
   {
-    guard isLockedNote(blob) else { throw Error.unsupportedBlobFormat }
+    guard isLockedNote(blob) else {
+      throw Error.unsupportedBlobFormat(found: formatByte(of: blob), reads: "0x02")
+    }
     return try LockedNote(bytes: try open(blob.dropFirst(), key: key, aad: lockedBlobAAD(id)))
   }
 

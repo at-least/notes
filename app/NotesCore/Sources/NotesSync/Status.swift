@@ -29,7 +29,8 @@ enum SyncEnd: Error, Equatable {
   case noKeyOnDevice
   case serverWithoutTheNotes(OtherServer)
   case keychainUnreadable
-  case keyringUnusable
+  /// `why` is for the log: what was found of the keyring, and what this build reads.
+  case keyringUnusable(why: String)
   case undecryptable(id: String, versions: SavedVersions, editedAt: Int)
   case otherForm
   /// The server was started since this run read its keyring, on another database it may be: what the run looked at says
