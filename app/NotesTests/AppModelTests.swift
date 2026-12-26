@@ -5661,8 +5661,8 @@ struct AppModelTests {
     let moves: [Data] = try await withFile { db in
       try await db.read { tx in try tx.values("SELECT blob FROM moves") }
     }
-    let onTheOldPassword = try moves.filter {
-      let blob = try LockedNote(bytes: $0)
+    let onTheOldPassword = moves.filter {
+      let blob = LockedNote(bytes: $0)
       return (try? NotesCrypto.unlockLockedNote(blob, password: "pw2").text) == "sealed elsewhere"
     }
     #expect(
@@ -8062,12 +8062,15 @@ struct AppModelTests {
     #expect(try NotesCrypto.unlockLockedNote(blob, password: "pw2").text == "secret")
   }
 
-  @Test
-  func aLockedRowThisBuildCannotReadIsLeftAndNamedAndTheChangeGoesThrough() async throws {
+  @Test(arguments: LaterForm.allCases)
+  func aLockedRowThisBuildCannotReadIsLeftAndNamedAndTheChangeGoesThrough(form: LaterForm)
+    async throws
+  {
     defer { keychain.delete() }
     let model = try await launched()
     let future = try await noted(model, "from a newer build")
-    let unreadable = try await rowLockedByALaterBuild(future, text: "from a newer build")
+    let unreadable = try await rowLockedByALaterBuild(
+      future, text: "from a newer build", form: form)
     let id = try await noted(model, "secret")
     try await locked(model, id: id)
 
@@ -9309,12 +9312,14 @@ struct AppModelTests {
     #expect(!model.isOpen(id))
   }
 
-  @Test
-  func aBlobThisBuildCannotReadIsSaidUnreadableUnderTheSessionsPassword() async throws {
+  @Test(arguments: LaterForm.allCases)
+  func aBlobThisBuildCannotReadIsSaidUnreadableUnderTheSessionsPasswordAndCanBeDeleted(
+    form: LaterForm
+  ) async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let id = try await noted(model, "from a newer build")
-    _ = try await rowLockedByALaterBuild(id, text: "from a newer build")
+    _ = try await rowLockedByALaterBuild(id, text: "from a newer build", form: form)
     model.select(nil)
     await model.settled()
     // The list is read again, and shows the row locked
@@ -9327,6 +9332,14 @@ struct AppModelTests {
       model.detail?.lockedLine?.failure == Message.unlockNoteUnreadable,
       "a blob this build cannot read was taken for a wrong password")
     #expect(!model.isOpen(id))
+
+    // This session showed the text, and nothing says that the blob holds it: the first press is told so
+    await delete(try #require(model.notes.first { $0.id == id }), of: model)
+    #expect(model.attentionLine == .changedBeforeDelete)
+    await delete(try #require(model.notes.first { $0.id == id }), of: model)
+    #expect(!model.notes.contains { $0.id == id })
+    #expect(try await stored(id) == nil)
+    #expect(model.attentionLine == .undoOffer)
   }
 
   @Test
@@ -9733,12 +9746,24 @@ struct AppModelTests {
     case damaged
   }
 
-  private func rowLockedByALaterBuild(_ id: String, text: String) async throws -> LockedNote {
+  enum LaterForm: CaseIterable {
+    /// The format byte of today's form, over fewer bytes than its header has.
+    case shorterThanTheHeader
+    case unknownFormatByte
+  }
+
+  private func rowLockedByALaterBuild(_ id: String, text: String, form: LaterForm) async throws
+    -> LockedNote
+  {
     let sealed = try NotesCrypto.sealLockedNote(
       text, key: NotesCrypto.makeLockedNoteKey(password: "pw"))
     let sealedByStore = try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }
     guard sealedByStore.isSealed else { throw DidNot("the store did not seal the row") }
-    let unreadable = try LockedNote(bytes: sealed.bytes.prefix(60))
+    let unreadable =
+      switch form {
+      case .shorterThanTheHeader: LockedNote(bytes: sealed.bytes.prefix(60))
+      case .unknownFormatByte: LockedNote(bytes: Data([0x05]) + sealed.bytes.dropFirst())
+      }
     try await exec(
       "UPDATE notes SET blob = X'\(unreadable.bytes.map { paddedHex(Int($0), 2) }.joined())' WHERE id = '\(id)'"
     )

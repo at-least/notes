@@ -14,5 +14,5 @@ func cheapLockedNoteKey(password: String) throws -> LockedNoteKey {
 }
 
 func cheapLockedNoteKey(password: String, toReseal locked: LockedNote) throws -> LockedNoteKey {
-  try NotesCrypto.makeLockedNoteKey(password: password, form: locked.form, iterations: 100)
+  try NotesCrypto.makeLockedNoteKey(password: password, form: locked.knownForm(), iterations: 100)
 }

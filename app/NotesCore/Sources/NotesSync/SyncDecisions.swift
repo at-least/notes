@@ -236,7 +236,9 @@ enum SyncDecisions {
       there = try content(of: blob, row: row, key: key)
     }
     if here == there { return write(.stand(on: row.versions)) }
-    if case .text = here, case .locked = there {
+    // The lock wins over a text, and one of a form this build does not know over a lock too, which a device of that form
+    // may have made of this one: nothing replaces it on the server, and nothing of it goes up from here
+    if case .locked(let lock) = there, here.isText || !lock.isOfAKnownForm {
       return write(
         .take(there, on: row.versions, editedAt: row.updatedAt), copying: here, metIn: there)
     }

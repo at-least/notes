@@ -379,6 +379,14 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   a text. The id stands in this seal alone, so the bytes on a device open in a copy of the note too. A blob that does
   not open under the master key ends the sync as a text's does. Two seals of one content differ, so contents are
   compared once opened.
+- **A locked note of a form this build does not know**, whose first byte inside that seal is neither `0x03` nor `0x04`,
+  is a newer build's. It ends no sync: it is kept as it came, byte for byte, and stands in the list as a locked note
+  does. Its password does not open it here, and its detail says what App says of a blob in such a format. Nothing seals
+  or rewrites it: a password change leaves it and names it (Change Password), its conflict copy has the same bytes, as
+  its first byte says how the others are read, and what is typed into a note whose row holds one by then goes into a
+  copy (Editing). It can be deleted, and the delete undone. A pull does not leave it waiting, so nothing of it goes up,
+  but for the same bytes: where the server lost them in a restore, and after the undo of a delete, which leaves any note
+  waiting.
 - The master key does not open a locked note's text: a device holding the Keychain key is still locked out, which is the
   point. Change Password re-wraps every locked note that opens under the current
   password: each is an open under the current password and a seal under the new one, two KDFs (the seal hands back
@@ -736,6 +744,9 @@ an edit does that meets another device's at a push (Push, the table):
   brings the note back. So is a note discarded on
   this device as empty and typed into since (left and selected again, its discard had its turn after): a tombstone of it
   holds the text again on the version it stands on.
+- The row holds a locked note of a form this build does not know (Crypto) and the text was typed into an open locked
+  note: the row stays as it is, as under a text typed into a plain note, and the typed text goes, sealed under the open
+  copy's key, into one locked conflict copy, which the row names. Emptied, it is not written.
 - The edit left no text, and its row is gone, or was typed into plain and is locked: it brings nothing back and makes no
   copy, and a copy that holds what was typed before keeps it. The log says so. An open locked note that is emptied over
   another device's blob is an edit as any other: it takes the empty text, and the blob is the copy's.
@@ -869,6 +880,7 @@ version.
 | text | locked | The lock wins, so nothing replaces it on the server: take the row. The text becomes a conflict copy as in the second row, which goes up in the same sync. |
 | locked | text | The lock stays, on both, and waits. The server's text becomes a conflict copy, its title the first line of that text. |
 | locked | locked, another blob | The lock here stays, on both, and waits. The server's blob becomes a locked conflict copy (Crypto), dated by the row. |
+| locked | locked, in a form this build does not know | The server's lock wins, as over a text: take the row. The lock here becomes a locked conflict copy, which goes up in the same sync. |
 
 A save whose answer was lost is no longer known for this device's own once another device has typed on from it: the two
 meet as any two texts, the note goes on with the older one, and the newer one, made from it, is in the copy.

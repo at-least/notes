@@ -203,10 +203,12 @@ public final class LocalStore: Sendable {
   /// now, one that a pull wrote and the editor did not show, both stay, as two edits that meet at a push do: the note
   /// takes the text, on the versions the row stands on, and what the row held becomes a conflict copy, its first line dated
   /// in `timeZone`. What was typed into a plain note does not take another device's lock off it: the text goes into a copy
-  /// of its own then, one for all that is typed over that lock. A row that is gone or deleted is there again with the text
-  /// where `bringsBack`, which another device's delete and a discard of the empty note ask for, and the person's own delete
-  /// does not. An edit that left no text brings no note back, and is copied nowhere from a note locked elsewhere; over
-  /// another content than the editor showed it is an edit as any other, and that content becomes a copy.
+  /// of its own then, one for all that is typed over that lock; and so does what was typed into an open locked note,
+  /// sealed under its key, where the row holds a lock of a form this build does not know by now. A row that is gone or
+  /// deleted is there again with the text where `bringsBack`, which another device's delete and a discard of the empty
+  /// note ask for, and the person's own delete does not. An edit that left no text brings no note back, and is copied
+  /// nowhere from a note locked elsewhere; over another content than the editor showed it is an edit as any other, and
+  /// that content becomes a copy.
   public func writeEdit(
     id: String, _ typed: TypedText, typedOver: Content, bringsBack: Bool, now: Int,
     timeZone: TimeZone
@@ -214,11 +216,10 @@ public final class LocalStore: Sendable {
     let answer = try await database.write { tx -> EditAnswer in
       let row = try readNote(id, in: tx)
       let living: Content? = if case .living(let content) = row?.body { content } else { nil }
-      if case .plain(let text) = typed, case .locked = living, let row {
-        guard !text.isEmpty else { return .notWritten(.locked) }
+      if case .locked(let lock) = living, let row, typed.isPlain || !lock.isOfAKnownForm {
+        guard !typed.text.isEmpty else { return .notWritten(.locked) }
         return .keptInCopy(
-          id: try keepTyped(
-            tx, text, over: typedOver, inTheCopyOf: row, timeZone: timeZone))
+          id: try keepTyped(tx, typed, over: typedOver, inTheCopyOf: row, timeZone: timeZone))
       }
       if living == nil, typed.text.isEmpty || !bringsBack {
         return .notWritten(row == nil ? .gone : .deleted)
@@ -513,7 +514,7 @@ private func readBase(_ row: SQLiteRow, of id: String) throws -> SavedVersions {
 
 /// Of a living note's row.
 private func readContent(_ row: SQLiteRow) throws -> Content {
-  if let blob: Data = try row["blob"] { return .locked(try LockedNote(bytes: blob)) }
+  if let blob: Data = try row["blob"] { return .locked(LockedNote(bytes: blob)) }
   return .text(try row["text"])
 }
 
@@ -661,11 +662,14 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
   return true
 }
 
-/// The copy that holds what was typed into the locked note of `row`, where it is not locked itself.
+/// The copy that holds what was typed into the locked note of `row`.
+private func typedCopy(of row: StoredNote, in tx: SQLiteReadTx) throws -> Note? {
+  try row.typedCopy.flatMap { try readNote($0.id, in: tx) }?.note
+}
+
+/// The same, where it is not locked itself.
 private func plainTypedCopy(of row: StoredNote, in tx: SQLiteReadTx) throws -> Note? {
-  guard let copy = try row.typedCopy.flatMap({ try readNote($0.id, in: tx) })?.note, !copy.isLocked
-  else { return nil }
-  return copy
+  try typedCopy(of: row, in: tx).flatMap { $0.isLocked ? nil : $0 }
 }
 
 private func writeSeal(
@@ -687,13 +691,13 @@ private func writeSeal(
   return .sealed(sealed, text: text, beside: locked)
 }
 
-/// Writes `text`, typed into the plain note that another device's lock now stands in, into the copy that holds what was
-/// typed before it, or into a new one, which the row of the note names from then on; answers the copy's id.
+/// Writes what was typed into the note that another device's lock now stands in into the copy that holds what was typed
+/// before it, or into a new one, which the row of the note names from then on; answers the copy's id.
 ///
 /// A copy that holds anything but what this device last wrote into it, the line that heads it included, stays as it is,
 /// and so does one whose text is not `typedOver`, what was typed before.
 private func keepTyped(
-  _ tx: SQLiteWriteTx, _ text: String, over typedOver: Content, inTheCopyOf locked: StoredNote,
+  _ tx: SQLiteWriteTx, _ typed: TypedText, over typedOver: Content, inTheCopyOf locked: StoredNote,
   timeZone: TimeZone
 ) throws -> String {
   guard let lock = locked.note?.content else {
@@ -703,21 +707,22 @@ private func keepTyped(
     let named = TypedCopy(id: copy, holding: content).column
     try tx.execute("UPDATE notes SET typed_copy = \(named) WHERE id = \(locked.id)")
   }
-  if let copy = try plainTypedCopy(of: locked, in: tx),
-    locked.typedCopy?.isAsWritten(copy.content) == true, case .text(let copied) = copy.content,
-    case .text(let held) = typedOver,
-    let rewritten = SyncDecisions.conflictCopyText(copied, holding: held, takes: text)
+  if let copy = try typedCopy(of: locked, in: tx),
+    locked.typedCopy?.isAsWritten(copy.content) == true,
+    let rewritten = try typed.goingOn(in: copy.content, over: typedOver)
   {
+    let columns = StoredNote.Body.living(rewritten).columns
     try tx.execute(
       """
-      UPDATE notes SET text = \(rewritten), waiting = 'edited', revision = \(nextRevision(tx))
-        WHERE id = \(copy.id)
+      UPDATE notes SET text = \(sql: columns.text), blob = \(sql: columns.blob), waiting = 'edited',
+        revision = \(nextRevision(tx)) WHERE id = \(copy.id)
       """)
-    try name(copy.id, holding: .text(rewritten))
+    try name(copy.id, holding: rewritten)
     return copy.id
   }
   let copy = try insertConflictCopy(
-    tx, of: .text(text), metIn: lock, editedAt: locked.updatedAt, timeZone: timeZone)
+    tx, of: typed.sealed(over: lock).content, metIn: lock, editedAt: locked.updatedAt,
+    timeZone: timeZone)
   try name(copy.id, holding: copy.content)
   return copy.id
 }
@@ -799,6 +804,36 @@ public enum TypedText: Sendable {
     }
   }
 
+  var isPlain: Bool {
+    if case .plain = self { true } else { false }
+  }
+
+  /// The conflict copy that holds `copy` with this typed on in it; nil where what it holds is not `typedOver`.
+  func goingOn(in copy: Content, over typedOver: Content) throws -> Content? {
+    switch (self, copy) {
+    case (.plain(let text), .text(let copied)):
+      guard case .text(let held) = typedOver else { return nil }
+      return SyncDecisions.conflictCopyText(copied, holding: held, takes: text).map(Content.text)
+    case (.openLocked(let text, let key, _), .locked(let copied)):
+      switch typedOver {
+      case .locked(let held):
+        // A push or a pull made the copy, of the blob that was open
+        guard held.asConflictCopy() == copied else { return nil }
+      case .text(let held):
+        do {
+          guard try NotesCrypto.text(of: copied, under: key).isSameText(as: held) else {
+            return nil
+          }
+        } catch NotesCrypto.Error.authenticationFailed {
+          return nil
+        }
+      }
+      return .locked(try NotesCrypto.sealLockedNote(text, key: key).asConflictCopy())
+    case (.plain, .locked), (.openLocked, .text):
+      return nil
+    }
+  }
+
   /// What a note that holds `row` by now is to hold instead.
   func sealed(over row: Content?) throws -> (content: Content, key: LockedNoteKey?) {
     guard case .openLocked(let text, let key, let open) = self else { return (.text(text), nil) }
@@ -811,7 +846,8 @@ public enum EditAnswer: Equatable, Sendable {
   /// The note holds the typed text, sealed under the key where it was typed into an open locked note, and the new note
   /// named, if any, what its row held.
   case written(Note, under: LockedNoteKey?, replacedIn: String?)
-  /// The note is locked and stays as it is; a note of its own holds the typed text.
+  /// The note is locked and stays as it is; a note of its own holds the typed text, sealed where it was typed into an open
+  /// locked note.
   case keptInCopy(id: String)
   /// The note was gone or deleted and is there again, with the typed text.
   case broughtBack(Note, under: LockedNoteKey?)

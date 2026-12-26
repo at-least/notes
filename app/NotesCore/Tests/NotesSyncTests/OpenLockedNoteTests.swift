@@ -114,6 +114,66 @@ import Testing
       ])
   }
 
+  /// The lock that came stays, as nothing here could make it again, and one spell of typing has one copy, which stays locked.
+  @Test func whatIsTypedOverALockOfAFormThisBuildDoesNotKnowGoesIntoOneLockedCopy() async throws {
+    let opened = try await opened()
+    let later = LockedNote(bytes: Data([0x05, 1, 2, 3]))
+    try await opened.pull { .take(.locked(later), on: $0, editedAt: 7) }
+    let row = try #require(try await opened.store.storedNote(id: opened.id))
+    func type(_ text: String, over held: Content) async throws -> String {
+      let answer = try await opened.store.writeEdit(
+        id: opened.id, .openLocked(text, under: opened.open.key, open: opened.open),
+        typedOver: held, bringsBack: true, now: 9, timeZone: .gmt)
+      return try #require(answer.copy, "the edit over the lock ended \(answer)")
+    }
+
+    let copy = try await type("typed", over: .locked(opened.open.blob))
+    #expect(try await type("typed on", over: .text("typed")) == copy)
+    let stored = try #require(try await opened.store.storedNote(id: copy))
+    #expect(try text(stored.blob, "pw") == "typed on")
+    #expect(stored.blob?.isConflictCopy == true)
+    #expect(stored.updatedAt == 7)
+    #expect(stored.isWaiting)
+    let after = try #require(try await opened.store.storedNote(id: opened.id))
+    #expect(after.note == row.note, "the lock that came was written over")
+    #expect(after.revision == row.revision)
+    #expect(try await opened.copies().count == 1)
+
+    let another = try await type("another spell", over: .text("typed"))
+    #expect(another != copy, "the copy of another text was written over")
+    #expect(try await opened.store.note(id: copy)?.blob == stored.blob)
+  }
+
+  @Test func anOpenLockedNoteEmptiedOverALockOfAFormThisBuildDoesNotKnowWritesNothing()
+    async throws
+  {
+    let opened = try await opened()
+    let later = LockedNote(bytes: Data([0x05, 1, 2, 3]))
+    try await opened.pull { .take(.locked(later), on: $0, editedAt: 7) }
+    #expect(try await opened.type("", current: opened.open) == .notWritten(.locked))
+    #expect(try await opened.store.note(id: opened.id)?.blob == later)
+    #expect(try await opened.copies() == [])
+  }
+
+  /// The push has made the copy, of the blob that was open, and the key typed next goes on in that one.
+  @Test func whatIsTypedOnAfterAPushMetALockOfAFormThisBuildDoesNotKnowGoesIntoItsCopy()
+    async throws
+  {
+    let opened = try await opened()
+    let read = try #require(try await opened.store.storedNote(id: opened.id))
+    let later = LockedNote(bytes: Data([0x05, 1, 2, 3]))
+    let copy = ConflictCopy(
+      id: testID(), content: .locked(opened.open.blob.asConflictCopy()), editedAt: 7,
+      met: try Self.base)
+    try #require(
+      try await opened.store.writePushAnswer(
+        .change(read: read, .take(.locked(later), on: Self.base, editedAt: 7), copy: copy)))
+
+    #expect(try await opened.type("typed", current: opened.open) == .keptInCopy(id: copy.id))
+    #expect(try text(try await opened.store.note(id: copy.id)?.blob, "pw") == "typed")
+    #expect(try await opened.copies().count == 1)
+  }
+
   @Test(arguments: [false, true])
   func anEditOverARowAnotherDeviceDeletedIsWrittenAgainAndOneDeletedHereIsNot(
     bringsBack: Bool

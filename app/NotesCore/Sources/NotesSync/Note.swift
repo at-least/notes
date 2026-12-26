@@ -8,6 +8,10 @@ public enum Content: Equatable, Sendable {
   case text(String)
   case locked(LockedNote)
 
+  var isText: Bool {
+    if case .text = self { true } else { false }
+  }
+
   public static func == (one: Content, other: Content) -> Bool {
     switch (one, other) {
     case (.text(let one), .text(let other)): one.isSameText(as: other)
