@@ -1097,8 +1097,10 @@ waiting to sync show nothing; they resolve on their own.
   sentence above, turns it to "Your password was changed on another device. Enter that password to continue."; any other
   answer changes nothing. A refusal is told as another device's change, here and at a seal, and drops the session's
   password, here, at a seal and at an open under a typed password, but where it is this device's own: the session holds
-  another password by then, or a change was sent whose answer is still to come, which then says who was first. A refusal
-  of the session's password by the keyring on a seal is never a typing mistake either: it says the
+  another password by then, or a change was sent whose answer is still to come, which then says who was first. The look
+  beside an open's prompt waits for that change, and where it failed with the refused password still the session's, the
+  refusal is told as another device's; one that the record took leaves the password it gave, the refused one again too.
+  A refusal of the session's password by the keyring on a seal is never a typing mistake either: it says the
   changed-on-another-device sentence, and a Lock press refused that way opens the lock sheet with the sentence and its
   field while its note is still selected; with the selection moved, the sentence stands as the press's line for its
   note. A wrong password typed into the lock sheet refuses the typed one alone: the field is emptied and a password the

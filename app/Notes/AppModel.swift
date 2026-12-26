@@ -1308,6 +1308,8 @@ final class AppModel {
   @ObservationIgnored private var changeWrite: Task<Void, Never>?
   /// Whether a password change is sent whose answer has not landed: no view reads it.
   @ObservationIgnored private var isChangeUnanswered = false
+  /// How many password changes of this device's the record took: the new password may be the one the session held.
+  @ObservationIgnored private var changesTaken: UInt = 0
   /// A password change from its press to its end: no view reads it.
   @ObservationIgnored private var changeAttempt: ChangeAttempt?
   /// The looks at locked notes that are there again, until each has named its note or not: no view reads it.
@@ -2010,6 +2012,7 @@ final class AppModel {
   /// The new password stands once the record took it, though the commit be refused: a kept commit that lands later
   /// leaves the session's password as checks since then left it.
   private func commitAndFinish(_ kept: KeptCommit, _ generation: UInt) async {
+    changesTaken &+= 1
     guard landChange(.recordTook(new: kept.new), generation), await commit(kept, generation) else {
       return
     }
@@ -3139,19 +3142,19 @@ final class AppModel {
   }
 
   /// A record that refuses `password` as a change of this device's own is out may do so for that change or for another
-  /// device's: the answer tells, and has dropped the session's password where the other device was first.
+  /// device's, so the change is waited for. One that was made says how the record stands now, the refused password the new
+  /// one again too; one that failed, whatever it says of who was first, leaves the refused one there, and the look counts.
   private func checkStaleness(of password: Password, refusedBy id: String, _ generation: UInt) async
   {
+    let takenBefore = changesTaken
     let check = await checkRecord(under: password)
     guard check == .refuses else { return }
     sessionLog.log(
       "the record refuses the password that did not open note \(id: id)")
-    if isChangeUnanswered {
-      await waitForTheChange()
-    } else {
-      land(generation, password: Decisions.passwordAfterCheck(check, of: .session(password)))
-    }
-    land(generation) { session in
+    if isChangeUnanswered { await waitForTheChange() }
+    guard changesTaken == takenBefore else { return }
+    land(generation, password: Decisions.passwordAfterCheck(check, of: .session(password))) {
+      session in
       guard session.password == nil, session.selected?.id == id,
         session.selected?.locked?.failure == .lockedWithAnotherPassword
       else { return }

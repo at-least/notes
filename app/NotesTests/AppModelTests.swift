@@ -8604,6 +8604,67 @@ struct AppModelTests {
     }
   }
 
+  /// Another device changed the password first, and this device's own change fails as its server is gone, with no word of
+  /// who was first.
+  @Test
+  func aRefusalFoundAsAChangeWasUnansweredCountsOnceThatChangeHasFailed() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let left = try await leftByAChange(model)
+    let masterKey = try #require(try await keychain.masterKey())
+    let theirs = try NotesCrypto.makeKeyring(masterKey: masterKey, password: "theirs 12")
+    let (held, goesOn) = AsyncStream.makeStream(of: Void.self)
+    await line.beforeNextKeyringPut {
+      try await api.replaceKeyring(with: theirs)
+      for await _ in held {}
+    }
+    let attempt = Task { await change(model, current: "pw2", new: "pw3") }
+    try await waitUntil("the other device's password") {
+      guard case .present(let keyring) = try await api.keyring().keyring else { return false }
+      return keyring.blob == theirs
+    }
+    let log = SystemLog(of: "session")
+    model.select(left.id)
+    try await waitForTheRecordsRefusal(of: left.id, in: log)
+    try #require(model.detail == .prompt(LockedLine(failure: .lockedWithAnotherPassword)))
+    try #require(model.hasVerifiedPassword)
+
+    await line.set(.keyringPutNeverArrives)
+    goesOn.finish()
+    #expect(await attempt.value == false)
+    try #require(model.changeForm?.failure == .noConnection)
+    try await waitUntil("the end of the open's look at the record") { model.besideTheActsLeft == 0 }
+    #expect(!model.hasVerifiedPassword)
+    #expect(model.detail == .prompt(LockedLine(failure: .changedElsewhere)))
+  }
+
+  @Test
+  func aRefusalFoundAsAChangeWasOnItsWayBackToTheSessionsPasswordKeepsIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let left = try await leftByAChange(model)
+    let masterKey = try #require(try await keychain.masterKey())
+    try await api.replaceKeyring(
+      with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "theirs 12"))
+    let (held, goesOn) = AsyncStream.makeStream(of: Void.self)
+    let (sent, isSent) = AsyncStream.makeStream(of: Void.self)
+    await line.beforeNextKeyringPut {
+      isSent.finish()
+      for await _ in held {}
+    }
+    let attempt = Task { await change(model, current: "theirs 12", new: "pw2") }
+    for await _ in sent {}
+    let log = SystemLog(of: "session")
+    model.select(left.id)
+    try await waitForTheRecordsRefusal(of: left.id, in: log)
+
+    goesOn.finish()
+    #expect(await attempt.value)
+    try await waitUntil("the end of the open's look at the record") { model.besideTheActsLeft == 0 }
+    #expect(model.hasVerifiedPassword, "the password the record had just taken was dropped")
+    #expect(model.detail == .prompt(LockedLine(failure: .lockedWithAnotherPassword)))
+  }
+
   /// The look at the record that an open of `id` leaves beside its prompt has the answer that the record refuses the
   /// password.
   private func waitForTheRecordsRefusal(of id: String, in log: SystemLog) async throws {
