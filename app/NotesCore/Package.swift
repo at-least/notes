@@ -41,7 +41,8 @@ let package = Package(
       swiftSettings: strict
     ),
     .testTarget(
-      name: "NotesCryptoTests", dependencies: ["NotesCrypto"], swiftSettings: strict
+      name: "NotesCryptoTests", dependencies: ["NotesCrypto", "NotesSyncTestSupport"],
+      swiftSettings: strict
     ),
     .testTarget(
       name: "NotesSyncAcceptanceTests",

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import NotesSyncTestSupport
 import Testing
 
 @testable import NotesCrypto
