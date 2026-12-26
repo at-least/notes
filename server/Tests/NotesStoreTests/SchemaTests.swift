@@ -48,8 +48,11 @@ func aRowThatContradictsItselfIsRefusedByTheDatabase(
   "INSERT INTO keyring VALUES (1, 1, 'a text')",
 ])
 func aValueOfAnotherTypeThanItsColumnsIsRefusedByTheDatabase(insert: String) async throws {
-  guard case .constraint? = try await refusal(of: insert) else {
-    Issue.record("it was taken")
+  let refusal = try await refusal(of: insert)
+  guard case .constraint? = refusal else {
+    Issue.record(
+      "\(insert): \(refusal.map { "\($0)" } ?? "it was taken"), and a refusal by a constraint was wanted"
+    )
     return
   }
 }
