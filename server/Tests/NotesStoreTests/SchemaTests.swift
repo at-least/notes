@@ -102,6 +102,9 @@ private func refusal(of insert: String) async throws -> SQLiteError? {
       try await database.write { tx in _ = try tx.execute(SQL(trusted: insert)) }
     } catch let error as SQLiteError {
       refusal = error
+    } catch {
+      await database.close()
+      throw error
     }
     await database.close()
   }

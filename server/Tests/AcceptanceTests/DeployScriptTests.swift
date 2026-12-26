@@ -118,9 +118,9 @@ extension ServerAcceptance {
           testDescription: "the server found no database",
           standIns: [
             "curl": "echo 'curl: (7) Failed to connect' >&2; exit 7",
-            "journalctl": "echo 'serve: no database is at /srv'",
+            "journalctl": "echo 'serve: no file is at `/srv`'",
           ],
-          step: "health", status: 1, place: "in place", says: "\nserve: no database is at /srv"),
+          step: "health", status: 1, place: "in place", says: "\nserve: no file is at `/srv`"),
         DeployEnd(
           testDescription: "another commit's server started",
           standIns: ["journalctl": "echo 'epoch 9f listening on 127.0.0.1:8790, built from 0123'"],

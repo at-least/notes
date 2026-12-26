@@ -255,14 +255,21 @@ CREATE TABLE keyring (
 
 The file is stamped `PRAGMA user_version = 1`. A start opens a file so stamped as it stands, and refuses any other: the
 server then does not start, and its line in the journal says what to do.
-- No file, an empty one, a log (`-wal`) without its database, or a database with nothing in it. An empty database made in
-  its place would answer as a healthy server does, and a password set up there would make a new master key, under which
-  what is typed from then on opens beside none of the notes. So a new database is made by `notes make-new-database` alone,
-  its tables and its stamp in one transaction, and only where nothing is.
+- What OneSQLite does not open: no file, an empty one, a log (`-wal`) without its database, a file that is no database, one
+  that lost its log or its `-shm` while it was opened. The line has OneSQLite's words whole, which name the files and the
+  section of its README whose steps save the rows, as those of a lost database may be in its log, or in a program that has
+  it open still, alone. For no file and an empty one alone the server adds what a new database is made by, and that it is
+  made only where none ever was.
+- A database with nothing in it, which OneSQLite opens and the server refuses.
+
+  An empty database made in the place of any of these would answer as a healthy server does, and a password set up there
+  would make a new master key, under which what is typed from then on opens beside none of the notes. So a new database is
+  made by `notes make-new-database` alone, its tables and its stamp in one transaction, and only where nothing is.
 - One of another form. No table and no row in it is changed (OneSQLite puts it in WAL mode as it opens it, and folds its
-  `-wal` into it as it closes it, unless another process has the file open or the start is stopped before). With anything
-  in its schema and no stamp it is as a database from before this server, which is moved away, with its `-wal`; with
-  another stamp it is of a form this server does not read.
+  `-wal` into it as it closes it, unless another process has the file open or the start is stopped before). With
+  anything in its schema and no stamp it is as a database from before this server, which is moved away, with the files
+  beside it, only where no database of this server was ever at the path; with another stamp it is of a form this server
+  does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
 `versions` as `base`, `{}` where the note has no row, `same_as_base` false, which makes it a new version, and the
@@ -1172,11 +1179,14 @@ and a change whose tree is recorded is merged on that record.
       names the dataset: mounted later, it would cover the folder and the database made below, and the next start would
       find none.
    2. The folder of the database: `sudo install -d -o newlix /srv/db/notes`.
-   3. `notes.service`, a unit (`User = newlix`) that leaves the standard output and the standard error both to the journal
-      and names no file for either, is put into dotfiles `debian/boss/services/system/`, and a block for the host of
-      `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
-      folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit is
-      enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
+   3. `notes.service`, a unit (`User = newlix`) that leaves the standard output and the standard error both to the
+      journal and names no file for either, and that has `RestartPreventExitStatus=1` where it has a `Restart=`, is put
+      into dotfiles `debian/boss/services/system/`, and a block for the host of `NOTES_SERVER_HOST` into dotfiles
+      `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that folder; how it is run, and whether Caddy
+      reads its file anew by it, stands in that script and not here. The unit is enabled and not started: the database
+      comes with step 5, and the program it starts with step 6. The server ends with status 1 where its start failed, as
+      where its database was refused, or its run did, and a unit that starts it again by itself could then open what
+      somebody is putting back at the path, or another file than the one refused. It is done once
       - `systemctl is-enabled notes` prints `enabled`;
       - `systemctl is-active notes` prints `inactive`. Where it prints anything else, as `failed`, or `activating` between
         two tries of a unit with a `Restart=`, something started it before its time, which did no harm:
@@ -1199,8 +1209,9 @@ and a change whose tree is recorded is merged on that record.
    7. Gate: from the mini, `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
       `systemctl is-active notes` on boss prints `active`.
 
-   A later deploy is steps 4 and 6 alone. A start that finds no database says so and ends (Schema). The database is then
-   looked for, and once found it is put in place as one that goes back is, below; `make-new-database` is no way out of that.
+   A later deploy is steps 4 and 6 alone. A start whose database is refused says why and ends (Schema). Its line is read
+   whole, and the steps it links to are taken in their order before anything is started again, ended or moved;
+   `make-new-database` is no way out of that.
 
    What is deployed is the very file that the gate tested: the step `release` of `one-gate.json` builds it, a static binary
    (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. The build names no
@@ -1213,11 +1224,18 @@ and a change whose tree is recorded is merged on that record.
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
    Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
    to the other is as the machines allow by then.
-   1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal` and `notes.db-shm`, those
-      that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has: SQLite finds a `-wal` by its
-      database's name alone, and leaves it out without a word where the names part. The new folder is outside
-      `/srv/db/notes`: inside it, under a name that begins with `notes.db`, it would end step 3's `sha256sum notes.db*` with
-      an error on a good copy.
+
+   The steps are for a database that is where it belongs, sound, and to be replaced, as after a deletion by mistake. Where
+   its file or its log is gone, moved, emptied or damaged, a server that still runs may be the only place that has the last
+   saves, and answers them with 200 all the while: it is not stopped, and nothing is moved, before the steps of OneSQLite's
+   README for the case are taken (https://github.com/at-least/one-sqlite#a-log-without-its-database, and those that a
+   refused start's line links to). They say when a copy goes back and what of the lost database is kept; steps 2 to 5
+   here say how it is copied and what is done after.
+   1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal`, `notes.db-shm` and
+      `notes.db-journal`, those that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has:
+      SQLite finds a `-wal` by its database's name alone, and leaves it out without a word where the names part. The new
+      folder is outside `/srv/db/notes`: inside it, under a name that begins with `notes.db`, it would end step 3's
+      `sha256sum notes.db*` with an error on a good copy.
    2. On the NAS, in the snapshot's folder of the database, `sha256sum notes.db*` is run, and every file it names is
       copied into `/srv/db/notes` on boss: the last saves may be in the `-wal` alone. The copies belong to `newlix` and
       can be written by them, as the files of a snapshot may not be: the server refuses a database it cannot write.
@@ -1308,11 +1326,12 @@ dotfiles.
   `ssh boss journalctl -u notes --since -7d`
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
-- A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had
-  not come whole its request's own line, a 400. `CancellationError()` after `write note:`, `write keyring:`,
+- A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that
+  had not come whole its request's own line, a 400. `CancellationError()` after `write note:`, `write keyring:`,
   `read changes:` or `read keyring:`, with its request's 500, is what still waited by then, for another save or for a
-  lock: it was not made, and is no fault of the store. A save that had the lock runs to its end, and its request's line comes after that time with what came of it, mostly a 200, though
-  its client never got the answer. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
+  lock: it was not made, and is no fault of the store. A save that had the lock runs to its end, and its request's line
+  comes after that time with what came of it, mostly a 200, though its client never got the answer.
+  `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
 - Starts and stops: a start logs `opened the database at`, with the path, how many living notes it holds and whether it has
   a keyring, then `epoch <epoch> listening on`, by which the rows' `versions` and the line of a refused put tell which start
   saved a text. A start that failed has `serve:` with the reason, after the `opened the database at` line where it came that

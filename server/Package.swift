@@ -90,6 +90,7 @@ let package = Package(
       name: "NotesStoreTests",
       dependencies: [
         "NotesStore", "ServerTestSupport", .product(name: "OneSQLite", package: "one-sqlite"),
+        .product(name: "OneSQLiteTesting", package: "one-sqlite"),
         .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: strict),
