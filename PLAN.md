@@ -712,7 +712,7 @@ made, never a value taken before: a note created, edited, deleted (removed, neve
 first upload must not come back on the revision the upload read, or the answer would end the wait of the undone edit. A
 row a sync inserts (a pulled note, a sync's conflict copy) takes `revision = 0`, which no editor
 write takes. `writeEdit` writes a typed text and answers which row took it, as one whose row changed meanwhile ends as
-an edit does that meets another device's at a push (Push, the table):
+an edit does that meets another device's at a push ("What a sync decides", the table):
 - The row holds another text ("text / another text"): the note takes the typed text on the base its row stands on, and a
   new note (new id, base `{}`, the row's `edited_at`) holds the row's text under the same `Conflicted copy of` line,
   dated by that time; both wait.
@@ -1168,8 +1168,9 @@ and a change whose tree is recorded is merged on that record.
       names the dataset: mounted later, it would cover the folder and the database made below, and the next start would
       find none.
    2. The folder of the database: `sudo install -d -o newlix /srv/db/notes`.
-   3. `notes.service`, a unit (`User = newlix`), is put into dotfiles `debian/boss/services/system/`, and a block for the
-      host of `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
+   3. `notes.service`, a unit (`User = newlix`) that leaves the standard output and the standard error both to the journal
+      and names no file for either, is put into dotfiles `debian/boss/services/system/`, and a block for the host of
+      `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
       folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit is
       enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
       - `systemctl is-enabled notes` prints `enabled`;
@@ -1285,7 +1286,9 @@ and a change whose tree is recorded is merged on that record.
 
 ## Records
 
-What is kept, and the query that reads it:
+What is kept, and the query that reads it. The server's log is the journal alone, that of the unit `notes`: it writes to
+its two standard streams and to no file. How long the journal keeps a line, by time and by size, is a setting of boss's, in
+dotfiles.
 
 - Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the
   `notes` unit's journal: method, path, status, duration in ms, the client's address (caddy's `X-Forwarded-For`), and
