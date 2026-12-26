@@ -1369,8 +1369,9 @@ and a change whose tree is recorded is merged on that record.
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's part `app` (`one-gate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs
    NotesCore's tests, those of `app/NotesMacTests`, a build of both apps in the Release configuration, which is refused
-   when it holds what only a UI test is to reach (its flags, the fake server, the password set up for it) or goes
-   through without its server's host, the iOS unit tests and the iOS UI tests, each a step of its own. The Mac's tests
+   when it holds what only a UI test is to reach (its flags, the fake server, the password set up for it), goes
+   through without its server's host, or is the iPhone's with no launch screen (`UILaunchScreen`, without which iOS
+   shows an app in the frame of an older screen; each app has an Info.plist of its own, `app/Info/`), the iOS unit tests and the iOS UI tests, each a step of its own. The Mac's tests
    are run by `swift test`, in a process that is no app: their windows are made and never shown, and their Keychain item
    is in memory, as an item of the system's would be in the login keychain of whoever is signed in. The macOS UI tests
    stay out, for the reason in AGENTS.md.

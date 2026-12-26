@@ -118,6 +118,22 @@ private func inFolder(_ work: (String) throws -> Void) throws {
     }
   }
 
+  @Test func anIPhoneReleaseBuildWhoseInfoPlistLacksALaunchScreenIsRefused() throws {
+    try inFolder { folder in
+      try plist(in: folder, at: "Info.plist", host: "notes.example.com")
+      let refusal = #expect(throws: Refused.self) {
+        try refuseNoLaunchScreen(inReleaseApp: folder)
+      }
+      #expect(refusal?.description.contains("UILaunchScreen: {}") == true)
+    }
+    try inFolder { folder in
+      try PropertyListSerialization.data(
+        fromPropertyList: ["UILaunchScreen": [String: String]()], format: .binary, options: 0
+      ).write(to: URL(filePath: "\(folder)/Info.plist"))
+      try refuseNoLaunchScreen(inReleaseApp: folder)
+    }
+  }
+
   @Test func aReleaseBuildThatGoesThroughWithNoServerOrDoesNotSayWhatToWriteIsRefused() throws {
     let words = """
       error: the build setting NOTES_SERVER_HOST is empty, and Release takes it from a file: write there the line \

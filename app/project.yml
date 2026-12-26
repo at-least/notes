@@ -56,7 +56,9 @@ targets:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
     info:
-      path: Notes/Info.plist
+      # Each app's own file, out of the sources: xcodegen writes one path once for each target that names it, and the
+      # file then holds the last one's properties alone.
+      path: Info/iOS/Info.plist
       properties:
         CFBundleDisplayName: Notes
         UILaunchScreen: {}
@@ -88,7 +90,7 @@ targets:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
     info:
-      path: Notes/Info.plist
+      path: Info/macOS/Info.plist
       properties:
         CFBundleDisplayName: Notes
         CFBundleShortVersionString: $(MARKETING_VERSION)

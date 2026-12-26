@@ -22,7 +22,7 @@ let outOfReach = ["Notes/NotesApp.swift", "Notes/SystemKeychain.swift"]
 // The folder of both targets is `app`, as each takes a file of NotesCore's tests: SwiftPM warns of what else lies in it
 // unless it is named.
 let ofNeither = [
-  "Notes-iOS.xctestplan", "Notes/Info.plist", "NotesCore/Package.resolved",
+  "Info", "Notes-iOS.xctestplan", "NotesCore/Package.resolved",
   "NotesCore/Package.swift",
   "NotesCore/Sources", "NotesCore/Tests/NotesCryptoTests",
   "NotesCore/Tests/NotesSyncAcceptanceTests",

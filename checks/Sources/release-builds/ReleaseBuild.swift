@@ -17,11 +17,11 @@ private let uiTestTexts = [
 private let serverHost = "given-by-release-builds.example.com"
 
 /// Builds the app of `scheme` in the Release configuration, and refuses one that holds a text of `uiTestTexts` or lacks
-/// the server's host, and a build that goes through without one.
+/// the server's host or, where `isForIPhone`, a launch screen, and a build that goes through without a host.
 /// `xcodebuild` is xcodebuild with the project and the folder it builds in, where the gate's checks have made the Debug
 /// build.
 func refuseAWrongRelease(
-  of scheme: String, destination: String, xcodebuild: [String]
+  of scheme: String, destination: String, isForIPhone: Bool, xcodebuild: [String]
 ) throws {
   let words = xcodebuild + ["-scheme", scheme, "-destination", destination, "-configuration"]
   try refuseABlindLook(atDebugApp: builtApp(words + ["Debug"]))
@@ -34,6 +34,7 @@ func refuseAWrongRelease(
   try removing(app: builtApp(words + ["Release"])) { app in
     try refuseUITestCode(inReleaseApp: app)
     try refuseAnotherServer(than: serverHost, inReleaseApp: app)
+    if isForIPhone { try refuseNoLaunchScreen(inReleaseApp: app) }
   }
   // Given no word at all, as an empty one would hide a host that the project gives a Release build by itself
   let (endWithNone, outputWithNone) = try attempt(release + ["build"])
@@ -54,6 +55,24 @@ func removing(app path: String, after look: (String) throws -> Void) throws {
   }
   print("removed the Release build \(path), which asks \(serverHost)")
   try looked.get()
+}
+
+/// Refuses an iPhone app with no launch screen: iOS then shows it in the frame of an older screen.
+func refuseNoLaunchScreen(inReleaseApp app: String) throws {
+  struct Info: Decodable {
+    struct LaunchScreen: Decodable {}
+    let launchScreen: LaunchScreen?
+    enum CodingKeys: String, CodingKey { case launchScreen = "UILaunchScreen" }
+  }
+  let plist = "\(app)/Info.plist"
+  let found = try PropertyListDecoder().decode(
+    Info.self, from: Data(contentsOf: URL(filePath: plist))
+  ).launchScreen
+  guard found != nil else {
+    throw Refused(
+      "UILaunchScreen is missing in \(plist): write UILaunchScreen: {} among the info properties of the iOS app's "
+        + "target in app/project.yml, whose info path is that target's own")
+  }
 }
 
 /// Refuses an app whose Info.plist does not name `host`, which the build was given.
