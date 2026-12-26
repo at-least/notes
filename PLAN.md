@@ -1003,7 +1003,10 @@ waiting to sync show nothing; they resolve on their own.
   `project.yml`. A Debug build, and so every test, has `notes.example.com` from `app/project.yml`.
 - A local store that will not open shows one screen, "Can't Open Notes" over "Notes can't open its notes on this
   device. Restart the device, then try again. Notes that finished syncing are safe on the server.", with a "Try Again"
-  that opens the notes afresh; no loop — a store does not heal by itself.
+  that opens the notes afresh; no loop — a store does not heal by itself. The refused open leaves the store's files where
+  they are and makes no other in their place, and the log has OneSQLite's words whole. Where the file is empty, or gone,
+  and no log with bytes is beside it, the open is not refused: it makes a new store, as at the app's first start, and what
+  was never sent is not in it.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the File menu's Delete Note too, which
   no key presses (a key held down is sent over and over, each delete selects the next note, and Undo brings the last one
@@ -1373,6 +1376,9 @@ dotfiles.
   another device and the copy it locked, if any, or that it did not lock the copy (the failures of a lock themselves go
   to `session`), and each call that did not take the removed texts out of the store's files, with what held them.
   `keychain`: a failed read or write with its OSStatus.
+  The system cuts a line that is longer than about a thousand bytes (a line of 1,349 bytes came back with 1,020, measured
+  2026-12-26 on macOS 27.3), so the app writes such a line in parts, each of which says which of how many it is
+  (`LogLine.mostBytesOfAPart`).
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
   device connected).
 

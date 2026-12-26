@@ -53,6 +53,7 @@ let package = Package(
       dependencies: [
         "NotesLog", "NotesCrypto", "NotesAPI", "NotesSync", "NotesSyncTestSupport",
         .product(name: "OneSQLite", package: "one-sqlite"),
+        .product(name: "OneSQLiteTesting", package: "one-sqlite"),
       ],
       swiftSettings: strict
     ),

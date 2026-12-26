@@ -2,11 +2,11 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
-import NotesLog
 import NotesSyncTestSupport
 import OneSQLite
 import Testing
 
+@testable import NotesLog
 @testable import NotesSync
 
 /// What a line of the log holds of the values that it is given. That a `String` is none of them the compiler says, where
@@ -84,15 +84,34 @@ import Testing
         try tx.execute("INSERT INTO one (text) VALUES (\(NeverShown.text))")
       }
     }
+    await database.close()
     let line: LogLine = "\(try #require(refused))"
     #expect(line.text.contains("INSERT INTO one"), "\(line)")
     #expect(NeverShown.shown(of: line) == [])
-    await database.close()
   }
 
   @Test func aValueWhoseTypeAloneIsAskedForIsNotInTheLine() {
     let line: LogLine = "\(typeOf: NeverShown.text) \(typeOf: nil)"
     #expect(line.text == "String nothing")
+  }
+
+  @Test func aLongLineIsPartsThatAreTheWholeOfItInItsOrder() throws {
+    let most = LogLine.mostBytesOfAPart
+    #expect(("a line" as LogLine).parts == ["a line"])
+    for word in ["word ", "語", "e\u{301}"] {
+      let words = String(repeating: word, count: 2 * most / word.utf8.count + 1)
+      let parts = ("\(path: URL(filePath: "/" + words))" as LogLine).parts
+      #expect(parts.count == 3)
+      var whole = ""
+      for (number, part) in parts.enumerated() {
+        let end = " (part \(number + 1) of 3 of this line)"
+        #expect(part.hasSuffix(end), "\(part)")
+        let piece = part.dropLast(end.count)
+        #expect(piece.utf8.count <= most)
+        whole += piece
+      }
+      #expect(whole == "/" + words)
+    }
   }
 
   @Test func anAddressThatIsNoFilesIsNotInALine() throws {
