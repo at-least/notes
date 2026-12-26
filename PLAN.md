@@ -1332,7 +1332,8 @@ What is kept, and the query that reads it:
   its keyring, `serverStartedAgain`, an undecryptable row's id and versions; its time in ms; notes pushed and rows
   pulled), a note the server refused, a conflict copy a sync wrote.
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, a put of the
-  keyring that wrote nothing as the server was started since its read, an open that did not open, a lost session.
+  keyring that wrote nothing as the server was started since its read, an open that did not open, by the
+  name of its end alone, a lost session.
   `store`: each store refusal with the store's error (a value a row holds is left out), a conflict copy an edit wrote or
   a note it brought back (Editing), an edit that was not written, with why, a Lock press that found its note locked by
   another device and the copy it locked, if any, or that it did not lock the copy (the failures of a lock themselves go

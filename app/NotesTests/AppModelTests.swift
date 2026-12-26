@@ -8459,6 +8459,42 @@ struct AppModelTests {
     await attempt.value
   }
 
+  /// The note is under an earlier password. The line that says how the open ended is waited for in its category, and what
+  /// was typed is looked for in every one.
+  @Test(arguments: [true, false])
+  func theEndOfAnOpenIsLoggedWithoutWhatWasTyped(theRecordTakesIt: Bool) async throws {
+    defer { keychain.delete() }
+    let accounts = UUID().uuidString
+    _ = try await launched(password: accounts)
+    let id = UUID().uuidString.lowercased()
+    try await otherStore().createNote(id: id, text: "sealed before", now: 1)
+    let earlier = try NotesCrypto.sealLockedNote(
+      "sealed before", key: NotesCrypto.makeLockedNoteKey(password: "an earlier password"))
+    try #require(
+      try await otherStore().sealPlainNote(id: id, now: 1) { _ in earlier }.isSealed)
+    let model = try await relaunched()
+    model.select(id)
+    await model.settled()
+    try #require(model.detail == .prompt(LockedLine()))
+
+    let logs = ["session", "store", "sync", "keychain"].map { SystemLog(of: $0) }
+    let typed = theRecordTakesIt ? accounts : UUID().uuidString
+    await model.openLockedNote(id: id, password: typed)
+    try #require(
+      model.detail
+        == .prompt(
+          LockedLine(failure: theRecordTakesIt ? .lockedWithAnotherPassword : .wrongPassword)))
+    try #require(model.hasVerifiedPassword == theRecordTakesIt)
+    let ended = try await logs[0].lines(with: "the end of the open") {
+      $0.hasPrefix("the open of note \(id) ended ")
+    }
+    var lines = ended
+    for log in logs { lines += try await log.linesSoFar() }
+    #expect(!lines.contains { $0.contains(typed) }, "a line of the log holds what was typed")
+    let end = theRecordTakesIt ? "refused" : "wrongPassword"
+    #expect(ended.contains("the open of note \(id) ended \(end)"))
+  }
+
   /// The note's own password opens it and the session's does not: either way the record is asked about the session's.
   @Test(arguments: [false, true])
   func anOpenThatEndsBeforeTheAnswerOfThisDevicesChangeTellsOfNoOtherDevice(isTyped: Bool)

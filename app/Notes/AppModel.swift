@@ -758,6 +758,23 @@ enum OpenEnd: Equatable {
   case refused(adopting: String?)
   /// The note refused a typed password and the record could not say whether it is the account's.
   case unconfirmed(Message)
+
+  /// The words of the program alone, so nothing that an end carries can come into them.
+  var nameInTheLog: StaticString {
+    switch self {
+    case .opened: "opened"
+    case .moved: "moved"
+    case .gone: "gone"
+    case .unreadable: "unreadable"
+    case .rowUnreadable: "rowUnreadable"
+    case .wrongPassword: "wrongPassword"
+    case .refused: "refused"
+    case .unconfirmed(.noConnection): "unconfirmed: the server is out of reach"
+    case .unconfirmed(.otherForm): "unconfirmed: the server is of another form"
+    case .unconfirmed(.keyringUnusable): "unconfirmed: the record is unusable"
+    case .unconfirmed: "unconfirmed"
+    }
+  }
 }
 
 /// The session's password after a flow's answer.
@@ -3142,7 +3159,7 @@ final class AppModel {
   private func landOpen(_ end: OpenEnd, of id: String, _ generation: UInt) {
     if end != .opened {
       sessionLog.log(
-        "the open of note \(id, privacy: .public) ended \(String(describing: end), privacy: .public)"
+        "the open of note \(id, privacy: .public) ended \(end.nameInTheLog, privacy: .public)"
       )
     }
     let selectedHere = session?.selected?.id == id
