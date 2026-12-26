@@ -8,7 +8,9 @@
 #
 # However it ends, but by a SIGKILL, it leaves a row in deploys.tsv: the time in UTC, the commit or "unknown", the step it
 # had reached, its exit status, and whether the commit's file was in place by then: "in place", "not in place", or "not
-# compared" where the gate gave no file to compare the installed one with.
+# compared" where no file was brought here to compare the installed one with. Where the step is "take", the line of
+# scripts/fetch-release.sh above the last one says why: the gate gave none, the worker was not reached, the copy broke off or
+# another.
 set -eu
 
 installed="$HOME/.local/bin/notes"

@@ -7,7 +7,8 @@
 # the worker files that are not HEAD's and a tree that no full run passed for there.
 set -euo pipefail
 
-# Below the worktree that on-worker has on the worker, emptied at each run; git ignores it, as every .build
+# A folder of this script's own, below the worktree that on-worker has on the worker. Its rm -rf below empties this folder at
+# each run, and nothing else there: the builds beside it are what the next gate builds on. Git ignores it, as every .build
 shipped=server/.build/shipped
 # Where one-gate shipped puts the file in there: the path that one-gate.json's "ships" names
 release=server/.build/deployed/release/notes
@@ -29,7 +30,8 @@ changed=$(git status --porcelain)
   refuse "$PWD holds what is not committed (git status --porcelain lists it), and the file is a commit's: commit it or put it away, then run this again"
 
 # What the worker runs, in its worktree's root: each $ in it is for the shell there. Its status 3 is a refusal of one-gate
-# shipped's, whatever status that ended with. It is one line, as on-worker prints it within lines of its own
+# shipped's, whatever status that ended with. The command is written on one line, as on-worker prints the command it was given
+# within a line of its own, which one of several lines would break. What the command prints is of several lines
 gives_the_file=$(
   cat <<'THERE'
 rm -rf "$1" && mkdir -p "$1" && { one-gate shipped "$PWD/$1" || exit 3; } && sha256sum "$PWD/$1/$2"
