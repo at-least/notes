@@ -203,3 +203,20 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
     #expect(!FileManager.default.fileExists(atPath: folder.path), "\(folder.path) was left behind")
   }
 }
+
+/// Each folder on the way is asked for itself, as Foundation's own ways to a real path leave macOS's link `/var` in it.
+@Test func noLinkIsOnThePathOfATemporaryFolder() async throws {
+  try await withTemporaryFolder { folder in
+    let file = folder.appendingPathComponent("a file")
+    try Data().write(to: file)
+    var path = file.path
+    while path != "/" {
+      let type = try FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType
+      #expect(
+        type == (path == file.path ? .typeRegular : .typeDirectory),
+        "withTemporaryFolder gave a path through a link, which is \(path): it is to give the real one"
+      )
+      path = (path as NSString).deletingLastPathComponent
+    }
+  }
+}

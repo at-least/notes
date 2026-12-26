@@ -1,5 +1,6 @@
 import Deployment
 import Foundation
+import NotesStore
 import ServerTestSupport
 import Testing
 
@@ -25,6 +26,25 @@ private struct Gate: Decodable {
 private let worker = "worker1"
 /// What the stand-in of `git` says HEAD is.
 private let commit = "5f0e7c1d9a3b48265c7d0e1f2a3b4c5d6e7f8091"
+
+/// What stands in for `systemctl` on a unit that runs `process`, whose last end had `status` and left it in `state`, and which
+/// has the other two once it was stopped.
+private func systemctl(
+  process: String = "echo 0", status: String = "0", state: String = "inactive",
+  statusAfterTheStop: String? = nil, stateAfterTheStop: String? = nil, stop: String = ":",
+  start: String = ":"
+) -> String {
+  """
+  after() { if [ -e "$HOME/stopped" ]; then echo "$2"; else echo "$1"; fi; }
+  case "$1 $3" in
+    'show MainPID') \(process) ;;
+    'show ExecMainStatus') after '\(status)' '\(statusAfterTheStop ?? status)' ;;
+    'show ActiveState') after '\(state)' '\(stateAfterTheStop ?? state)' ;;
+    'stop ') echo >"$HOME/stopped"; \(stop) ;;
+    'start ') \(start) ;;
+  esac
+  """
+}
 
 extension ServerAcceptance {
   #if os(Linux)
@@ -106,14 +126,82 @@ extension ServerAcceptance {
           standIns: ["mv": "echo 'Input/output error' >&2; exit 1"],
           step: "install", status: 1, place: "not in place", says: "Input/output error"),
         DeployEnd(
-          testDescription: "the restart fails",
-          standIns: ["systemctl": "echo 'Unit notes.service not found.' >&2; exit 5"],
-          step: "restart", status: 5, place: "in place", says: "Unit notes.service not found."),
+          testDescription: "the stop fails",
+          standIns: ["systemctl": systemctl(stop: "echo 'Access denied' >&2; exit 4")],
+          step: "stop", status: 4, place: "in place", says: "Access denied"),
         DeployEnd(
-          testDescription: "a signal comes in the restart",
-          standIns: ["systemctl": "kill -TERM $PPID"],
-          step: "restart", status: 143, place: "in place",
-          says: "deploy: failed at the step restart with status 143 "),
+          testDescription: "the start fails",
+          standIns: ["systemctl": systemctl(start: "echo 'Unit is masked' >&2; exit 1")],
+          step: "start", status: 1, place: "in place",
+          says:
+            ", the file of COMMIT in place. The server was stopped, and no start of the new one is known to have gone well\n"
+        ),
+        DeployEnd(
+          testDescription: "a signal comes in the start",
+          standIns: ["systemctl": systemctl(start: "kill -TERM $PPID")],
+          step: "start", status: 143, place: "in place",
+          says: "deploy: failed at the step start with status 143 "),
+        DeployEnd(
+          testDescription: "the last server ended with the status of a refused database",
+          standIns: ["systemctl": systemctl(status: "90", state: "failed")],
+          step: "look", status: 1, place: "not in place",
+          says:
+            "links to. Then run: sudo systemctl reset-failed notes, and this again; the log of the unit's newest start:"
+        ),
+        DeployEnd(
+          testDescription: "the last server ended so, and systemd is about to start it again",
+          standIns: ["systemctl": systemctl(status: "90", state: "activating")],
+          step: "look", status: 1, place: "not in place",
+          says: "deploy: the unit's server ended last with the status 90, "),
+        DeployEnd(
+          testDescription: "the last server ended so, and a person has reset the unit since",
+          standIns: ["systemctl": systemctl(status: "90", state: "inactive")],
+          step: "commit", status: 0, place: "in place", says: "deploy: COMMIT is deployed, in "),
+        DeployEnd(
+          testDescription: "the last server ended in an error that may pass",
+          standIns: ["systemctl": systemctl(status: "1", state: "failed")],
+          step: "commit", status: 0, place: "in place", says: "deploy: COMMIT is deployed, in "),
+        DeployEnd(
+          testDescription: "how the last server ended is not told",
+          standIns: ["systemctl": systemctl(status: "", state: "failed")],
+          step: "look", status: 1, place: "not in place",
+          says: "as systemctl show gave no status or no state. Nothing was installed. "),
+        DeployEnd(
+          testDescription: "the server ends with that status as it is stopped",
+          standIns: [
+            "systemctl": systemctl(statusAfterTheStop: "90", stateAfterTheStop: "failed")
+          ],
+          step: "stop", status: 1, place: "in place",
+          says:
+            ", the file of COMMIT in place. The old server is ended, and the new one was not started\n"
+        ),
+        DeployEnd(
+          testDescription: "how the server ended as it was stopped is not told",
+          standIns: ["systemctl": systemctl(statusAfterTheStop: "", stateAfterTheStop: "failed")],
+          step: "stop", status: 1, place: "in place",
+          says: ". The old server is ended, and the new one was not started\n"),
+        DeployEnd(
+          testDescription: "the new server is not to be ended",
+          // It would be well by the second look, which nobody is to take
+          standIns: [
+            "curl":
+              "[ -e \"$HOME/asked\" ] && printf 200 || { echo >\"$HOME/asked\"; printf 500; }"
+          ],
+          step: "health", status: 1, place: "in place",
+          says:
+            "deploy: the new server answered 500: its database is damaged or lost its files since the start. It alone may have the last saves: do not stop, "
+        ),
+        DeployEnd(
+          testDescription: "another program answers at the port", standIns: ["curl": "printf 404"],
+          step: "health", status: 1, place: "in place",
+          says: "deploy: the server answered 404, and not 200; "),
+        DeployEnd(
+          testDescription: "the server listens at the third try",
+          standIns: [
+            "curl":
+              "echo >>\"$HOME/tries\"; [ $(wc -l <\"$HOME/tries\") -ge 3 ] || exit 7; printf 200"
+          ],
+          step: "commit", status: 0, place: "in place", says: "deploy: COMMIT is deployed, in "),
         DeployEnd(
           testDescription: "the server found no database",
           standIns: [
@@ -125,7 +213,8 @@ extension ServerAcceptance {
           testDescription: "another commit's server started",
           standIns: ["journalctl": "echo 'epoch 9f listening on 127.0.0.1:8790, built from 0123'"],
           step: "commit", status: 1, place: "in place",
-          says: "deploy: the start named another commit, or none; the log of this start:"),
+          says:
+            "deploy: the start named another commit, or none; the log of the unit's newest start:"),
         DeployEnd(
           testDescription: "the start's line is not in the journal",
           standIns: ["journalctl": "echo 'No journal entry found' >&2; exit 1"],
@@ -141,8 +230,9 @@ extension ServerAcceptance {
       let steps = lines.compactMap { $0.firstMatch(of: #/^deploy: ([a-z]+): /#)?.1 }
       #expect(steps.last == end.step[...], "\(said)")
       #expect(
-        Array(["prepare", "take", "install", "restart", "health", "commit"].prefix(steps.count))
-          == steps, "\(said)")
+        Array(
+          ["prepare", "take", "look", "install", "stop", "start", "health", "commit"].prefix(
+            steps.count)) == steps, "\(said)")
       #expect(said.contains(end.says.replacing("COMMIT", with: commit)), "\(said)")
       #expect(!said.contains(" was asked for "), "\(said)")
       #expect(lines.last?.hasPrefix("deploy: ") == true, "\(said)")
@@ -155,6 +245,130 @@ extension ServerAcceptance {
         deploy.row == [
           end.isCommitKnown ? commit : "unknown", end.step, "\(end.status)", end.place,
         ])
+    }
+
+    /// What a deploy meets where the unit runs a server, and what it says of it. What is not `isAllWell` ends it before it installs
+    /// anything, and the server runs on.
+    enum MetByADeploy: CaseIterable {
+      case allIsWell, fileMoved, fileDeleted, fileReplaced, fileEmptied, logDeleted, logReplaced
+      case sharedMemoryDeleted, systemctlFails, noNumber, aProcessThatCannotBeSeen
+      case damageMetBefore, anotherFileSeenBefore, noAnswer
+
+      /// What the server meets and says by a 500 before the deploy, while each file is at its path again by then, with its number
+      /// and with bytes.
+      func isMet(byTheServer client: Client, atItsDatabase path: String) async throws {
+        let database = URL(fileURLWithPath: path)
+        let away = path + ".away"
+        switch self {
+        case .damageMetBefore:
+          let backup = try Data(contentsOf: database)
+          try overwrite(database, with: Data("x".utf8))
+          try #require(try await client.changes(since: 0).status == 500)
+          try overwrite(database, with: backup)
+        case .anotherFileSeenBefore:
+          try FileManager.default.moveItem(atPath: path, toPath: away)
+          try FileManager.default.copyItem(atPath: away, toPath: path)
+          try #require(try await client.putKeyring(base: 0, blob: blobOf("k")).status == 500)
+          try FileManager.default.removeItem(atPath: path)
+          try FileManager.default.moveItem(atPath: away, toPath: path)
+        default: try lost?.happens(toTheDatabaseAt: path)
+        }
+      }
+
+      var lost: LostUnderTheServer? {
+        switch self {
+        case .fileMoved: .fileMoved
+        case .fileDeleted: .fileDeleted
+        case .fileReplaced: .fileReplaced
+        case .fileEmptied: .fileEmptied
+        case .logDeleted: .logDeleted
+        case .logReplaced: .logReplaced
+        case .sharedMemoryDeleted: .sharedMemoryDeleted
+        case .allIsWell, .systemctlFails, .noNumber, .aProcessThatCannotBeSeen, .damageMetBefore,
+          .anotherFileSeenBefore, .noAnswer:
+          nil
+        }
+      }
+
+      func says(of path: String) -> String {
+        switch self {
+        case .allIsWell: "has the three files at their paths open, the database of "
+        case .fileMoved, .fileDeleted: "deploy: \(path) cannot be looked at, or is not there, "
+        case .fileReplaced: "deploy: the file at \(path) is not one that the server, process "
+        case .fileEmptied: "deploy: the file at \(path) is empty"
+        case .logDeleted: "deploy: \(path)-wal cannot be looked at, or is not there, "
+        case .logReplaced: "deploy: the file at \(path)-wal is not one that the server, process "
+        case .sharedMemoryDeleted: "deploy: \(path)-shm cannot be looked at, or is not there, "
+        case .systemctlFails: "cannot be told, as systemctl show failed"
+        case .noNumber: "cannot be told, as systemctl show gave \"\" for its process"
+        case .aProcessThatCannotBeSeen: " has open cannot be seen"
+        case .damageMetBefore, .anotherFileSeenBefore: ", answered GET /healthz with 500, "
+        case .noAnswer: ", did not answer GET /healthz, as curl says above. "
+        }
+      }
+
+      /// What stands in for `systemctl show`, where the server's process is `process`.
+      func shown(_ process: Int32) -> String {
+        switch self {
+        case .systemctlFails: "echo 'Failed to connect to bus' >&2; exit 1"
+        case .noNumber: "echo"
+        // Past the most that Linux gives a process, 2^22
+        case .aProcessThatCannotBeSeen: "echo 4194305"
+        default: "echo \(process)"
+        }
+      }
+    }
+
+    /// A restart ends the server, and with it all that is in a file which is not at its path any more. The server is a real one,
+    /// whose files are looked at as the system has them; that of `stat` has the deployed database's path be this one's.
+    @Test(arguments: MetByADeploy.allCases)
+    func aDeployEndsNoServerThatAloneMayHaveTheLastSaves(met: MetByADeploy) async throws {
+      let deployed = try #require(Words([])).database
+      try await withTemporaryFolder { folder in
+        let path = folder.appendingPathComponent("notes.db").path
+        try await makeNewDatabase(at: path, log: silentLog)
+        var process: Int32 = 0
+        try await ServerProgram.run(database: path, started: { process = $0 }) { program in
+          _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
+          try await met.isMet(byTheServer: program.client, atItsDatabase: path)
+          let port = try #require(program.client.baseURL.port)
+          let deploy = try await deployOfStandIns(
+            [self.path(ofScript: "deploy.sh"), worker],
+            standIns: [
+              "systemctl": systemctl(process: met.shown(process)),
+              // The server's own port in place of the deployed one, or one where nothing listens
+              "curl": """
+              for word in "$@"; do last=$word; done
+              exec /usr/bin/curl -sS --max-time 5 -o /dev/null -w '%{http_code}' \
+                "$(echo "$last" | sed 's|:[0-9][0-9]*/|:\(met == .noAnswer ? 1 : port)/|')"
+              """,
+              "stat": """
+              for word in "$@"; do
+                shift
+                case $word in \(deployed)*) word="\(path)${word#\(deployed)}" ;; esac
+                set -- "$@" "$word"
+              done
+              exec /usr/bin/stat "$@"
+              """,
+            ])
+          let said = deploy.ended.output
+          #expect(said.contains(met.says(of: deployed)), "\(said)")
+          #expect(!said.contains(" was asked for "), "\(said)")
+          guard met != .allIsWell else {
+            #expect(deploy.ended.status == 0, "\(said)")
+            #expect(deploy.installed == "new")
+            return
+          }
+          #expect(
+            said.contains(
+              "do not stop, restart or end it, and move nothing, before the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database are taken"
+            ), "\(said)")
+          #expect(deploy.ended.status == 1, "\(said)")
+          #expect(deploy.row == [commit, "look", "1", "not in place"])
+          #expect(deploy.installed == "old")
+          #expect(deploy.programs == ["notes"])
+        }
+      }
     }
 
     /// As where the connection it was started over is lost, or its output is piped into a program that has read enough. The
@@ -179,7 +393,7 @@ extension ServerAcceptance {
       #expect(deploy.installed == "new")
       #expect(deploy.programs == ["notes"])
       #expect(deploy.leftInItsTemporaryFolder.isEmpty)
-      #expect(deploy.row == [commit, "restart", "141", "in place"])
+      #expect(deploy.row == [commit, "stop", "141", "in place"])
     }
 
     /// One way that the fetch of the file from a worker can end, by itself and not in a deploy.
@@ -321,14 +535,18 @@ extension ServerAcceptance {
       let ofTheNewestStart = ["--unit", "notes", "--invocation=0", "--output", "cat", "--no-pager"]
       switch program {
       case "git": return [["rev-parse", "HEAD"], ["status", "--porcelain"]]
-      case "sudo": return [["systemctl", "restart", "notes"]]
-      case "systemctl": return [["restart", "notes"]]
+      case "sudo": return [["systemctl", "stop", "notes"], ["systemctl", "start", "notes"]]
+      case "systemctl":
+        return [["stop", "notes"], ["start", "notes"]]
+          + ["MainPID", "ExecMainStatus", "ActiveState"].map {
+            ["show", "--property", $0, "--value", "notes"]
+          }
       case "curl":
         let port = try #require(Words([])).port
         return [
           [
-            "-fsS", "--max-time", "5", "--retry", "20", "--retry-connrefused", "--retry-delay", "1",
-            "--retry-max-time", "20", "http://\(listenHost):\(port)/healthz",
+            "-sS", "--max-time", "5", "-o", "/dev/null", "-w", "%{http_code}",
+            "http://\(listenHost):\(port)/healthz",
           ]
         ]
       case "journalctl":
@@ -341,7 +559,7 @@ extension ServerAcceptance {
     }
 
     /// The first lines of a stand-in of `program`, whatever it stands in for: they end it where it is given other words, or, as
-    /// the unit is root's to restart, where it is `systemctl` and no `sudo` started it. Each word is compared on a line of its
+    /// the unit is root's to stop and to start, where it is `systemctl` and no `sudo` started it. Each word is compared on a line of its
     /// own, in brackets, which show where it ends. `on-worker` and `rsync` are given a path of the test's own, so they are held
     /// to the worker that was named, and `one-gate` to the worker: it is not run on this machine.
     private func refusalOfOtherWords(_ program: String) throws -> String? {
@@ -363,7 +581,7 @@ extension ServerAcceptance {
         "case \"$(printf '<%s>\\n' \"$@\")\" in \(patterns.joined(separator: "|"))) ;; *) echo \"\(program) was asked for $*\" >&2; exit 64 ;; esac"
       guard program == "systemctl" else { return ofWords }
       return ofWords
-        + "\n[ -n \"${STARTED_BY_SUDO-}\" ] || { echo 'systemctl was asked for with no sudo' >&2; exit 64; }"
+        + "\n[ \"$1\" = show ] || [ -n \"${STARTED_BY_SUDO-}\" ] || { echo 'systemctl was asked for with no sudo' >&2; exit 64; }"
     }
 
     /// How a deploy with stand-ins ended, and what it left.
@@ -420,8 +638,10 @@ extension ServerAcceptance {
           "rsync": "cp \"${2#*:}\" \"$3\"",
           "ssh": "echo \"ssh was asked for $*\" >&2; exit 64",
           "sudo": "STARTED_BY_SUDO=yes exec \"$@\"",
-          "systemctl": ":",
-          "curl": "echo ok",
+          // The unit runs no server, so there is no process whose files are looked at
+          "systemctl": systemctl(),
+          "stat": "echo \"stat was asked for $*\" >&2; exit 64",
+          "curl": "printf 200",
           "journalctl": "echo 'epoch 9f listening on 127.0.0.1:8790, built from \(commit)'",
           "sleep": ":",
         ]

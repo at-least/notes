@@ -275,7 +275,7 @@ public struct Server: Sendable {
     let path = request.uri.path
     switch (method, path) {
     case (.get, "/healthz"):
-      return .text(.ok, "ok\n")
+      return await health()
     case (.get, "/v1/changes"):
       return await changes(request)
     case (.get, "/v1/keyring"):
@@ -321,6 +321,17 @@ public struct Server: Sendable {
       .methodNotAllowed, "\(asked), and this path takes \(taken)", reason: "takes \(taken)")
     reply.allow = taken
     return reply
+  }
+
+  /// Whoever watches it learns of lost files before a device does. It reads no row: of a damaged file it knows what a read or a
+  /// write has met before.
+  private func health() async -> Reply {
+    do {
+      try await store.lookAtItsFiles()
+    } catch {
+      return storeFailed("look at the database's files", error)
+    }
+    return .text(.ok, "ok\n")
   }
 
   private func changes(_ request: Request) async -> Reply {

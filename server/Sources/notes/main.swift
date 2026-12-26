@@ -34,7 +34,8 @@ struct Notes {
     } catch {
       let asked = words.makesNewDatabase ? "make-new-database" : "serve"
       log.critical("\(asked): \(String(describing: error))")
-      exit(1)
+      // Nobody but a person makes a database, so there is no unit to tell
+      exit(words.makesNewDatabase ? 1 : exitStatus(of: error))
     }
   }
 }

@@ -17,7 +17,7 @@ let package = Package(
     .executable(name: "notes-rehearsal", targets: ["RehearsalServer"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.26.1"),
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.27.0"),
     // Swift has no official HTTP server library; Hummingbird 2's own server on SwiftNIO (HummingbirdCore) without the
     // framework above it (its router and the rest), and only NotesHTTP imports it
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),

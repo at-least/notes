@@ -52,7 +52,7 @@ struct RehearsalServer {
         log: log)
     } catch {
       log.critical("serve: \(String(describing: error))")
-      exit(1)
+      exit(exitStatus(of: error))
     }
   }
 }

@@ -49,20 +49,6 @@ private func opening(of path: String) async throws -> (refusal: String?, isFileA
   return (refusal, try Data(contentsOf: file) == before)
 }
 
-/// Every file of `folder`, by its name, with its bytes.
-private func files(in folder: URL) throws -> [String: Data] {
-  try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-    .reduce(into: [:]) { $0[$1.lastPathComponent] = try Data(contentsOf: $1) }
-}
-
-/// The path of `folder`, which is there, with no link in it. Foundation's `resolvingSymlinksInPath` is not it: it takes the
-/// `/private` off that macOS's temporary folder really lies in.
-private func pathWithNoLink(to folder: URL) throws -> String {
-  let real = unsafe realpath(folder.path, nil)
-  defer { unsafe free(real) }
-  return unsafe String(cString: try #require(real, "realpath gave no path for \(folder.path)"))
-}
-
 /// Leaves at `path` the log alone of a database whose last row is in it.
 private func leaveALogAlone(at path: String) async throws {
   let other = path + ".other"
@@ -195,6 +181,7 @@ func aStartThatLosesAFileBesideTheDatabaseSaysWhatBecameOfItAndTheNextFindsTheSa
       Issue.record("refused by \(String(describing: refusal))")
       return
     }
+    #expect(exitStatus(of: SQLiteError.cannotOpen(path: left, log: nil, failure)) == 90)
     let said = refusal.map { "\($0)" } ?? ""
     #expect(said.contains("\(steps)a-file-that-was-replaced-during-the-open"), "\(said)")
     #expect(!said.contains("\n"), "\(said)")
@@ -231,7 +218,7 @@ func aStartThatLosesAFileBesideTheDatabaseSaysWhatBecameOfItAndTheNextFindsTheSa
 }
 
 /// The path said is the one asked for, and the log is named where it lies, which is another place where a link leads to the
-/// folder: SQLite keeps it beside the file that the link leads to. On macOS a link leads to every temporary folder.
+/// folder: SQLite keeps it beside the file that the link leads to.
 @Test(
   arguments: ["a database of notes", "a file of no bytes", "another file", "a log alone"],
   [false, true])
@@ -256,7 +243,7 @@ func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(
       let refusal = await #expect(throws: SQLiteError.self) {
         try await makeNewDatabase(at: path, log: silentLog)
       }
-      let log = try pathWithNoLink(to: folder) + "/notes.db-wal"
+      let log = folder.appendingPathComponent("notes.db-wal").path
       #expect(refusal == .logWithoutDatabase(path: path, log: log))
       said = refusal.map { "\($0)" } ?? ""
     } else {

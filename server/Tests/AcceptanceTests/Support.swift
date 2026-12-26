@@ -392,7 +392,12 @@ struct Client: Sendable {
 
 /// Statements on the served database from outside the server, through a connection of the test's own.
 func statements(_ served: Served, _ sql: [String]) async throws {
-  let db = try SQLiteDatabase(path: served.databasePath, file: .mustExist)
+  try await statements(onTheDatabaseAt: served.databasePath, sql)
+}
+
+/// The same on the database at `path`, a new one where it `isNew`.
+func statements(onTheDatabaseAt path: String, isNew: Bool = false, _ sql: [String]) async throws {
+  let db = try SQLiteDatabase(path: path, file: isNew ? .mustBeNew : .mustExist)
   do {
     try await db.write { tx in
       for statement in sql {
