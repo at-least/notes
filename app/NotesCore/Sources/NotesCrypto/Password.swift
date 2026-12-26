@@ -11,10 +11,3 @@ public struct Password: Equatable, Sendable, NotShown {
     text = typed
   }
 }
-
-/// A literal is in the program's source for anybody to read: only a test writes one.
-extension Password: ExpressibleByStringLiteral {
-  public init(stringLiteral value: String) {
-    self.init(value)
-  }
-}

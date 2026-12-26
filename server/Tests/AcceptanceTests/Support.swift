@@ -540,10 +540,14 @@ struct PutsReached: Sendable {
     }
   }
 
-  /// Returns once `count` more puts have reached the server.
-  func wait(for count: Int) async {
-    for _ in 0..<count {
-      for await _ in puts { break }
+  /// Returns once `count` more puts have reached the server. Where the test is cancelled first, as at its time limit, it
+  /// records how many did: what is thrown by then is shown nowhere.
+  func wait(for count: Int) async throws {
+    for reached in 0..<count {
+      guard await puts.first(where: { _ in true }) != nil else {
+        Issue.record("\(count) puts of notes were to reach the server, and \(reached) did")
+        throw CancellationError()
+      }
     }
   }
 }
@@ -566,9 +570,18 @@ func withOneEventLoop(_ test: (any EventLoopGroup) async throws -> Void) async t
 }
 
 /// Returns once the server, one of `withOneEventLoop`'s, has read what was sent to it before on any connection, a close
-/// too: a client is not told so. The loop that has answered a later connection has read what had come on the others.
+/// too: a client is not told so. The loop that has answered a later connection has read what had come on the others. Where
+/// the test is cancelled first, as at its time limit, it records that no answer came.
 func waitUntilTheServerHasReadWhatWasSent(_ served: Served) async throws {
-  try #require(try await served.client.sendRaw("GET", "/healthz").status == 200)
+  do {
+    try #require(try await served.client.sendRaw("GET", "/healthz").status == 200)
+  } catch {
+    if Task.isCancelled {
+      Issue.record(
+        "the server was to answer GET /healthz, once it has read what was sent before, and did not")
+    }
+    throw error
+  }
 }
 
 /// A note's PUT's body with every field of it.

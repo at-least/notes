@@ -191,6 +191,23 @@ private func thePutOfANoteAnswersAsTheServersTableOfCasesSays(_ test: PutCase) t
   #expect(server.keyring == .present(KeyringResponse(version: 1, blob: Data([1]))))
 }
 
+@Test func anIDThatIsNoLowercaseUUIDIsRefusedAndNothingIsWritten() throws {
+  var server = ServerStandIn()
+  let id = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
+  func put(_ id: String) throws -> PutNoteOutcome {
+    try server.putNote(
+      id: id, base: .none, sameAsBase: false, content: .live(Data([1])), epoch: "e1", now: 1)
+  }
+  for wrong in [
+    "", id.uppercased(), String(id.dropLast()), id + "0", id.replacing("ec50-", with: "ec500"),
+    String(id.dropLast()) + "g",
+  ] {
+    #expect(throws: NotesAPIError.badRequest, "\(wrong)") { try put(wrong) }
+  }
+  #expect(server.notes.isEmpty)
+  #expect(try put(id) == .applied(saved(["e1": 1])))
+}
+
 /// As the server's `ofAKeyringsPutTheRequestsOwnFaultsComeFirstThenTheEpochThenWhatStands` has it.
 @Test func aKeyringsPutIsRefusedForItselfThenForItsEpochThenForWhatStands() throws {
   var server = ServerStandIn(started: 2)

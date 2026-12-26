@@ -9,12 +9,10 @@ import Testing
 
 private let key = NotesCrypto.makeMasterKey()
 private let noteID = "aaaaaaaa-0000-4000-8000-000000000000"
-private var lockHere: LockedNote {
-  get throws { try LockedNote(bytes: Data([0x03, 9])) }
-}
-private var lockThere: LockedNote {
-  get throws { try LockedNote(bytes: Data([0x03, 8])) }
-}
+private let lockHere = LockedNote(bytes: Data([0x03, 9]))
+private let lockThere = LockedNote(bytes: Data([0x03, 8]))
+/// Of a form that a later build makes.
+private let laterLock = LockedNote(bytes: Data([0x05, 8]))
 
 private func sealed(_ text: String, id: String = noteID, under key: SymmetricKey = key) throws
   -> NoteContent
@@ -104,7 +102,7 @@ func aRowStandsToABaseByEachEpochsNumber(
 
 @Test(arguments: [Waiting.no, .lost, .rewrapped])
 func aNoteWithNoEditTakesANewerRowAndGoesWithADeletedOne(_ waiting: Waiting) throws {
-  for body: StoredNote.Body in try [.living(.text("here")), .living(.locked(lockHere))] {
+  for body: StoredNote.Body in [.living(.text("here")), .living(.locked(lockHere))] {
     let read = try note(body, waiting)
     #expect(
       try met(read, by: row(newer, sealed("there")))
@@ -171,7 +169,7 @@ func twoTextsStayTheRowsInACopyDatedByIt(
 func aLivingNoteStaysOverADeletedRow(
   waiting: Waiting, versions: SavedVersions, both: SavedVersions
 ) throws {
-  for body: StoredNote.Body in try [.living(.text("here")), .living(.locked(lockHere))] {
+  for body: StoredNote.Body in [.living(.text("here")), .living(.locked(lockHere))] {
     #expect(
       try met(note(body, waiting), by: row(versions, .deleted))
         == Decided(edit: .keep(on: both, as: .edited)))
@@ -233,12 +231,38 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
           id: "copy", content: .locked(lockThere.asConflictCopy()), editedAt: 55, met: versions)))
 }
 
+/// Nothing takes its place on the server, and no copy of it goes up: what is here goes into the copy.
+@Test(arguments: try meetings())
+func aLockMeetingOneOfAFormThisBuildDoesNotKnowTakesItAndGoesIntoALockedCopy(
+  waiting: Waiting, versions: SavedVersions, both: SavedVersions
+) throws {
+  #expect(
+    try met(note(.living(.locked(lockHere)), waiting), by: row(versions, sealed(laterLock)))
+      == Decided(
+        edit: .take(.locked(laterLock), on: versions, editedAt: 55),
+        copy: ConflictCopy(
+          id: "copy", content: .locked(lockHere.asConflictCopy()), editedAt: 55, met: versions)))
+}
+
+@Test func aLockOfAFormThisBuildDoesNotKnowIsPulledAsItCameAndMetAgainItIsTheSame() throws {
+  #expect(
+    try pulled([], row(newer, sealed(laterLock)))
+      == [.insert(id: noteID, .locked(laterLock), base: newer, editedAt: 55)])
+  #expect(try pulled([note(.living(.locked(laterLock)), .no)], row(base, sealed(laterLock))) == [])
+  #expect(
+    try met(note(.living(.locked(laterLock)), .no), by: row(parted, sealed(laterLock)))
+      == Decided(edit: .stand(on: parted)))
+  #expect(
+    try met(note(.living(.locked(laterLock)), .no), by: row(newer, .deleted))
+      == Decided(edit: .remove))
+}
+
 /// Whatever the row's versions say: the text was typed on since.
 @Test func aRowThatHoldsABlobThisDeviceSentIsItsOwnSave() throws {
   let blob = try NotesCrypto.encryptNote("typed first", id: noteID, key: key)
   let sent = [SentHash(of: Data([1])), SentHash(of: blob)]
   let bodies: [StoredNote.Body] = [
-    .living(.text("typed on")), try .living(.locked(lockHere)), .deleted,
+    .living(.text("typed on")), .living(.locked(lockHere)), .deleted,
   ]
   for body in bodies {
     for waiting: Waiting in [.edited, .rewrapped, .lost] {
@@ -308,7 +332,7 @@ func aLockMeetingAnotherLockStaysAndTheOtherGoesIntoALockedCopyDatedByTheRow(
 /// or would go up as the version it was not made from.
 @Test(arguments: [Waiting.edited, .rewrapped, .lost])
 func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) throws {
-  let read = try note(.living(.locked(try lockHere)), waiting)
+  let read = try note(.living(.locked(lockHere)), waiting)
   for versions in [try base, try older] {
     let refusal = #expect(throws: RuledOutAnswer.self) {
       try met(read, by: row(versions, sealed(lockThere)))
@@ -352,7 +376,7 @@ func aNoteThatWaitsIsNotDecidedOverARowThatItsBaseCovers(_ waiting: Waiting) thr
 /// A note on no version whose delete would leave nothing to push: the page's row is decided as a refused put's is.
 @Test func aPagesRowMeetsAWaitingNoteOnNoVersion() throws {
   let blob = try NotesCrypto.encryptNote("here", id: noteID, key: key)
-  let reads = try [
+  let reads = [
     note(base: .none), note(.deleted, base: .none, sent: [SentHash(of: Data([1]))]),
     note(base: .none, sent: [SentHash(of: blob)]),
     note(.living(.locked(lockHere)), base: .none, sent: [SentHash(of: blob)]),

@@ -85,20 +85,23 @@ actor Places {
 }
 
 public struct TemporaryFolderTrait: TestTrait, SuiteTrait, TestScoping {
+  /// Those that every test of the process shares, but for a test of this trait.
+  let places: Places
+
   public var isRecursive: Bool { true }
 
   public func provideScope(
     for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
   ) async throws {
     guard TemporaryFolder.current == nil else { throw TwoTemporaryFolders() }
-    await Places.ofThisProcess.take()
+    await places.take()
     do {
       try await runInAFolder(function)
     } catch {
-      await Places.ofThisProcess.giveBack()
+      await places.giveBack()
       throw error
     }
-    await Places.ofThisProcess.giveBack()
+    await places.giveBack()
   }
 
   private func runInAFolder(_ function: @Sendable () async throws -> Void) async throws {
@@ -115,7 +118,7 @@ public struct TemporaryFolderTrait: TestTrait, SuiteTrait, TestScoping {
 
 extension Trait where Self == TemporaryFolderTrait {
   /// Gives the test a folder of its own (`TemporaryFolder.ofThisTest()`), removed once the test ends.
-  public static var temporaryFolder: Self { Self() }
+  public static var temporaryFolder: Self { Self(places: .ofThisProcess) }
 }
 
 /// A path for a store file in the test's temporary folder, another one each call.
@@ -135,9 +138,13 @@ public func openStore(at path: URL) async throws -> LocalStore {
 /// The files of the store at `path` that hold `text` ("" is the store's own, "-wal" its log), read as they stand: a
 /// store still open has not emptied its log.
 public func storeFiles(at path: URL, holding text: String) throws -> [String] {
+  try storeFiles(at: path, holding: Data(text.utf8))
+}
+
+public func storeFiles(at path: URL, holding bytes: Data) throws -> [String] {
   try ["", "-wal", "-shm"].filter { suffix in
     let file = URL(fileURLWithPath: path.path + suffix)
     guard FileManager.default.fileExists(atPath: file.path) else { return false }
-    return try Data(contentsOf: file).range(of: Data(text.utf8)) != nil
+    return try Data(contentsOf: file).range(of: bytes) != nil
   }
 }

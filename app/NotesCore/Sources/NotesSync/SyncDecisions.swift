@@ -86,8 +86,8 @@ struct WalkPage: Equatable, Sendable {
   let isLast: Bool
 }
 
-/// An answer of the server that the contract rules out, with what its line in the log shows of it.
-enum RuledOutAnswer: Error, Equatable {
+/// An answer of the server that the contract rules out.
+enum RuledOutAnswer: ErrorForTheLog, Equatable {
   case rowOfAnotherNote(asked: String, named: String)
   /// A refused put's row: the server takes a put whose base covers it. A page's row meets a waiting note on an empty base
   /// alone, which covers no saved row.
@@ -97,21 +97,19 @@ enum RuledOutAnswer: Error, Equatable {
   /// elsewhere than on it.
   case pageThatDoesNotGoOn(rows: Int, since: Int, next: Int, hasMore: Bool)
   case pullWithoutAnEnd(pages: Int, since: Int, next: Int)
-}
 
-extension RuledOutAnswer: CustomStringConvertible {
-  var description: String {
+  var lineInTheLog: LogLine {
     switch self {
     case .rowOfAnotherNote(let asked, let named):
-      "a refused put of note \(asked) answered with the row of note \(named)"
+      "a refused put of note \(id: asked) answered with the row of note \(id: named)"
     case .rowCoveredByTheBaseOfAWaitingNote(let note, let base, let row):
-      "a row on versions \(row.json) that met note \(note), which waits on base \(base.json): that base covers the row, and a row that meets a waiting note is to be one its base does not cover, as the server takes a put on a base that does; look at the server's answer to the put of this note (409), or, where none was refused, at what decided a page's row for a waiting note (SyncDecisions.pullWrites)"
+      "a row on versions \(row) that met note \(id: note), which waits on base \(base): that base covers the row, and a row that meets a waiting note is to be one its base does not cover, as the server takes a put on a base that does; look at the server's answer to the put of this note (409), or, where none was refused, at what decided a page's row for a waiting note (SyncDecisions.pullWrites)"
     case .pageNamingANoteTwice(let note):
-      "a page that names note \(note) twice"
+      "a page that names note \(id: note) twice"
     case .pullWithoutAnEnd(let pages, let since, let next):
       "a pull of \(pages) pages from \(since) to \(next), with more to come: a run takes no more, and what it took is written, so the next goes on from \(next)"
     case .pageThatDoesNotGoOn(let rows, let since, let next, let hasMore):
-      "a page of \(rows) rows asked from \(since) that ends at \(next), \(hasMore ? "with" : "without") more to come"
+      "a page of \(rows) rows asked from \(since) that ends at \(next), \(hasMore ? "with" : "without" as LogLine) more to come"
     }
   }
 }
@@ -237,7 +235,9 @@ enum SyncDecisions {
       there = try content(of: blob, row: row, key: key)
     }
     if here == there { return write(.stand(on: row.versions)) }
-    if case .text = here, case .locked = there {
+    // The lock wins over a text, and one of a form this build does not know over a lock too, which a device of that form
+    // may have made of this one: nothing replaces it on the server, and nothing of it goes up from here
+    if case .locked(let lock) = there, here.isText || !lock.isOfAKnownForm {
       return write(
         .take(there, on: row.versions, editedAt: row.updatedAt), copying: here, metIn: there)
     }
@@ -276,7 +276,7 @@ enum SyncDecisions {
   private static let underTheLine = "\n\n"
 
   /// The conflict copy `copy` with `text` under its line, which stays as it is; nil where anything but `held` stands under
-  /// it by now. The line is dated in the time zone of the device as it made it, so it is not made again to be compared.
+  /// it. Whether the line is the one that this device wrote is asked of the row that names the copy (`TypedCopy`).
   static func conflictCopyText(_ copy: String, holding held: String, takes text: String) -> String?
   {
     guard let gap = copy.utf8.firstRange(of: underTheLine.utf8),

@@ -1,7 +1,9 @@
 public import Foundation
-import NotesCrypto
-public import NotesSync
+public import NotesAPI
 public import Testing
+
+@testable public import NotesCrypto
+@testable public import NotesSync
 
 // What a failed expectation says of values that show nothing of themselves anywhere else: what a test holds is its own.
 // The app's tests compile this file too, so
@@ -12,6 +14,35 @@ extension NotesSync.Content: Testing.CustomTestStringConvertible {
     switch self {
     case .text(let text): "text(\(text.debugDescription))"
     case .locked(let locked): "locked(\(locked.bytes.base64EncodedString()))"
+    }
+  }
+}
+
+extension NotesCrypto::Password: Testing.CustomTestStringConvertible {
+  public var testDescription: String { "Password(\(text.debugDescription))" }
+}
+
+extension NotesAPI::KeyringResponse: Testing.CustomTestStringConvertible {
+  public var testDescription: String {
+    "KeyringResponse(version: \(version), blob: \(blob.base64EncodedString()))"
+  }
+}
+
+extension NotesAPI::NoteContent: Testing.CustomTestStringConvertible {
+  public var testDescription: String {
+    switch self {
+    case .live(let blob): "live(\(blob.base64EncodedString()))"
+    case .deleted: "deleted"
+    }
+  }
+}
+
+extension NotesSync::RefusedNote: Testing.CustomTestStringConvertible {
+  public var testDescription: String {
+    switch self {
+    case .titled(let title, let lineGoesOn):
+      "titled(\(title.debugDescription), lineGoesOn: \(lineGoesOn))"
+    case .locked(let editedAt): "locked(editedAt: \(editedAt))"
     }
   }
 }

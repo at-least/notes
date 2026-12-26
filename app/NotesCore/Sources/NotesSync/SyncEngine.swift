@@ -137,7 +137,11 @@ public actor Sync {
       let read = try await store.recordSending(of: id) { note in
         try SyncDecisions.wireContent(of: note, key: key)
       }
-      guard let (note, content, hash) = read else { continue }
+      guard let (note, content, hash) = read else {
+        // Gone since the ids were read: nothing of it is there for a sentence to name
+        record.refusals.forget(id)
+        continue
+      }
       do {
         let outcome = try await api.putNote(
           id: note.id, base: note.base, sameAsBase: note.waiting == .lost, content: content,
@@ -152,7 +156,7 @@ public actor Sync {
       } catch let error as NotesAPIError {
         guard
           let refused = record.refusals.refusing(
-            error, .init(id: note.id, name: RefusedNote(note)))
+            error, Refusals.Refused(note))
         else { throw error }
         log.log(
           "note \(id: note.id) refused by the server: \(error)"

@@ -104,6 +104,50 @@ func anOpenTakesOutTheTextThatAProgramEndedRightAfterALockLeftInTheLog() async t
   #expect(holding == [])
 }
 
+enum EndOfATypedCopy: CaseIterable {
+  case aLockPressOnItsNote, itsDelete
+}
+
+/// The row of the note that another device locked names the copy of what was typed into it here. A digest of that text would
+/// tell whether one that somebody guesses is the one.
+@Test(.temporaryFolder, arguments: EndOfATypedCopy.allCases)
+func aCopyLockedOrDeletedLeavesNoDigestOfItsTextInTheStoresFiles(_ end: EndOfATypedCopy)
+  async throws
+{
+  let url = try tempStoreURL("typed-copy")
+  let store = try await openStore(at: url)
+  let id = testID()
+  try await store.createNote(id: id, text: "before", now: 1)
+  try await lockNote(store, id, blob: lockedBlob("elsewhere"), now: 2)
+  let answer = try await store.writeEdit(
+    id: id, .plain(words), typedOver: .text("before"), bringsBack: true, now: 3, timeZone: .gmt)
+  let copy = try #require(answer.copy, "the edit over the lock ended \(answer)")
+  let text = try #require(try await store.note(id: copy)?.text)
+  let digests = [text, words].map { Data(SHA256.hash(data: Data($0.utf8))) }
+
+  switch end {
+  case .aLockPressOnItsNote: try await lockNote(store, id, blob: lockedBlob(text), now: 4)
+  case .itsDelete: _ = try #require(try await deleteNote(store, copy, now: 4))
+  }
+  try #require(try await store.note(id: copy)?.text == nil, "the copy stands plain")
+  await store.clearRemovedTexts()
+
+  #expect(try storeFiles(at: url, holding: words) == [])
+  for digest in digests {
+    #expect(try storeFiles(at: url, holding: digest.hexEncoded) == [])
+    #expect(try storeFiles(at: url, holding: digest) == [])
+  }
+  let database = try SQLiteDatabase(path: url.path, file: .mustExist)
+  try TemporaryFolder.ofThisTest().atTheTestsEnd { await database.close() }
+  let named: String? = try await database.read { tx in
+    try tx.value("SELECT typed_copy FROM notes WHERE id = \(id)")
+  }
+  let parts = try #require(named).split(separator: " ").map(String.init)
+  #expect(parts.first == copy)
+  try #require(parts.count == 2, "the row says more of the copy: \(parts)")
+  #expect(Int(parts[1]) != nil, "the row says more of the copy: \(parts)")
+}
+
 /// It takes the ten seconds that OneSQLite waits for a read.
 @Test(.temporaryFolder)
 func aTextThatAReadKeptInTheLogIsSaidInTheLogOfTheAppAndTakenOutByTheNextSync() async throws {

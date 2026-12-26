@@ -607,27 +607,35 @@ private func requireASecondCallerDuringAHeldSync() async throws -> SecondCallerR
   #expect(await fake.putCalls() == [id])
 }
 
+/// The put that is refused leaves the note on its own version and the server's, and the sync ends there, before the note
+/// goes up again.
 @Test(.temporaryFolder) func anEditAfterAPushThatLeftTheNoteOnBothVersionsStillWaits() async throws
 {
   let key = NotesCrypto.makeMasterKey()
   let fake = FakeNotesAPI()
   await fake.setKeyring(try makeKeyringData(key: key))
-  let (store, sync) = try await makeClient(fake: fake, key: key)
-
-  let id = testID()
-  try await store.createNote(id: id, text: "v1", now: 1)
-  #expect(await sync.syncNow() == .idle)
+  let device = try await Device(fake: fake, key: key)
+  let id = try await device.write("first", at: 1)
+  try await device.syncToIdle()
   let theirs = try NotesCrypto.encryptNote("theirs", id: id, key: key)
   await fake.saveElsewhere(id: id, blob: theirs)
-  #expect(await sync.syncNow() == .idle)
+  try await device.edit(id, to: "mine", at: 2)
 
-  try await editNote(store, id, to: "v3", now: 2)
-  #expect(await sync.syncNow() == .idle)
-  try await editNote(store, id, to: "v4", now: 3)
-  #expect(await sync.syncNow() == .idle)
+  await fake.setPullsDown(true)
+  _ = await device.sync.syncNow()
+  await fake.setPullsDown(false)
+  #expect(await fake.row(id: id)?.blob == theirs, "the note did not meet the server's text")
+  #expect(try await device.texts() == ["copy: theirs", "mine"])
+
+  try await device.edit(id, to: "mine, and on", at: 3)
+  #expect(try #require(try await device.store.note(id: id)).isWaiting)
+  let puts = await fake.putCalls().count
+  try await device.syncToIdle()
+  let putsOfIt = await fake.putCalls().dropFirst(puts).filter { $0 == id }.count
+  #expect(putsOfIt == 1, "the edit went up on a base that the server refuses")
   let row = try #require(await fake.row(id: id))
-  #expect(row.saveNumber == 4)
-  #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "v4")
+  #expect(try NotesCrypto.decryptNote(try #require(row.blob), id: id, key: key) == "mine, and on")
+  #expect(try await device.texts() == ["copy: theirs", "mine, and on"])
 }
 
 @Test(.temporaryFolder) func lockedPushUploadsTheStoredBlobVerbatim() async throws {

@@ -1,6 +1,7 @@
 import Foundation
 import Logging
 import OneSQLite
+import OneSQLiteTesting
 import ServerTestSupport
 import Testing
 
@@ -78,49 +79,134 @@ private func leaveALogAlone(at path: String) async throws {
   try FileManager.default.removeItem(atPath: other)
 }
 
+private let steps = "https://github.com/at-least/one-sqlite#"
+
+/// The condition under which the file at `path` may be moved away: asked as root, as `lsof` leaves out the programs of other
+/// users otherwise, and with what it prints where there is none.
+private func noProgramHasOpen(_ path: String) -> String {
+  "`sudo lsof '\(path)'` names no program that has it open (it prints nothing then but warnings of other file systems, and "
+    + "ends with the exit status 1; without `sudo` it leaves out the programs of other users and does not say so)"
+}
+
+/// Which of what is said beside the command that makes a new database is not in `said`: each condition under which it may be
+/// given, and the steps where a database was there, whose end can be a new one too.
+private func notSaidBesideTheCommand(_ said: String, steps section: String) -> [String] {
+  [
+    "`\(newOneByCommand)`", "no database of notes was ever at this path", "you do not know",
+    "a wrong step ", steps + section,
+    "taken to their end, say to make a new, empty database",
+  ].filter { !said.contains($0) }
+}
+
 /// The disk is not mounted, or a copy that was put back lies elsewhere: an empty database made in its place would answer as a
-/// healthy server does, and a device would set a password up in it whose key opens none of the notes.
+/// healthy server does, and a device would set a password up in it whose key opens none of the notes. OneSQLite's words come
+/// first and whole, as they name the files and the steps by which the rows of a lost database are saved.
 @Test(arguments: [
-  ("no file", "no database is at PATH: no file is there. "),
-  ("no folder", "no database is at PATH: no file is there. "),
-  ("a file of no bytes", "no database is at PATH: the file there is empty. "),
-  ("a log alone", "no database is at PATH, and the log of the one that was there may hold "),
-  ("a database with nothing in it", "PATH is a database with nothing in it, "),
+  ("no file", "an-empty-file-without-a-log"), ("no folder", "an-empty-file-without-a-log"),
+  ("a file of no bytes", "an-empty-file-without-a-log"),
+  ("a database with nothing in it", "a-file-that-is-no-database"),
 ])
 func aStartMakesNoDatabaseAsAnEmptyOneWouldHideThatTheNotesAreElsewhere(
-  what: String, words: String
+  what: String, section: String
 ) async throws {
   try await withTemporaryFolder { folder in
     var path = folder.appendingPathComponent("notes.db").path
     switch what {
     case "no folder": path = folder.appendingPathComponent("unmounted/notes.db").path
     case "a file of no bytes": try Data().write(to: URL(fileURLWithPath: path))
-    case "a log alone": try await leaveALogAlone(at: path)
     case "a database with nothing in it": try await write(path, [])
     default: break
     }
     let before = try files(in: folder)
     let lines = KeptLines()
-    var refusal: String?
-    do {
-      try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
-    } catch {
-      refusal = "\(error)"
+    let refusal = try #require(
+      await #expect(throws: StoreError.self) {
+        try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
+      })
+    let said = "\(refusal)"
+    if case .noDatabase(let packages, _) = refusal {
+      #expect(said.hasPrefix("\(packages). "), "\(said)")
+      #expect(said.contains("the disk that the path belongs on is seen to be mounted"), "\(said)")
+    } else {
+      #expect(refusal == .nothingInDatabase(path: path, madeBy: newOneByCommand))
     }
-    let said = try #require(refusal, "a store was opened")
-    #expect(said.hasPrefix(words.replacing("PATH", with: path)), "\(said)")
     #expect(!said.contains("\n"), "\(said)")
-    for part in [
-      "the disk it is on is mounted", "the path is right",
-      "a copy that was put back lies elsewhere",
-      "where no database of notes was ever there",
-    ] {
-      #expect(said.lowercased().contains(part), "\(said)")
-    }
-    // None is made beside a log, whatever command is run
-    #expect(said.contains("`\(newOneByCommand)`") == (what != "a log alone"), "\(said)")
+    #expect(notSaidBesideTheCommand(said, steps: section) == [], "\(said)")
+    // The command refuses an empty file, so that is moved first
+    #expect(said.contains(noProgramHasOpen(path)) == what.hasPrefix("a "), "\(said)")
+    #expect(said.contains("lsof") == what.hasPrefix("a "), "\(said)")
     #expect(lines.take().isEmpty)
     #expect(try files(in: folder) == before)
+  }
+}
+
+@Test func thePathInACommandOfARefusalIsOneWordOfTheShell() {
+  let said = "\(StoreError.nothingInDatabase(path: "/it's here/notes.db", madeBy: newOneByCommand))"
+  #expect(said.contains(#"`sudo lsof '/it'\''s here/notes.db'` names no program"#), "\(said)")
+}
+
+/// The server has nothing to add to what OneSQLite says of these, least of all a way to a new database.
+@Test(arguments: ["a log alone", "another file", "a path through a file"])
+func aStartThatOneSQLiteRefusesForAnotherReasonSaysItInItsWordsAlone(what: String) async throws {
+  try await withTemporaryFolder { folder in
+    var path = folder.appendingPathComponent("notes.db").path
+    if what == "a log alone" {
+      try await leaveALogAlone(at: path)
+    } else {
+      try Data(what.utf8).write(to: URL(fileURLWithPath: path))
+    }
+    if what == "a path through a file" { path += "/notes.db" }
+    let before = try files(in: folder)
+    let refusal = try #require(
+      await #expect(throws: SQLiteError.self) { try await withStore(at: path) { _ in } })
+    switch refusal {
+    case .logWithoutDatabase: #expect(what == "a log alone")
+    case .cannotOpen(_, _, let failure):
+      #expect(what == "another file")
+      #expect(failure.isNotADatabase, "\(failure)")
+    case .noFile(_, log: nil): #expect(what == "a path through a file")
+    default: Issue.record("\(refusal)")
+    }
+    #expect(!"\(refusal)".contains("\n"), "\(refusal)")
+    for (name, bytes) in before { #expect(try files(in: folder)[name] == bytes, "\(name)") }
+  }
+}
+
+/// The words of the refusal are what the program writes into the journal. The open that is refused puts no other database at
+/// the path, and the next start finds the last save.
+@Test(arguments: [SQLiteFileBeside.log, .sharedMemory])
+func aStartThatLosesAFileBesideTheDatabaseSaysWhatBecameOfItAndTheNextFindsTheSaves(
+  lost: SQLiteFileBeside
+) async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let left = folder.appendingPathComponent("left.db").path
+    try await withStore(onANewDatabaseAt: path) { store in
+      let epoch = Epoch.make()
+      _ = try await store.putKeyring(base: 0, blob: Data("k".utf8), actedOn: epoch, epoch: epoch)
+      for suffix in ["", "-wal"] {
+        try FileManager.default.copyItem(atPath: path + suffix, toPath: left + suffix)
+      }
+    }
+    let refusal = try await losing(lost, duringTheOpenOf: left) {
+      await #expect(throws: SQLiteError.self) { try await withStore(at: left) { _ in } }
+    }
+    guard case .cannotOpen(_, _, let failure)? = refusal else {
+      Issue.record("refused by \(String(describing: refusal))")
+      return
+    }
+    let said = refusal.map { "\($0)" } ?? ""
+    #expect(said.contains("\(steps)a-file-that-was-replaced-during-the-open"), "\(said)")
+    #expect(!said.contains("\n"), "\(said)")
+    if lost == .log {
+      #expect(try #require(failure.lostLog).writes == .copied)
+      #expect(said.contains("this open has copied the writes of the log from before"), "\(said)")
+    } else {
+      #expect(failure.lostLog == nil)
+    }
+    try await withStore(at: left) { store async throws in
+      #expect(try await store.keyring()?.blob == Data("k".utf8))
+    }
   }
 }
 
@@ -165,15 +251,42 @@ func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(
       try Data((what == "another file" ? what : "").utf8).write(to: URL(fileURLWithPath: path))
     }
     let before = try files(in: folder)
-    let expected =
-      what == "a log alone"
-      ? StoreError.logWithoutDatabase(
-        path: path, log: try pathWithNoLink(to: folder) + "/notes.db-wal")
-      : .notNew(path: path)
-    await #expect(throws: expected) { try await makeNewDatabase(at: path, log: silentLog) }
+    let said: String
+    if what == "a log alone" {
+      let refusal = await #expect(throws: SQLiteError.self) {
+        try await makeNewDatabase(at: path, log: silentLog)
+      }
+      let log = try pathWithNoLink(to: folder) + "/notes.db-wal"
+      #expect(refusal == .logWithoutDatabase(path: path, log: log))
+      said = refusal.map { "\($0)" } ?? ""
+    } else {
+      let refusal = await #expect(throws: StoreError.self) {
+        try await makeNewDatabase(at: path, log: silentLog)
+      }
+      #expect(refusal == .notNew(.fileExists(path: path), path: path))
+      said = refusal.map { "\($0)" } ?? ""
+      #expect(said.hasPrefix("\(SQLiteError.fileExists(path: path)). "), "\(said)")
+      for section in ["an-empty-file-without-a-log", "a-file-that-is-no-database"] {
+        #expect(said.contains(steps + section), "\(said)")
+      }
+      #expect(said.contains(noProgramHasOpen(path)), "\(said)")
+      // The steps are for a file in the place of the database: taken with a sound one that is served, they move it away
+      let sound = try #require(
+        said.range(
+          of:
+            "Where it is the database of notes, start the server, which opens it, unless it runs already, and do nothing else. "
+        ), "\(said)")
+      let other = try #require(said.range(of: "In every other case, "), "\(said)")
+      #expect(sound.upperBound < other.lowerBound, "\(said)")
+      #expect(
+        said.contains(
+          "taken to their end, say to make a new, empty database, this command, run again, makes it"
+        ),
+        "\(said)")
+    }
     #expect(try files(in: folder) == before)
-    #expect(!"\(expected)".contains("\n"))
-    #expect("\(expected)".contains(path))
+    #expect(!said.contains("\n"), "\(said)")
+    #expect(said.contains(path), "\(said)")
   }
 }
 
@@ -226,14 +339,30 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
     let path = folder.appendingPathComponent("notes.db").path
     try await write(path, statements.map { SQL(trusted: $0) })
     let opening = try await opening(of: path)
+    let said = try #require(opening.refusal, "the store opened it")
     #expect(
-      opening.refusal
-        == "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. "
-        + "This server does not read it, and no table and no row in it was changed: first stop the service, as a start "
-        + "between two moves mixes this file with the new one, then move the file into another folder, with its -wal "
-        + "and -shm where they are there, each under the name it has, and only then make a new, empty database with "
-        + "`\(newOneByCommand)` and start the service"
-    )
+      said.hasPrefix(
+        "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. "
+      ), "\(said)")
+    #expect(said.contains("no table and no row in it was changed"), "\(said)")
+    // An earlier server under another unit can have the file open once this service is stopped
+    let stop = try #require(said.range(of: "first stop the service"), "\(said)")
+    let look = try #require(said.range(of: noProgramHasOpen(path)), "\(said)")
+    let move = try #require(said.range(of: "then move the file into a new folder"), "\(said)")
+    #expect(stop.upperBound < look.lowerBound, "\(said)")
+    #expect(look.upperBound < move.lowerBound, "\(said)")
+    #expect(
+      said.contains(
+        "taken to their end, say to make a new, empty database, `\(newOneByCommand)` makes it"),
+      "\(said)")
+    #expect(
+      said.contains(
+        "with its -wal, which is to have no bytes, its -shm and its -journal, where they are there, each under the name it has"
+      ),
+      "\(said)")
+    #expect(said.contains("`\(newOneByCommand)`"), "\(said)")
+    #expect(said.contains("Where no database of this server was ever at this path"), "\(said)")
+    #expect(said.contains(steps + "a-file-that-is-no-database"), "\(said)")
     #expect(opening.isFileAsItWas)
   }
 }
@@ -241,7 +370,9 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
 /// A start that is refused folds the `-wal` into the file as it closes it, unless another process has the file open or
 /// the start is stopped before: then the last rows are in the `-wal` alone, and go with it. The files are taken here as
 /// they stand while another connection has them open, which is what is left on the disk where that process is killed.
-@Test func aDatabaseMovedAwayAsTheRefusalSaysKeepsTheRowThatIsInItsLogAlone() async throws {
+/// The refusal has nobody move a file whose `-wal` has bytes, but take OneSQLite's steps. This shows what is so where somebody
+/// moves it all the same: no row is lost as long as the `-wal` goes with the file, each under the name it has.
+@Test func aDatabaseMovedTogetherWithItsLogKeepsTheRowThatIsInTheLogAlone() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("open.db").path
     let left = folder.appendingPathComponent("left")
@@ -268,7 +399,7 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
 
     let file = try Data(contentsOf: left.appendingPathComponent("notes.db"))
     try #require(file.range(of: Data(last.utf8)) == nil, "the row was to be in the -wal alone")
-    // As the words say: with no service running, all three moved, and only then a new database
+    // With no program running, all three moved, and only then a new database
     for name in names {
       try FileManager.default.moveItem(
         at: left.appendingPathComponent(name), to: aside.appendingPathComponent(name))

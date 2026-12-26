@@ -18,7 +18,7 @@ public struct NoteRow: Decodable, Sendable, Equatable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try WireForm.noteID(
       container.decode(String.self, forKey: .id),
-      in: WireForm.name(of: CodingKeys.id, at: container.codingPath))
+      in: "\(placeInAnAnswer: container.codingPath + [CodingKeys.id])")
     versions = try container.decodeOfASave(forKey: .versions)
     let deleted = try container.decode(Bool.self, forKey: .deleted)
     guard container.contains(.blob) else {
@@ -83,7 +83,7 @@ public struct KeyringResponse: Decodable, Sendable, Equatable, NotShown {
   }
 }
 
-public enum NoteContent: Sendable, Equatable {
+public enum NoteContent: Sendable, Equatable, NotShown {
   case live(Data)
   case deleted
 }
@@ -123,7 +123,7 @@ public enum PutKeyringOutcome: Sendable, Equatable {
   case otherEpoch
 }
 
-public enum NotesAPIError: Error, Sendable, Equatable {
+public enum NotesAPIError: ErrorForTheLog, Sendable, Equatable {
   case badRequest
   case tooLarge
   case network
@@ -136,6 +136,20 @@ public enum NotesAPIError: Error, Sendable, Equatable {
   case otherForm
   /// The caller's task was cancelled before the server answered: nothing is known about the server.
   case cancelled
+
+  public var lineInTheLog: LogLine {
+    switch self {
+    case .badRequest: "badRequest"
+    case .tooLarge: "tooLarge"
+    case .network: "network"
+    case .serverError(let status): "serverError(\(status))"
+    case .badResponse: "badResponse"
+    case .refusedAnswer(let answer): "refusedAnswer(\(answer))"
+    case .untrustedServer(let code): "untrustedServer(code: \(code))"
+    case .otherForm: "otherForm"
+    case .cancelled: "cancelled"
+    }
+  }
 }
 
 /// The `epoch` of a put is that of the read of the keyring that its sender acted on.

@@ -88,12 +88,10 @@ extension ServerAcceptance {
     }
   }
 
-  /// Two saves wait at the stop's longest time, one begun and one behind it, as another connection holds the writer. Which is
-  /// which the log tells while the writer is still held: a save that has not begun is refused at once. Neither client is
-  /// answered.
-  @Test func aSaveThatHasBegunAtTheStopsLongestTimeIsMadeWholeAndTheOneBehindItNotAtAll()
-    async throws
-  {
+  /// Two saves wait at the stop's longest time, the one for the lock that another connection holds and the other behind it.
+  /// Neither has written anything, so both are refused at once, and the stop ends while the lock is still held. Neither client
+  /// is answered, and neither save is made once the lock is free.
+  @Test func savesThatWaitForALockAtTheStopsLongestTimeAreRefusedAndNeverMade() async throws {
     let puts = PutsReached()
     // Longer than a save takes from the clock's reading to the writer, and shorter than the 10 seconds it waits for the lock
     let bounds = ConnectionBounds(longestIdle: .seconds(600), most: 64, longestStop: .seconds(3))
@@ -108,27 +106,20 @@ extension ServerAcceptance {
             "PUT /v1/notes/\(id) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
           try await client.send(Data(head.utf8) + body)
         }
-        await puts.wait(for: 2)
+        try await puts.wait(for: 2)
         await s.listening.stop()
-        let whileHeld = try await lines(of: s) { $0.contains { $0.hasPrefix("PUT ") } }
-        #expect(whileHeld.count == 2, "\(whileHeld)")
-        #expect(whileHeld.first == "write note: CancellationError()")
-        let isARefused = whileHeld.last?.hasPrefix("PUT /v1/notes/\(noteA) 500 ") == true
-        let (refused, begun) = isARefused ? (noteA, noteB) : (noteB, noteA)
-        #expect(whileHeld.last?.hasPrefix("PUT /v1/notes/\(refused) 500 ") == true, "\(whileHeld)")
-
-        endTheHold()
         try await theEnd(of: s.running)
-        let afterwards = s.loggedLines()
-        #expect(afterwards.count == 2, "\(afterwards)")
-        #expect(afterwards.first?.hasPrefix("PUT /v1/notes/\(begun) 200 ") == true, "\(afterwards)")
-        #expect(afterwards.last?.hasPrefix("the run was cancelled ") == true, "\(afterwards)")
-        let rows = try await everyRow(of: s)
-        #expect(rows.count == 2, "\(rows)")
-        for kind in ["note", "revision"] {
-          #expect(rows.contains { $0.hasPrefix("\(kind) '\(begun)'") }, "\(rows)")
+        let logged = s.loggedLines()
+        #expect(logged.count == 5, "\(logged)")
+        #expect(
+          logged.count { $0 == "write note: CancellationError()" } == 2, "\(logged)")
+        for id in [noteA, noteB] {
+          #expect(logged.contains { $0.hasPrefix("PUT /v1/notes/\(id) 500 ") }, "\(logged)")
         }
+        #expect(logged.last?.hasPrefix("the run was cancelled ") == true, "\(logged)")
+        endTheHold()
       }
+      #expect(try await everyRow(of: s) == [])
       for client in clients {
         #expect(try await client.waitForTheClose().isEmpty, "a client was answered")
       }
@@ -210,21 +201,22 @@ extension ServerAcceptance {
     )
   }
 
-  /// Sends `sent` on the one connection there may be, waits until `isThere` holds for the lines logged since, and
-  /// returns the status of the next connection's answer, which comes once the first was closed. The next begins once the
-  /// first was taken, as the system may hand over both at once.
-  private func statusOfTheNext(
+  /// Sends `sent` on the one connection there may be, waits until that was taken and `isThere` holds for the lines logged
+  /// since, and returns the status of the next connection's answer, which comes once the first was closed, with those lines.
+  /// It sends before the server has taken the connection, as a wait between the two may outlast the idle time: the server
+  /// would close the connection with nothing on it. The next begins once the first was taken, as the system may hand over
+  /// both at once.
+  private func answerOfTheNext(
     _ s: Served, after sent: Data, once isThere: ([String]) -> Bool = { _ in true }
-  ) async throws -> Int {
+  ) async throws -> (status: Int, before: [String]) {
     let still = try connection(to: s)
     defer { still.end() }
-    _ = try await lines(of: s) { $0.contains(oneIsTheMost) }
     try await still.send(sent)
-    _ = try await lines(of: s, once: isThere)
+    let before = try await lines(of: s) { $0.contains(oneIsTheMost) && isThere($0) }
     let next = try connection(to: s)
     defer { next.end() }
     try await next.send(healthzRequest)
-    return try await next.readResponse().status
+    return (try await next.readResponse().status, before)
   }
 
   @Test(
@@ -238,12 +230,12 @@ extension ServerAcceptance {
     async throws
   {
     try await withServer(bounds: aSecondIdleAndOneConnection) { s in
-      let status = try await statusOfTheNext(s, after: sent)
-      #expect(status == 200, "\(what)")
+      let next = try await answerOfTheNext(s, after: sent)
+      #expect(next.status == 200, "\(what)")
       if sent == halfAPut {
         // It comes from the connection that was closed, so it may be later than the next one's answer
         _ = try await lines(of: s) {
-          $0.contains {
+          (next.before + $0).contains {
             $0.hasPrefix("PUT /v1/notes/\(noteA) 400 ")
               && $0.hasSuffix(": the body could not be read to its end")
           }
@@ -257,8 +249,8 @@ extension ServerAcceptance {
   @Test func aConnectionWhoseAnswerIsNotTakenIsClosedAfterTheLongestIdleTime() async throws {
     try await withServer(bounds: aSecondIdleAndOneConnection) { s in
       try await placeNotes(s, ofBytes: [moreThanTheBuffers])
-      let status = try await statusOfTheNext(s, after: changes) { answeredChanges($0) == 1 }
-      #expect(status == 200)
+      let next = try await answerOfTheNext(s, after: changes) { answeredChanges($0) == 1 }
+      #expect(next.status == 200)
     }
   }
 

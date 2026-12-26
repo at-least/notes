@@ -7,11 +7,11 @@ import NotesSync
 #if DEBUG
   /// The app's first launch, gone through without its screens, so that a UI test begins at the launch after it.
   enum UITestPasswordSetUp {
-    struct Failed: Error, CustomStringConvertible {
-      let description: String
+    struct Failed: Error {
+      let why: LogLine
     }
 
-    /// Where `openModel` writes why the setup failed, in the test's folder: `launchWithPasswordSetUp()` reads it.
+    /// Where `say` writes why the setup failed, in the test's folder: `launchWithPasswordSetUp()` reads it.
     static let failureFileName = "password-set-up-failed.txt"
 
     /// Sets `password` up as the setup screen's button does, then closes the store: what the next opening finds is what
@@ -32,12 +32,12 @@ import NotesSync
       await store.close()
       guard case .setup = first else {
         throw Failed(
-          description:
-            "\(failure): the app came to \(screen(first)) and not to the setup screen; the flag is for a store, a "
-            + "fake server and a Keychain service that no launch has set up yet")
+          why:
+            "\(failure): the app came to \(screen(first)) and not to the setup screen; the flag is for a store, a fake server and a Keychain service that no launch has set up yet"
+        )
       }
       guard case .notes = end else {
-        throw Failed(description: "\(failure): the setup ended on \(screen(end))")
+        throw Failed(why: "\(failure): the setup ended on \(screen(end))")
       }
       Log(.session)
         .log(
@@ -45,18 +45,44 @@ import NotesSync
         )
     }
 
-    private static let failure = "no password was set up for the UI test"
+    /// Says in the log why the setup failed, and then in the file that the test reads. A file that is not written is a
+    /// line of its own: the reason is in the log by then.
+    static func say(_ failed: Failed, in directory: URL) {
+      let file = directory.appendingPathComponent(failureFileName)
+      let log = Log(.session)
+      log.error("\(failed.why); the test reads this in \(path: file)")
+      do {
+        try Data(failed.why.description.utf8).write(to: file)
+      } catch {
+        log.error("why no password was set up was not written to \(path: file): \(error)")
+      }
+    }
 
-    private static func screen(_ route: Route) -> String {
+    private static let failure: LogLine = "no password was set up for the UI test"
+
+    private static func screen(_ route: Route) -> LogLine {
       switch route {
       case .launching: "the launch's progress indicator"
-      case .noConnection(let prompt, let sentence):
-        "the no-connection screen (\(prompt.prompt.text)), which says: \(sentence.text)"
+      case .noConnection(_, let sentence): "the no-connection screen (\(cause(sentence)))"
       case .setup(let form):
-        "the setup screen (\(form.failure?.text ?? "which gives no reason"))"
-      case .unlock(let prompt, _, _): "the unlock screen (\(prompt.prompt.text))"
+        "the setup screen (\(form.failure.map(cause) ?? "which gives no reason"))"
+      case .unlock(let prompt, _, let form):
+        "the unlock screen (\((form.failure ?? prompt.keychainFailure).map(cause) ?? "which gives no reason"))"
       case .notes: "the notes"
       case .ending: "the end of a session"
+      }
+    }
+
+    /// What the sentences mean that a setup can end on.
+    private static func cause(_ sentence: Message) -> LogLine {
+      switch sentence {
+      case .noConnection, .noConnectionScreen: "the server is out of reach"
+      case .otherForm: "the server is of another form"
+      case .couldNotSetUp: "the setup failed, by an error that the log has"
+      case .keyringUnusable: "the record is unusable"
+      case .wrongPassword: "the server has a record of another password"
+      case .unlockKeychainUnreadable: "the Keychain was not read"
+      default: "a message that has no name in the log"
       }
     }
   }

@@ -9,6 +9,10 @@ public enum Content: Equatable, Sendable, NotShown {
   case text(String)
   case locked(LockedNote)
 
+  var isText: Bool {
+    if case .text = self { true } else { false }
+  }
+
   public static func == (one: Content, other: Content) -> Bool {
     switch (one, other) {
     case (.text(let one), .text(let other)): one.isSameText(as: other)
@@ -122,7 +126,8 @@ struct StoredNote: Equatable, Sendable {
   let sent: [SentHash]
   /// The conflict copy that holds what was typed into this note here before another device's lock, which it holds, was
   /// taken over it.
-  let typedCopy: String?
+  let typedCopy: TypedCopy?
+  /// The number of the last write of what the note holds, the app's or a sync's: no two writes of the file have the same.
   let revision: Int
 
   /// The note, where it is there.
@@ -130,11 +135,6 @@ struct StoredNote: Equatable, Sendable {
     guard case .living(let content) = body else { return nil }
     return Note(id: id, content: content, updatedAt: updatedAt, isWaiting: waiting != .no)
   }
-
-  /// The revision of a row the sync inserts (a pulled note, a conflict copy). The app's
-  /// writes take 1 and up from the store's counter, never a value used before, so a sync's guard read before an
-  /// app write never matches the row that write left.
-  static let syncInsertRevision = 0
 }
 
 /// A note as the delete that took it found it, which `LocalStore.restore` alone takes.
@@ -144,7 +144,40 @@ public struct DeletedNote: Equatable, Sendable {
   let updatedAt: Int
   let base: SavedVersions
   let sent: [SentHash]
-  let typedCopy: String?
+  let typedCopy: TypedCopy?
+}
+
+/// The conflict copy that a locked note's row names, as this device last wrote it.
+struct TypedCopy: Equatable, Sendable {
+  let id: String
+  /// The copy's revision after that write, which says nothing of what the copy holds. Nil in a row of a build that kept the
+  /// id alone, where nothing says what was written last: that copy is the person's.
+  let revision: Int?
+
+  init(id: String, revision: Int) {
+    (self.id, self.revision) = (id, revision)
+  }
+
+  /// Whether nobody wrote `copy` since, the person or a sync: each write of a content takes a revision of its own.
+  func isAsWritten(_ copy: StoredNote) -> Bool { copy.id == id && copy.revision == revision }
+
+  /// The row's column: the id, a space and the revision.
+  var column: String { revision.map { "\(id) \($0)" } ?? id }
+
+  init(column: String) {
+    let parts = column.split(separator: " ", maxSplits: 1)
+    (id, revision) = (
+      parts.first.map(String.init) ?? "", parts.dropFirst().first.flatMap { Int($0) }
+    )
+  }
+}
+
+/// In hex.
+private func sha256(_ data: Data) -> String {
+  SHA256.hash(data: data).map { byte in
+    let digits = String(byte, radix: 16)
+    return digits.count == 1 ? "0" + digits : digits
+  }.joined()
 }
 
 /// What a note has to send, by the names its column holds.
@@ -163,10 +196,7 @@ struct SentHash: Equatable, Hashable, Codable, Sendable {
   private let hex: String
 
   init(of blob: Data) {
-    hex = SHA256.hash(data: blob).map { byte in
-      let digits = String(byte, radix: 16)
-      return digits.count == 1 ? "0" + digits : digits
-    }.joined()
+    hex = sha256(blob)
   }
 
   init(from decoder: any Decoder) throws {

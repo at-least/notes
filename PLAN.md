@@ -30,7 +30,6 @@ These are settled; do not reopen them in code or in questions.
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
-| boss has Swift 6.4.3, installed by swiftly | measured 2026-12-22 |
 | notes is not installed on boss: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled. Nothing of it is carried over, nor any account or app's store of before: notes starts over, every device gets the new app fresh, and that copy is the owner's to delete | told 2026-12-14, the starting over 2026-12-23 |
 | A hung connection, on which nothing comes or goes, holds the editor and the forms for at most `longestIdle` of `URLSessionNotesAPI`, 20 s, and longer by the time that what the request sends takes on the slowest line served, 56 kbit/s, as the session sees nothing go while a piece of up to 2 MiB does. One on which something trickles holds them until `longestRequest` there, 30 minutes, which the largest put and its answer have time in on the slowest line served. Both are bounds of one request. A sync makes many, one for each page and for each note that it sends, and has no bound of its own: it goes on for as long as each of them ends in time, and the first that does not ends it in silence, as a lost connection does | the bounds are set in the app's own `URLSession` and held by tests; that 20 s are short enough is guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
@@ -73,14 +72,14 @@ what an install builds again, by the numbered steps in Stages, 2. Deploy, and in
 
 ## Repository layout
 
-One repo, kept on boss; the mini runs macOS's half of the gate on what boss's checkout holds (AGENTS.md, "On macOS"). On
-the mini the gate runs every part (the app builds and tests on macOS alone), on boss and on GitHub's machine the rules
-and the server's part.
+One repo, kept on boss, where nothing of it is built or tested: a worker runs Linux's half of the gate on what boss's
+checkout holds, the mini macOS's half (AGENTS.md, "Gates" and "On macOS"). On the mini the gate runs every part (the app
+builds and tests on macOS alone), on a worker and on GitHub's machine the rules and the server's part.
 
 ```
 README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
-server/                 Swift package `notes-server`, built and tested on the mini and on boss
+server/                 Swift package `notes-server`, built and tested on the mini and on a worker
   Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
@@ -123,8 +122,9 @@ checks/                 Swift package of what the gate runs that one-gate.json c
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
 scripts/build-release.sh
                         the release binary that is deployed, as the gate builds it to test it
-scripts/deploy.sh       run on boss: install that very file as ~/.local/bin/notes, restart notes.service, and record how
-                        it ended
+scripts/fetch-release.sh
+                        run on boss: bring that very file from the worker whose gate built and tested it
+scripts/deploy.sh       run on boss: install it as ~/.local/bin/notes, restart notes.service, and record how it ended
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -174,8 +174,9 @@ note's, over the slowest line that is served. Only where a later request that ca
 no answer cut before a stop. The server has a bounded number of connections at once; one past them is not refused, but
 waits until another is closed. A stop closes a connection on which no answer is owed, cuts an answer that is not taken
 whole yet, and has a longest time of its own for the requests that are still being read or answered, whose connections
-it then closes: a client that was cut asks again. A save that has not begun by then is not made, and one that has runs
-to its end, made whole or not at all; neither client gets an answer. The bounds stand in `ConnectionBounds.served`
+it then closes: a client that was cut asks again. A save that still waits by then, for
+another save or for a lock that another process holds, is not made, and one that has the lock runs to its end, made whole
+or not at all; neither client gets an answer. The bounds stand in `ConnectionBounds.served`
 (Server.swift) with their reasons, and a test holds them to those.
 
 The server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
@@ -248,21 +249,28 @@ CREATE TABLE revisions (                -- append-only; write-only in v1, read b
 ) STRICT;
 CREATE TABLE keyring (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
-  version    INTEGER NOT NULL,
-  blob       BLOB NOT NULL
+  version    INTEGER NOT NULL CHECK (version >= 1),
+  blob       BLOB NOT NULL CHECK (length(blob) > 0)
 ) STRICT;
 ```
 
 The file is stamped `PRAGMA user_version = 1`. A start opens a file so stamped as it stands, and refuses any other: the
 server then does not start, and its line in the journal says what to do.
-- No file, an empty one, a log (`-wal`) without its database, or a database with nothing in it. An empty database made in
-  its place would answer as a healthy server does, and a password set up there would make a new master key, under which
-  what is typed from then on opens beside none of the notes. So a new database is made by `notes make-new-database` alone,
-  its tables and its stamp in one transaction, and only where nothing is.
+- What OneSQLite does not open: no file, an empty one, a log (`-wal`) without its database, a file that is no database, one
+  that lost its log or its `-shm` while it was opened. The line has OneSQLite's words whole, which name the files and the
+  section of its README whose steps save the rows, as those of a lost database may be in its log, or in a program that has
+  it open still, alone. For no file and an empty one alone the server adds what a new database is made by, and that it is
+  made only where none ever was, or where the steps linked, taken to their end, say to make a new, empty one.
+- A database with nothing in it, which OneSQLite opens and the server refuses.
+
+  An empty database made in the place of any of these would answer as a healthy server does, and a password set up there
+  would make a new master key, under which what is typed from then on opens beside none of the notes. So a new database is
+  made by `notes make-new-database` alone, its tables and its stamp in one transaction, and only where nothing is.
 - One of another form. No table and no row in it is changed (OneSQLite puts it in WAL mode as it opens it, and folds its
-  `-wal` into it as it closes it, unless another process has the file open or the start is stopped before). With anything
-  in its schema and no stamp it is as a database from before this server, which is moved away, with its `-wal`; with
-  another stamp it is of a form this server does not read.
+  `-wal` into it as it closes it, unless another process has the file open or the start is stopped before). With
+  anything in its schema and no stamp it is as a database from before this server, which is moved away, with the files
+  beside it, only where no database of this server was ever at the path and no program has it open, and by the steps that
+  the line links to in every other case; with another stamp it is of a form this server does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
 `versions` as `base`, `{}` where the note has no row, `same_as_base` false, which makes it a new version, and the
@@ -379,8 +387,16 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   On the wire: byte `0x02`, then those bytes sealed under the master key as a text's are, with the authenticated data
   `"notes/v1/locked-note/" + id`. So the server can no more change a locked note or move it to another note than it can
   a text. The id stands in this seal alone, so the bytes on a device open in a copy of the note too. A blob that does
-  not open under the master key ends the sync as a text's does. Two seals of one content differ, so contents are
-  compared once opened.
+  not open under the master key ends the sync as a text's does, and so does one that opens to no byte, which holds no
+  note. Two seals of one content differ, so contents are compared once opened.
+- **A locked note of a form this build does not know**, whose first byte inside that seal is neither `0x03` nor `0x04`,
+  is a newer build's. It ends no sync: it is kept as it came, byte for byte, and stands in the list as a locked note
+  does. Its password does not open it here, and its detail says what App says of a blob in such a format. Nothing seals
+  or rewrites it: a password change leaves it and names it (Change Password), its conflict copy has the same bytes, as
+  its first byte says how the others are read, and what is typed into a note whose row holds one by then goes into a
+  copy (Editing). It can be deleted, and the delete undone. A pull does not leave it waiting, so nothing of it goes up,
+  but for the same bytes: where the server lost them in a restore, and after the undo of a delete, which leaves any note
+  waiting.
 - The master key does not open a locked note's text: a device holding the Keychain key is still locked out, which is the
   point. Change Password re-wraps every locked note that opens under the current
   password: each is an open under the current password and a seal under the new one, two KDFs (the seal hands back
@@ -406,9 +422,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   settle, a left note's move) writes against the blob it read, all in one transaction when there are several, and
   answers the rows it took; it edits nothing, so the row keeps its edit date and its place in the list. An edit of an
   open locked note (`writeEdit`) says which blob it was typed over, and where the row holds another one, that one stays
-  in a copy (Editing). A pull's write keeps the `revision`, so the blob is what tells a row moved. An open copy, and
-  what is typed over it, go on under the new password only where they are of the very blob the re-wrap replaced
-  (`Session.adopt`).
+  in a copy (Editing). The blob is what tells the app that a row moved. An open copy, and what is typed over it, go on
+  under the new password only where they are of the very blob the re-wrap replaced (`Session.adopt`).
 - **The seal of a plain note is one transaction on the text the row holds** (`sealPlainNote`): the lock verifies the
   password against the keyring and makes the note's key first (the two KDFs, neither needing the text), then the store
   reads the row and writes its text sealed under that key. A pull or a keystroke that lands while the KDFs run is the
@@ -526,15 +541,24 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     notes it has not seen (a conflict copy made meanwhile, a note whose delete was undone), until there is none; it
     reads each row at its turn, and one that moved while its key was derived once more. A note that is open is sealed
     from the text its open copy holds by the turn of the write. One that opens under the new password already (locked
-    since a commit the store refused) is left alone and not named. One that opens under neither, whose row moved again
-    under the settle, or whose write the store refuses, never fails the change: it is left as it is, the log says why,
-    and it is named, by what its row holds by then, by one sentence for all three kinds: "Notes changed the password.
-    One locked note still has the password it was locked with: the one last edited {date}. To move it to the new
-    password, open it with that password." (for several: "{n} locked notes still have the password they were locked
-    with: the ones last edited {d1}, {d2}. To move them to the new password, open each with that password."); each date
-    is the relative one its list row shows. The sentence stands in the attention line (Status), red. A change that
-    leaves notes is finished all the same, and the form closes saying nothing. A finished change, whether it left notes
-    or not, starts the short sync any write starts (Sync, When), so the notes it moved upload with no further trigger.
+    since a commit the store refused, or by another device) is not written and not named. Selected, it loses what an
+    open of it said before, or asked for, and opens by itself; an open of it that is at work then says itself how it
+    ends. The end of what it said is an act, and holds only where the row is still on the blob that was opened: one that
+    moved is taken once more. One that opens under neither, whose row moved again under the settle, or whose write the
+    store refuses, never fails the change: it is left as it is, the log says why, and it is named, by what its row holds
+    by then, by one sentence for all three causes: "Notes changed the password. One locked note still has the password
+    it was locked with: the one last edited {date}. To move it to the new password, open it with that password." (for
+    several: "{n} locked notes still have the password they were locked with: the ones last edited {d1}, {d2}. To move
+    them to the new password, open each with that password."). A note in a form this build does not know opens with no
+    password here, so it has a sentence of its own: "Notes changed the password. One locked note was locked by a newer
+    version of Notes and still has the password it was locked with: the one last edited {date}. Update Notes on this
+    device to open it." (for several: "{n} locked notes were locked by a newer version of Notes and still have the
+    password they were locked with: the ones last edited {d1}, {d2}. Update Notes on this device to open them."). Where
+    notes of both kinds are left, that sentence stands behind the other, without its first "Notes changed the password."
+    Each date is the relative one its list row shows. The sentence stands in the attention line (Status), red. A change
+    that leaves notes is finished all the same, and the form closes saying nothing. A finished change, whether it left
+    notes or not, starts the short sync any write starts (Sync, When), so the notes it moved upload with no further
+    trigger.
   - What no wait covers: a quit and the session's end wait for a change that runs, and for no kept commit that the store
     still refuses. That commit goes with the session, as the wraps of the left notes go with the process, so the next
     launch names no note that is on an old password: each asks for the password it was locked with as it is opened. The
@@ -552,7 +576,11 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     for, and the note opens by itself.
   - Once a change has moved the notes, a locked note that is there again (an Undo, a key typed as another device's delete
     of it arrived) is looked at when no change runs, by one derivation, and named by the same sentence where it does not
-    open under the session's password: it was not there as the notes were moved.
+    open under the session's password: it was not there as the notes were moved. So is what an edit wrote after the
+    change under a wrap that the list does not have for that note: the change moves the key of an open copy with the
+    blob of its note alone, and where a sync had put a newer build's lock in that row by then, what is typed on is
+    sealed, into a conflict copy, under the password from before. The end of a session waits for either look. Where the
+    session holds no password by then, the note is not named, and the log says so.
   - A locked note that opens under a typed password while the session holds its own, verified one is moved at that
     open, once one keyring read confirms the session's password is still the account's (one KDF; another device may
     have changed it since): sealed under the session's password (one KDF) and written with a compare-and-swap on the
@@ -572,7 +600,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     Notes that are only on your other server won't be."; where it has another's, "You'll enter this server's password,
     and the notes on this device will be added to the notes there. Notes that are only on your other server won't be."
     "Continue" goes to the form that makes a password or to the one that asks for the server's, each a sheet over the
-    notes whose "Cancel" goes back to them. No Lock press begins while the window or a form of it is up.
+    notes whose "Cancel" goes back to them. The first one's button is "Create Password", as at the setup, the second
+    one's "Use This Server". Each comes with an empty field. No Lock press begins while the window or a form of it is
+    up.
   - The form reads what the server has once more as it is submitted. A server that has this device's notes again closes
     it, and no key is replaced; one that got a password meanwhile is asked with the typed one; one that has none by then
     turns the form into the one that makes it. A new password is made as the setup's is, with a read before each put.
@@ -608,7 +638,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ## Client store and sync (NotesSync: LocalStore, Sync)
 
-SQLite through [OneSQLite](https://github.com/at-least/OneSQLite), the release `Package.swift` names; it carries its own
+SQLite through [OneSQLite](https://github.com/at-least/one-sqlite), the release `Package.swift` names; it carries its own
 SQLite, so no target imports the system's (`SQLite3`). One file, `notes.sqlite` in the folder `com.newlix.notesapp` of
 Application Support: a writer and four readers, each
 on a thread of its own, WAL, foreign keys enforced, every commit synced. Every store call is awaited and runs off the
@@ -616,13 +646,13 @@ main actor; a write is one transaction, and the seal of a lock runs inside it, s
 read of the text and the row's new blob. A read is ordered after a write only once that write was awaited: two calls
 awaited side by side may read the file as it stood before either.
 
-`LocalStore.open(path:)` makes the file and its schema where there is none, and refuses with
-`LocalStoreError.otherForm` a file whose stamp (`PRAGMA user_version`) is not this build's, before it writes
-anything; the app opens it when its window first appears, behind a progress indicator, and shows "Can't Open Notes" when
-the opening fails. The stamp is 2: 1 is the earlier app's. Nothing of an earlier app is carried over or converted, its
-files, its Keychain item and its account's records alike. The folder and the Keychain service have
-names that app never used, and this one neither asks for the names of before nor deletes what is under them. The app
-never closes its store; `close()` returns once the file is closed and its `-wal` gone, for a caller that reads the file
+`LocalStore.open(path:)` makes the file and its schema where there is none, the look and the making in one write, and
+refuses with `LocalStoreError.otherForm` a file whose stamp (`PRAGMA user_version`) is not this build's, before it
+writes anything; the app opens it when its window first appears, behind a progress indicator, and shows "Can't Open
+Notes" when the opening fails. The stamp is 2: 1 is the earlier app's. Nothing of an earlier app is carried over or
+converted, its files, its Keychain item and its account's records alike. The folder and the Keychain service have names
+that app never used, and this one neither asks for the names of before nor deletes what is under them. The app never
+closes its store; `close()` returns once the file is closed and its `-wal` gone, for a caller that reads the file
 afterwards.
 
 **Removed texts**: SQLite writes zeros over a text that a write replaces or removes, but it writes them into its log:
@@ -670,13 +700,15 @@ leaves the screen, and can end it then: an app that leaves with any of this unde
 has sent nothing yet, holds time of iOS's (`beginBackgroundTask`) until it is done, and where iOS takes the time first,
 the log has the same line. How much there is Apple does not say. The end of a session asks and waits the same way, with
 no bound, but for no Lock press that is not an act yet, which seals nothing. It waits for a password change, which would
-else leave notes on the old password with no word of it. An edit's text is shown the moment it is typed (`editTyped`),
-on an open copy as on a plain note and over a refused edit's text: the detail shows it until a read of the list lands
-with no edit of the note left waiting, whatever the row holds by then; a refused edit's stands until the store takes
-one, over a copy closed and opened again too. A read of the list lands only when no later one was issued in the session,
-the store's reads running side by side. The notes screen is entered only once its list is read and its empty notes
-discarded, so no frame shows it empty or without a selection. The close of the copies whose row a sync changed is an
-act, behind the edits typed by then.
+else leave notes on the old password with no word of it, and for the looks at locked notes that are back or that an edit
+sealed (Change Password), which a quit leaves. An edit's text is shown the moment it is typed (`editTyped`), on an open
+copy as on a plain note and over a refused edit's text: the detail shows it until a read of the list lands with no edit
+of the note left waiting, whatever the row holds by then, or until the store has it in a conflict copy beside a newer
+build's lock, which ends the open copy (Editing); a refused edit's stands until the store takes one, over a copy closed
+and opened again too. A read of the list lands only when no later one was issued in the session, the store's reads
+running side by side. The notes screen is entered only once its list is read and its empty notes discarded, so no frame
+shows it empty or without a selection. The close of the copies whose row a sync changed is an act, behind the edits
+typed by then.
 
 ```sql
 CREATE TABLE notes (
@@ -688,8 +720,9 @@ CREATE TABLE notes (
   deleted      INTEGER NOT NULL,   -- 1 = tombstone awaiting its delete upload
   waiting      TEXT NOT NULL,      -- what is to go up: 'no', 'edited', 'rewrapped' or 'lost' (below)
   sent         TEXT NOT NULL,      -- JSON list: the SHA-256 of each blob put for this note and not answered
-  typed_copy   TEXT,               -- a locked note's: the id of the copy that holds what was typed into it here (Editing)
-  revision     INTEGER NOT NULL,   -- guard token: each editor write takes the next value of the "revision" counter
+  typed_copy   TEXT,               -- a locked note's: the id of the copy that holds what was typed into it here, and the
+                                   -- revision that this device's last write of that one took (Editing)
+  revision     INTEGER NOT NULL,   -- guard token: each write of a content takes the "revision" counter's next value
   CHECK (typed_copy IS NULL OR blob IS NOT NULL),
   CHECK (waiting IN ('no', 'edited', 'rewrapped', 'lost')),
   CHECK (
@@ -698,7 +731,7 @@ CREATE TABLE notes (
   )
 );
 CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- "resume" = pull point, "epoch", "resync" flag,
-                                                                      -- "revision" = the last revision an editor write took
+                                                                      -- "revision" = the last revision a write took
 CREATE TABLE resync_seen (id TEXT PRIMARY KEY);                       -- ids the current resync walk has returned
 ```
 
@@ -707,25 +740,30 @@ password change sealed the same text again (an `edited` note stays so), and `los
 no longer has this version.
 
 **Editing**: the editor writes to the store on every change (a new `revision`, `edited_at = now`, `edited`), so the
-store holds what was typed once the write of the last edit ended. Every editor write, the inserts of a create, an undo
-and an edit's conflict copy included, takes the next value of one counter kept in `sync_state`, written as the file is
-made, never a value taken before: a note created, edited, deleted (removed, never uploaded) and undone during its
-first upload must not come back on the revision the upload read, or the answer would end the wait of the undone edit. A
-row a sync inserts (a pulled note, a sync's conflict copy) takes `revision = 0`, which no editor
-write takes. `writeEdit` writes a typed text and answers which row took it, as one whose row changed meanwhile ends as
-an edit does that meets another device's at a push (Push, the table):
+store holds what was typed once the write of the last edit ended. Every write of what a note holds, the editor's and a
+sync's, the inserts of a create, an undo, a pulled note and a conflict copy included, takes the next value of one
+counter kept in `sync_state`, written as the file is made, never a value taken before: a note created, edited, deleted
+(removed, never uploaded) and undone during its first upload must not come back on the revision the upload read, or the
+answer would end the wait of the undone edit; and the revision alone says whether somebody wrote a copy since this
+device did (`typed_copy`, below). A write of what a note stands on or waits for (`base`, `waiting`, `sent`) leaves the
+`revision`. `writeEdit` writes a typed text and answers which row took it, as one whose row changed meanwhile ends as an
+edit does that meets another device's at a push ("What a sync decides", the table):
 - The row holds another text ("text / another text"): the note takes the typed text on the base its row stands on, and a
   new note (new id, base `{}`, the row's `edited_at`) holds the row's text under the same `Conflicted copy of` line,
   dated by that time; both wait.
 - The row is locked ("text / locked") and the text was typed into a plain note: the row stays as it is, and a new note,
   made and dated the same way, holds the typed text. One spell of typing has one such copy: the locked row names it
   (`typed_copy`), whether the edit made it or the table's row of a push or a pull did, and what is typed on goes into it
-  while what stands under its line is what the edit was typed over. The line stays as it was made, with the title and the
-  time of then, wherever the device is by now. A copy whose text was changed since stays, and a new one is made and named.
-  A Lock press on the note seals the copy that the row names under a key of its own, as its text was meant to be locked,
-  and the note the other device locked stays as it is. A press that locked its note, or found it locked by another
-  device, leaves no editor over its text: it ends in the landing that shows the note locked in the list
-  (`Session.showWritten`), whatever becomes of the read of the list after it, and the note does not open by itself (App).
+  while what stands under its line is what the edit was typed over. The line stays as it was made, with the title and
+  the time of then, wherever the device is by now. A copy that the person or a sync wrote since this device did, its
+  line alone too, is the person's: it stays, no press on another note locks it, and what is typed on goes into a new
+  one, which is named. The row keeps the revision of this device's last write of the copy beside its id (`TypedCopy`),
+  which says nothing of the text, as a digest of it would once the copy is locked or deleted; a row of an earlier build,
+  which has the id alone, gets a new copy. A Lock press on the note seals the copy that the row names, where it is not
+  the person's, under a key of its own, as its text was meant to be locked, and the note the other device locked stays
+  as it is. A press that locked its note, or found it locked by another device, leaves no editor over its text: it ends
+  in the landing that shows the note locked in the list (`Session.showWritten`), whatever becomes of the read of the
+  list after it, and the note does not open by itself (App).
 - The text was typed into an open locked note, and the row holds another content than the edit was typed over: the note
   takes the typed text, sealed, on the base its row stands on, and a new note, dated by the row and waiting, holds what
   the row did: a locked conflict copy (Crypto) of a blob, a conflict copy of a text. The typed text is sealed under the
@@ -735,6 +773,15 @@ an edit does that meets another device's at a push (Push, the table):
   brings the note back. So is a note discarded on
   this device as empty and typed into since (left and selected again, its discard had its turn after): a tombstone of it
   holds the text again on the version it stands on.
+- The row holds a locked note of a form this build does not know (Crypto) and the text was typed into an open locked
+  note: the row stays as it is, as under a text typed into a plain note, and the typed text goes, sealed under the open
+  copy's key, into one locked conflict copy, which the row names. The note's open copy, which holds the text from
+  before, ends in the landing of that edit, though the sync that brought the row goes on: shown again, that text would
+  be typed on over what the conflict copy holds. The note stands locked from then on, as a note that another device
+  locked over a plain text does, and what was typed is opened and typed on in the conflict copy. A key that reached the
+  editor before it went is an edit of the same run, and goes into the same conflict copy, whose own open copy, where it
+  has one, ends with it and opens again with that key in it (`Session.takeEdit(of:intoTheCopy:beside:intoLock:in:)`).
+  Emptied, it is not written.
 - The edit left no text, and its row is gone, or was typed into plain and is locked: it brings nothing back and makes no
   copy, and a copy that holds what was typed before keeps it. The log says so. An open locked note that is emptied over
   another device's blob is an edit as any other: it takes the empty text, and the blob is the copy's.
@@ -745,9 +792,18 @@ Nothing of this is said on the screen.
 
 What is typed into an open locked note is stored in no plain note, in whatever order the writes come. Whether an edit
 was typed into a plain note or into an open locked one is known as it is typed, by what the editor was given
-(`EditedNote`): by its turn a sync may have locked the note and the session's password opened it, or closed the copy. A
-refused edit of a plain note is shown on over the lock of this device or another once the note opened, and by then it is
-an open locked note that is typed into.
+(`EditedNote`): by its turn a sync may have locked the note and the session's password opened it, or closed the copy.
+One thing is known only by the edit's turn: a Lock press of this device's that has sealed the plain note since makes it
+an edit of that locked note (`EditRun.isSealedHere`), as the words that an input method still composed are asked for by
+the very landing of the lock (Order). They are sealed under the lock's key, and what else the row holds by then, a text
+the press sealed that the editor did not show or a lock that came from another device after this one's, goes to a locked
+copy by the rule above; where that lock is of a form this build does not know, it is the words that go into a locked
+copy. The note stays closed with them: an open that began by itself over the other device's lock meanwhile ends there
+(`OpenEnd.lockedHere`). Where the press found the note locked by another device already, it sealed no note that these
+words were typed into, and they go into a plain copy as any typed over that lock. A refused edit of a plain note is
+shown on over the lock of this device or another once the note opened, and by then it is an open locked note that is
+typed into. The run of such edits has the open copy's key from then on (`EditRun.key`), and is a locked note's by that,
+whatever the store holds of it: also where what was typed went into a conflict copy.
 
 The editor shows the store's text once the list is read after the last edit (Order, above): a sync that replaces an
 open note's text (another device's edit) is followed by the editor, which shows the new text with the caret at its end;
@@ -758,53 +814,54 @@ the blob the open copy is of, then what each later write of this device's left, 
 edit, and a move to another password. So keys typed one after another, one after a refused one, one after the note's own
 push and one typed while this device's password change moves the note make no copy. A plain note's run ends once a read
 of the list gives its typing back; an open copy's lasts as long as the copy, and goes on over the note opened again
-where the editor still shows a refused edit, or one that waits. A note left while edits of it wait shows
+where the editor still shows a refused edit, or one that waits. A run of a plain note that went on so, and whose text
+then went into a conflict copy, ends with that read too: the open copy shows its own text again, and begins a run over
+it. A note left while edits of it wait shows
 them to one who comes back, and goes on from them. The Mac's editor keeps the text it shows while an input method
 composes in it: the words then come typed over that text, and a composing that ends with nothing typed gives way to the
-note's text. The content is what tells: a pull keeps the row's `revision`, and an answered push moves `base` alone.
-A row that holds the typed text already makes no copy. An empty note is discarded when it is left (the selection moves
-off it or clears, and is not on it again by the turn of that act) and each time the notes screen is entered, by the
-store's one rule (`discardEmptyNote`): it goes as any deleted note does (below), and a note with text or a locked one
-stays. A write the store refuses keeps the typed text on screen and says "Notes couldn't save
-this change. Your next change saves the note." — red, where the user is, no retry button: the next change writes the
-whole text again, and leaving the note drops it (the row too, once it is empty); an open locked note's refused write is
-the same: the copy stays open, the typing stays on screen. A read the store refuses keeps the list as it was and says
-"Notes couldn't load your notes. Notes will try again." The edit's stands under the open note; a refused create ("Notes
-couldn't create a note. Try again."), delete ("Notes couldn't delete the note. Try again.") or undo ("Notes couldn't
-undo the delete. Try again.") says it in the attention line instead, where it happened; a refused read stands under the
-open note, or in the attention line when none is open. A refused read that a later one overtook says nothing, as the
-later one says how the list stands. The kinds stand beside each other, and each ends with the next attempt of its own
-kind that lands (an edit's also when its note is left, an undo's also when its offer ends; a delete whose note is gone
-already, or that leaves it for another device's change, has landed too). The discard of an empty note is a kind of its
-own, which nobody pressed for: refused, it says the delete's sentence, until a discard lands or none of the notes it was
-refused of is there and empty. Only the sync trigger waits 2 s. Deleting a note whose `base` and `sent` are both empty
-removes the local row; any other becomes a tombstone (`deleted = 1`, no content), as a put that got no answer may have
-made the note on the server. A delete takes the content that the screen showed as it was pressed, and none that the
-screen did not show: the press keeps it by its digest, `deleteNote` is given what the store holds where that is it, and
-a row that holds another by its transaction stays as it is. The screen shows the row's, and the attention line (Status)
-says "This note was changed on another device. To delete it anyway, delete it again." The next delete is one of what is
-shown then, so a change that arrives between the two asks once more. A sync that brought the same content on other
-versions or with another edit time changed nothing. What this device wrote or sealed since the press is its own
-(`PressedDelete`), and what was typed here and is not written yet goes with the note. Where the note stays, an edit that
-the store refused gives way to its text, and the log says so, and one typed since the press goes on and ends the
-sentence. Of a note that is behind a lock the screen shows no text, and a sync or a Lock press can have put another one
-under that lock since the last one was shown, with the list's date alone as its sign. So the session keeps what the
-screen showed last of each such note, from the lock that hid it on (`shownBehindLock`, digests alone, as a text can be
-long), and a delete takes that alone, wherever it is pressed; it keeps it of a deleted note too, which another device's
-edit can bring back behind a lock. The record ends as the note's text is on the screen again. Where the screen says that
-another device locked or changed the note, by a prompt that comes with that lock, by the sentence of a Lock press or by
-that of a delete, the lock that it says it of is what was shown, and one that comes behind it is not. A note whose text
-the screen has not shown in this session has no record, and is deleted as the list has it. Another device's lock of the
-text that was shown last is the same note: the password that the session held at the press opens it to that text,
-between the act that found the lock and the one that deletes. What this device writes between the two is its own: a
-password change moves the lock, and an edit goes with the note that is deleted, or on with the one that stays, with no
-sentence. A lock that the password does not open is another content, as nothing here says what it holds. `deleteNote`
-deletes a living row alone and returns what it took, one value that `restore` alone takes: a delete of a row already
-deleted here (a tombstone waiting to upload) writes nothing, says nothing and offers no undo. The undo writes the
-content, the date, `base`, `sent` and `typed_copy` as they were, waiting as `edited`, where there is no row or a
-tombstone. Where the note is there again by then (another device's edit met the delete, and a pull brought it), that one
-stands, and what the delete took becomes a conflict copy, a locked one for a locked note, unless the note holds the
-same: the versions do not say whether it was made from the text that was deleted.
+note's text. The content is what tells, as an answered push moves `base` alone. A row that holds the typed text already
+makes no copy. An empty note is discarded when it is left (the selection moves off it or clears, and is not on it again
+by the turn of that act) and each time the notes screen is entered, by the store's one rule (`discardEmptyNote`): it
+goes as any deleted note does (below), and a note with text or a locked one stays. A write the store refuses keeps the
+typed text on screen and says "Notes couldn't save this change. Your next change saves the note." — red, where the user
+is, no retry button: the next change writes the whole text again, and leaving the note drops it (the row too, once it is
+empty); an open locked note's refused write is the same: the copy stays open, the typing stays on screen. A read the
+store refuses keeps the list as it was and says "Notes couldn't load your notes. Notes will try again." The edit's
+stands under the open note; a refused create ("Notes couldn't create a note. Try again."), delete ("Notes couldn't
+delete the note. Try again.") or undo ("Notes couldn't undo the delete. Try again.") says it in the attention line
+instead, where it happened; a refused read stands under the open note, or in the attention line when none is open. A
+refused read that a later one overtook says nothing, as the later one says how the list stands. The kinds stand beside
+each other, and each ends with the next attempt of its own kind that lands (an edit's also when its note is left, an
+undo's also when its offer ends; a delete whose note is gone already, or that leaves it for another device's change, has
+landed too). The discard of an empty note is a kind of its own, which nobody pressed for: refused, it says the delete's
+sentence, until a discard lands or none of the notes it was refused of is there and empty. Only the sync trigger waits 2
+s. Deleting a note whose `base` and `sent` are both empty removes the local row; any other becomes a tombstone (`deleted
+= 1`, no content), as a put that got no answer may have made the note on the server. A delete takes the content that the
+screen showed as it was pressed, and none that the screen did not show: the press keeps it by its digest, `deleteNote`
+is given what the store holds where that is it, and a row that holds another by its transaction stays as it is. The
+screen shows the row's, and the attention line (Status) says "This note was changed on another device. To delete it
+anyway, delete it again." The next delete is one of what is shown then, so a change that arrives between the two asks
+once more. A sync that brought the same content on other versions or with another edit time changed nothing. What this
+device wrote or sealed since the press is its own (`PressedDelete`), and what was typed here and is not written yet goes
+with the note. Where the note stays, an edit that the store refused gives way to its text, and the log says so, and one
+typed since the press goes on and ends the sentence. Of a note that is behind a lock the screen shows no text, and a
+sync or a Lock press can have put another one under that lock since the last one was shown, with the list's date alone
+as its sign. So the session keeps what the screen showed last of each such note, from the lock that hid it on
+(`shownBehindLock`, digests alone, as a text can be long), and a delete takes that alone, wherever it is pressed; it
+keeps it of a deleted note too, which another device's edit can bring back behind a lock. The record ends as the note's
+text is on the screen again. Where the screen says that another device locked or changed the note, by a prompt that
+comes with that lock, by the sentence of a Lock press or by that of a delete, the lock that it says it of is what was
+shown, and one that comes behind it is not. A note whose text the screen has not shown in this session has no record,
+and is deleted as the list has it. Another device's lock of the text that was shown last is the same note: the password
+that the session held at the press opens it to that text, between the act that found the lock and the one that deletes.
+What this device writes between the two is its own: a password change moves the lock, and an edit goes with the note
+that is deleted, or on with the one that stays, with no sentence. A lock that the password does not open is another
+content, as nothing here says what it holds. `deleteNote` deletes a living row alone and returns what it took, one value
+that `restore` alone takes: a delete of a row already deleted here (a tombstone waiting to upload) writes nothing, says
+nothing and offers no undo. The undo writes the content, the date, `base`, `sent` and `typed_copy` as they were, waiting
+as `edited`, where there is no row or a tombstone. Where the note is there again by then (another device's edit met the
+delete, and a pull brought it), that one stands, and what the delete took becomes a conflict copy, a locked one for a
+locked note, unless the note holds the same: the versions do not say whether it was made from the text that was deleted.
 
 **Guarded writes**: what an answer to a put makes of a note is written by `UPDATE … WHERE id = ? AND revision = ?`, with
 the `revision` read before the network call. If no row changes, the user edited meanwhile: skip the row; the next sync
@@ -868,6 +925,7 @@ version.
 | text | locked | The lock wins, so nothing replaces it on the server: take the row. The text becomes a conflict copy as in the second row, which goes up in the same sync. |
 | locked | text | The lock stays, on both, and waits. The server's text becomes a conflict copy, its title the first line of that text. |
 | locked | locked, another blob | The lock here stays, on both, and waits. The server's blob becomes a locked conflict copy (Crypto), dated by the row. |
+| locked | locked, in a form this build does not know | The server's lock wins, as over a text: take the row. The lock here becomes a locked conflict copy, which goes up in the same sync. |
 
 A save whose answer was lost is no longer known for this device's own once another device has typed on from it: the two
 meet as any two texts, the note goes on with the older one, and the newer one, made from it, is in the copy.
@@ -918,15 +976,16 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   new note." A delete has no text to shorten or to copy, and nobody finds its note in the list: both say "A deleted note
   couldn't sync.", and only where no note with a text or a lock was refused, before it or after it, as their sentences
   tell the person a way out and this one does not.
-- Network error (`connectionLostCodes` in URLSessionNotesAPI.swift: the device is offline, or the connection broke, while
-  it was being secured too): end the sync silent; nothing is lost, the next trigger retries — unless the server already refused
-  a note in this sync: the too-large or rejected message is shown even when the pull, or a later run of the sync, then
-  goes offline, since that note will not sync until the user acts. What a run was refused stands in the runs after it,
-  until the note's next put is answered otherwise or the note waits no more. 5xx or a bad response: end it with "Notes couldn't sync. The
-  server had a problem. Notes will try again.". A 404: "A server of another form" (Flows). A certificate not to trust
-  (`untrustedServerCodes`, beside the others): "Notes couldn't sync. The server's identity couldn't be verified. Notes will
-  try again." (red), as nobody is offline then and it ends only once somebody sees to it. A server that breaks every
-  connection as it is being secured shows no certificate, cannot be told from a line that breaks, and is silent.
+- Network error (`connectionLostCodes` in URLSessionNotesAPI.swift: the device is offline, or the connection broke,
+  while it was being secured too): end the sync silent; nothing is lost, the next trigger retries — unless the server
+  already refused a note in this sync: the too-large or rejected message is shown even when the pull, or a later run of
+  the sync, then goes offline, since that note will not sync until the user acts. What a run was refused stands in the
+  runs after it, until the note's next put is answered otherwise, or the note waits no more or is gone. 5xx or a bad
+  response: end it with "Notes couldn't sync. The server had a problem. Notes will try again.". A 404: "A server of
+  another form" (Flows). A certificate not to trust (`untrustedServerCodes`, beside the others): "Notes couldn't sync.
+  The server's identity couldn't be verified. Notes will try again." (red), as nobody is offline then and it ends only
+  once somebody sees to it. A server that breaks every connection as it is being secured shows no certificate, cannot be
+  told from a line that breaks, and is silent.
 - Anything else that ends a sync — the store failing on this device, a 400 or 413 outside a note's own upload — ends
   it with "Notes couldn't sync. Notes will try again." (secondary: the next sync tries the same again). The key reader
   throws the Keychain's failure alone (a typed throw), which ends it with its own sentence above.
@@ -939,9 +998,9 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   written, and the resume point never passes it.
 
 **Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then carried
-as a value; the pull is their only writer, and writes the three together. A file that has neither point nor epoch had no
+as a value; the pull is their only writer, and writes the three together. A file that has none of the three rows had no
 pull yet; one that lacks a row of the three beside another, or holds something else in one than a pull writes, is damaged:
-the pull does not begin, and the error names the row, what it held and how it is mended
+the pull does not begin, and the error names the row, the length of what it held and how it is mended
 (`LocalStoreError.damagedPullPoint`). Where the run's epoch is the stored one, the pull begins at `resume`. Where
 it is another, this is a full resync: the pull begins at 0, and remembers every id it returns (a walk of one page starts
 its id list afresh before it sweeps). `GET /v1/changes?since=…` until `more` is false; a page of another epoch than the
@@ -969,29 +1028,31 @@ offered: it would duplicate the automatic triggers and has no gesture on macOS.
 
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its words are
 the first of these that stands: the sentence of a note that a delete left (Editing; red, the answer to the last press,
-until the next delete, Undo or New Note is pressed, the note is typed into or gone, or another one is selected; its note
-stays in the list whatever the search says, and an open note has the sentence under it only as its own), that a password
-change failed whose form was closed by then, "The password change didn't finish." and why (red; until the next delete,
-Undo or New Note is pressed, another note is selected or the form is opened again; that the locked notes here wait to be
-moved, only until they are; on a server without this device's notes it stands behind that one's sentence in the same
-row, with its button, and has no why of its own where that is it), a sync failure's message (red where the user must act
-or the sync stopped, secondary where the next sync heals it), that of a server without this device's notes among them,
-red, with "Use This Server…" at the row's trailing edge (Flows), the store's refusal of a create, delete or undo, or of
-a read while no note is open (red; `Decisions.refusalSaidFirst` says which of several is said: a refused restore's
-sentence stands where "Note deleted." stood, ahead of any other, with the button and as long as it: until the next Undo
-or delete; then the newest of a create's and a delete's; a read's last), a kept commit's sentence (Crypto, Change
-Password; secondary: it lands with no action of the user's), the sentence naming the locked notes a password change left
-on the old password (red; it names each locked note in the list whose blob has the wrap of a left one: what is typed
-into it, a conflict copy of it and an undone delete keep the wrap, and a move to another password, here or on another
-device, makes another; so a delete, an undo and a pull change it with no action of their own; a change that fails leaves
-it, a relaunch and the move to another server end it, and it yields to every line above), "Notes changed the password."
-where the form of a change that left none was closed by then (secondary, and as long as the failed one's), and — for the
-five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo button sits at the row's
-trailing edge whatever the words: a sync message that stays up never takes a delete's five seconds back with it. On
-iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with the search field. On a
-compact width, where the open note covers the list, the same row stands under the open note while that shows no lock
-failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline device and a note
-waiting to sync show nothing; they resolve on their own.
+until the next delete, Undo or New Note is pressed, the note is typed into, left or gone, or another one is selected;
+its note stays in the list whatever the search says, and an open note has the sentence under it only as its own), that a
+password change failed whose form was closed by then, "The password change didn't finish." and why (red; until the next
+delete, Undo or New Note is pressed, another note is selected or the form is opened again; that the locked notes here
+wait to be moved, only until they are; on a server without this device's notes it stands behind that one's sentence in
+the same row, with its button, and has no why of its own where that is it), a sync failure's message (red where the user
+must act or the sync stopped, secondary where the next sync heals it), that of a server without this device's notes
+among them, red, with "Use This Server…" at the row's trailing edge (Flows), the store's refusal of a create, delete or
+undo, or of a read while no note is open (red; `Decisions.refusalSaidFirst` says which of several is said: a refused
+restore's sentence stands where "Note deleted." stood, ahead of any other, with the button and as long as it: until the
+next Undo or delete; then the newest of a create's and a delete's; a read's last), a kept commit's sentence (Crypto,
+Change Password; secondary: it lands with no action of the user's), the sentence naming the locked notes a password
+change left on the old password (red; it names each locked note in the list whose blob has the wrap of a left one: what
+is typed into it, a conflict copy of it and an undone delete keep the wrap; of a note in a form this build does not know
+the wrap is every byte, which its conflict copy and its undone delete have too, while what is typed into its editor goes
+into a conflict copy that has the wrap of the open copy it was typed into; and a move to another password, here or on
+another device, makes another; so a delete, an undo and a pull change it with no action of their own; a change that
+fails leaves it, a relaunch and the move to another server end it, and it yields to every line above), "Notes changed
+the password." where the form of a change that left none was closed by then (secondary, and as long as the failed
+one's), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo
+button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a delete's five
+seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with
+the search field. On a compact width, where the open note covers the list, the same row stands under the open note while
+that shows no lock failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline
+device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
@@ -1003,7 +1064,10 @@ waiting to sync show nothing; they resolve on their own.
   `project.yml`. A Debug build, and so every test, has `notes.example.com` from `app/project.yml`.
 - A local store that will not open shows one screen, "Can't Open Notes" over "Notes can't open its notes on this
   device. Restart the device, then try again. Notes that finished syncing are safe on the server.", with a "Try Again"
-  that opens the notes afresh; no loop — a store does not heal by itself.
+  that opens the notes afresh; no loop — a store does not heal by itself. The refused open leaves the store's files where
+  they are and makes no other in their place, and the log has OneSQLite's words whole. Where the file is empty, or gone,
+  and no log with bytes is beside it, the open is not refused: it makes a new store, as at the app's first start, and what
+  was never sent is not in it.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the File menu's Delete Note too, which
   no key presses (a key held down is sent over and over, each delete selects the next note, and Undo brings the last one
@@ -1067,11 +1131,11 @@ waiting to sync show nothing; they resolve on their own.
   another device locks the copy of what was typed into it here, where one stands plain (Editing), closes its sheet and
   says nothing: a refused edit's own sentence stands on under the note. Where it cannot lock that copy, a press under
   the session's password says "Another device locked this note first. What you typed here is in a conflicted copy that
-  isn't locked.". Two refusals keep their own answer there: a server without the notes (Flows), and a record that
-  refuses the session's password, which opens the lock sheet. The sheet stands with the failure's own sentence, and its
-  next try locks the copy; its Cancel after a failed try leaves the sentence of the copy under the note. A failed
-  press's sentence stands under its note until the selection leaves the note, the session ends or Lock is pressed again,
-  on this note or another.
+  isn't locked. To lock it, open the copy and press Lock.". Two refusals keep their own answer there: a server without
+  the notes (Flows), and a record that refuses the session's password, which opens the lock sheet. The sheet stands with
+  the failure's own sentence, and its next try locks the copy; its Cancel after a failed try leaves the sentence of the
+  copy under the note. A failed press's sentence stands under its note until the selection leaves the note, the session
+  ends or Lock is pressed again, on this note or another.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
   incorrect. Try again." and clear the field; a blob in a format this reader does not know says "This note was locked by
   a newer version of Notes. Update Notes on this device to open it." and keeps the typing. Opening is local crypto: no
@@ -1090,13 +1154,21 @@ waiting to sync show nothing; they resolve on their own.
   password is stale: a keyring that refuses it drops the session's password and, while the prompt still says the
   sentence above, turns it to "Your password was changed on another device. Enter that password to continue."; any other
   answer changes nothing. A refusal is told as another device's change, here and at a seal, and drops the session's
-  password, here, at a seal and at an open under a typed password, but where it is this device's own: the session holds
-  another password by then, or a change was sent whose answer is still to come, which then says who was first. A refusal
-  of the session's password by the keyring on a seal is never a typing mistake either: it says the
-  changed-on-another-device sentence, and a Lock press refused that way opens the lock sheet with the sentence and its
-  field while its note is still selected; with the selection moved, the sentence stands as the press's line for its
-  note. A wrong password typed into the lock sheet refuses the typed one alone: the field is emptied and a password the
-  session already holds stays.
+  password, here, at a seal and at an open under a typed password, but where it may be this device's own: the session
+  holds another password by then, or a change of this device's that was sent has no answer yet as the refusal comes to
+  its turn. The press or the open then ends with no word of another device, and all three wait for that change's end
+  (`landTheRecordsRefusal`). One that the record took leaves the password it gave, the refused one again too. One that
+  another device was before drops the session's password and says so, under the prompt and as the press's line. One that
+  ended with no word of who was first (its answer was lost, and the read of the record behind it failed or found a
+  record that the new password does not open) drops the refused password, as the record refuses it, and names no device:
+  with the read failed too, this device's own change may be what stands there. The prompt keeps "This note wasn't locked
+  with your current password. Enter the password it was locked with.", and the press "Notes couldn't lock the note. Try
+  again." So it is for a refusal of that password later in the session, until an open's look or a Lock press finds that
+  the record opens under it once more (`Session.changeInDoubt`). A refusal of the session's password by the keyring on a
+  seal is never a typing mistake either: it says the changed-on-another-device sentence, and a Lock press refused that
+  way opens the lock sheet with the sentence and its field while its note is still selected; with the selection moved,
+  the sentence stands as the press's line for its note. A wrong password typed into the lock sheet refuses the typed one
+  alone: the field is emptied and a password the session already holds stays.
 - The editor's first line and the Preview's start at one top and left edge, in the same body font: neither view
   keeps an inset of its own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
@@ -1152,13 +1224,12 @@ waiting to sync show nothing; they resolve on their own.
 
 ## Stages
 
-Each stage ends with its gate passing, then a commit. Stage 2 runs on boss, 3–6 on the mini.
+Each stage ends with its gate passing, then a commit. Stage 1 is gated on a worker, 2 is done on boss with the file that a
+worker built, 3–6 are gated on the mini.
 
-The gate is `one-gate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
-(`.github/workflows/gate.yml`), macOS's on the mini, by its `one-gate test-main`. By hand it is run
-once before an app release, and on boss before a deploy (2. Deploy, step 4), also of a commit that has passed on both
-systems, as that run alone keeps the file that is installed. Nobody else runs the whole suite: a builder runs
-`one-gate test`, every check and the test steps whose files changed. A format, build or rule
+The gate is `one-gate test --all`, the whole suite once for every change ready; where and when it runs, and what a builder
+runs instead, is in AGENTS.md, "Gates". A deploy has a run of its own (2. Deploy, step 4), also of a commit that has
+passed on both systems, as the file that is installed is kept where that run was. A format, build or rule
 check that fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows
 every failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree,
 and a change whose tree is recorded is merged on that record.
@@ -1167,7 +1238,7 @@ and a change whose tree is recorded is merged on that record.
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
-   `one-gate test` on boss.
+   `on-worker one-gate test`.
 2. **Deploy**. Before the server is deployed the app's half of the Server contract is in the app, every device has that
    app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it. Each
    put of it is a 400, as it sends no `epoch`: it can neither set a password nor send a note, and it would go on trying.
@@ -1179,47 +1250,64 @@ and a change whose tree is recorded is merged on that record.
       names the dataset: mounted later, it would cover the folder and the database made below, and the next start would
       find none.
    2. The folder of the database: `sudo install -d -o newlix /srv/db/notes`.
-   3. `notes.service`, a unit (`User = newlix`), is put into dotfiles `debian/boss/services/system/`, and a block for the
+   3. `notes.service`, a unit (`User = newlix`) that leaves the standard output and the standard error both to the
+      journal and names no file for either, is put into dotfiles `debian/boss/services/system/`, and a block for the
       host of `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
-      folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit is
-      enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
+      folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit
+      is enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
       - `systemctl is-enabled notes` prints `enabled`;
       - `systemctl is-active notes` prints `inactive`. Where it prints anything else, as `failed`, or `activating` between
         two tries of a unit with a `Restart=`, something started it before its time, which did no harm:
         `sudo systemctl stop notes`, then `sudo systemctl reset-failed notes`, and it prints `inactive`;
       - `curl -sS -o /dev/null -w '%{http_code}\n' https://notes.example.com/healthz`, with the real host in its place, prints
         `502`: Caddy has read the block, and no server is behind it yet.
-   4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted: `one-gate test
-      --all`. It keeps the file that steps 5 and 6 take, for that commit and on this machine alone, so the checkout stays at
-      that commit until step 6 is done, and a pass of GitHub's or of another machine's does not do.
+   4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted:
+      `on-worker --on worker1 one-gate test --all`. It keeps the file that steps 5 and 6 take, for that commit and on that
+      worker alone, so the checkout stays at that commit until step 6 is done, both steps name the same worker, and a pass
+      of GitHub's or of another machine's does not do. worker2 does as well, named in all three.
    5. In the same checkout the database is made, with the file that step 6 installs, as no start makes one:
-      `(folder=; trap 'rm -rf "$folder"' EXIT; trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database)`.
+      `(folder=; trap 'rm -rf "$folder"' EXIT; trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && scripts/fetch-release.sh worker1 "$folder" && "$folder/notes" make-new-database)`.
       It ends with status 0 once the database is made. After any other status something may be at its path all the same, as
       where an interrupt came late or the disk was full once the file was opened. Once what the lines above name is
       mended, the line is run again: where nothing is there it makes the database, and where something is, it changes
       nothing, and says so and what to do with it. The temporary folder is gone however the line ends, but by a SIGKILL
       or a SIGQUIT.
-   6. In the same checkout: `scripts/deploy.sh`. Its last line says that the commit is deployed, or at which step it failed.
+   6. In the same checkout: `scripts/deploy.sh worker1`. Its last line says that the commit is deployed, or at which step
+      it failed.
    7. Gate: from the mini, `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
       `systemctl is-active notes` on boss prints `active`.
 
-   A later deploy is steps 4 and 6 alone. A start that finds no database says so and ends (Schema). The database is then
-   looked for, and once found it is put in place as one that goes back is, below; `make-new-database` is no way out of that.
+   A later deploy is steps 4 and 6 alone. A start whose database is refused says why and ends (Schema). Its line is read
+   whole, and the steps it links to are taken in their order before anything is started again, ended or moved;
+   `make-new-database` is no way out of that: it is run only where no database of notes was ever at the path, or where the
+   steps linked, taken to their end, say to make a new, empty one.
 
    What is deployed is the very file that the gate tested: the step `release` of `one-gate.json` builds it, a static binary
-   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. `scripts/deploy.sh`
-   takes it with `one-gate shipped`, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the
-   server does not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had
-   it removed).
+   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. The build names no
+   processor, so it is for any x86-64 one: a worker's is Intel's, boss's is AMD's. `scripts/fetch-release.sh` has
+   `one-gate shipped` give the file on the worker, brings it to boss and compares its sha256 on both. `scripts/deploy.sh`
+   takes it by that script, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the server does
+   not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had it
+   removed).
 
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
    Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
    to the other is as the machines allow by then.
-   1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal` and `notes.db-shm`, those
-      that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has: SQLite finds a `-wal` by its
-      database's name alone, and leaves it out without a word where the names part. The new folder is outside
-      `/srv/db/notes`: inside it, under a name that begins with `notes.db`, it would end step 3's `sha256sum notes.db*` with
-      an error on a good copy.
+
+   The steps are for a database that is where it belongs, sound, and to be replaced, as after a deletion by mistake. Where
+   its file or its log is gone, moved, emptied or damaged, a server that still runs may be the only place that has the last
+   saves: it is not stopped, and nothing is moved, before the steps of OneSQLite's README for the case are taken
+   (https://github.com/at-least/one-sqlite#a-log-without-its-database, and those that a refused start's line links to). They
+   say when a copy goes back and what of the lost database is kept; steps 2 to 5 here say how it is copied and what is done
+   after. The server's answers do not tell that all is well, and `/healthz` is `ok` in each of these cases:
+   - The file is gone or moved, or the log is gone or emptied: reads and saves are answered with 200 as before.
+   - The file is emptied: a read or a save that needs a page of the file is a 500. One whose pages are all in the log or in
+     the server's memory still is a 200, so a save can be confirmed while the reads are refused.
+   1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal`, `notes.db-shm` and
+      `notes.db-journal`, those that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has:
+      SQLite finds a `-wal` by its database's name alone, and leaves it out without a word where the names part. The new
+      folder is outside `/srv/db/notes`: inside it, under a name that begins with `notes.db`, it would end step 3's
+      `sha256sum notes.db*` with an error on a good copy.
    2. On the NAS, in the snapshot's folder of the database, `sha256sum notes.db*` is run, and every file it names is
       copied into `/srv/db/notes` on boss: the last saves may be in the `-wal` alone. The copies belong to `newlix` and
       can be written by them, as the files of a snapshot may not be: the server refuses a database it cannot write.
@@ -1260,10 +1348,10 @@ and a change whose tree is recorded is merged on that record.
 4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. The fake `NotesAPI` that applies the
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
    `NotesCore/Tests/NotesSyncAcceptanceTests`, unit tests in `NotesCore/Tests/NotesSyncTests`. End-to-end test
-   (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
-   `notes-rehearsal` of its own checkout on boss over ssh, starts it (a port the system picks, a database in its own
-   directory) and runs two `Sync` instances with separate stores against it. The server is ended there as well, its
-   database copied, served and written on, put back and served again, and the two devices go on.
+   (`NOTES_E2E=worker1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
+   `notes-rehearsal` of its own checkout over ssh on the machine named so, starts it (a port the system picks, a database
+   in its own directory) and runs two `Sync` instances with separate stores against it. The server is ended there as
+   well, its database copied, served and written on, put back and served again, and the two devices go on.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
    Unit tests in `app/NotesTests`, those of what the Mac's code alone does in `app/NotesMacTests`, UI tests in
@@ -1292,7 +1380,9 @@ and a change whose tree is recorded is merged on that record.
 
 ## Records
 
-What is kept, and the query that reads it:
+What is kept, and the query that reads it. The server's log is the journal alone, that of the unit `notes`: it writes to
+its two standard streams and to no file. How long the journal keeps a line, by time and by size, is a setting of boss's, in
+dotfiles.
 
 - Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the
   `notes` unit's journal: method, path, status, duration in ms, the client's address (caddy's `X-Forwarded-For`), and
@@ -1308,11 +1398,12 @@ What is kept, and the query that reads it:
   `ssh boss journalctl -u notes --since -7d`
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
-- A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had
-  not come whole its request's own line, a 400. `CancellationError()` after `write note:`, `write keyring:`,
-  `read changes:` or `read keyring:`, with its request's 500, is what had not begun by then: no fault of the store. A save
-  that had begun runs to its end, and its request's line comes after that time with what came of it, mostly a 200, though
-  its client never got the answer. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
+- A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that
+  had not come whole its request's own line, a 400. `CancellationError()` after `write note:`, `write keyring:`,
+  `read changes:` or `read keyring:`, with its request's 500, is what still waited by then, for another save or for a
+  lock: it was not made, and is no fault of the store. A save that had the lock runs to its end, and its request's line
+  comes after that time with what came of it, mostly a 200, though its client never got the answer.
+  `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
 - Starts and stops: a start logs `opened the database at`, with the path, how many living notes it holds and whether it has
   a keyring, then `epoch <epoch> listening on`, by which the rows' `versions` and the line of a refused put tell which start
   saved a text. A start that failed has `serve:` with the reason, after the `opened the database at` line where it came that
@@ -1323,11 +1414,10 @@ What is kept, and the query that reads it:
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,save_number,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh boss "journalctl -u notes -g 'built from'"`).
-- Gate passes: the full run on each system (Linux's on GitHub's machine, by `.github/workflows/gate.yml`; macOS's on the
-  mini, by its `one-gate test-main`) writes a git note of its pass on the commit and pushes it (`refs/notes/gate/linux`
-  and `refs/notes/gate/macos`). `one-gate passed [<commit>]` refuses until both are there. A run that failed on GitHub
-  writes `refs/notes/gate-failed` instead, with the run's address and the end of what it printed: `gh run list --workflow
-  gate`.
+- Gate passes: the full run on each system (AGENTS.md, "Gates") writes a git note of its pass on the commit and pushes it
+  (`refs/notes/gate/linux` and `refs/notes/gate/macos`). `one-gate passed [<commit>]` refuses until both are there. A run
+  that failed on GitHub writes `refs/notes/gate-failed` instead, with the run's address and the end of what it printed:
+  `gh run list --workflow gate`.
 - The iOS test runs' output: of a run that failed, what xcodebuild printed and the run's `.xcresult`, its screenshots
   with it, in `~/.cache/one-gate/failures` on the mini, for some days. The tests that took longest in the newest whole
   run: `one-gate times`. The gate takes the app's stacks (`sample`) when it ends a run that printed nothing for ten
@@ -1342,28 +1432,34 @@ What is kept, and the query that reads it:
   - In the app and NotesCore a line, and what the program says as it stops itself, is a `LogLine`
     (`app/NotesCore/Sources/NotesLog/LogLine.swift`), which `Log` and `stopTheProgram` take. It takes the program's own
     words and the values that its overloads of `appendInterpolation` name, and no `String` and no `Data` by itself: so
-    the types keep such a secret out where a value is written into a line. What they do not keep is what the words say
-    that a line takes whole: those of an overload that is given a text (`id:`, `epoch:`), and those of an error whose
-    type is an `ErrorForTheLog`. That these hold no secret is kept by whoever writes or changes the overload or the
-    error, with the comment beside it or beside the conformance. Any other error is in a line by its type, domain and
-    code alone.
-  - In the app's shipped code a type of its own or of NotesCore's that holds a password or a note's text or title
-    itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
+    the types keep such a secret out where a value is written into a line. An error whose type is an `ErrorForTheLog`
+    gives its own line, a `LogLine` as any other (`lineInTheLog`), so a text that it carries does not come into one by
+    itself; any other error is in a line by its type, domain and code alone. What the types do not keep is what an
+    overload shows that is given a text: `id:`, `epoch:` and `kdf:` show one of their form and of any other its length,
+    `lengthOf:` the length alone, `textOfTheServer:` the first characters of a text that the server sent, which is sent
+    no password and nothing unsealed, and OneSQLite's errors are quoted by the package's own words. That these hold no
+    secret is kept by whoever writes, changes or calls the overload, with the comment beside it
+    (`LogLineTests`: of a value that a row held, OneSQLite's words name the kind).
+  - In the app's shipped code a type of its own or of NotesCore's that holds a password, a note's text or title, or a
+    blob itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
     type's name and nothing that it holds. The views and the editor are not: they hold what is typed and shown as a
     `String`, and a password is a `Password`, which is `NotShown`, from where it leaves the field it was typed into. A
     type that holds a key is `NotShown`, or holds it as CryptoKit's `SymmetricKey`, which shows nothing of the key
-    (`NotShownTests`). The fake server of the Debug builds holds a test's texts in a type that is not `NotShown`. Nor
-    is every type that holds a blob (`NoteContent`, `PutNoteBody` and `PutKeyringBody` are not): what keeps a blob out
-    of a line is `LogLine` alone.
+    (`NotShownTests`). That a type which holds one of these is `NotShown` is kept by whoever writes it: nothing refuses
+    one that is not. In the Debug builds the fake server's state is, and `ServerStandIn`, which has the rows in it, is
+    not.
   - Two checks of `one-gate.json` read those sources. `the-log-takes-log-lines-alone` refuses the ways to a log, a
-    print or a stop that its pattern names, and sees no other: not `syslog`, a write to a `FileHandle` made of a
-    descriptor, an `NSException`, or `print` handed on as a function, nor what Swift itself says as it stops the app.
-    `what-a-log-line-takes-is-listed` refuses a new overload, and a new `ErrorForTheLog`, outside the files it names.
+    print or a stop that its pattern names: the system's logs, signposts and `syslog`, what writes to the standard
+    output or error, by a descriptor's number too, `print` and `dump`, handed on as a function too, the stops, an
+    `NSException` that the source makes, and `Dictionary(uniqueKeysWithValues:)`, whose stop names the key. It sees no
+    other: not a write to a descriptor that a variable holds, nor what Swift or a framework says by itself as it stops
+    the app.
+    `what-a-log-line-takes-is-listed` refuses a new overload outside the files it names.
   - The server is sent notes and keys sealed alone, and no password. Of a request's body its lines hold the names, the
     numbers and the epochs that a refusal names, and, where a body is refused for more than ASCII, the place of the one
     byte or `\u` escape that was found, and the byte's value (`refusalOfMoreThanASCII`). Its check,
-    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error; it does
-    not see a value written into a line by itself, as `\(put)`.
+    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error nor an
+    error's type; it does not see a value written into a line by itself, as `\(put)`.
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync run (its
   end with the cause: which keyring a server without this device's notes has, the API error with its HTTP status, an
   answer that the contract rules out with the versions or the points that show it, a server started since the run read
@@ -1377,6 +1473,9 @@ What is kept, and the query that reads it:
   another device and the copy it locked, if any, or that it did not lock the copy (the failures of a lock themselves go
   to `session`), and each call that did not take the removed texts out of the store's files, with what held them.
   `keychain`: a failed read or write with its OSStatus.
+  The system cuts a line that is longer than about a thousand bytes (a line of 1,349 bytes came back with 1,020, measured
+  2026-12-26 on macOS 27.3), so the app writes such a line in parts, each of which says which of how many it is
+  (`LogLine.mostBytesOfAPart`).
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
   device connected).
 

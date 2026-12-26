@@ -13,10 +13,10 @@ import Testing
       // What decides whether the next program starts ends the test here
       try #require(refused.status == 1)
       #expect(refused.lines.count == 1, "\(refused.log)")
-      try #require(refused.log.contains(" serve: no database is at \(path): "), "\(refused.log)")
+      try #require(refused.log.contains(" serve: no file is at `\(path)`"), "\(refused.log)")
       try #require(!FileManager.default.fileExists(atPath: path))
       #expect(
-        refused.log.contains(" `notes make-new-database --trial \(path)` makes one"),
+        refused.log.contains(" `notes make-new-database --trial \(path)` is what makes one"),
         "\(refused.log)")
 
       let make = ["make-new-database", "--trial", path]
@@ -30,7 +30,8 @@ import Testing
       #expect(again.status == 1)
       #expect(again.lines.count == 1, "\(again.log)")
       #expect(
-        again.log.contains(" make-new-database: something is at \(path) already, "), "\(again.log)")
+        again.log.contains(" make-new-database: something is at `\(path)` already, "),
+        "\(again.log)")
       try #require(try Data(contentsOf: URL(fileURLWithPath: path)) == new)
 
       try await ServerProgram.run(database: path) { program async throws in
@@ -129,6 +130,8 @@ extension ServerAcceptance {
   @Test(
     arguments: [
       ([], "no word"), (["/no-such-folder/a.db", "--host"], "\"/no-such-folder/a.db\" \"--host\""),
+      // Taken for a path, it would be in a folder that is not there, so that no file is left where the tests run
+      (["--no-such-folder/a.db"], "\"--no-such-folder/a.db\""),
     ])
   func theRehearsalsProgramSaysTheWordsItWasGivenAndCannotTake(words: [String], said: String)
     async throws

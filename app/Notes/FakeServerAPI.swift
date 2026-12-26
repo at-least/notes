@@ -12,7 +12,7 @@ import NotesSync
     private var changesPageSize = ServerStandIn.pageSize
 
     /// The file: the server's fields, and beside them what a UI test's rewrite asks for, which the real server has not.
-    private struct State: Codable {
+    struct State: Codable, NotShown {
       var server = ServerStandIn()
       var holdKeyringRead = false
       var holdKeyringPut = false
@@ -24,7 +24,7 @@ import NotesSync
       /// pull, sealed under this app's master key, as a file that a test writes cannot hold it.
       var locks: [String: Lock] = [:]
 
-      struct Lock: Codable {
+      struct Lock: Codable, NotShown {
         let bytes: Data
         let updatedAt: Int
       }

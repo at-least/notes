@@ -24,9 +24,9 @@ packages:
   NotesCore:
     path: NotesCore
   # The same release NotesCore's manifest names: the unit tests reach the store's file through it from outside.
-  OneSQLite:
-    url: https://github.com/at-least/OneSQLite.git
-    exactVersion: 0.16.0
+  one-sqlite:
+    url: https://github.com/at-least/one-sqlite.git
+    exactVersion: 0.26.1
 targets:
   # xcodegen's platform-list split left the iOS target on iphoneos only, and a simulator destination then demanded a provisioning profile.
   Notes_iOS:
@@ -129,11 +129,13 @@ targets:
     sources:
       - NotesTests
       # The bundle links no NotesSyncTestSupport: that would put a second NotesSync beside the app's.
+      - NotesCore/Tests/NotesSyncTestSupport/PasswordLiteral.swift
       - NotesCore/Tests/NotesSyncTestSupport/ShownInTests.swift
       - NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift
     dependencies:
       - target: Notes_iOS
-      - package: OneSQLite
+      - package: one-sqlite
+        product: OneSQLite
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.newlix.notes.unittests

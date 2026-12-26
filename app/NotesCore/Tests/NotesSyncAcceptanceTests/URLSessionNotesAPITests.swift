@@ -1,5 +1,6 @@
 import Foundation
 import NotesAPI
+import NotesLog
 import NotesSyncTestSupport
 import Synchronization
 import Testing
@@ -325,7 +326,9 @@ struct URLSessionNotesAPITests {
   func anEpochOfAnotherFormIsRefusedByItsField(epoch: String) async throws {
     let written = epoch.replacing("\n", with: #"\n"#)
     let refusal = NotesAPIError.refusedAnswer(
-      .field("epoch", found: "\"\(epoch)\"", wanted: "an epoch, 1 to 32 characters of a-z and 0-9"))
+      .field(
+        "epoch", found: "\(textOfTheServer: epoch)",
+        wanted: "an epoch, 1 to 32 characters of a-z and 0-9"))
     stub.answer = (200, Data(#"{"epoch":"\#(written)","keyring":null}"#.utf8))
     await #expect(throws: refusal) { try await stub.api().keyring() }
     stub.answer = (200, Data(#"{"epoch":"\#(written)","notes":[],"next":0,"more":false}"#.utf8))
@@ -342,8 +345,10 @@ struct URLSessionNotesAPITests {
     "0b79ec5001111-4fbd-8654-4566a6b1a111", "0b79ec50-1111-4fbd-8654-4566a6b1a11g",
   ])
   func aRowWhoseIDIsNoLowercaseUUIDIsRefusedByItsPlace(id: String) async throws {
-    func refusal(_ field: String) -> NotesAPIError {
-      .refusedAnswer(.field(field, found: "\"\(id)\"", wanted: "a note's id, a lowercase UUID"))
+    func refusal(_ field: LogLine) -> NotesAPIError {
+      .refusedAnswer(
+        .field(
+          field, found: "\(textOfTheServer: id)", wanted: "a note's id, a lowercase UUID"))
     }
     let (right, wrong) = (row(), row(id: id))
     stub.answer = (200, page(of: right, wrong))
@@ -353,18 +358,19 @@ struct URLSessionNotesAPITests {
   }
 
   @Test func versionsOfAnotherFormAreRefusedByTheNameOrTheNumberAtFault() async throws {
-    let (epoch, number) = ("an epoch, 1 to 32 characters of a-z and 0-9", "a whole number from 1")
-    let cases: [(versions: String, field: String, found: String, wanted: String)] = [
+    let epoch: LogLine = "an epoch, 1 to 32 characters of a-z and 0-9"
+    let number: LogLine = "a whole number from 1"
+    let cases: [(versions: String, field: LogLine, found: LogLine, wanted: LogLine)] = [
       (#"{"e1":1,"E2":3}"#, "versions, a name in it,", #""E2""#, epoch),
       (#"{"":3}"#, "versions, a name in it,", #""""#, epoch),
-      (#"{"e1":1,"e2":0}"#, "versions.e2", "0", number),
-      (#"{"e2":-7}"#, "versions.e2", "-7", number),
-      (#"{"e2":"3"}"#, "versions.e2", "no whole number", number),
-      (#"{"e2":9223372036854775808}"#, "versions.e2", "no whole number", number),
+      (#"{"e1":1,"e2":0}"#, #"versions."e2""#, "0", number),
+      (#"{"e2":-7}"#, #"versions."e2""#, "-7", number),
+      (#"{"e2":"3"}"#, #"versions."e2""#, "no whole number", number),
+      (#"{"e2":9223372036854775808}"#, #"versions."e2""#, "no whole number", number),
     ]
     for (versions, field, found, wanted) in cases {
-      func refusal(_ place: String) -> NotesAPIError {
-        .refusedAnswer(.field(place + field, found: found, wanted: wanted))
+      func refusal(_ place: LogLine) -> NotesAPIError {
+        .refusedAnswer(.field("\(place)\(field)", found: found, wanted: wanted))
       }
       stub.answer = (200, page(of: row(versions: versions)))
       await #expect(throws: refusal("notes[0]."), "\(versions)") {
@@ -382,10 +388,10 @@ struct URLSessionNotesAPITests {
   func aNameOfAMebibyteOfAccentsIsRefusedBeforeAnythingHashesIt(marks: String) async throws {
     let name = String(repeating: marks, count: (1 << 20) / 4)
     let shown = marks == #"\u0301\u0316"# ? marks : "<CC><81><CC><96>"
-    let held = String(String(repeating: shown, count: 10).prefix(40))
+    let held = String(repeating: shown, count: 10)
     let refusal = NotesAPIError.refusedAnswer(
       .field(
-        "notes[0].versions, a name in it,", found: "\"\(held)\" and more",
+        "notes[0].versions, a name in it,", found: "\(textOfTheServer: held)",
         wanted: "an epoch, 1 to 32 characters of a-z and 0-9"))
     stub.answer = (200, page(of: row(versions: #"{"\#(name)":1}"#)))
     await #expect(throws: refusal) { try await stub.api().changes(since: 0) }
@@ -613,14 +619,10 @@ struct Stub {
     byHost.withLock { $0[host] }
   }
 
-  /// The answers for a request, which is then among those its test finds.
-  static func answers(to request: URLRequest) -> Answers? {
-    guard let host = request.url?.host() else { return nil }
+  /// Has `request` be among those that the test of `host` finds. A host that no test has given an answer keeps none.
+  static func record(_ request: URLRequest, sentTo host: String) {
     let sent = request.readingItsBodyStream()
-    return byHost.withLock {
-      $0[host]?.requests.append(sent)
-      return $0[host]
-    }
+    byHost.withLock { $0[host]?.requests.append(sent) }
   }
 
   var requests: [URLRequest] { Self.answers(forHost: host)?.requests ?? [] }
@@ -670,9 +672,9 @@ final class StubURLProtocol: URLProtocol {
 
   override func startLoading() {
     // `Stub.api()` gives no client before its test gave an answer
-    guard let url = request.url, let answers = Stub.answers(to: request) else {
-      return fail(DidNot("no stub has the host of \(request)"))
-    }
+    guard let url = request.url, let host = url.host(), let answers = Stub.answers(forHost: host)
+    else { return fail(DidNot("no stub has the host of \(request)")) }
+    Stub.record(request, sentTo: host)
     if let failure = answers.failure { return fail(failure) }
     if let raw = answers.rawResponse { return finish(raw, answers.rawBody) }
     guard let (status, body) = answers.answer,

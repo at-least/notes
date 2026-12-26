@@ -20,11 +20,17 @@ public enum OtherServer: Equatable, Sendable {
   case anotherKeyring
 }
 
-public enum KeychainReadFailure: Error {
+public enum KeychainReadFailure: ErrorForTheLog {
   case unreadable
+
+  public var lineInTheLog: LogLine {
+    switch self {
+    case .unreadable: "the Keychain was not read"
+    }
+  }
 }
 
-enum SyncEnd: Error, Equatable {
+enum SyncEnd: ErrorForTheLog, Equatable {
   case offline
   case serverProblem
   case cantSync
@@ -39,6 +45,25 @@ enum SyncEnd: Error, Equatable {
   /// The server was started since this run read its keyring, on another database it may be: what the run looked at says
   /// nothing of what the server has now.
   case serverStartedAgain
+
+  var lineInTheLog: LogLine {
+    switch self {
+    case .offline: "offline"
+    case .serverProblem: "serverProblem"
+    case .cantSync: "cantSync"
+    case .noKeyOnDevice: "noKeyOnDevice"
+    case .serverWithoutTheNotes(.noKeyring): "serverWithoutTheNotes: it has no keyring"
+    case .serverWithoutTheNotes(.anotherKeyring):
+      "serverWithoutTheNotes: its keyring is of another key"
+    case .keychainUnreadable: "keychainUnreadable"
+    case .keyringUnusable(let why): "keyringUnusable: \(why)"
+    case .undecryptable(let id, let versions, let editedAt):
+      "undecryptable: note \(id: id) on versions \(versions), edited at \(editedAt)"
+    case .otherForm: "otherForm"
+    case .untrustedServer: "untrustedServer"
+    case .serverStartedAgain: "serverStartedAgain"
+    }
+  }
 
   init(_ error: NotesAPIError) {
     switch error {
@@ -67,15 +92,13 @@ enum RefusedNote: Equatable, NotShown {
   case titled(String, lineGoesOn: Bool = false)
   case locked(editedAt: Int)
 
-  /// Nil for a deleted note: it has neither here, and nobody finds it in the list.
-  init?(_ note: StoredNote) {
-    switch note.body {
-    case .living(.locked): self = .locked(editedAt: note.updatedAt)
-    case .living(.text(let text)):
+  init(_ note: Note) {
+    switch note.content {
+    case .locked: self = .locked(editedAt: note.updatedAt)
+    case .text(let text):
       let (title, lineGoesOn) = Note.beginningOfTitle(
         of: text, readingOfItsLine: Self.mostReadOfALine)
       self = .titled(title, lineGoesOn: lineGoesOn)
-    case .deleted: return nil
     }
   }
 }
@@ -85,19 +108,41 @@ enum RefusedNote: Equatable, NotShown {
 /// where no text was refused, as its sentence tells the person no way out, and it is still there to be said once the
 /// server took the text.
 struct Refusals: Equatable {
-  struct Refused: Equatable {
+  /// A note that is there, with the name its sentence has for it.
+  struct Living: Equatable {
     let id: String
-    /// Nil for a deleted note.
-    let name: RefusedNote?
+    let name: RefusedNote
   }
 
-  private(set) var tooLarge: Refused?
-  private(set) var rejected: Refused?
-  /// Refused for either cause, which its one sentence does not tell apart.
-  private(set) var deleted: Refused?
+  enum Refused: Equatable {
+    case living(Living)
+    /// It has no name: nobody finds it in the list.
+    case deleted(id: String)
 
-  init(tooLarge: Refused? = nil, rejected: Refused? = nil, deleted: Refused? = nil) {
-    (self.tooLarge, self.rejected, self.deleted) = (tooLarge, rejected, deleted)
+    init(_ stored: StoredNote) {
+      self =
+        if let note = stored.note {
+          .living(Living(id: note.id, name: RefusedNote(note)))
+        } else {
+          .deleted(id: stored.id)
+        }
+    }
+
+    var id: String {
+      switch self {
+      case .living(let note): note.id
+      case .deleted(let id): id
+      }
+    }
+  }
+
+  private(set) var tooLarge: Living?
+  private(set) var rejected: Living?
+  /// The id of one refused for either cause, which its one sentence does not tell apart.
+  private(set) var deletedID: String?
+
+  init(tooLarge: Living? = nil, rejected: Living? = nil, deletedID: String? = nil) {
+    (self.tooLarge, self.rejected, self.deletedID) = (tooLarge, rejected, deletedID)
   }
 
   /// Nil for an error that is not of the note alone.
@@ -105,15 +150,15 @@ struct Refusals: Equatable {
     // An earlier run may have been refused the same note, for the other cause it may be
     var refused = self
     refused.forget(note.id)
-    switch error {
-    case .tooLarge where note.name != nil:
-      refused.tooLarge = refused.tooLarge ?? note
-    case .badRequest where note.name != nil:
-      refused.rejected = refused.rejected ?? note
-    case .tooLarge, .badRequest:
-      refused.deleted = refused.deleted ?? note
-    case .network, .serverError, .badResponse, .refusedAnswer, .untrustedServer, .otherForm,
-      .cancelled:
+    switch (error, note) {
+    case (.tooLarge, .living(let living)):
+      refused.tooLarge = refused.tooLarge ?? living
+    case (.badRequest, .living(let living)):
+      refused.rejected = refused.rejected ?? living
+    case (.tooLarge, .deleted(let id)), (.badRequest, .deleted(let id)):
+      refused.deletedID = refused.deletedID ?? id
+    case (.network, _), (.serverError, _), (.badResponse, _), (.refusedAnswer, _),
+      (.untrustedServer, _), (.otherForm, _), (.cancelled, _):
       return nil
     }
     return refused
@@ -123,13 +168,14 @@ struct Refusals: Equatable {
   mutating func forget(_ id: String) {
     if tooLarge?.id == id { tooLarge = nil }
     if rejected?.id == id { rejected = nil }
-    if deleted?.id == id { deleted = nil }
+    if deletedID == id { deletedID = nil }
   }
 
   /// A note that waits no more has nothing that is refused.
   mutating func keep(only waiting: [String]) {
-    for note in [tooLarge, rejected, deleted].compactMap({ $0 }) where !waiting.contains(note.id) {
-      forget(note.id)
+    for id in [tooLarge?.id, rejected?.id, deletedID].compactMap({ $0 }) where !waiting.contains(id)
+    {
+      forget(id)
     }
   }
 }
@@ -163,7 +209,7 @@ extension SyncStatus {
         self = .failed(SyncMessages.tooLarge(note, now: now, locale: locale, calendar: calendar))
       } else if let note = refusals.rejected?.name {
         self = .failed(SyncMessages.rejected(note, now: now, locale: locale, calendar: calendar))
-      } else if refusals.deleted != nil {
+      } else if refusals.deletedID != nil {
         self = .failed(SyncMessages.deleted)
       } else {
         self = .idle

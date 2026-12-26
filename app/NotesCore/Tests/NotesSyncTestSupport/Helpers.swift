@@ -137,7 +137,7 @@ public func editLockedNote(
 extension EditAnswer {
   /// The note an edit typed into a locked note was kept in.
   public var copy: String? {
-    guard case .keptInCopy(let id) = self else { return nil }
+    guard case .keptInCopy(let id, beside: _) = self else { return nil }
     return id
   }
 
