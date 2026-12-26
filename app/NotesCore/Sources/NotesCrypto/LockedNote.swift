@@ -152,14 +152,18 @@ extension NotesCrypto {
     Data([lockedBlobFormatVersion]) + (try seal(locked.bytes, key: key, aad: lockedBlobAAD(id)))
   }
 
-  /// Of whatever form the note is that the envelope holds.
+  /// Of whatever form the note is that the envelope holds. One that holds no byte has no note in it.
   public static func decryptLockedNote(_ blob: Data, id: String, key: SymmetricKey) throws
     -> LockedNote
   {
     guard isLockedNote(blob) else {
       throw Error.unsupportedBlobFormat(found: formatByte(of: blob), reads: "0x02")
     }
-    return LockedNote(bytes: try open(blob.dropFirst(), key: key, aad: lockedBlobAAD(id)))
+    let inside = try open(blob.dropFirst(), key: key, aad: lockedBlobAAD(id))
+    guard !inside.isEmpty else {
+      throw Error.unsupportedBlobFormat(found: formatByte(of: inside), reads: "a locked note")
+    }
+    return LockedNote(bytes: inside)
   }
 
   /// Whether a blob of the server's is a locked note's.

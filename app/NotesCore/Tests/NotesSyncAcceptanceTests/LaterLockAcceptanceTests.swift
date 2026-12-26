@@ -144,4 +144,19 @@ struct LaterLockAcceptanceTests {
     #expect(sentence.contains("couldn't be decrypted"))
     #expect(try await device.store.notes() == [])
   }
+
+  /// No form says that there is none: such a blob holds no note.
+  @Test func aLockWhoseEnvelopeHoldsNothingEndsTheSyncAsOneThatDoesNotOpenAndIsNotWritten()
+    async throws
+  {
+    let device = try await device()
+    let id = testID()
+    try await fake.saveElsewhere(id: id, lock: LockedNote(bytes: Data()), key: key)
+    let end = await device.sync.syncNow()
+    #expect(try await device.store.notes() == [])
+    guard case .failed(let sentence) = end else {
+      throw DidNot("the sync took a lock of no bytes")
+    }
+    #expect(sentence.contains("couldn't be decrypted"))
+  }
 }

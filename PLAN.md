@@ -378,8 +378,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
   On the wire: byte `0x02`, then those bytes sealed under the master key as a text's are, with the authenticated data
   `"notes/v1/locked-note/" + id`. So the server can no more change a locked note or move it to another note than it can
   a text. The id stands in this seal alone, so the bytes on a device open in a copy of the note too. A blob that does
-  not open under the master key ends the sync as a text's does. Two seals of one content differ, so contents are
-  compared once opened.
+  not open under the master key ends the sync as a text's does, and so does one that opens to no byte, which holds no
+  note. Two seals of one content differ, so contents are compared once opened.
 - **A locked note of a form this build does not know**, whose first byte inside that seal is neither `0x03` nor `0x04`,
   is a newer build's. It ends no sync: it is kept as it came, byte for byte, and stands in the list as a locked note
   does. Its password does not open it here, and its detail says what App says of a blob in such a format. Nothing seals

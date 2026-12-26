@@ -292,12 +292,12 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
 }
 
 /// The bytes behind the format byte are those of a lock that the password opens, so nothing but the form refuses it.
-@Test(arguments: [0x00, 0x01, 0x02, 0x05, 0xFF, nil] as [UInt8?])
-func aLockedNoteOfAFormThisBuildDoesNotKnowIsKeptAsItIsAndNeitherOpenedNorSealedAnew(form: UInt8?)
+@Test(arguments: [0x00, 0x01, 0x02, 0x05, 0xFF] as [UInt8])
+func aLockedNoteOfAFormThisBuildDoesNotKnowIsKeptAsItIsAndNeitherOpenedNorSealedAnew(form: UInt8)
   throws
 {
   let (note, key) = try locked()
-  let bytes = form.map { Data([$0]) + note.bytes.dropFirst() } ?? Data()
+  let bytes = Data([form]) + note.bytes.dropFirst()
   let later = LockedNote(bytes: bytes)
   #expect(!later.isOfAKnownForm)
   #expect(later.bytes == bytes)
@@ -308,11 +308,22 @@ func aLockedNoteOfAFormThisBuildDoesNotKnowIsKeptAsItIsAndNeitherOpenedNorSealed
   let sent = try NotesCrypto.encryptLockedNote(later, id: noteID, key: master)
   #expect(try NotesCrypto.decryptLockedNote(sent, id: noteID, key: master) == later)
 
-  let found = form.map { "the format byte 0x" + Data([$0]).hexEncoded.uppercased() } ?? "no byte"
+  let found = "the format byte 0x" + Data([form]).hexEncoded.uppercased()
   let refusal = NotesCrypto.Error.unsupportedBlobFormat(found: found, reads: "0x03 or 0x04")
   #expect(throws: refusal) { try NotesCrypto.unlockLockedNote(later, password: password) }
   #expect(throws: refusal) { try NotesCrypto.makeLockedNoteKey(password: "n", toReseal: later) }
   #expect(throws: refusal) { try NotesCrypto.text(of: later, under: key) }
+}
+
+@Test func anEnvelopeThatHoldsNoByteIsNoLockedNote() throws {
+  let master = NotesCrypto.makeMasterKey()
+  let sent = try NotesCrypto.encryptLockedNote(
+    LockedNote(bytes: Data()), id: noteID, key: master)
+  #expect(
+    throws: NotesCrypto.Error.unsupportedBlobFormat(found: "no byte", reads: "a locked note")
+  ) {
+    try NotesCrypto.decryptLockedNote(sent, id: noteID, key: master)
+  }
 }
 
 @Test func aLockedNotesTextIsReadUnderItsOwnKeyAndUnderNoOther() throws {
