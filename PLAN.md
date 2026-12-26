@@ -1334,8 +1334,10 @@ What is kept, and the query that reads it:
   words where its type is an `ErrorForTheLog`, whose conformance says what those quote, and by its type, domain and
   code where it is not. What holds such a secret is `NotShown`, so that a description, a debug description or a `dump`
   of it, or of what it is in, shows its type's name alone; a password is one from where it leaves the field it was
-  typed into (`Password`). The server is sent notes and keys sealed alone, and no password, and its lines hold nothing
-  of a body but the names, the numbers and the epochs that a refusal names.
+  typed into (`Password`). Two checks of `one-gate.json` hold it: `the-log-takes-log-lines-alone` refuses every other
+  way to a log, a print or a stop, and `what-a-log-line-takes-is-listed` a new value or error of a line outside the
+  files it names. The server is sent notes and keys sealed alone, and no password, and its lines hold nothing of a
+  body but the names, the numbers and the epochs that a refusal names.
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync run (its
   end with the cause: which keyring a server without this device's notes has, the API error with its HTTP status, an
   answer that the contract rules out with the versions or the points that show it, a server started since the run read

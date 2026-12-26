@@ -130,6 +130,41 @@
           "fix": "the test would reach the screen, the Keychain, the pasteboard or a server of whoever is signed in: take windowNeverShown() (app/NotesMacTests/WindowNeverShown.swift), NotesOnAMac's item in memory and its fake server (app/NotesMacTests/NotesOnAMac.swift), and readSelection(from:) with a pasteboard of the test's own name"
         },
         {
+          "check": "the-log-takes-log-lines-alone",
+          "why": "a line of the log is public as it is written, and so is what the system keeps of a stop: LogLine takes no String, so no password, key or text of a note comes into one (PLAN.md, Records). What Swift itself says as it stops the app is not seen",
+          "refuse-lines": {
+            "pattern": "\\bLogger\\b|\\bOSLog|\\bos_log|\\bNSLog|import os\\b|privacy:|\\b(print|debugPrint|dump|fputs|puts|fatalError|precondition|preconditionFailure|assert|assertionFailure)\\(|\\b(describing|reflecting):|\\btry!|\\bstandard(Error|Output)\\b|\\bstd(err|out)\\b",
+            "among": ["app/Notes", "app/NotesCore/Sources"],
+            "except": ["app/NotesCore/Sources/NotesLog/Log.swift", "app/NotesCore/Sources/NotesLog/LogLine.swift"]
+          },
+          "fix": "the line can show a password, a key or a note's text: log by Log(.<category>).error(\"…\") and stop by stopTheProgram(\"…\"), whose words take a number, \\(id: …), \\(error) and what else app/NotesCore/Sources/NotesLog/LogLine.swift names, and for a value's kind \\(typeOf: …); a case is given a nameInTheLog, a StaticString"
+        },
+        {
+          "check": "what-a-log-line-takes-is-listed",
+          "why": "an overload that takes a text into a line, and an error whose own words a line quotes, are where a note's text or a password could come into the log: they stand in one file of each module, with what they quote beside them, and ServerAddress.swift has the error that quotes a build setting",
+          "refuse-lines": {
+            "pattern": "\\bappend\\(words:|func appendInterpolation|\\bErrorForTheLog\\b",
+            "among": ["app/Notes", "app/NotesCore/Sources"],
+            "except": [
+              "app/Notes/ServerAddress.swift",
+              "app/NotesCore/Sources/NotesAPI/LogLine.swift",
+              "app/NotesCore/Sources/NotesCrypto/LogLine.swift",
+              "app/NotesCore/Sources/NotesLog/LogLine.swift",
+              "app/NotesCore/Sources/NotesSync/LogLine.swift"
+            ]
+          },
+          "fix": "give the line a value that LogLine takes already (app/NotesCore/Sources/NotesLog/LogLine.swift), and leave the error a plain Error, whose type, domain and code the line then names; where that says too little, put the overload or the conformance into the LogLine.swift of its module, with what its words can quote and why that is no password, no key and nothing of a note"
+        },
+        {
+          "check": "the-servers-log-describes-errors-alone",
+          "why": "a value described whole shows every field that it has by then, a request's body too. Not seen is a value written into a line by itself, as \\(put): the server is sent notes and keys sealed alone",
+          "refuse-lines": {
+            "pattern": "\\b(print|debugPrint|dump)\\(|\\breflecting:|\\bdescribing:(?! error\\))",
+            "among": ["server/Sources"]
+          },
+          "fix": "name in the line the one field that it is about, and an error alone by String(describing: error)"
+        },
+        {
           "check": "one-kdf-work-factor",
           "refuse-lines": { "pattern": "iterations: [0-9]", "among": ["app/Notes", "app/NotesCore/Sources"] },
           "fix": "a caller of the app pins a KDF work factor: leave the argument out, so NotesCrypto's own holds"
