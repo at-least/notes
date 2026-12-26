@@ -67,10 +67,11 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     // Strings and integers, which JSON holds
-    guard let data = try? encoder.encode(self) else {
-      fatalError("the versions \(numbers) did not encode as JSON")
+    do {
+      return String(decoding: try encoder.encode(self), as: UTF8.self)
+    } catch {
+      fatalError("the versions \(numbers) did not encode as JSON: \(error)")
     }
-    return String(decoding: data, as: UTF8.self)
   }
 
   public init(json: String) throws {

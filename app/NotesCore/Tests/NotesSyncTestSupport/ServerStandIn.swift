@@ -109,8 +109,7 @@
       try Self.refuseTooLarge(
         NoteBody(
           base: base, isSameAsBase: sameAsBase, isDeleted: sent == nil, blob: sent, epoch: actedOn))
-      guard Self.isEpoch(actedOn),
-        id.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil,
+      guard WireForm.isEpoch(actedOn), WireForm.isNoteID(id),
         content != .live(Data()), !sameAsBase || (!base.isEmpty && content != .deleted)
       else { throw NotesAPIError.badRequest }
       guard actedOn == epoch else { return .otherEpoch }
@@ -137,10 +136,6 @@
       try JSONDecoder().decode(SavedVersions.self, from: JSONEncoder().encode(numbers))
     }
 
-    private static func isEpoch(_ epoch: String) -> Bool {
-      epoch.wholeMatch(of: /[a-z0-9]{1,32}/) != nil
-    }
-
     public var keyring: KeyringState {
       keyringBlob.map { .present(KeyringResponse(version: keyringVersion, blob: $0)) } ?? .absent
     }
@@ -153,7 +148,7 @@
       baseVersion: Int, blob: Data, epoch actedOn: String
     ) throws(NotesAPIError) -> PutKeyringOutcome {
       try Self.refuseTooLarge(KeyringBody(baseVersion: baseVersion, blob: blob, epoch: actedOn))
-      guard Self.isEpoch(actedOn), baseVersion >= 0, !blob.isEmpty else { throw .badRequest }
+      guard WireForm.isEpoch(actedOn), baseVersion >= 0, !blob.isEmpty else { throw .badRequest }
       guard actedOn == epoch else { return .otherEpoch }
       if keyringBlob != nil, keyringVersion != baseVersion { return .conflict }
       if keyringBlob == nil, baseVersion != 0 { throw .badRequest }
@@ -188,8 +183,12 @@
     }
 
     private static func refuseTooLarge(_ body: some Encodable) throws(NotesAPIError) {
-      guard let sent = try? JSONEncoder().encode(body) else {
-        fatalError("the body \(body) did not encode as JSON")
+      let sent: Data
+      do {
+        sent = try JSONEncoder().encode(body)
+      } catch {
+        // The body is not named: it holds a blob of megabytes, or the keyring
+        fatalError("a \(type(of: body)) did not encode as JSON: \(error)")
       }
       guard sent.count <= URLSessionNotesAPI.mostBytesOfABody else { throw .tooLarge }
     }
