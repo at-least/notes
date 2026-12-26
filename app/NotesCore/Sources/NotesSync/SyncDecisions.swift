@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import NotesLog
 
 /// How a row of the server stands to the version a note was made from (PLAN.md, "Server contract", Versions). It is made
 /// here alone, and nothing else compares versions.
@@ -133,7 +134,7 @@ enum SyncDecisions {
       let matches = try NotesCrypto.keyringKeyID(blob) == NotesCrypto.keyID(for: key)
       return matches ? nil : .serverWithoutTheNotes(.anotherKeyring)
     } catch {
-      return .keyringUnusable(why: String(describing: error))
+      return .keyringUnusable(why: "\(error)")
     }
   }
 

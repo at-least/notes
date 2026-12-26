@@ -1,6 +1,7 @@
 import CommonCrypto
 public import CryptoKit
 public import Foundation
+import NotesLog
 
 public enum NotesCrypto: Sendable {
   private static let noteFormatVersion: UInt8 = 0x01
@@ -103,7 +104,7 @@ public enum NotesCrypto: Sendable {
   static func seal(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
     let sealed = try AES.GCM.seal(plain, using: key, authenticating: aad)
     guard let combined = sealed.combined else {
-      fatalError("AES.GCM.seal with its default nonce gave a box with no combined form")
+      stopTheProgram("AES.GCM.seal with its default nonce gave a box with no combined form")
     }
     return combined
   }

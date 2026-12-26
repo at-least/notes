@@ -1,4 +1,5 @@
 import Foundation
+import NotesLog
 
 /// What a content was made from (PLAN.md, "Server contract", Versions).
 ///
@@ -68,7 +69,7 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     encoder.outputFormatting = .sortedKeys
     // Strings and integers, which JSON holds
     guard let data = try? encoder.encode(self) else {
-      fatalError("the versions \(numbers) did not encode as JSON")
+      stopTheProgram("versions of \(numbers.count) epochs did not encode as JSON")
     }
     return String(decoding: data, as: UTF8.self)
   }

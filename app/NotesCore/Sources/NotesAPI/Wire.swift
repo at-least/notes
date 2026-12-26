@@ -53,13 +53,18 @@ public enum WireForm: Sendable {
   }
 
   /// `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, as the server takes one.
-  static func noteID(_ text: String, in field: String) throws(RefusedAnswer) -> String {
+  static func isNoteID(_ text: String) -> Bool {
     let dashes = [8, 13, 18, 23]
-    guard text.utf8.count == 36,
-      text.utf8.enumerated().allSatisfy({ place, byte in
+    return text.utf8.count == 36
+      && text.utf8.enumerated().allSatisfy { place, byte in
         dashes.contains(place) ? byte == UInt8(ascii: "-") : isLowercaseHex(byte)
-      })
-    else { throw .field(field, held: text, wanted: "a note's id, a lowercase UUID") }
+      }
+  }
+
+  static func noteID(_ text: String, in field: String) throws(RefusedAnswer) -> String {
+    guard isNoteID(text) else {
+      throw .field(field, held: text, wanted: "a note's id, a lowercase UUID")
+    }
     return text
   }
 
@@ -67,7 +72,7 @@ public enum WireForm: Sendable {
     (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte) || isDigit(byte)
   }
 
-  private static func isLowercaseHex(_ byte: UInt8) -> Bool {
+  static func isLowercaseHex(_ byte: UInt8) -> Bool {
     (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte) || isDigit(byte)
   }
 

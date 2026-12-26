@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import NotesLog
 import NotesSync
 
 #if DEBUG
@@ -98,7 +99,7 @@ import NotesSync
       do {
         return try Data(contentsOf: fileURL)
       } catch {
-        fatalError("the fake server's state file \(fileURL.path) cannot be read: \(error)")
+        stopTheProgram("the fake server's state file \(path: fileURL) cannot be read: \(error)")
       }
     }
 
@@ -106,8 +107,8 @@ import NotesSync
       do {
         return try JSONDecoder().decode(State.self, from: data)
       } catch {
-        fatalError(
-          "the fake server's state file \(fileURL.path) does not decode: \(error)")
+        stopTheProgram(
+          "the fake server's state file \(path: fileURL) does not decode: \(error)")
       }
     }
 
@@ -146,7 +147,7 @@ import NotesSync
       guard let key = try await masterKey() else { throw NotesAPIError.badResponse }
       for (id, text) in state.edits.sorted(by: { $0.key < $1.key }) {
         guard state.server.notes[id] != nil else {
-          fatalError("the edit scripted for \(id) names no row the server holds")
+          stopTheProgram("the edit scripted for \(id: id) names no row the server holds")
         }
         state.server.saveElsewhere(
           id: id, blob: try NotesCrypto.encryptNote(text, id: id, key: key),
@@ -243,7 +244,7 @@ import NotesSync
     /// Another device's save of the row that stands: its blob, or nil for its delete.
     func saveElsewhere(_ id: String, blob: Data?, updatedAt: Int = millisecondsSince1970()) throws {
       guard state.server.notes[id] != nil else {
-        fatalError("no row \(id) stands on the server for another device to save")
+        stopTheProgram("no row \(id: id) stands on the server for another device to save")
       }
       state.server.saveElsewhere(id: id, blob: blob, now: updatedAt)
       try save()

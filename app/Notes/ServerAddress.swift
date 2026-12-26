@@ -1,10 +1,12 @@
 import Foundation
+import NotesLog
 
 /// The server's address, made of the host that the build setting `NOTES_SERVER_HOST` puts into the app's Info.plist.
 enum ServerAddress {
   static let infoKey = "NotesServerHost"
 
-  struct NoHost: Error, CustomStringConvertible {
+  /// It quotes what the app was built with.
+  struct NoHost: ErrorForTheLog, CustomStringConvertible {
     let found: String?
 
     var description: String {

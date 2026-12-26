@@ -79,7 +79,7 @@ struct NotShownTests {
         of: AttentionLine.sync("Couldn’t sync “\(NeverShown.text)”.", needsAction: true)) == [])
     #expect(
       NeverShown.shown(
-        of: Markdown.apply(.bold, text: NeverShown.text, selection: NSRange(location: 0, length: 3))
+        of: Markdown.apply(.bold, text: NeverShown.text, selection: NSRange(location: 0, length: 0))
       ) == [])
     #expect(NeverShown.shown(of: Markdown.render(line: NeverShown.text)) == [])
   }

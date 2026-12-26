@@ -32,7 +32,7 @@ enum SyncEnd: Error, Equatable {
   case serverWithoutTheNotes(OtherServer)
   case keychainUnreadable
   /// `why` is for the log: what was found of the keyring, and what this build reads.
-  case keyringUnusable(why: String)
+  case keyringUnusable(why: LogLine)
   case undecryptable(id: String, versions: SavedVersions, editedAt: Int)
   case otherForm
   case untrustedServer
