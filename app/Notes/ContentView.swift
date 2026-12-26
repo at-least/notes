@@ -395,24 +395,21 @@ extension OtherServer {
   }
 }
 
-private struct UseThisServerSheet: View {
+struct UseThisServerSheet: View {
   let model: AppModel
-  @State private var password = ""
 
   var body: some View {
     NavigationStack {
       FormColumn {
+        // Each form holds what is typed into it, so the one that takes its place comes with an empty field
         switch model.serverSwitch {
         case .newPassword(let form):
           CreatePasswordForm(form: form) { password in
             Task { await model.useThisServer(password: password) }
           }
         case .serversPassword(let form):
-          PasswordPrompt(
-            prompt: Message.serversPasswordPrompt.text, password: $password, error: form.failure,
-            isWorking: form.isWorking, buttonTitle: "Continue"
-          ) {
-            Task { await model.useThisServer(password: Password(password)) }
+          ServersPasswordForm(form: form) { password in
+            Task { await model.useThisServer(password: password) }
           }
         case .asking, nil:
           EmptyView()
@@ -428,6 +425,21 @@ private struct UseThisServerSheet: View {
             .disabled(model.serverSwitch?.form?.isWorking == true)
         }
       }
+    }
+  }
+}
+
+private struct ServersPasswordForm: View {
+  let form: FormState
+  let use: (Password) -> Void
+  @State private var password = ""
+
+  var body: some View {
+    PasswordPrompt(
+      prompt: Message.serversPasswordPrompt.text, password: $password, error: form.failure,
+      isWorking: form.isWorking, buttonTitle: "Use This Server"
+    ) {
+      use(Password(password))
     }
   }
 }

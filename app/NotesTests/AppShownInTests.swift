@@ -60,7 +60,8 @@ extension Notes_iOS.OpenEnd: Testing.CustomTestStringConvertible {
     case .refused(let password):
       "refused(adopting: \(password.map { String(describingForTest: $0) } ?? "nil"))"
     case .unconfirmed(let message): "unconfirmed(\(message))"
-    case .opened, .moved, .gone, .unreadable, .rowUnreadable, .wrongPassword: "\(nameInTheLog)"
+    case .opened, .moved, .lockedHere, .gone, .unreadable, .rowUnreadable, .wrongPassword:
+      "\(nameInTheLog)"
     }
   }
 }

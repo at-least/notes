@@ -349,7 +349,7 @@ enum Decisions {
     switch end {
     case .opened:
       return OpenOutcome(password: .keep, locked: nil)
-    case .gone:
+    case .gone, .lockedHere:
       return OpenOutcome(password: .keep, locked: standing)
     case .refused(let adopting):
       locked?.failure = .lockedWithAnotherPassword

@@ -540,21 +540,24 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     notes it has not seen (a conflict copy made meanwhile, a note whose delete was undone), until there is none; it
     reads each row at its turn, and one that moved while its key was derived once more. A note that is open is sealed
     from the text its open copy holds by the turn of the write. One that opens under the new password already (locked
-    since a commit the store refused) is left alone and not named. One that opens under neither, whose row moved again
-    under the settle, or whose write the store refuses, never fails the change: it is left as it is, the log says why,
-    and it is named, by what its row holds by then, by one sentence for all three causes: "Notes changed the password.
-    One locked note still has the password it was locked with: the one last edited {date}. To move it to the new
-    password, open it with that password." (for several: "{n} locked notes still have the password they were locked
-    with: the ones last edited {d1}, {d2}. To move them to the new password, open each with that password."). A note in
-    a form this build does not know opens with no password here, so it has a sentence of its own: "Notes changed the
-    password. One locked note was locked by a newer version of Notes and still has the password it was locked with: the
-    one last edited {date}. Update Notes on this device to open it." (for several: "{n} locked notes were locked by a
-    newer version of Notes and still have the password they were locked with: the ones last edited {d1}, {d2}. Update
-    Notes on this device to open them."). Where notes of both kinds are left, that sentence stands behind the other,
-    without its first "Notes changed the password." Each date is the relative one its list row shows. The sentence
-    stands in the attention line (Status), red. A change that leaves notes is finished all the same, and the form closes
-    saying nothing. A finished change, whether it left notes or not, starts the short sync any write starts (Sync,
-    When), so the notes it moved upload with no further trigger.
+    since a commit the store refused, or by another device) is not written and not named. Selected, it loses what an
+    open of it said before, or asked for, and opens by itself; an open of it that is at work then says itself how it
+    ends. The end of what it said is an act, and holds only where the row is still on the blob that was opened: one that
+    moved is taken once more. One that opens under neither, whose row moved again under the settle, or whose write the
+    store refuses, never fails the change: it is left as it is, the log says why, and it is named, by what its row holds
+    by then, by one sentence for all three causes: "Notes changed the password. One locked note still has the password
+    it was locked with: the one last edited {date}. To move it to the new password, open it with that password." (for
+    several: "{n} locked notes still have the password they were locked with: the ones last edited {d1}, {d2}. To move
+    them to the new password, open each with that password."). A note in a form this build does not know opens with no
+    password here, so it has a sentence of its own: "Notes changed the password. One locked note was locked by a newer
+    version of Notes and still has the password it was locked with: the one last edited {date}. Update Notes on this
+    device to open it." (for several: "{n} locked notes were locked by a newer version of Notes and still have the
+    password they were locked with: the ones last edited {d1}, {d2}. Update Notes on this device to open them."). Where
+    notes of both kinds are left, that sentence stands behind the other, without its first "Notes changed the password."
+    Each date is the relative one its list row shows. The sentence stands in the attention line (Status), red. A change
+    that leaves notes is finished all the same, and the form closes saying nothing. A finished change, whether it left
+    notes or not, starts the short sync any write starts (Sync, When), so the notes it moved upload with no further
+    trigger.
   - What no wait covers: a quit and the session's end wait for a change that runs, and for no kept commit that the store
     still refuses. That commit goes with the session, as the wraps of the left notes go with the process, so the next
     launch names no note that is on an old password: each asks for the password it was locked with as it is opened. The
@@ -575,7 +578,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     open under the session's password: it was not there as the notes were moved. So is what an edit wrote after the
     change under a wrap that the list does not have for that note: the change moves the key of an open copy with the
     blob of its note alone, and where a sync had put a newer build's lock in that row by then, what is typed on is
-    sealed, into a conflict copy, under the password from before.
+    sealed, into a conflict copy, under the password from before. The end of a session waits for either look. Where the
+    session holds no password by then, the note is not named, and the log says so.
   - A locked note that opens under a typed password while the session holds its own, verified one is moved at that
     open, once one keyring read confirms the session's password is still the account's (one KDF; another device may
     have changed it since): sealed under the session's password (one KDF) and written with a compare-and-swap on the
@@ -595,7 +599,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     Notes that are only on your other server won't be."; where it has another's, "You'll enter this server's password,
     and the notes on this device will be added to the notes there. Notes that are only on your other server won't be."
     "Continue" goes to the form that makes a password or to the one that asks for the server's, each a sheet over the
-    notes whose "Cancel" goes back to them. No Lock press begins while the window or a form of it is up.
+    notes whose "Cancel" goes back to them. The first one's button is "Create Password", as at the setup, the second
+    one's "Use This Server". Each comes with an empty field. No Lock press begins while the window or a form of it is
+    up.
   - The form reads what the server has once more as it is submitted. A server that has this device's notes again closes
     it, and no key is replaced; one that got a password meanwhile is asked with the typed one; one that has none by then
     turns the form into the one that makes it. A new password is made as the setup's is, with a read before each put.
@@ -693,14 +699,15 @@ leaves the screen, and can end it then: an app that leaves with any of this unde
 has sent nothing yet, holds time of iOS's (`beginBackgroundTask`) until it is done, and where iOS takes the time first,
 the log has the same line. How much there is Apple does not say. The end of a session asks and waits the same way, with
 no bound, but for no Lock press that is not an act yet, which seals nothing. It waits for a password change, which would
-else leave notes on the old password with no word of it. An edit's text is shown the moment it is typed (`editTyped`),
-on an open copy as on a plain note and over a refused edit's text: the detail shows it until a read of the list lands
-with no edit of the note left waiting, whatever the row holds by then, or until the store has it in a conflict copy
-beside a newer build's lock, which ends the open copy (Editing); a refused edit's stands until the store takes one, over
-a copy closed and opened again too. A read of the list lands only when no later one was issued in the session, the
-store's reads running side by side. The notes screen is entered only once its list is read and its empty notes
-discarded, so no frame shows it empty or without a selection. The close of the copies whose row a sync changed is an
-act, behind the edits typed by then.
+else leave notes on the old password with no word of it, and for the looks at locked notes that are back or that an edit
+sealed (Change Password), which a quit leaves. An edit's text is shown the moment it is typed (`editTyped`), on an open
+copy as on a plain note and over a refused edit's text: the detail shows it until a read of the list lands with no edit
+of the note left waiting, whatever the row holds by then, or until the store has it in a conflict copy beside a newer
+build's lock, which ends the open copy (Editing); a refused edit's stands until the store takes one, over a copy closed
+and opened again too. A read of the list lands only when no later one was issued in the session, the store's reads
+running side by side. The notes screen is entered only once its list is read and its empty notes discarded, so no frame
+shows it empty or without a selection. The close of the copies whose row a sync changed is an act, behind the edits
+typed by then.
 
 ```sql
 CREATE TABLE notes (
@@ -784,10 +791,18 @@ Nothing of this is said on the screen.
 
 What is typed into an open locked note is stored in no plain note, in whatever order the writes come. Whether an edit
 was typed into a plain note or into an open locked one is known as it is typed, by what the editor was given
-(`EditedNote`): by its turn a sync may have locked the note and the session's password opened it, or closed the copy. A
-refused edit of a plain note is shown on over the lock of this device or another once the note opened, and by then it is
-an open locked note that is typed into. The run of such edits has the open copy's key from then on (`EditRun.key`), and
-is a locked note's by that, whatever the store holds of it: also where what was typed went into a conflict copy.
+(`EditedNote`): by its turn a sync may have locked the note and the session's password opened it, or closed the copy.
+One thing is known only by the edit's turn: a Lock press of this device's that has sealed the plain note since makes it
+an edit of that locked note (`EditRun.isSealedHere`), as the words that an input method still composed are asked for by
+the very landing of the lock (Order). They are sealed under the lock's key, and what else the row holds by then, a text
+the press sealed that the editor did not show or a lock that came from another device after this one's, goes to a locked
+copy by the rule above; where that lock is of a form this build does not know, it is the words that go into a locked
+copy. The note stays closed with them: an open that began by itself over the other device's lock meanwhile ends there
+(`OpenEnd.lockedHere`). Where the press found the note locked by another device already, it sealed no note that these
+words were typed into, and they go into a plain copy as any typed over that lock. A refused edit of a plain note is
+shown on over the lock of this device or another once the note opened, and by then it is an open locked note that is
+typed into. The run of such edits has the open copy's key from then on (`EditRun.key`), and is a locked note's by that,
+whatever the store holds of it: also where what was typed went into a conflict copy.
 
 The editor shows the store's text once the list is read after the last edit (Order, above): a sync that replaces an
 open note's text (another device's edit) is followed by the editor, which shows the new text with the caret at its end;
@@ -1012,31 +1027,31 @@ offered: it would duplicate the automatic triggers and has no gesture on macOS.
 
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its words are
 the first of these that stands: the sentence of a note that a delete left (Editing; red, the answer to the last press,
-until the next delete, Undo or New Note is pressed, the note is typed into or gone, or another one is selected; its note
-stays in the list whatever the search says, and an open note has the sentence under it only as its own), that a password
-change failed whose form was closed by then, "The password change didn't finish." and why (red; until the next delete,
-Undo or New Note is pressed, another note is selected or the form is opened again; that the locked notes here wait to be
-moved, only until they are; on a server without this device's notes it stands behind that one's sentence in the same
-row, with its button, and has no why of its own where that is it), a sync failure's message (red where the user must act
-or the sync stopped, secondary where the next sync heals it), that of a server without this device's notes among them,
-red, with "Use This Server…" at the row's trailing edge (Flows), the store's refusal of a create, delete or undo, or of
-a read while no note is open (red; `Decisions.refusalSaidFirst` says which of several is said: a refused restore's
-sentence stands where "Note deleted." stood, ahead of any other, with the button and as long as it: until the next Undo
-or delete; then the newest of a create's and a delete's; a read's last), a kept commit's sentence (Crypto, Change
-Password; secondary: it lands with no action of the user's), the sentence naming the locked notes a password change left
-on the old password (red; it names each locked note in the list whose blob has the wrap of a left one: what is typed
-into it, a conflict copy of it and an undone delete keep the wrap; of a note in a form this build does not know the wrap
-is every byte, which its conflict copy and its undone delete have too, while what is typed into its editor goes into a
-conflict copy that has the wrap of the open copy it was typed into; and a move to another password, here or on another
-device, makes another; so a delete, an undo and a pull change it with no action of their own; a change that fails leaves
-it, a relaunch and the move to another server end it, and it yields to every line above), "Notes changed the password."
-where the form of a change that left none was closed by then (secondary, and as long as the failed one's), and — for the
-five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo button sits at the row's
-trailing edge whatever the words: a sync message that stays up never takes a delete's five seconds back with it. On
-iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with the search field. On a
-compact width, where the open note covers the list, the same row stands under the open note while that shows no lock
-failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline device and a note
-waiting to sync show nothing; they resolve on their own.
+until the next delete, Undo or New Note is pressed, the note is typed into, left or gone, or another one is selected;
+its note stays in the list whatever the search says, and an open note has the sentence under it only as its own), that a
+password change failed whose form was closed by then, "The password change didn't finish." and why (red; until the next
+delete, Undo or New Note is pressed, another note is selected or the form is opened again; that the locked notes here
+wait to be moved, only until they are; on a server without this device's notes it stands behind that one's sentence in
+the same row, with its button, and has no why of its own where that is it), a sync failure's message (red where the user
+must act or the sync stopped, secondary where the next sync heals it), that of a server without this device's notes
+among them, red, with "Use This Server…" at the row's trailing edge (Flows), the store's refusal of a create, delete or
+undo, or of a read while no note is open (red; `Decisions.refusalSaidFirst` says which of several is said: a refused
+restore's sentence stands where "Note deleted." stood, ahead of any other, with the button and as long as it: until the
+next Undo or delete; then the newest of a create's and a delete's; a read's last), a kept commit's sentence (Crypto,
+Change Password; secondary: it lands with no action of the user's), the sentence naming the locked notes a password
+change left on the old password (red; it names each locked note in the list whose blob has the wrap of a left one: what
+is typed into it, a conflict copy of it and an undone delete keep the wrap; of a note in a form this build does not know
+the wrap is every byte, which its conflict copy and its undone delete have too, while what is typed into its editor goes
+into a conflict copy that has the wrap of the open copy it was typed into; and a move to another password, here or on
+another device, makes another; so a delete, an undo and a pull change it with no action of their own; a change that
+fails leaves it, a relaunch and the move to another server end it, and it yields to every line above), "Notes changed
+the password." where the form of a change that left none was closed by then (secondary, and as long as the failed
+one's), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo
+button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a delete's five
+seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with
+the search field. On a compact width, where the open note covers the list, the same row stands under the open note while
+that shows no lock failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline
+device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
@@ -1115,11 +1130,11 @@ waiting to sync show nothing; they resolve on their own.
   another device locks the copy of what was typed into it here, where one stands plain (Editing), closes its sheet and
   says nothing: a refused edit's own sentence stands on under the note. Where it cannot lock that copy, a press under
   the session's password says "Another device locked this note first. What you typed here is in a conflicted copy that
-  isn't locked.". Two refusals keep their own answer there: a server without the notes (Flows), and a record that
-  refuses the session's password, which opens the lock sheet. The sheet stands with the failure's own sentence, and its
-  next try locks the copy; its Cancel after a failed try leaves the sentence of the copy under the note. A failed
-  press's sentence stands under its note until the selection leaves the note, the session ends or Lock is pressed again,
-  on this note or another.
+  isn't locked. To lock it, open the copy and press Lock.". Two refusals keep their own answer there: a server without
+  the notes (Flows), and a record that refuses the session's password, which opens the lock sheet. The sheet stands with
+  the failure's own sentence, and its next try locks the copy; its Cancel after a failed try leaves the sentence of the
+  copy under the note. A failed press's sentence stands under its note until the selection leaves the note, the session
+  ends or Lock is pressed again, on this note or another.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
   incorrect. Try again." and clear the field; a blob in a format this reader does not know says "This note was locked by
   a newer version of Notes. Update Notes on this device to open it." and keeps the typing. Opening is local crypto: no
@@ -1138,13 +1153,21 @@ waiting to sync show nothing; they resolve on their own.
   password is stale: a keyring that refuses it drops the session's password and, while the prompt still says the
   sentence above, turns it to "Your password was changed on another device. Enter that password to continue."; any other
   answer changes nothing. A refusal is told as another device's change, here and at a seal, and drops the session's
-  password, here, at a seal and at an open under a typed password, but where it is this device's own: the session holds
-  another password by then, or a change was sent whose answer is still to come, which then says who was first. A refusal
-  of the session's password by the keyring on a seal is never a typing mistake either: it says the
-  changed-on-another-device sentence, and a Lock press refused that way opens the lock sheet with the sentence and its
-  field while its note is still selected; with the selection moved, the sentence stands as the press's line for its
-  note. A wrong password typed into the lock sheet refuses the typed one alone: the field is emptied and a password the
-  session already holds stays.
+  password, here, at a seal and at an open under a typed password, but where it may be this device's own: the session
+  holds another password by then, or a change of this device's that was sent has no answer yet as the refusal comes to
+  its turn. The press or the open then ends with no word of another device, and all three wait for that change's end
+  (`landTheRecordsRefusal`). One that the record took leaves the password it gave, the refused one again too. One that
+  another device was before drops the session's password and says so, under the prompt and as the press's line. One that
+  ended with no word of who was first (its answer was lost, and the read of the record behind it failed or found a
+  record that the new password does not open) drops the refused password, as the record refuses it, and names no device:
+  with the read failed too, this device's own change may be what stands there. The prompt keeps "This note wasn't locked
+  with your current password. Enter the password it was locked with.", and the press "Notes couldn't lock the note. Try
+  again." So it is for a refusal of that password later in the session, until an open's look or a Lock press finds that
+  the record opens under it once more (`Session.changeInDoubt`). A refusal of the session's password by the keyring on a
+  seal is never a typing mistake either: it says the changed-on-another-device sentence, and a Lock press refused that
+  way opens the lock sheet with the sentence and its field while its note is still selected; with the selection moved,
+  the sentence stands as the press's line for its note. A wrong password typed into the lock sheet refuses the typed one
+  alone: the field is emptied and a password the session already holds stays.
 - The editor's first line and the Preview's start at one top and left edge, in the same body font: neither view
   keeps an inset of its own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
