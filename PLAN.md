@@ -614,13 +614,13 @@ main actor; a write is one transaction, and the seal of a lock runs inside it, s
 read of the text and the row's new blob. A read is ordered after a write only once that write was awaited: two calls
 awaited side by side may read the file as it stood before either.
 
-`LocalStore.open(path:)` makes the file and its schema where there is none, and refuses with
-`LocalStoreError.otherForm` a file whose stamp (`PRAGMA user_version`) is not this build's, before it writes
-anything; the app opens it when its window first appears, behind a progress indicator, and shows "Can't Open Notes" when
-the opening fails. The stamp is 2: 1 is the earlier app's. Nothing of an earlier app is carried over or converted, its
-files, its Keychain item and its account's records alike. The folder and the Keychain service have
-names that app never used, and this one neither asks for the names of before nor deletes what is under them. The app
-never closes its store; `close()` returns once the file is closed and its `-wal` gone, for a caller that reads the file
+`LocalStore.open(path:)` makes the file and its schema where there is none, the look and the making in one write, and
+refuses with `LocalStoreError.otherForm` a file whose stamp (`PRAGMA user_version`) is not this build's, before it
+writes anything; the app opens it when its window first appears, behind a progress indicator, and shows "Can't Open
+Notes" when the opening fails. The stamp is 2: 1 is the earlier app's. Nothing of an earlier app is carried over or
+converted, its files, its Keychain item and its account's records alike. The folder and the Keychain service have names
+that app never used, and this one neither asks for the names of before nor deletes what is under them. The app never
+closes its store; `close()` returns once the file is closed and its `-wal` gone, for a caller that reads the file
 afterwards.
 
 **Removed texts**: SQLite writes zeros over a text that a write replaces or removes, but it writes them into its log:
@@ -938,7 +938,7 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   written, and the resume point never passes it.
 
 **Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then carried
-as a value; the pull is their only writer, and writes the three together. A file that has neither point nor epoch had no
+as a value; the pull is their only writer, and writes the three together. A file that has none of the three rows had no
 pull yet; one that lacks a row of the three beside another, or holds something else in one than a pull writes, is damaged:
 the pull does not begin, and the error names the row, what it held and how it is mended
 (`LocalStoreError.damagedPullPoint`). Where the run's epoch is the stored one, the pull begins at `resume`. Where

@@ -136,19 +136,17 @@ public final class LocalStore: Sendable {
     return store
   }
 
-  /// Makes the schema in a file that holds nothing; one of another form is refused before anything is written to it.
-  private static func prepare(_ database: SQLiteDatabase, at path: URL) async throws {
-    let (version, holdsNothing): (Int, Bool) = try await database.read { tx in
-      (
-        try tx.value("PRAGMA user_version") ?? 0,
-        try tx.value("SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)") ?? false
-      )
-    }
-    if version == fileVersion { return }
-    guard version == 0, holdsNothing else {
-      throw LocalStoreError.otherForm(path: path.path, version: version)
-    }
+  /// Makes the schema in a file that holds nothing; one of another form is refused before anything is written to it. The
+  /// look and the making are one write, so that nothing another opening of the file makes comes between.
+  static func prepare(_ database: SQLiteDatabase, at path: URL) async throws {
     try await database.write { tx in
+      let version: Int = try tx.value("PRAGMA user_version") ?? 0
+      if version == fileVersion { return }
+      let holdsNothing: Bool =
+        try tx.value("SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)") ?? false
+      guard version == 0, holdsNothing else {
+        throw LocalStoreError.otherForm(path: path.path, version: version)
+      }
       for statement in schema { try tx.execute(statement) }
       try setSyncValue(revisionKey, to: "0", in: tx)
       try tx.execute("PRAGMA user_version = \(literal: fileVersion)")
@@ -420,7 +418,7 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// Nil before the first page landed, where neither the point nor its epoch has a row.
+  /// Nil before the first page landed, where none of the three rows is there.
   func pullPoint() async throws -> PullPoint? {
     try await database.read { tx in
       var state: [String: String] = [:]
@@ -428,7 +426,7 @@ public final class LocalStore: Sendable {
         let key: String = try row["key"]
         state[key] = try row["value"]
       }
-      if state[resumeKey] == nil, state[epochKey] == nil { return nil }
+      if [resumeKey, epochKey, resyncKey].allSatisfy({ state[$0] == nil }) { return nil }
       func read<Value>(_ key: String, _ wanted: String, as value: (String) -> Value?)
         throws(LocalStoreError) -> Value
       {

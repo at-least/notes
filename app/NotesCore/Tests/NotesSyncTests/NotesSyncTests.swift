@@ -2099,6 +2099,33 @@ private func fileUserVersion(_ url: URL) async throws -> Int {
   #expect(try await fileUserVersion(path) == 2)
 }
 
+/// Both have looked at the empty file, where a look is all they take of it, before either makes a table.
+@Test(.temporaryFolder) func twoOpeningsOfOneNewFileMakeItsTablesOnce() async throws {
+  let path = try tempStoreURL("opened-twice")
+  try await withFile(path, file: .madeIfMissing) { db in
+    let (isHeld, held) = AsyncStream.makeStream(of: Void.self)
+    let release = DispatchSemaphore(value: 0)
+    let holder = Task {
+      try await db.write { _ in
+        held.finish()
+        release.wait()
+      }
+    }
+    for await _ in isHeld {}
+    let openings = (1...2).map { _ in
+      Task.immediate { try await LocalStore.prepare(db, at: path) }
+    }
+    // Reads run in the order they were asked for, so a read of an opening's has begun before this one ends
+    let read = await Result { try await db.read { tx in try tx.value("SELECT 1") as Int? } }
+    release.signal()
+    try await holder.value
+    _ = try read.get()
+    for opening in openings { try await opening.value }
+  }
+  #expect(try await fileUserVersion(path) == 2)
+  #expect(try await openStore(at: path).notes() == [])
+}
+
 @Test(.temporaryFolder) func theSchemaRefusesARowOfTwoContentsOrOfNoneAndAnUnknownWait()
   async throws
 {
