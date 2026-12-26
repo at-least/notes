@@ -8123,6 +8123,58 @@ struct AppModelTests {
   }
 
   @Test
+  func anUndoOverAnotherDevicesTextSelectsTheCopyThatHoldsWhatItBroughtBack() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "typed")
+    await model.syncNow()
+    await delete(try #require(model.selectedNote), of: model)
+    let key = try #require(try await keychain.masterKey())
+    try await api.saveElsewhere(id, blob: NotesCrypto.encryptNote("theirs", id: id, key: key))
+    await model.syncNow()
+    try #require(try await stored(id)?.text == "theirs", "the other device's text did not arrive")
+
+    model.undoDelete()
+    await model.settled()
+    let copy = try #require(
+      model.notes.first { $0.id != id }, "the undo made no copy of what it brought back")
+    #expect(model.selectedNoteID == copy.id, "the undo selected the other device's text")
+    #expect(model.detail?.text == "typed")
+  }
+
+  /// An iPad's sheet is wider than the column: there the form hangs from the leading edge, as every password form does.
+  @Test
+  func theChangePasswordFormHangsFromTheLeadingEdgeOfAWideSheet() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    model.openChangeForm()
+    let scene = try #require(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+      "the app the unit tests run in has no window scene")
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(x: 0, y: 0, width: 700, height: 700)
+    defer { window.isHidden = true }
+    window.rootViewController = UIHostingController(rootView: ChangePasswordSheet(model: model))
+    window.makeKeyAndVisible()
+    var fields: [UITextField] = []
+    func find(in view: UIView) {
+      if let field = view as? UITextField { fields.append(field) }
+      view.subviews.forEach(find)
+    }
+    try await waitUntil("the form's two fields") {
+      window.layoutIfNeeded()
+      fields = []
+      find(in: window)
+      return fields.count == 2
+    }
+    for field in fields {
+      let frame = field.convert(field.bounds, to: window)
+      #expect(frame.minX < 48, "the field starts at \(frame.minX) pt of a sheet of 700")
+      #expect(frame.maxX <= 400, "the field ends at \(frame.maxX) pt, past the column")
+    }
+  }
+
+  @Test
   func deletingAnotherNoteLeavesTheSelectionAndItsUndoMovesNone() async throws {
     defer { keychain.delete() }
     let model = try await launched()

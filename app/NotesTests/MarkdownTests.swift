@@ -61,6 +61,82 @@ struct MarkdownTests {
     edited.selection.location
   }
 
+  /// What ends a line, for the buttons and for the Preview alike: each of these is one end, "\r\n" too.
+  private static let lineEnds = [
+    "\n", "\r\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}",
+  ]
+
+  @Test(arguments: lineEnds)
+  func theButtonsAndThePreviewPartLinesAlikeAtEachLineEnd(end: String) {
+    let parted = ["# one", "two", "", "three"]
+    let text = parted.joined(separator: end)
+    #expect(Markdown.lines(of: text) == parted)
+
+    let nsText = text as NSString
+    var start = 0
+    for (index, line) in parted.enumerated() {
+      let range = NSRange(location: start, length: (line as NSString).length)
+      let next = range.upperBound + (index == parted.count - 1 ? 1 : (end as NSString).length)
+      // Every place of the line and of its end, between the two of "\r\n" too
+      for place in start..<next {
+        #expect(Markdown.line(of: nsText, at: place) == range, "at \(place)")
+      }
+      start = next
+    }
+  }
+
+  @Test(arguments: lineEnds)
+  func theLineButtonsMarkEachLineAtEachLineEnd(end: String) {
+    let text = ["one", "two", "three"].joined(separator: end)
+    let listed = Markdown.apply(
+      .list, text: text, selection: NSRange(location: 0, length: (text as NSString).length))
+    #expect(listed.text == ["- one", "- two", "- three"].joined(separator: end))
+    let second = (("one" + end) as NSString).length
+    #expect(
+      apply(.heading, text, caret: second + 1).text
+        == ["one", "### two", "three"].joined(separator: end))
+    let linked = ["one", "two [x](url) three", "four"].joined(separator: end)
+    #expect(
+      apply(.link, linked, caret: second + 5).text
+        == ["one", "two x three", "four"].joined(separator: end))
+  }
+
+  @Test(arguments: lineEnds)
+  func aHeadingsLineEndsAtEachLineEndInThePreview(end: String) {
+    let rendered = Markdown.lines(of: "# title\(end)body").map { Markdown.render(line: $0) }
+    #expect(rendered.map(\.isHeading) == [true, false])
+  }
+
+  @Test @MainActor func thePreviewMakesItsLinesOnceForEachText() async throws {
+    let scene = try #require(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+      "the app the unit tests run in has no window scene")
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true }
+    var made = 0
+    let blank = Markdown.render(line: "")
+    let note = (1...1000).map { "line \($0)" }.joined(separator: "\n")
+    let preview = MarkdownPreview(text: note) { _ in
+      made += 1
+      return blank
+    }
+    let host = UIHostingController(rootView: preview)
+    window.rootViewController = host
+    window.makeKeyAndVisible()
+    window.layoutIfNeeded()
+    try await waitUntil("the preview's lines") { made >= 1000 }
+    host.view.layoutIfNeeded()
+    await Task.yield()
+    #expect(made == 1000, "the note was read anew for its lines")
+
+    host.rootView = MarkdownPreview(text: note + "\nlast", render: preview.render)
+    try await waitUntil("the lines of the next text") {
+      host.view.layoutIfNeeded()
+      return made >= 2001
+    }
+    #expect(made == 2001)
+  }
+
   @Test func boldWrapsASelectionAndKeepsItOnTheInnerText() {
     let edited = apply(.bold, "hello world", selecting: NSRange(location: 6, length: 5))
     #expect(edited.text == "hello **world**")

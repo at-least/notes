@@ -46,8 +46,9 @@ struct NoteEditorView: View {
   }
 }
 
-private struct MarkdownPreview: View {
+struct MarkdownPreview: View {
   let text: String
+  var render: @MainActor (String) -> Markdown.Rendered = { Markdown.render(line: $0) }
 
   var body: some View {
     ScrollView {
@@ -71,9 +72,7 @@ private struct MarkdownPreview: View {
   }
 
   private var lines: [Markdown.Rendered] {
-    text.split(separator: "\n", omittingEmptySubsequences: false).map {
-      Markdown.render(line: String($0))
-    }
+    Markdown.lines(of: text).map(render)
   }
 }
 

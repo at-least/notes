@@ -691,6 +691,18 @@ struct DecisionsTests {
         == .init(title: "Plans", isLocked: false, date: "vor 2 Monaten", preview: nil))
   }
 
+  @Test(
+    arguments: [
+      ("Plans\n   \nHike", "Hike"), ("  \nPlans\nHike", "Hike"), ("\t\n\nPlans\n \t\nHike", "Hike"),
+      ("Plans\n  \n ", nil), ("  \nPlans", nil),
+    ] as [(String, String?)])
+  func aRowsSecondLineIsTheFirstAfterItsTitleThatIsNotBlank(text: String, second: String?) {
+    let lines = Decisions.rowLines(
+      of: .text(text), updatedAt: 1_700_000_000_000, now: now, locale: english, calendar: utc)
+    #expect(lines.title == "Plans")
+    #expect(lines.preview == second)
+  }
+
   @Test func aLockedRowSaysLockedNoteOverItsGlyphAndDateAndACopyMadeOfAConflictSaysSo() throws {
     let edited = 1_700_000_000_000
     let locked = try NotesCrypto.sealLockedNote(

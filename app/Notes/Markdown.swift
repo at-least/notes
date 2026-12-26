@@ -149,7 +149,7 @@ enum Markdown {
     return lines
   }
 
-  fileprivate static func line(of text: NSString, at place: Int) -> NSRange {
+  static func line(of text: NSString, at place: Int) -> NSRange {
     let before = text.range(
       of: "\n", options: .backwards, range: NSRange(location: 0, length: place))
     let start = before.location == NSNotFound ? 0 : before.upperBound
@@ -298,6 +298,11 @@ enum Markdown {
   struct Rendered: Equatable, NotShown {
     let styled: AttributedString
     let isHeading: Bool
+  }
+
+  /// The lines the Preview shows, without their ends.
+  static func lines(of text: String) -> [String] {
+    text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
   }
 
   static func render(line: String) -> Rendered {
