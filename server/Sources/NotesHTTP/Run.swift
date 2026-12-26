@@ -7,6 +7,9 @@ import NotesStore
 /// closed. Its log says what it opened, that it listens and under which epoch, and how long it ran. The epoch stands before
 /// the address, as the app's rehearsal takes what follows the last colon of that line for the port.
 ///
+/// Where the database's files were lost under it, or it is damaged, it is not closed, and this throws: the program then ends by
+/// `exit` with the status that `exitStatus(of:)` gives.
+///
 /// `newOneBy` is the command that makes a new database at `path`, which the refusal of a missing one names.
 /// `revision` is what the program says it was built from, where it knows it. `endsWithItsInput` has the end of the standard
 /// input stop it too.

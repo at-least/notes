@@ -200,7 +200,7 @@
           "step": "tests",
           "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests", "DeploymentTests"] },
           "stops-after": 600,
-          "reads": ["server", "note-put-cases.json", "scripts", "one-gate.json"]
+          "reads": ["server", "note-put-cases.json", "scripts", "one-gate.json", "PLAN.md"]
         },
         {
           "step": "release",

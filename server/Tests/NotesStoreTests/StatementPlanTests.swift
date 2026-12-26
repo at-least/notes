@@ -25,10 +25,13 @@ private func wholeReads(in statements: [StatementWithPlan]) throws -> [String: [
 @Test func noStatementOfTheStoreReadsAllOfATableButThoseThatAreTo() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("notes.db").path
-    try await withStore(onANewDatabaseAt: path) { store in
+    try await makeNewDatabase(at: path, log: silentLog)
+    let database = try SQLiteDatabase(path: path, file: .mustExist)
+    do {
+      let store = Store(database)
       let epoch = Epoch.make()
-      let statements = try await statementsWithPlans(runOn: store.database) {
-        _ = try await Store.whatItHolds(store.database, path: path, newOneBy: newOneByCommand)
+      let statements = try await statementsWithPlans(runOn: database) {
+        _ = try await store.whatItHolds(path: path, newOneBy: newOneByCommand)
         var base = SavedVersions.none
         for content in [NoteContent.living(Data("x".utf8)), .deleted] {
           let put = try await store.putNote(
@@ -58,6 +61,10 @@ private func wholeReads(in statements: [StatementWithPlan]) throws -> [String: [
         read == expected,
         "a statement that reads all of a table is given an index, or is named here with why it is to"
       )
+      await database.close()
+    } catch {
+      await database.close()
+      throw error
     }
   }
 }

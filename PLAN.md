@@ -38,6 +38,7 @@ These are settled; do not reopen them in code or in questions.
 | One PUT whose body had one name of U+0301 and U+0316 in turn took the server 0.3 s with 64 KiB of them, 1.8 s with 128 KiB and more than 12 s with 256 KiB, the square of the length; a name of U+0301 alone, marks in their order, 0.17 s with 4,000 KiB, and one of ASCII 0.02 s | measured 2026-12-24 on Linux, a release build of Swift 6.4.3, before such a body was refused undecoded |
 | A PUT of a body of 4 MiB took the server some 26 ms in a release build, of which 3 ms were the look for bytes that are no ASCII, and 1.3 s in a debug build, nearly all of it that look | measured 2026-12-24 on Linux, Swift 6.4.3 |
 | The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
+| A save of a 2 KB note took the server 1.30 ms at the median of 4,000 with the look at the database's files in it, and 1.22 ms without, 4,000 of each in turns; `GET /healthz` 0.085 ms with the look and 0.065 ms without | measured 2026-12-26 on a worker, ext4, release builds of Swift 6.4.3, one client on one connection, at a load of 33 to 50 on 24 cores |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 | An app in the iOS simulator may hold 2,560 files open. The app's 402 unit tests, all begun at once with a store each, reached that: a read of the fake server's file failed with "Too many open files" and ended the app with every test in it. A store holds 11 files open | measured 2026-12-24 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 
@@ -84,7 +85,10 @@ server/                 Swift package `notes-server`, built and tested on the mi
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
   Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite, withStore, which opens the store of a
-                        database that is there and closes it, and makeNewDatabase, which alone makes one; Epoch.swift:
+                        database that is there and closes it, and makeNewDatabase, which alone makes one;
+                        WatchedDatabase.swift: the store's one way to its database, by which each write ends with the
+                        look at the files, and the end that does not close it; EndStatus.swift: which errors end a program
+                        with the status after which its unit does not start it again; Epoch.swift:
                         the form of an epoch, and how one is made; SavedVersions.swift: what a version is, and when one
                         covers another
   Sources/NotesHTTP/    Server.swift: the routes, their answers, one log line per request, and listen(_:), which
@@ -254,7 +258,8 @@ CREATE TABLE keyring (
 ```
 
 The file is stamped `PRAGMA user_version = 1`. A start opens a file so stamped as it stands, and refuses any other: the
-server then does not start, and its line in the journal says what to do.
+server then does not start, its line in the journal says what to do, and it ends with a status of its own, after which
+systemd does not start it again (Deploy, step 3).
 - What OneSQLite does not open: no file, an empty one, a log (`-wal`) without its database, a file that is no database, one
   that lost its log or its `-shm` while it was opened. The line has OneSQLite's words whole, which name the files and the
   section of its README whose steps save the rows, as those of a lost database may be in its log, or in a program that has
@@ -282,11 +287,16 @@ Through OneSQLite, the app's store's package: one writer and four readers, each 
 keys enforced, every commit synced, and a ten-second wait for a lock another process holds. Writes run one at a time, so
 `max(seq)+1` cannot race. Each write is one `BEGIN IMMEDIATE` transaction that is never cancelled by its client leaving
 (Hummingbird cancels no request whose client went away, and a test holds it): it is committed or rolled back whole. A
-commit SQLite refuses answers 500 and is rolled back, so the next write succeeds.
+commit SQLite refuses answers 500 and is rolled back, so the next write succeeds. The last thing in each write is OneSQLite's
+look at the database's files (`tx.lostFiles()`): where one is not at its path any more, or the database's own is empty, the
+write is rolled back and answers 500, so that a device keeps the note as not sent. What the server does then, and what the
+look does not see, is in Deploy, "A database that goes back".
 
 ### Endpoints
 
-`GET /healthz` → 200 `ok`.
+`GET /healthz` → 200 `ok`, or 500 where the server is not to be ended: one of its database's files is lost by a look at them
+now, another file was in the place of one or the database's own was emptied by a look before, or a read or a write failed as
+by a damaged file. It asks the system about the three files, and reads no row.
 
 The paths begin with `/v1`, which names the form of the wire. While no server of a form is installed, that form may
 change under its own path; Deploy says whether one is. While one is, a change gets paths of its own, `/v2/…` after
@@ -1220,7 +1230,15 @@ and a change whose tree is recorded is merged on that record.
    3. `notes.service`, a unit (`User = newlix`) that leaves the standard output and the standard error both to the
       journal and names no file for either, is put into dotfiles `debian/boss/services/system/`, and a block for the
       host of `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
-      folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit
+      folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. In its
+      `[Service]` the unit has `Restart=on-failure`, `RestartSec=5` and `RestartPreventExitStatus=90`. A fault that may pass, as a
+      full disk, a lock that is held or an address that is taken, is so tried again until it has passed: without the five
+      seconds systemd would give up after five quick failures (its `StartLimitBurst=` in `StartLimitIntervalSec=`). 90 is
+      how the server ends where the database was refused, or was damaged or lost its files under it
+      (`statusOfARefusedDatabase`, EndStatus.swift, by which a test holds the number here): the next start would open what
+      is at the path by then, which can be another file, and what is written into that can cost rows that could still be
+      saved. A person takes the steps of its line first. It keeps systemd alone from it: `systemctl start` and
+      `systemctl restart`, and the next start of the machine, start the server all the same. The unit
       is enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
       - `systemctl is-enabled notes` prints `enabled`;
       - `systemctl is-active notes` prints `inactive`. Where it prints anything else, as `failed`, or `activating` between
@@ -1262,14 +1280,34 @@ and a change whose tree is recorded is merged on that record.
    to the other is as the machines allow by then.
 
    The steps are for a database that is where it belongs, sound, and to be replaced, as after a deletion by mistake. Where
-   its file or its log is gone, moved, emptied or damaged, a server that still runs may be the only place that has the last
-   saves: it is not stopped, and nothing is moved, before the steps of OneSQLite's README for the case are taken
-   (https://github.com/at-least/one-sqlite#a-log-without-its-database, and those that a refused start's line links to). They
-   say when a copy goes back and what of the lost database is kept; steps 2 to 5 here say how it is copied and what is done
-   after. The server's answers do not tell that all is well, and `/healthz` is `ok` in each of these cases:
-   - The file is gone or moved, or the log is gone or emptied: reads and saves are answered with 200 as before.
-   - The file is emptied: a read or a save that needs a page of the file is a 500. One whose pages are all in the log or in
-     the server's memory still is a 200, so a save can be confirmed while the reads are refused.
+   its file, its log or its `-shm` file is gone, moved, replaced, emptied or damaged, a server that still runs may be the only
+   place that has the last saves: it is not stopped, and nothing is moved, before the steps of OneSQLite's README for the case
+   are taken (https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database for a server that runs, and those that
+   a refused start's line links to). They differ by what was lost and by what has opened the path since, and say when a copy
+   goes back and what of the lost database is kept; steps 2 to 5 here say how it is copied and what is done after. What the
+   server answers meanwhile:
+   - The file, the log or the `-shm` file is gone, or another is in its place, or the file is empty: no save, no deletion and
+     no keyring is confirmed. Each is a 500 (Schema), the devices keep what they have not sent and say that the server had a
+     problem, and `/healthz` is a 500. The line of each in the journal says what was lost and links to the steps.
+   - Reads go on with 200, from the files that the server has open. Of an emptied file a read is a 500 where it needs a page
+     that is neither in the log nor in the server's memory.
+   - The file is moved back to its path: saves go through again. Where another file was in the place, or the file was empty,
+     `/healthz` stays a 500 until the server ends, as another program can have written into it meanwhile.
+   - Not seen are a log that was emptied, and a file or a log that was cut or written over in its place, as by `cp`: saves are
+     confirmed and `/healthz` is `ok`, until a read or a write fails as by a damaged file. From then on `/healthz` is a 500,
+     but a save that does not fail itself is still confirmed.
+
+   The last saves are taken out before the server is ended. It has no command that gives them: on Linux the files that it has
+   open are taken out by `/proc`, as the README's steps say, and `GET /v1/changes` and `GET /v1/keyring` give what its readers
+   have, which is all but `revisions` and the notes' own numbers. Where a copy is made by OneSQLite's `writeCopy(to:)` after a
+   file was lost, the rows are read first, as the copy can lack rows without an error. That is so where another file was put at
+   the path, and also where the log or the `-shm` file was lost while the database's own file still stood there and another
+   program opened it since. What the copy is good for in each case is in that section of the README.
+
+   A server that is told to end all the same, by `systemctl stop` or as the machine shuts down, looks once more. Where a file is
+   lost, or `/healthz` was a 500 for one of the reasons that stay, it ends without closing its database, with the status 90 and a
+   line `serve:` that says what was lost: what lies at the path stays byte for byte as it was. A file that was deleted is gone
+   with that end.
    1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal`, `notes.db-shm` and
       `notes.db-journal`, those that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has:
       SQLite finds a `-wal` by its database's name alone, and leaves it out without a word where the names part. The new
@@ -1363,6 +1401,9 @@ dotfiles.
   a text of it is no UTF-8 or `versions` has another form: the database refuses a value of another type than its
   column's. The line may quote a name or a number of `versions`.
   `ssh boss journalctl -u notes --since -7d`
+- Lost files: `write note:`, `write keyring:` or `look at the database's files:`, the last for a `GET /healthz`, with which file
+  is lost and the steps to take before the server is ended.
+  `ssh boss "journalctl -u notes -g 'do not stop, restart or end it'"`
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
 - A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that
@@ -1374,7 +1415,8 @@ dotfiles.
 - Starts and stops: a start logs `opened the database at`, with the path, how many living notes it holds and whether it has
   a keyring, then `epoch <epoch> listening on`, by which the rows' `versions` and the line of a refused put tell which start
   saved a text. A start that failed has `serve:` with the reason, after the `opened the database at` line where it came that
-  far. A stop's last line is `stopped after`, with how long the server ran, once its database is closed; a run with neither
+  far. A stop's last line is `stopped after`, with how long the server ran, once its database is closed, or `serve:` with
+  `did not close its database`, where its files were lost under it or it is damaged; a run with neither
   `serve:` nor `stopped after` was killed or crashed.
   `ssh boss "journalctl -u notes -g 'opened the database|epoch [0-9a-f]+ listening|serve:|stopped after'"`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.

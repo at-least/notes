@@ -1,4 +1,5 @@
 import Foundation
+import NotesStore
 import ServerTestSupport
 import Testing
 
@@ -11,7 +12,7 @@ import Testing
       let path = folder.appendingPathComponent("notes.db").path
       let refused = try await ServerProgram.ended("notes", ["--trial", path])
       // What decides whether the next program starts ends the test here
-      try #require(refused.status == 1)
+      try #require(refused.status == statusOfARefusedDatabase)
       #expect(refused.lines.count == 1, "\(refused.log)")
       try #require(refused.log.contains(" serve: no file is at `\(path)`"), "\(refused.log)")
       try #require(!FileManager.default.fileExists(atPath: path))
@@ -65,6 +66,144 @@ import Testing
         #expect(
           ended.log.contains(" opened the database at \(path): living notes: 1, keyring: yes\n"),
           "\(ended.log)")
+      }
+    }
+  }
+
+  /// What stands at a database's path as a start comes to it, and the words by which the start's line begins to say it. A file
+  /// that is lost during the open itself is a unit test's (FileFormTests), as no other program can be made to take it just then.
+  enum AtThePath: CaseIterable {
+    case nothing, anEmptyFile, aLogAlone, aDatabaseWithNothingInIt, aDatabaseWithNoStamp, aLaterForm
+    case noDatabase, aDamagedPage, aLinkToItself
+
+    func put(at path: String) async throws {
+      let file = URL(fileURLWithPath: path)
+      switch self {
+      case .nothing: break
+      case .anEmptyFile: try Data().write(to: file)
+      case .aLogAlone: try Data("a log".utf8).write(to: URL(fileURLWithPath: path + "-wal"))
+      case .aDatabaseWithNothingInIt: try await statements(onTheDatabaseAt: path, isNew: true, [])
+      case .aDatabaseWithNoStamp:
+        try await statements(
+          onTheDatabaseAt: path, isNew: true, ["CREATE TABLE notes (id TEXT PRIMARY KEY)"])
+      case .aLaterForm:
+        try await makeNewDatabase(at: path, log: silentLog)
+        try await statements(onTheDatabaseAt: path, ["PRAGMA user_version = 2"])
+      case .noDatabase: try Data("a text".utf8).write(to: file)
+      case .aDamagedPage:
+        try await makeNewDatabase(at: path, log: silentLog)
+        var bytes = try Data(contentsOf: file)
+        // The second page, which is the first of the notes
+        bytes.replaceSubrange(4096..<8192, with: Data(repeating: 0xFF, count: 4096))
+        try bytes.write(to: file)
+      case .aLinkToItself:
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: path)
+      }
+    }
+
+    func words(_ path: String) -> String {
+      switch self {
+      case .nothing: "no file is at `\(path)`"
+      case .anEmptyFile: "an empty file is at `\(path)`"
+      case .aLogAlone: "no database is at `\(path)`: the file is missing or empty, and its log at "
+      case .aDatabaseWithNothingInIt: "\(path) is a database with nothing in it"
+      case .aDatabaseWithNoStamp: "\(path) is not empty and has no form"
+      case .aLaterForm: "\(path) is of form 2 "
+      case .noDatabase: "cannot open `\(path)`: file is not a database"
+      case .aLinkToItself: "SQLite cannot open `\(path)` (14)"
+      case .aDamagedPage: "SQLite failed (11): database disk image is malformed"
+      }
+    }
+
+    /// Whether what is there is the refusal's reason, and not the way to it: the system does not follow a link to itself, as it
+    /// opens no file where too many are open, and that may pass.
+    var isRefusedForTheDatabase: Bool { self != .aLinkToItself }
+  }
+
+  /// The unit starts the server again after each other status (PLAN.md, "2. Deploy", step 3).
+  @Test(arguments: AtThePath.allCases)
+  func aStartEndsWithAStatusOfItsOwnWhereTheDatabaseIsRefusedAndLeavesItAsItWas(what: AtThePath)
+    async throws
+  {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("notes.db").path
+      try await what.put(at: path)
+      let before = what.isRefusedForTheDatabase ? try files(in: folder) : [:]
+      let ended = try await ServerProgram.ended("notes", ["--trial", path])
+      #expect(
+        ended.status == (what.isRefusedForTheDatabase ? statusOfARefusedDatabase : 1),
+        "\(ended.log)")
+      #expect(ended.log.contains(" serve: \(what.words(path))"), "\(ended.log)")
+      if what.isRefusedForTheDatabase {
+        let after = try files(in: folder)
+        for (name, bytes) in before { #expect(after[name] == bytes, "\(name)") }
+      }
+    }
+  }
+
+  /// The log was deleted under a server that runs. A second start would make another log, and the two would write over each
+  /// other's rows.
+  @Test func aStartBesideAServerWhoseLogIsLostEndsWithTheStatusOfARefusedDatabase() async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("notes.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      try await ServerProgram.run(database: path) { program async throws in
+        _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
+        try FileManager.default.removeItem(atPath: path + "-wal")
+        let second = try await ServerProgram.ended("notes", ["--trial", path])
+        #expect(second.status == statusOfARefusedDatabase, "\(second.log)")
+        #expect(second.log.contains("(522)"), "\(second.log)")
+      }
+    }
+  }
+
+  /// As its unit's stop or a machine that shuts down ends it, though the log said not to. A close can write the log into another
+  /// file, or into the one that was emptied, and delete the log at the path.
+  @Test(arguments: LostUnderTheServer.allCases)
+  func aServerEndedOnceItsFilesWereLostLeavesWhatIsAtThePathByteForByte(lost: LostUnderTheServer)
+    async throws
+  {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("notes.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      try await ServerProgram.run(database: path) { program async throws in
+        _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
+        try lost.happens(toTheDatabaseAt: path)
+        let left = try files(in: folder)
+        let ended = try await program.stop()
+        #expect(ended.status == (lost.isSeen ? statusOfARefusedDatabase : 0), "\(ended.log)")
+        guard lost.isSeen else { return }
+        #expect(try files(in: folder) == left)
+        let last = try #require(ended.lines.last)
+        #expect(last.contains(" serve: \(lost.words(path))"), "\(last)")
+        #expect(
+          last.contains(
+            "https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"),
+          "\(last)")
+      }
+    }
+  }
+
+  /// The file was emptied and then written over in its place, as by `cp`, so no look finds it lost by the end. The read that
+  /// failed meanwhile is what tells.
+  @Test func aServerThatMetADamagedFileIsEndedWithoutACloseThoughEveryFileIsAtItsPath()
+    async throws
+  {
+    try await withTemporaryFolder { folder in
+      let database = folder.appendingPathComponent("notes.db")
+      try await makeNewDatabase(at: database.path, log: silentLog)
+      let backup = try Data(contentsOf: database)
+      try await ServerProgram.run(database: database.path) { program async throws in
+        _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
+        try overwrite(database, with: Data())
+        #expect(try await program.client.changes(since: 0).status == 500)
+        try overwrite(database, with: backup)
+        #expect(try await program.client.send("GET", "/healthz").status == 500)
+        let left = try files(in: folder)
+        let ended = try await program.stop()
+        #expect(ended.status == statusOfARefusedDatabase, "\(ended.log)")
+        #expect(ended.lines.last?.contains(" serve: SQLite failed (") == true, "\(ended.log)")
+        #expect(try files(in: folder) == left)
       }
     }
   }
@@ -125,6 +264,25 @@ extension ServerAcceptance {
         }
       }
     }
+  }
+
+  /// `notes` on trial has a port that the system picks, so its rehearsal is what can be given an address that cannot be had.
+  @Test func aServerThatCannotListenEndsWithTheStatusAfterWhichItsUnitStartsItAgain() async throws {
+    try await withTemporaryFolder { folder in
+      let ended = try await ServerProgram.ended(
+        "notes-rehearsal", [folder.appendingPathComponent("rehearsal.db").path, "a.invalid."])
+      #expect(ended.status == 1, "\(ended.log)")
+      #expect(ended.log.contains(" serve: cannot listen on a.invalid.:0: "), "\(ended.log)")
+    }
+  }
+
+  @Test func theUnitOfThePlanIsNotStartedAgainAfterTheStatusOfARefusedDatabase() throws {
+    let plan = try String(
+      contentsOf: repository.appendingPathComponent("PLAN.md"), encoding: .utf8)
+    let said = plan.matches(of: /RestartPreventExitStatus=(\d+)/).map { Int32($0.1) }
+    #expect(!said.isEmpty)
+    #expect(said.allSatisfy { $0 == statusOfARefusedDatabase }, "\(said)")
+    #expect(plan.contains("`Restart=on-failure`"))
   }
 
   @Test(

@@ -1,4 +1,5 @@
 import Foundation
+import NotesStore
 import ServerTestSupport
 import Testing
 
@@ -9,14 +10,54 @@ private func onlyRow(_ c: Client) async throws -> WireNote {
   return page.notes[0]
 }
 
-enum LostUnderTheServer {
-  case fileMoved, fileDeleted, logDeleted, logEmptied, fileEmptied, fileEmptiedBeforeTheFirstSave
+/// What can happen to the files of a database under the server that has it open.
+enum LostUnderTheServer: CaseIterable {
+  case fileMoved, fileDeleted, fileReplaced, fileEmptied, logDeleted, logReplaced, logEmptied
+  case sharedMemoryDeleted
+
+  func happens(toTheDatabaseAt path: String) throws {
+    let files = FileManager.default
+    let file = URL(fileURLWithPath: path)
+    let log = URL(fileURLWithPath: path + "-wal")
+    let moved = path + ".moved"
+    switch self {
+    case .fileMoved: try files.moveItem(atPath: path, toPath: moved)
+    case .fileDeleted: try files.removeItem(atPath: path)
+    case .fileReplaced:
+      try files.moveItem(atPath: path, toPath: moved)
+      try files.copyItem(atPath: moved, toPath: path)
+    case .fileEmptied: try overwrite(file, with: Data())
+    case .logDeleted: try files.removeItem(at: log)
+    case .logReplaced:
+      try files.moveItem(atPath: log.path, toPath: moved)
+      try files.copyItem(atPath: moved, toPath: log.path)
+    case .logEmptied: try overwrite(log, with: Data())
+    case .sharedMemoryDeleted: try files.removeItem(atPath: path + "-shm")
+    }
+  }
+
+  /// Whether OneSQLite's look at the files tells it.
+  var isSeen: Bool { self != .logEmptied }
+
+  /// The words of OneSQLite's look, as they begin.
+  func words(_ path: String) -> String {
+    switch self {
+    case .fileMoved, .fileDeleted: "nothing is at `\(path)` any more, "
+    case .fileReplaced: "another file is at `\(path)`, "
+    case .fileEmptied: "the file at `\(path)` was emptied, "
+    case .logDeleted: "nothing is at `\(path)-wal` any more, "
+    case .logReplaced: "another file is at `\(path)-wal`, "
+    case .sharedMemoryDeleted: "nothing is at `\(path)-shm` any more, "
+    case .logEmptied: ""
+    }
+  }
 }
 
-/// Takes `file` to no bytes in its place, as a `>` of the shell does.
-private func empty(_ file: URL) throws {
+/// Writes `bytes` into `file` in its place, as `cp` does, and the `>` of the shell where they are none.
+func overwrite(_ file: URL, with bytes: Data) throws {
   let handle = try FileHandle(forWritingTo: file)
   try handle.truncate(atOffset: 0)
+  try handle.write(contentsOf: bytes)
   try handle.close()
 }
 
@@ -112,70 +153,125 @@ extension ServerAcceptance {
     }
   }
 
-  /// What the server does today where its database's file is moved away under it: it goes on, and its answers are the moved
-  /// file's and the log's. The save it confirms after that is in the log alone, which stays where it was. The next start says
-  /// so and makes no database, and with the file back beside that log every save is there.
-  @Test func savesAfterTheDatabasesFileWasMovedAwayAreInTheLogThatTheNextStartNames() async throws {
+  /// The last save before the move is in the log alone, beside the empty place. While the file is away nothing is confirmed. With
+  /// it back at its path the server goes on as before, ends as ever, and the next start has every save that was confirmed.
+  @Test func aSaveIsRefusedWhileTheDatabasesFileIsAwayAndGoesThroughOnceItIsBack() async throws {
     try await withTemporaryFolder { folder in
-      let database = folder.appendingPathComponent("notes.db")
-      let moved = folder.appendingPathComponent("moved.db")
-      try await withServer(newDatabase: database.path) { s in
-        _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
-        try FileManager.default.moveItem(at: database, to: moved)
-        _ = try await s.client.putNote(id: noteB, base: [:], blob: blobOf("after")).versions()
-        let page = try await s.client.changes(since: 0).decoded(ChangesAnswer.self)
-        #expect(page?.notes.map(\.blob) == [blobOf("before"), blobOf("after")])
-        #expect(try await s.client.send("GET", "/healthz").status == 200)
+      let path = folder.appendingPathComponent("notes.db").path
+      let away = folder.appendingPathComponent("away.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      try await ServerProgram.run(database: path) { program async throws in
+        let c = program.client
+        _ = try await c.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
+        try FileManager.default.moveItem(atPath: path, toPath: away)
+        #expect(try await c.putNote(id: noteB, base: [:], blob: blobOf("away")).status == 500)
+        try FileManager.default.moveItem(atPath: away, toPath: path)
+        #expect(try await c.send("GET", "/healthz").status == 200)
+        _ = try await c.putNote(id: noteB, base: [:], blob: blobOf("back")).versions()
+        let ended = try await program.stop()
+        #expect(ended.status == 0, "\(ended.log)")
       }
-      await #expect {
-        try await withServer(database: database.path) { _ in }
-      } throws: { error in
-        "\(error)".hasPrefix(
-          "no database is at `\(database.path)`: the file is missing or empty, and its log at ")
-      }
-      #expect(!FileManager.default.fileExists(atPath: database.path))
-      try FileManager.default.moveItem(at: moved, to: database)
-      try await withServer(database: database.path) { s in
-        let page = try await s.client.changes(since: 0).decoded(ChangesAnswer.self)
-        #expect(page?.notes.map(\.blob) == [blobOf("before"), blobOf("after")])
-      }
+      #expect(try await blobs(ofTheDatabaseAt: path) == [blobOf("before"), blobOf("back")])
     }
   }
 
-  /// What tells whoever looks at a running server that its files were lost, and what does not: PLAN.md, "A database that goes
-  /// back", says it by these rows. An emptied file is read where a connection has a page neither in its memory nor in the log.
-  @Test(arguments: [
-    (LostUnderTheServer.fileMoved, save: 200, read: 200), (.fileDeleted, 200, 200),
-    (.logDeleted, 200, 200), (.logEmptied, 200, 200), (.fileEmptied, 200, 500),
-    (.fileEmptiedBeforeTheFirstSave, 500, 500),
-  ])
-  func whatAServerAnswersWhoseFilesWereLostUnderIt(
-    lost: LostUnderTheServer, save: Int, read: Int
+  /// Another program can have written the log into the other file while that was there, and a close would write it into this one:
+  /// a person looks first, though the file is back.
+  @Test func aServerThatSawAnotherFileInThePlaceIsNotWellThoughItsOwnIsBackAndTakesSaves()
+    async throws
+  {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("notes.db").path
+      let away = folder.appendingPathComponent("away.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      try await ServerProgram.run(database: path) { program async throws in
+        let c = program.client
+        _ = try await c.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
+        try FileManager.default.moveItem(atPath: path, toPath: away)
+        try Data("another".utf8).write(to: URL(fileURLWithPath: path))
+        #expect(try await c.putNote(id: noteB, base: [:], blob: blobOf("away")).status == 500)
+        try FileManager.default.removeItem(atPath: path)
+        try FileManager.default.moveItem(atPath: away, toPath: path)
+        _ = try await c.putNote(id: noteB, base: [:], blob: blobOf("back")).versions()
+        #expect(try await c.send("GET", "/healthz").status == 500)
+        let ended = try await program.stop()
+        #expect(ended.status == statusOfARefusedDatabase, "\(ended.log)")
+        #expect(
+          ended.lines.last?.contains(" serve: an earlier look at the database's files said: ")
+            == true,
+          "\(ended.log)")
+      }
+      #expect(try await blobs(ofTheDatabaseAt: path) == [blobOf("before"), blobOf("back")])
+    }
+  }
+
+  /// The blobs that a server on the database at `path`, started for this, answers.
+  private func blobs(ofTheDatabaseAt path: String) async throws -> [Data?] {
+    try await withServer(database: path) { s in
+      let page = try await s.client.changes(since: 0).decoded(ChangesAnswer.self)
+      return try #require(page).notes.map(\.blob)
+    }
+  }
+
+  /// PLAN.md, "A database that goes back", says it by these rows. No save, deletion or keyring is confirmed into a file that is
+  /// gone, and `/healthz` says it to whoever watches, but where OneSQLite's look does not tell the loss. An emptied file is read
+  /// where a connection has a page neither in its memory nor in the log.
+  @Test(arguments: LostUnderTheServer.allCases)
+  func aServerWhoseFilesWereLostUnderItConfirmsNoWriteAndSaysWhatWasLost(
+    lost: LostUnderTheServer
   ) async throws {
     try await withTemporaryFolder { folder in
-      let database = folder.appendingPathComponent("notes.db")
-      try await withServer(newDatabase: database.path) { s in
-        _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
-      }
-      try await withServer(database: database.path) { s in
-        if lost != .fileEmptiedBeforeTheFirstSave {
-          _ = try await s.client.putNote(id: noteID(1), base: [:], blob: blobOf("x")).versions()
+      let path = folder.appendingPathComponent("notes.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      try await ServerProgram.run(database: path) { program async throws in
+        let c = program.client
+        let versions = try await c.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
+        #expect(try await c.send("GET", "/healthz").text == "ok\n")
+        try lost.happens(toTheDatabaseAt: path)
+        // The note's put first: after a loss that is not told, its deletion stands on what the log had
+        let writes = [
+          (try await c.putNote(id: noteB, base: [:], blob: blobOf("after")), "write note"),
+          (try await c.deleteNote(id: noteA, base: versions), "write note"),
+          (try await c.putKeyring(base: 0, blob: blobOf("k")), "write keyring"),
+        ]
+        let health = try await c.send("GET", "/healthz")
+        guard lost.isSeen else {
+          #expect(writes.allSatisfy { $0.0.status == 200 })
+          #expect(health.status == 200)
+          return
         }
-        let log = URL(fileURLWithPath: database.path + "-wal")
-        switch lost {
-        case .fileMoved:
-          try FileManager.default.moveItem(
-            at: database, to: folder.appendingPathComponent("moved.db"))
-        case .fileDeleted: try FileManager.default.removeItem(at: database)
-        case .logDeleted: try FileManager.default.removeItem(at: log)
-        case .logEmptied: try empty(log)
-        case .fileEmptied, .fileEmptiedBeforeTheFirstSave: try empty(database)
+        for (answer, operation) in writes {
+          #expect(answer.status == 500, "\(answer.text)")
+          #expect(answer.refusal == operation, "\(answer.text)")
         }
-        let saved = try await s.client.putNote(id: noteB, base: [:], blob: blobOf("after"))
-        #expect(saved.status == save, "\(saved.text)")
-        let changes = try await s.client.changes(since: 0)
-        #expect(changes.status == read, "\(changes.text)")
-        #expect(try await s.client.send("GET", "/healthz").status == 200)
+        #expect(health.status == 500, "\(health.text)")
+        let changes = try await c.changes(since: 0)
+        if lost == .fileEmptied {
+          #expect(changes.status == 500, "\(changes.text)")
+        } else {
+          let page = changes.decoded(ChangesAnswer.self)
+          #expect(page?.notes.map(\.blob) == [blobOf("before")], "\(changes.text)")
+          #expect(try await c.keyring().keyring() == nil)
+        }
+        let log = try await program.stop().log
+        // The keyring's put reads a page that is gone with the bytes, so it fails before it comes to the look
+        let looked =
+          lost == .fileEmptied
+          ? ["write note", "look at the database's files"]
+          : ["write note", "write keyring", "look at the database's files"]
+        for operation in looked {
+          let line = try #require(
+            log.split(separator: "\n").first {
+              $0.contains(" \(operation): \(lost.words(path))")
+            },
+            "\(operation): \(log)")
+          #expect(line.contains(" do not stop, restart or end it, and move nothing, "), "\(line)")
+          #expect(
+            line.hasSuffix(
+              "https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database are taken"
+            ), "\(line)")
+          #expect(line.contains(" Nothing was written. ") == operation.hasPrefix("write"))
+        }
       }
     }
   }

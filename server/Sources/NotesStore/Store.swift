@@ -86,6 +86,13 @@ public enum StoreError: Error, Equatable {
   case schemaWithoutStamp(path: String, madeBy: String)
   /// The file's `PRAGMA user_version` is another than this build's.
   case formNotRead(stamp: Int64, path: String)
+  /// A write was rolled back, as one of the database's files was lost by its end.
+  case filesLost([SQLiteLostFile])
+  /// What a look at a served database found.
+  case notToBeEnded(DatabaseTrouble)
+  /// A run over the database is over, and the database was not closed. `runEndedIn` is the error of the run itself, where it
+  /// ended in one.
+  case leftOpen(DatabaseTrouble, runEndedIn: String?)
 }
 
 extension StoreError: CustomStringConvertible {
@@ -128,8 +135,22 @@ extension StoreError: CustomStringConvertible {
           + "reads: no table and no row in it was changed; start the server that wrote it, or a later one"
         : "\(path) has PRAGMA user_version \(stamp), which no server of this repository wrote: no table and no "
           + "row in it was changed; look at what wrote it"
+    case .filesLost(let files):
+      "\(DatabaseTrouble.lost(files)). Nothing was written. \(Self.endNothing)"
+    case .notToBeEnded(let trouble): "\(trouble). \(Self.endNothing)"
+    case .leftOpen(let trouble, let failure):
+      "\(trouble). This server has ended and did not close its database, so that it changed nothing at the path by its end. "
+        + "Start nothing on the database, also not by a restart of the machine, and move nothing, before the steps of "
+        + "\(Self.lostFiles) are taken"
+        + (failure.flatMap { $0 == "\(trouble)" ? nil : ". The run itself ended in: \($0)" } ?? "")
     }
   }
+
+  private static let lostFiles =
+    "https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+  private static let endNothing =
+    "This server alone may have the last saves: do not stop, restart or end it, and move nothing, before the steps of "
+    + "\(lostFiles) are taken"
 
   private static let anEmptyFile =
     "https://github.com/at-least/one-sqlite#an-empty-file-without-a-log"
@@ -185,19 +206,26 @@ private struct NoUTF8: Error, CustomStringConvertible {
 /// store, so that none is left open: its last saves would be in the `-wal` alone. A database that is not there is refused,
 /// and none is made: `makeNewDatabase` does that, and `newOneBy` is the command that has it do so at `path`, for the refusal
 /// to name. One line of `log` says what was opened.
+///
+/// Where the database's files were lost under it, or it is damaged, it is not closed: this throws `StoreError.leftOpen`, whatever
+/// `body` came to, and the program is to end with `exitStatus(of:)` that.
 nonisolated(nonsending) public func withStore<T: Sendable>(
   path: String, newOneBy command: String, log: Logger, _ body: (Store) async throws -> T
 ) async throws -> T {
-  let store = try await Store(path: path, newOneBy: command, log: log)
-  let value: T
+  let store = Store(try Store.open(path: path, newOneBy: command))
+  let ended: Result<T, any Error>
   do {
-    value = try await body(store)
+    let held = try await store.whatItHolds(path: path, newOneBy: command)
+    log.info(
+      "opened the database at \(path): living notes: \(held.livingNotes), keyring: \(held.hasAKeyring ? "yes" : "none")"
+    )
+    ended = .success(try await body(store))
   } catch {
-    await store.close()
-    throw error
+    ended = .failure(error)
   }
-  await store.close()
-  return value
+  let failure: (any Error)? = if case .failure(let error) = ended { error } else { nil }
+  try await store.close(after: failure)
+  return try ended.get()
 }
 
 /// Makes a new, empty database at `path`, where no file is, and closes it; one line of `log` says so. Whatever is there is
@@ -233,7 +261,7 @@ public final class Store: Sendable {
   /// each of a page's most rows, so a page of notes whose blobs and versions have more has fewer rows.
   static let mostBytesOfAPage: Int64 = 1 << 20
 
-  let database: SQLiteDatabase
+  private let database: WatchedDatabase
 
   /// The form of the file this build reads and writes, its `PRAGMA user_version`.
   static let form: Int64 = 1
@@ -242,10 +270,15 @@ public final class Store: Sendable {
   private static let noteColumns: SQL =
     "CAST(id AS BLOB) AS id, CAST(versions AS BLOB) AS versions, deleted, blob, updated_at"
 
-  /// Opens the database at `path`, which is to be there and of this build's form.
-  fileprivate init(path: String, newOneBy command: String, log: Logger) async throws {
+  /// Over `database`, which is this store's from here on.
+  init(_ database: SQLiteDatabase) {
+    self.database = WatchedDatabase(database)
+  }
+
+  /// Opens the database at `path`, which is to be there.
+  fileprivate static func open(path: String, newOneBy command: String) throws -> SQLiteDatabase {
     do {
-      database = try SQLiteDatabase(path: path, file: .mustExist)
+      return try SQLiteDatabase(path: path, file: .mustExist)
     } catch let refusal {
       switch refusal {
       // With no log named the path leads through a file, and nothing can be made at it
@@ -254,24 +287,15 @@ public final class Store: Sendable {
       default: throw refusal
       }
     }
-    do {
-      let held = try await Store.whatItHolds(database, path: path, newOneBy: command)
-      log.info(
-        "opened the database at \(path): living notes: \(held.livingNotes), keyring: \(held.hasAKeyring ? "yes" : "none")"
-      )
-    } catch {
-      await database.close()
-      throw error
-    }
   }
 
   /// Returns what the database holds, and refuses one that is not of this build's form.
-  static func whatItHolds(
-    _ database: SQLiteDatabase, path: String, newOneBy command: String
-  ) async throws -> (livingNotes: Int64, hasAKeyring: Bool) {
+  func whatItHolds(path: String, newOneBy command: String) async throws -> (
+    livingNotes: Int64, hasAKeyring: Bool
+  ) {
     try await database.read { tx in
       let stamp: Int64 = try tx.oneValue("PRAGMA user_version")
-      guard stamp == form else {
+      guard stamp == Store.form else {
         guard stamp == 0 else { throw StoreError.formNotRead(stamp: stamp, path: path) }
         throw try tx.oneValue("SELECT count(*) = 0 FROM sqlite_schema")
           ? StoreError.nothingInDatabase(path: path, madeBy: command)
@@ -324,9 +348,15 @@ public final class Store: Sendable {
     try await database.write { tx in for statement in statements { try tx.execute(statement) } }
   }
 
-  /// Closes the database: returns once its file is closed and its log file gone, and every later call throws.
-  fileprivate func close() async {
-    await database.close()
+  /// Closes the database: returns once its file is closed and its log file gone, and every later call throws. Where it is not to
+  /// be closed it throws (`WatchedDatabase.close`).
+  fileprivate func close(after failure: (any Error)?) async throws {
+    try await database.close(after: failure)
+  }
+
+  /// Throws `StoreError.notToBeEnded` where the database's files are lost, or it is damaged: the server is then not to be ended.
+  public func lookAtItsFiles() async throws {
+    if let trouble = await database.trouble() { throw StoreError.notToBeEnded(trouble) }
   }
 
   /// The page of the notes changed after `since`: it ends at a page's bound of rows or of bytes, whichever comes first,

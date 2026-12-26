@@ -49,12 +49,6 @@ private func opening(of path: String) async throws -> (refusal: String?, isFileA
   return (refusal, try Data(contentsOf: file) == before)
 }
 
-/// Every file of `folder`, by its name, with its bytes.
-private func files(in folder: URL) throws -> [String: Data] {
-  try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-    .reduce(into: [:]) { $0[$1.lastPathComponent] = try Data(contentsOf: $1) }
-}
-
 /// The path of `folder`, which is there, with no link in it. Foundation's `resolvingSymlinksInPath` is not it: it takes the
 /// `/private` off that macOS's temporary folder really lies in.
 private func pathWithNoLink(to folder: URL) throws -> String {
@@ -195,6 +189,7 @@ func aStartThatLosesAFileBesideTheDatabaseSaysWhatBecameOfItAndTheNextFindsTheSa
       Issue.record("refused by \(String(describing: refusal))")
       return
     }
+    #expect(exitStatus(of: SQLiteError.cannotOpen(path: left, log: nil, failure)) == 90)
     let said = refusal.map { "\($0)" } ?? ""
     #expect(said.contains("\(steps)a-file-that-was-replaced-during-the-open"), "\(said)")
     #expect(!said.contains("\n"), "\(said)")

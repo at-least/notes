@@ -19,6 +19,12 @@ public func withTemporaryFolder(_ test: (URL) async throws -> Void) async throws
   try await test(folder)
 }
 
+/// Every file of `folder`, by its name, with its bytes.
+public func files(in folder: URL) throws -> [String: Data] {
+  try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    .reduce(into: [:]) { $0[$1.lastPathComponent] = try Data(contentsOf: $1) }
+}
+
 /// The command that a refusal of the tests' own stores names.
 public let newOneByCommand = "make-one-for-the-test"
 
