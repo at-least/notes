@@ -8641,8 +8641,7 @@ struct AppModelTests {
     }
   }
 
-  /// Another device changed the password first, and this device's own change fails as its server is gone, with no word of
-  /// who was first.
+  /// Another device changed the password first, and this device's own change ends with no word of who was first.
   @Test
   func aRefusalFoundAsAChangeWasUnansweredCountsOnceThatChangeHasFailed() async throws {
     defer { keychain.delete() }
@@ -8672,7 +8671,150 @@ struct AppModelTests {
     try #require(model.changeForm?.failure == .noConnection)
     try await waitUntil("the end of the open's look at the record") { model.besideTheActsLeft == 0 }
     #expect(!model.hasVerifiedPassword)
-    #expect(model.detail == .prompt(LockedLine(failure: .changedElsewhere)))
+    #expect(model.detail == .prompt(LockedLine(failure: .lockedWithAnotherPassword)))
+  }
+
+  enum PlaceOfARefusal: CaseIterable {
+    case atAnOpensPrompt
+    case atAnOpenUnderATypedPassword
+    case atALockPress
+    /// The press comes to its end only once the change has ended.
+    case atALockPressWhoseTurnComesLater
+  }
+
+  /// The server took this device's change, its answer was lost, and the record cannot be read: nobody knows whose change the
+  /// record refuses the password for.
+  @Test(arguments: PlaceOfARefusal.allCases)
+  func aPasswordRefusedBehindAChangeWhoseAnswerWasLostIsDroppedWithNoWordOfAnotherDevice(
+    _ place: PlaceOfARefusal
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let left = try await leftByAChange(model)
+    let plain = try await noted(model, "plain")
+    if place == .atAnOpenUnderATypedPassword {
+      // The prompt's own look at the record is over before the change
+      model.select(left.id)
+      try await waitUntil("the prompt, and the end of its look at the record") {
+        model.detail == .prompt(LockedLine(failure: .lockedWithAnotherPassword))
+          && model.besideTheActsLeft == 0
+      }
+    }
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw2", new: "pw3") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+
+    var release: (() -> Void)?
+    switch place {
+    case .atAnOpensPrompt:
+      let log = SystemLog(of: "session")
+      model.select(left.id)
+      try await waitForTheRecordsRefusal(of: left.id, in: log)
+    case .atAnOpenUnderATypedPassword:
+      await model.openLockedNote(id: left.id, password: "another password 12")
+      try #require(model.detail == .copy(text: "sealed elsewhere"))
+    case .atALockPress:
+      model.pressLock()
+      try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    case .atALockPressWhoseTurnComesLater:
+      release = holdTheActs(of: model)
+      model.pressLock()
+      try await waitUntil("the refused press's turn asked for") { model.actsLeft == 2 }
+    }
+    try #require(model.hasVerifiedPassword)
+
+    await line.set(.connectionIsLost)
+    await line.releaseHeldPut()
+    #expect(await attempt.value == false)
+    try #require(model.changeForm?.failure == .noConnection)
+    release?()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    await model.settled()
+    try await waitUntil("the end of a look at the record") { model.besideTheActsLeft == 0 }
+    #expect(!model.hasVerifiedPassword, "the session keeps a password that the record refuses")
+    #expect(model.lockSheet == nil)
+    switch place {
+    case .atAnOpensPrompt:
+      #expect(model.detail == .prompt(LockedLine(failure: .lockedWithAnotherPassword)))
+    case .atAnOpenUnderATypedPassword:
+      #expect(model.detail == .copy(text: "sealed elsewhere"))
+    case .atALockPress, .atALockPressWhoseTurnComesLater:
+      #expect(model.lockPress == LockPress(noteID: plain, failure: .couldNotLock))
+    }
+  }
+
+  /// This device's change ended with its answer lost and no read of the record, so the record may hold it: a refusal names no
+  /// device until the record has opened under the session's password once more.
+  @Test(arguments: [false, true])
+  func
+    aLockPressRefusedAfterAChangeWhoseAnswerWasLostNamesAnotherDeviceOnlyOnceTheRecordOpenedAgain(
+      opensAgain: Bool
+    ) async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let first = try await noted(model, "first")
+    let second = try await noted(model, "second")
+    await line.beforeNextKeyringPut { [api, line] in
+      if !opensAgain {
+        guard case .present(let keyring) = try await api.keyring().keyring else { return }
+        try await api.replaceKeyring(
+          with: NotesCrypto.changePassword(
+            ofKeyring: keyring.blob, currentPassword: "pw", newPassword: "pw2"))
+      }
+      await line.set(.connectionIsLost)
+    }
+    #expect(await change(model, current: "pw", new: "pw2") == false)
+    try #require(model.hasVerifiedPassword)
+    await line.set(.none)
+    if opensAgain {
+      model.select(first)
+      try await locked(model, id: first)
+      let masterKey = try #require(try await keychain.masterKey())
+      try await api.replaceKeyring(
+        with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "theirs 12"))
+      model.select(second)
+    }
+
+    model.pressLock()
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    await model.settled()
+    #expect(!model.hasVerifiedPassword)
+    if opensAgain {
+      #expect(model.lockSheet == LockSheet(noteID: second, failure: .changedElsewhere))
+    } else {
+      #expect(model.lockSheet == nil, "another device was named for this device's own change")
+      #expect(model.lockPress == LockPress(noteID: second, failure: .couldNotLock))
+    }
+  }
+
+  /// The press's look at the record finds the password that another device had given it, and has its turn once this device's
+  /// change has given it the session's password again.
+  @Test
+  func aLockPressRefusedBeforeAChangeBackToTheSessionsPasswordKeepsIt() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    _ = try await leftByAChange(model)
+    let id = try await noted(model, "plain")
+    let masterKey = try #require(try await keychain.masterKey())
+    try await api.replaceKeyring(
+      with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "theirs 12"))
+    await line.holdNextKeyringPut()
+    let attempt = Task { await change(model, current: "theirs 12", new: "pw2") }
+    try await waitUntil("the change at its PUT") { await line.heldPutCount == 1 }
+    let release = holdTheActs(of: model)
+    model.pressLock()
+    try await waitUntil("the refused press's turn asked for") { model.actsLeft == 2 }
+    await line.releaseHeldPut()
+    try await waitUntil("the commit's turn asked for") { model.actsLeft == 3 }
+
+    release()
+    #expect(await attempt.value)
+    try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
+    await model.settled()
+    #expect(model.hasVerifiedPassword, "the password the record had just taken was dropped")
+    #expect(model.lockSheet == nil)
+    #expect(model.lockPress == LockPress(noteID: id, failure: .couldNotLock))
   }
 
   @Test
@@ -10181,6 +10323,8 @@ private actor Line: NotesAPI {
     case keyringPutNeverArrives
     case keyringPutAnswerIsLost
     case keyringReadsAnswer500
+    /// No read of the keyring and no put gets through, nor the answer to a put that is on its way.
+    case connectionIsLost
     /// The server has none of the paths this app asks.
     case everyPathAnswers404
     /// The server is started again, on the database it had, between each read of the keyring and the put behind it.
@@ -10318,7 +10462,7 @@ private actor Line: NotesAPI {
       await withCheckedContinuation { readGoesOn = $0 }
     }
     switch fault {
-    case .keyringReadsFail:
+    case .keyringReadsFail, .connectionIsLost:
       throw NotesAPIError.network
     case .keyringReadsAnswer500:
       throw NotesAPIError.serverError(500)
@@ -10340,7 +10484,7 @@ private actor Line: NotesAPI {
       try await act()
     }
     switch fault {
-    case .keyringPutNeverArrives:
+    case .keyringPutNeverArrives, .connectionIsLost:
       throw NotesAPIError.network
     case .keyringPutAnswerIsLost:
       _ = try await server.putKeyring(baseVersion: baseVersion, blob: blob, epoch: epoch)
@@ -10365,6 +10509,7 @@ private actor Line: NotesAPI {
       putAnswersHeld = false
       heldPuts += 1
       await withCheckedContinuation { putGoesOn = $0 }
+      if fault == .connectionIsLost { throw NotesAPIError.network }
     }
     return answer
   }

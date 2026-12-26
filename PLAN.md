@@ -1096,15 +1096,21 @@ device and a note waiting to sync show nothing; they resolve on their own.
   password is stale: a keyring that refuses it drops the session's password and, while the prompt still says the
   sentence above, turns it to "Your password was changed on another device. Enter that password to continue."; any other
   answer changes nothing. A refusal is told as another device's change, here and at a seal, and drops the session's
-  password, here, at a seal and at an open under a typed password, but where it is this device's own: the session holds
-  another password by then, or a change was sent whose answer is still to come, which then says who was first. The look
-  beside an open's prompt waits for that change, and where it failed with the refused password still the session's, the
-  refusal is told as another device's; one that the record took leaves the password it gave, the refused one again too.
-  A refusal of the session's password by the keyring on a seal is never a typing mistake either: it says the
-  changed-on-another-device sentence, and a Lock press refused that way opens the lock sheet with the sentence and its
-  field while its note is still selected; with the selection moved, the sentence stands as the press's line for its
-  note. A wrong password typed into the lock sheet refuses the typed one alone: the field is emptied and a password the
-  session already holds stays.
+  password, here, at a seal and at an open under a typed password, but where it may be this device's own: the session
+  holds another password by then, or a change of this device's that was sent has no answer yet as the refusal comes to
+  its turn. The press or the open then ends with no word of another device, and all three wait for that change's end
+  (`landTheRecordsRefusal`). One that the record took leaves the password it gave, the refused one again too. One that
+  another device was before drops the session's password and says so, under the prompt and as the press's line. One that
+  ended with no word of who was first (its answer was lost, and the read of the record behind it failed or found a
+  record that the new password does not open) drops the refused password, as the record refuses it, and names no device:
+  with the read failed too, this device's own change may be what stands there. The prompt keeps "This note wasn't locked
+  with your current password. Enter the password it was locked with.", and the press "Notes couldn't lock the note. Try
+  again." So it is for a refusal of that password later in the session, until an open's look or a Lock press finds that
+  the record opens under it once more (`Session.changeInDoubt`). A refusal of the session's password by the keyring on a
+  seal is never a typing mistake either: it says the changed-on-another-device sentence, and a Lock press refused that
+  way opens the lock sheet with the sentence and its field while its note is still selected; with the selection moved,
+  the sentence stands as the press's line for its note. A wrong password typed into the lock sheet refuses the typed one
+  alone: the field is emptied and a password the session already holds stays.
 - The editor's first line and the Preview's start at one top and left edge, in the same body font: neither view
   keeps an inset of its own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
