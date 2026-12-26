@@ -829,6 +829,27 @@ struct Session: NotShown {
   var notes: [Note] = [] {
     didSet { listsTaken &+= 1 }
   }
+  /// What the change that lands does to the runs of what is typed, in its order. The acts that write the edits hold the
+  /// same runs, so a run is no part of the value that a session is: a change made on a session that is then dropped may not
+  /// touch one, and `land` makes these once, on the session that stands.
+  private var changesOfRuns: [(run: EditRun, change: ChangeOfARun)] = []
+
+  private enum ChangeOfARun {
+    case move(from: Content, to: OpenLock)
+    case goOn(over: OpenLock)
+  }
+
+  @MainActor
+  mutating func changeTheRuns() {
+    for (run, change) in changesOfRuns {
+      switch change {
+      case .move(let content, let lock): run.move(from: content, to: lock)
+      case .goOn(let copy): run.goOn(over: copy)
+      }
+    }
+    changesOfRuns = []
+  }
+
   /// Tells one list from the next without a look at their rows.
   private var listsTaken: UInt = 0
   var search = ""
@@ -853,7 +874,7 @@ struct Session: NotShown {
   mutating func show(_ text: String, openedAs lock: OpenLock, for id: String) {
     dropTyping(of: id)
     let run = typing[id]?.run ?? EditRun(over: lock)
-    run.goOn(over: lock)
+    changesOfRuns.append((run, .goOn(over: lock)))
     openCopies[id] = OpenCopy(lock: lock, text: text, run: run)
   }
 
@@ -884,7 +905,7 @@ struct Session: NotShown {
   @MainActor
   private mutating func goOnOverTheOpenCopy(of id: String, in run: EditRun) {
     guard let copy = openCopies[id] else { return }
-    run.goOn(over: copy.lock)
+    changesOfRuns.append((run, .goOn(over: copy.lock)))
     openCopies[id]?.run = run
   }
 
@@ -1153,8 +1174,9 @@ struct Session: NotShown {
   /// The run of what is typed into `id`, and that of its open copy: most often one.
   @MainActor
   private mutating func moveRuns(of id: String, from content: Content, to lock: OpenLock) {
-    typing[id]?.run.move(from: content, to: lock)
-    openCopies[id]?.run.move(from: content, to: lock)
+    for run in [typing[id]?.run, openCopies[id]?.run].compactMap(\.self) {
+      changesOfRuns.append((run, .move(from: content, to: lock)))
+    }
     shownBehindLock[id]?.move(from: content, to: lock.blob)
     for place in pressedDeletes.indices where pressedDeletes[place].noteID == id {
       pressedDeletes[place].shown.move(from: content, to: lock.blob)
@@ -1545,7 +1567,8 @@ final class AppModel {
   /// nothing, so every writer is handed the generation it began under and none writes after an await without it.
   ///
   /// Where `change` takes the editor of the selected note away (another device's lock or delete, a copy closed), the words
-  /// an input method still composes in it are asked for first, and `change` is made again on the session they left.
+  /// an input method still composes in it are asked for first, and `change` is made again on the session they left: it
+  /// changes that session alone, so the first time leaves nothing behind (`Session.changesOfRuns`).
   /// Any other change leaves the composing alone: asking breaks it off.
   @discardableResult
   private func land(
@@ -1569,6 +1592,7 @@ final class AppModel {
       session.password = edit.applied(to: session.password)
       change(&session)
     }
+    session.changeTheRuns()
     session.recordWhatIsHidden(since: before)
     route = .notes(session)
     return true

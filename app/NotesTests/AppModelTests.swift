@@ -5371,6 +5371,36 @@ struct AppModelTests {
     withExtendedLifetime(editor) {}
   }
 
+  /// The words are begun once the press has asked for them for its seal, so the landing that takes the editor away asks for
+  /// them. The run that the refused edit left is of the plain note until the lock has landed.
+  @Test
+  func wordsAskedForByTheLandingOfALockAreAnEditOfThePlainNoteTheyWereTypedInto() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    try await refuseWrites()
+    try await edit("Ab", into: id, of: model)
+    try await allowWrites()
+    let editor = Composing()
+    model.editor = editor
+    var isPlain: Bool?
+
+    model.pressLock()
+    editor.words = { [unowned editor] in
+      editor.words = {
+        let edited = model.editedNote
+        isPlain = if case .plain = edited { true } else { false }
+        model.editTyped(id: id, in: edited, from: "Ab", to: "Ab 注音")
+      }
+    }
+    try await waitUntil("the press's end") { model.lockPress == nil }
+    await model.settled()
+    #expect(isPlain == true, "the words were typed into the locked note")
+    #expect(try await sealedText(id) == "A")
+    #expect(copiedTexts(model) == ["Ab 注音"])
+    withExtendedLifetime(editor) {}
+  }
+
   /// The edit's write spoils another row, so the read of the list after it is refused; the row is mended before the
   /// sync, whose pull waits until the other device's edit is on the server.
   @Test
