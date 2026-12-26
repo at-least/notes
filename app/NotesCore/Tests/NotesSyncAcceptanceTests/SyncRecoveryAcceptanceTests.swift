@@ -185,7 +185,8 @@ import Testing
 
   let status = await sync.syncNow()
   guard case .failed(let message) = status else {
-    Issue.record("the sync did not fail on the blob moved between notes: \(status)")
+    Issue.record(
+      "the sync did not fail on the blob moved between notes: \(String(describingForTest: status))")
     return
   }
   #expect(message.hasPrefix("A note last edited "))

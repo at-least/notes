@@ -14,7 +14,7 @@ struct OtherServerAcceptanceTests {
   private let key = NotesCrypto.makeMasterKey()
   private let otherKey = NotesCrypto.makeMasterKey()
   private let fake = FakeNotesAPI()
-  private let password = "lock password 12"
+  private let password: Password = "lock password 12"
 
   /// Which of two devices is moved to the other server first.
   enum First: CaseIterable {

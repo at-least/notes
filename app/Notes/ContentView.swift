@@ -1,3 +1,4 @@
+import NotesCrypto
 import NotesSync
 import SwiftUI
 
@@ -368,7 +369,7 @@ private struct LockedNoteDetailView: View {
           isWorking: line.isWorking,
           buttonTitle: "Unlock"
         ) {
-          Task { await model.openLockedNote(id: note.id, password: password) }
+          Task { await model.openLockedNote(id: note.id, password: Password(password)) }
         }
       }
     }
@@ -411,7 +412,7 @@ private struct UseThisServerSheet: View {
             prompt: Message.serversPasswordPrompt.text, password: $password, error: form.failure,
             isWorking: form.isWorking, buttonTitle: "Continue"
           ) {
-            Task { await model.useThisServer(password: password) }
+            Task { await model.useThisServer(password: Password(password)) }
           }
         case .asking, nil:
           EmptyView()
@@ -452,7 +453,7 @@ private struct LockNoteSheet: View {
           isWorking: sheet?.isWorking ?? false,
           buttonTitle: "Lock"
         ) {
-          Task { await model.submitLockSheet(noteID: noteID, password: password) }
+          Task { await model.submitLockSheet(noteID: noteID, password: Password(password)) }
         }
       }
       .toolbar {

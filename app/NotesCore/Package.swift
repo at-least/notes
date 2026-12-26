@@ -16,19 +16,22 @@ let package = Package(
   name: "NotesCore",
   platforms: [.macOS(.v26), .iOS(.v26)],
   products: [
-    .library(name: "NotesCore", targets: ["NotesCrypto", "NotesAPI", "NotesSync"])
+    .library(name: "NotesCore", targets: ["NotesLog", "NotesCrypto", "NotesAPI", "NotesSync"])
   ],
   dependencies: [
     .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.16.0")
   ],
   targets: [
-    .target(name: "NotesCrypto", swiftSettings: library),
-    .target(name: "NotesAPI", swiftSettings: library),
+    .target(name: "NotesLog", swiftSettings: library),
+    .target(name: "NotesCrypto", dependencies: ["NotesLog"], swiftSettings: library),
+    .target(name: "NotesAPI", dependencies: ["NotesLog"], swiftSettings: library),
     // One target for the store and the sync: the sync rules read store internals (base, revision, waiting) that must
     // not be public.
     .target(
       name: "NotesSync",
-      dependencies: ["NotesCrypto", "NotesAPI", .product(name: "OneSQLite", package: "OneSQLite")],
+      dependencies: [
+        "NotesLog", "NotesCrypto", "NotesAPI", .product(name: "OneSQLite", package: "OneSQLite"),
+      ],
       swiftSettings: library
     ),
     .target(
@@ -48,7 +51,7 @@ let package = Package(
     .testTarget(
       name: "NotesSyncTests",
       dependencies: [
-        "NotesCrypto", "NotesAPI", "NotesSync", "NotesSyncTestSupport",
+        "NotesLog", "NotesCrypto", "NotesAPI", "NotesSync", "NotesSyncTestSupport",
         .product(name: "OneSQLite", package: "OneSQLite"),
       ],
       swiftSettings: strict

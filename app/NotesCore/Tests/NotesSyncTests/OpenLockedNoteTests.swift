@@ -42,7 +42,7 @@ import Testing
 
   private static var base: SavedVersions { get throws { try saved(["e2": 4]) } }
 
-  private func locked(_ text: String, _ password: String) throws -> OpenLock {
+  private func locked(_ text: String, _ password: Password) throws -> OpenLock {
     let (blob, key) = try makeLockedNote(text, password: password)
     return OpenLock(blob: blob, key: key)
   }
@@ -57,7 +57,7 @@ import Testing
     return Opened(path: path, store: store, id: id, open: open)
   }
 
-  private func text(_ blob: LockedNote?, _ password: String) throws -> String {
+  private func text(_ blob: LockedNote?, _ password: Password) throws -> String {
     try NotesCrypto.unlockLockedNote(try #require(blob), password: password).text
   }
 

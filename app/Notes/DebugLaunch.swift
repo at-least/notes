@@ -11,6 +11,15 @@
     /// no store and asks no server, and its test fails for want of a screen.
     case uiTestWithoutStore
 
+    var nameInTheLog: StaticString {
+      switch self {
+      case .person: "person"
+      case .uiTest: "uiTest"
+      case .unitTestHost: "unitTestHost"
+      case .uiTestWithoutStore: "uiTestWithoutStore"
+      }
+    }
+
     /// Given by the test plan of the scheme Notes-iOS (app/Notes-iOS.xctestplan).
     private static let unitTestHostFlag = "-unit-test-host"
 

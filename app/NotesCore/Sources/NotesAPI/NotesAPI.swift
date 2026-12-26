@@ -1,4 +1,5 @@
 public import Foundation
+public import NotesLog
 
 public struct NoteRow: Decodable, Sendable, Equatable {
   public let id: String
@@ -72,7 +73,7 @@ public struct ChangesResponse: Decodable, Sendable {
   }
 }
 
-public struct KeyringResponse: Decodable, Sendable, Equatable {
+public struct KeyringResponse: Decodable, Sendable, Equatable, NotShown {
   public let version: Int
   public let blob: Data
 

@@ -11,7 +11,7 @@ private let fixtureKey = SymmetricKey(data: Data((0..<32).map(UInt8.init)))
 
 private let fixtureID = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
 
-private let fixturePassword = "fixture password 12"
+private let fixturePassword: Password = "fixture password 12"
 
 /// The keyring as the format writer stored it, its names written out: a change to a stored name fails here.
 private let fixtureKeyring = #"""

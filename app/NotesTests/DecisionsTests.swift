@@ -214,7 +214,7 @@ struct DecisionsTests {
 
   /// One password has one key however its accents were typed (NotesCrypto), so it is one to the session too.
   @Test func aPasswordIsTheSessionsHoweverItsAccentsWereTyped() {
-    let (whole, inParts) = ("caf\u{E9}", "cafe\u{301}")
+    let (whole, inParts): (Password, Password) = ("caf\u{E9}", "cafe\u{301}")
     for password: KeyPassword in [.typed(inParts), .session(inParts)] {
       #expect(Decisions.sealsUnder(password, held: whole))
     }
@@ -222,13 +222,13 @@ struct DecisionsTests {
   }
 
   @Test(arguments: [
-    (PasswordEdit.keep, "held" as String?, "held" as String?), (.keep, nil, nil),
+    (PasswordEdit.keep, "held" as Password?, "held" as Password?), (.keep, nil, nil),
     (.set("new"), "held", "new"),
     (.adopt("typed"), nil, "typed"), (.adopt("typed"), "held", "held"), (.drop, "held", nil),
     (.stale("held"), "held", nil), (.stale("old"), "held", "held"),
   ])
   func aPasswordEditAdoptsOnlyIntoAnEmptySessionAndAStaleOneDropsOnlyThePasswordItNames(
-    edit: PasswordEdit, held: String?, after: String?
+    edit: PasswordEdit, held: Password?, after: Password?
   ) {
     #expect(edit.applied(to: held) == after)
   }

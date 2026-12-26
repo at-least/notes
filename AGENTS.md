@@ -46,14 +46,17 @@ session and cannot read out of the code.
 What the mini alone can do. Each command is run in the checkout on boss, in the folder named, and `on-mini` (dotfiles
 `bin/on-mini`) runs it on the mini on what the checkout holds, committed or not.
 
+- The tests of what the Mac's code alone does, with no app and no window on the screen (`app/NotesMacTests`), which the
+  gate's step `mac-unit` runs: `on-mini bash -c 'cd app && swift test'`, with `--filter <text>` for some of them.
 - The app's half of the gate: `on-mini one-gate test`. The iOS UI tests in it take about 15 minutes; run nothing heavy
   on the mini beside them, as a UI test fails under load. The gate outlives a 10-minute background shell:
   `nohup on-mini one-gate test > gate.log 2>&1 &`, then wait for that process to end and read the log's last lines.
 - The rehearsal, `EndToEndTests`: two devices against the checkout's server, which the test builds and starts over ssh
   on the machine that `NOTES_E2E` names, a worker. No gate runs it. In `app/NotesCore`:
   `on-mini env NOTES_E2E=worker1 swift test --filter twoDevicesSyncThroughAServerOnAnotherMachine`.
-- The macOS UI tests, which no gate runs either: a run takes the mini's one screen for about ten minutes and, at a test
-  that fails over products on the external volume, where the gate builds, stands still at a question (below).
+- The macOS UI tests, which no gate runs either, for what only the app on the screen shows (the menu, the windows'
+  focus): a run takes the mini's one screen for about ten minutes and, at a test that fails over products on the
+  external volume, where the gate builds, stands still at a question (below).
   `on-mini xcodebuild -project app/Notes.xcodeproj -scheme Notes-macOS -destination platform=macOS -derivedDataPath /private/tmp/notes-macos-ui-<run> test`,
   `<run>` a name of the run's own. The gate's check `project` makes `app/Notes.xcodeproj`, so a gate there comes first.
   - The derived data is on the internal disk. Xcode's own folder is on an external volume there, and at a test's first
@@ -81,6 +84,14 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
     `-uitest-password-set-up <password>` beside it has the app set that password up before it opens, by its own code
     (`app/Notes/UITestPasswordSetUp.swift`). A test begins so, with `launchWithPasswordSetUp()`, unless it is about the
     setup or its session must hold the password from its start, as after a relaunch none does.
+- Unit, of what the Mac's code alone does (`#if os(macOS)`: the editor, the quit, the menu's and the windows' parts):
+  `app/NotesMacTests/`. `app/Package.swift` builds the app's sources for it with no app around them, and the tests run in a
+  process of their own on the Mac of whoever is signed in, outside any simulator. So a test there reaches no Keychain, no
+  store of the user's, no server, no general pasteboard and no screen: `app/Package.swift` leaves out the two files that
+  do, and two rules of the gate refuse the rest, with what to write. A test begins with `NotesOnAMac()`, whose
+  `screen()` is the app's own notes screen in a window that is never shown; a paste is read from a pasteboard of the
+  test's own name. A new source of the app that calls the system for the user's own things goes on that package's list
+  `outOfReach`. The next point's rules hold here too.
 - Unit, of the app: `app/NotesTests/`. The tests run beside each other in one process and share its main actor, its log,
   its Keychain and the one window scene. The gate refuses a test that runs alone, is switched off or waits by a clock,
   and its refusal says what to write. What it cannot see:

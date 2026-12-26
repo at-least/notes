@@ -1,11 +1,11 @@
 import CryptoKit
 import Foundation
 import NotesCrypto
+import NotesLog
 import NotesSync
 import Security
-import os
 
-private let keychainLog = Logger(subsystem: "com.newlix.notesapp", category: "keychain")
+private let keychainLog = Log(.keychain)
 
 /// What a Keychain read found.
 ///
@@ -17,18 +17,13 @@ enum KeychainRead: Equatable {
   case failed(OSStatus)
 }
 
-/// The Security framework's item calls the keychain makes, given so a test can refuse one.
+/// The Security framework's item calls the keychain makes, given so a test can refuse one, or keep its item itself. The
+/// system's own are in SystemKeychain.swift.
 struct SecItemCalls: Sendable {
   var add: @Sendable ([String: Any]) -> OSStatus
   /// The item of the first dictionary takes the attributes of the second.
   var update: @Sendable ([String: Any], [String: Any]) -> OSStatus
   var copy: @Sendable ([String: Any], inout AnyObject?) -> OSStatus
-
-  static let system = SecItemCalls(
-    add: { SecItemAdd($0 as CFDictionary, nil) },
-    update: { SecItemUpdate($0 as CFDictionary, $1 as CFDictionary) },
-    // The pointer the inout parameter lends is used by the call alone
-    copy: { unsafe SecItemCopyMatching($0 as CFDictionary, &$1) })
 }
 
 actor MasterKeychain {
@@ -41,11 +36,6 @@ actor MasterKeychain {
   init(service: String, calls: SecItemCalls) {
     self.service = service
     self.calls = calls
-  }
-
-  /// The app's own item, on the system's Keychain calls.
-  init(tempStoreSuffix: String?) {
-    self.init(service: "com.newlix.notesapp" + (tempStoreSuffix ?? ""), calls: .system)
   }
 
   /// The kept key comes first: the item, where there is one, holds the key that the refused write was to replace.
@@ -61,13 +51,13 @@ actor MasterKeychain {
     switch status {
     case errSecSuccess:
       guard let data = result as? Data else {
-        fatalError("Keychain returned \(String(describing: result)) instead of data")
+        stopTheProgram("the Keychain returned \(typeOf: result) instead of data")
       }
       return .key(SymmetricKey(data: data))
     case errSecItemNotFound:
       return .notFound
     default:
-      keychainLog.error("the Keychain item was not read: status \(status, privacy: .public)")
+      keychainLog.error("the Keychain item was not read: status \(status)")
       return .failed(status)
     }
   }
@@ -87,7 +77,7 @@ actor MasterKeychain {
     }
     guard status == errSecSuccess else {
       keychainLog.error(
-        "the Keychain item was not written, the key is kept in memory: status \(status, privacy: .public)"
+        "the Keychain item was not written, the key is kept in memory: status \(status)"
       )
       keptKey = key
       return

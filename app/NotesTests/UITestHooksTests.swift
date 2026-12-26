@@ -1,4 +1,5 @@
 import Foundation
+import NotesCrypto
 import Testing
 
 @testable import Notes_iOS

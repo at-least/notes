@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import NotesAPI
+import NotesLog
 import NotesSyncTestSupport
 import OneSQLite
 import Testing
@@ -55,7 +56,8 @@ private func run(
   #expect(run.end == .serverProblem)
   #expect(asked == 1)
   let line = "a page of 0 rows asked from 0 that ends at 1, with more to come"
-  #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line)") == true, "\(run.lines)")
+  #expect(
+    run.lines.last?.text.hasPrefix("sync ended serverProblem on \(line)") == true, "\(run.lines)")
   #expect(try await store.pullPoint() == nil)
 }
 
@@ -94,7 +96,8 @@ func aPageOfNoRowsEndsWhereItWasAskedFrom(hasMore: Bool) {
   #expect(asked == most)
   let line = "a pull of \(most) pages from 0 to \(most), with more to come"
   #expect(
-    first.lines.last?.hasPrefix("sync ended serverProblem on \(line)") == true, "\(first.lines)")
+    first.lines.last?.text.hasPrefix("sync ended serverProblem on \(line)") == true,
+    "\(first.lines)")
   #expect(
     try await store.pullPoint() == PullPoint(resume: most, epoch: "e1", isWalking: true),
     "what the pull took is to stay taken")
@@ -168,9 +171,9 @@ func aResumePointThatLacksOneOfItsRowsIsAnErrorThatNamesIt(row: String) async th
   #expect(damaged.end == .cantSync)
   #expect(asked == 0)
   let found = "holds \"\(long.prefix(40))\" and more in its row resume"
-  #expect(damaged.lines.last?.contains(found) == true, "\(damaged.lines)")
+  #expect(damaged.lines.last?.text.contains(found) == true, "\(damaged.lines)")
   #expect(
-    damaged.lines.last?.contains(
+    damaged.lines.last?.text.contains(
       "DELETE FROM sync_state WHERE key IN ('resume', 'epoch', 'resync')") == true)
 
   try await withState(

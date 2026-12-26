@@ -1,3 +1,4 @@
+import NotesLog
 import NotesSync
 import SwiftUI
 
@@ -260,7 +261,7 @@ private struct MarkdownPreview: View {
 #if os(macOS)
   /// NSTextView, not TextEditor: SwiftUI's `disabled` leaves TextEditor's text view taking keys, and a TextEditor offers
   /// no other way to hold it (macOS 27.2, measured 2026-12-22).
-  private struct MarkdownEditor: NSViewRepresentable {
+  struct MarkdownEditor: NSViewRepresentable {
     var text: String
     var onEdit: EditHandler
     var onMake: (any ComposingEditor) -> Void
@@ -308,8 +309,8 @@ private struct MarkdownPreview: View {
 
     private static func textView(of scrollView: NSScrollView) -> FocusTextView {
       guard let textView = scrollView.documentView as? FocusTextView else {
-        fatalError(
-          "FocusTextView.scrollableTextView() made a \(String(describing: scrollView.documentView)), not a FocusTextView"
+        stopTheProgram(
+          "FocusTextView.scrollableTextView() made a \(typeOf: scrollView.documentView), not a FocusTextView"
         )
       }
       return textView
@@ -362,7 +363,7 @@ private struct MarkdownPreview: View {
     }
   }
 
-  private final class FocusTextView: NSTextView {
+  final class FocusTextView: NSTextView {
     /// Called as an input method takes back the words it composed, where the delegate hears nothing (macOS 27.3,
     /// 2026-12-23).
     var onComposingCancelled: (() -> Void)?
@@ -408,12 +409,17 @@ private struct MarkdownPreview: View {
 
     override var undoManager: UndoManager? { history }
 
+    // AppKit changes the text for an undo and a redo and does not always tell the delegate: a text view with TextKit 2, as
+    // this one is made, hears of neither, and one with TextKit 1 of both (macOS 27.3, 2026-12-25). Untold, the note would
+    // keep the text of before. Told twice, the delegate finds the text that it has.
     @objc func undo(_ sender: Any?) {
       history.undo()
+      didChangeText()
     }
 
     @objc func redo(_ sender: Any?) {
       history.redo()
+      didChangeText()
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {

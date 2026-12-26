@@ -12,7 +12,7 @@ private let composed = "caf\u{E9}"
 private let decomposed = "cafe\u{301}"
 
 private let key = NotesCrypto.makeMasterKey()
-private let lockPassword = "lock password 12"
+private let lockPassword: Password = "lock password 12"
 
 /// Each place that asks whether two texts are the same asks for the same bytes.
 @Suite(.temporaryFolder)

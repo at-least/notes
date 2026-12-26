@@ -117,7 +117,7 @@ struct AppModelTests {
   }
 
   private func launched(
-    password: String = "pw", now: @escaping @Sendable () -> Int = millisecondsSince1970
+    password: Password = "pw", now: @escaping @Sendable () -> Int = millisecondsSince1970
   ) async throws -> AppModel {
     let model = try await openModel(keychain: keychain, now: now)
     await model.start()
@@ -152,6 +152,7 @@ struct AppModelTests {
       api: line,
       store: try await openStore(at: storeFolder.appendingPathComponent("notes.sqlite")),
       keychain: keychain, idiom: idiom, now: now, runAfter: time.runAfter,
+      timeGoneBy: { [time] in time.now },
       beforeDerivation: { [derivations] in await derivations.pass() },
       beforeListRead: { [listReads] in await listReads.pass() })
   }
@@ -213,7 +214,7 @@ struct AppModelTests {
 
   /// True when the change ended by closing its form.
   @discardableResult
-  private func change(_ model: AppModel, current: String, new: String) async -> Bool {
+  private func change(_ model: AppModel, current: Password, new: Password) async -> Bool {
     model.openChangeForm()
     await model.changePassword(current: current, new: new)
     return model.changeForm?.isShown == false
@@ -725,7 +726,7 @@ struct AppModelTests {
     try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
     #expect(quit.actsLeftAtItsEnd == 2)
     let said = try await log.lines(with: "the quit's line") {
-      $0.contains("did not end in time: acts left: 2;")
+      $0.contains("did not end in time: waited 15.0 seconds; acts left: 2;")
         && $0.contains("typing was not written: \(id)")
     }
     #expect(!said.contains { $0.contains("private word") })
@@ -810,7 +811,8 @@ struct AppModelTests {
     timeIsUp()
     #expect(ios.givenBack == 1, "iOS ends an app that keeps its time")
     let said = try await log.lines(with: "the line of its end") {
-      $0.contains("iOS stops the app over what did not end in time: acts left: 2;")
+      $0.contains(
+        "iOS stops the app over what did not end in time: waited 0.0 seconds; acts left: 2;")
         && $0.contains("typing was not written: \(id)")
     }
     #expect(!said.contains { $0.contains("private word") })
@@ -899,12 +901,53 @@ struct AppModelTests {
     try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
     #expect(try await stored(id)?.isLocked == false)
     let said = try await log.lines(with: "the quit's line") {
-      $0.contains("did not end in time: acts left: 0;")
+      $0.contains("did not end in time: waited 15.0 seconds; acts left: 0;")
         && $0.contains("typing was not written: none")
         && $0.contains("lock was not written: \(id)")
     }
     #expect(!said.contains { $0.contains("private word") })
     await line.releaseHeldRead()
+  }
+
+  /// The press has ended by then, and the note is shown locked: what is waited for is the clear of the store's files.
+  @Test(arguments: [false, true])
+  func timeThatIsUpOverTheClearOfALockedNotesTextNamesTheNoteAndHowLongWasWaited(isAQuit: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "private word")
+    await time.pass(Waits.standard.syncDelay)
+    let release = try await holdTheClears()
+    try await locked(model, id: id)
+    try #require(try storeFiles(at: storePath, holding: "private word") != [])
+    let log = SystemLog(of: "store")
+
+    if isAQuit {
+      let quit = QuitWait(
+        try #require(model.finishWritingBeforeQuit(), "the quit goes on over the clear"), of: model)
+      try await time.endTheLastWait(of: Waits.standard.quit)
+      try await waitUntil("the quit's bound") { quit.actsLeftAtItsEnd != nil }
+    } else {
+      let ios = TimeOutOfSight()
+      model.finishWritingOutOfSight(ios.ask)
+      let timeIsUp = try #require(ios.isUp, "the app is stopped over the clear")
+      await time.pass(.seconds(1))
+      timeIsUp()
+    }
+    let said = try await log.lines(with: "the line of its end") {
+      $0.contains("the store's files: \(id);")
+    }
+    let line = try #require(said.first { $0.contains("the store's files: \(id);") })
+    #expect(
+      line.hasPrefix(
+        isAQuit
+          ? "the app quits over what did not end in time: waited 15.0 seconds; acts left: 0;"
+          : "iOS stops the app over what did not end in time: waited 1.0 seconds; acts left: 0;"),
+      "\(line)")
+    #expect(line.contains("lock was not written: none;"), "a note that is locked is said not to be")
+    #expect(!said.contains { $0.contains("private word") })
+    try await release()
   }
 
   @Test
@@ -2454,7 +2497,7 @@ struct AppModelTests {
 
   /// A change that ends with its form gone, as the Mac's window can be closed while it runs. It is held at its first read
   /// of the keyring until then.
-  private func changeUnseen(_ model: AppModel, current: String, new: String) async throws {
+  private func changeUnseen(_ model: AppModel, current: Password, new: Password) async throws {
     await line.holdNextKeyringRead()
     model.openChangeForm()
     let attempt = Task { await model.changePassword(current: current, new: new) }
@@ -2681,6 +2724,32 @@ struct AppModelTests {
     }
     for await _ in begins { break }
     return { end.signal() }
+  }
+
+  /// Reads the store's file from another connection until the answered act is called, which returns once the read has ended.
+  /// A clear of the texts that left the store waits for it.
+  private func holdTheClears() async throws -> () async throws -> Void {
+    let reader = try SQLiteDatabase(path: storePath.path, file: .mustExist)
+    let (begins, begin) = AsyncStream.makeStream(of: Void.self)
+    let end = DispatchSemaphore(value: 0)
+    let held = Task {
+      defer { begin.finish() }
+      try await reader.read { tx in
+        let _: Int? = try tx.value("SELECT count(*) FROM notes")
+        begin.yield()
+        end.wait()
+      }
+    }
+    try TemporaryFolder.ofThisTest().atTheTestsEnd {
+      end.signal()
+      _ = await held.result
+      await reader.close()
+    }
+    for await _ in begins { break }
+    return {
+      end.signal()
+      try await held.value
+    }
   }
 
   @Test
@@ -2910,7 +2979,7 @@ struct AppModelTests {
     (false, "secret, phone", "pw", false), (false, "secret", "pw2", false),
   ])
   func aDeleteOfALockedNoteSealedAnewElsewhereLooksAtTheTextThatWasShown(
-    isOpen: Bool, text: String, password: String, isDeleted: Bool
+    isOpen: Bool, text: String, password: Password, isDeleted: Bool
   ) async throws {
     defer { keychain.delete() }
     let model = try await launched()
@@ -4278,7 +4347,7 @@ struct AppModelTests {
   }
 
   /// Puts another device's text into the store's row of the locked note `id`, as a pull does.
-  private func replaceTheRow(of id: String, with text: String, under password: String = "pw")
+  private func replaceTheRow(of id: String, with text: String, under password: Password = "pw")
     async throws -> LockedNote
   {
     let held = try #require(try await stored(id)?.blob)
@@ -5082,6 +5151,31 @@ struct AppModelTests {
     #expect(try await lockedCopyTexts() == [])
   }
 
+  /// The third place that loses such an edit, the write of one into a note deleted here, is held above.
+  @Test(arguments: [false, true])
+  func anEditOfAnOpenLockedNoteThatTheStoreRefusedHasItsLineInTheLogAndOnceMoreWhereADeleteEndsIt(
+    isDeleted: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await openLocked(model, "secret")
+    let log = SystemLog(of: "store")
+    try await refuseWrites()
+    try await edit("private word", into: id, of: model)
+    try await allowWrites()
+    var why = "the store refused it: "
+    if isDeleted {
+      _ = try await replaceTheRow(of: id, with: "from elsewhere")
+      await delete(try #require(model.selectedNote), of: model)
+      try #require(model.attentionLine == .changedBeforeDelete, "the delete took the note")
+      why = "the store had refused it, and its note was then to be deleted"
+    }
+    let said = try await log.lines(with: "the edit's line") {
+      $0.hasPrefix("an edit of note \(id) was not written: \(why)")
+    }
+    #expect(!said.contains { $0.contains("private word") })
+  }
+
   @Test
   func aLockPressBehindAnEditThatFindsTheRowMovedClosesTheNoteWithBothTextsLocked() async throws {
     defer { keychain.delete() }
@@ -5676,27 +5770,13 @@ struct AppModelTests {
     let words = "words nobody is to read"
     let id = try await noted(model, words)
     await model.syncNow()
-    let reader = try SQLiteDatabase(path: storePath.path, file: .mustExist)
-    try TemporaryFolder.ofThisTest().atTheTestsEnd { await reader.close() }
-    let (reading, isReading) = AsyncStream<Void>.makeStream()
-    let mayEnd = DispatchSemaphore(value: 0)
-    defer { mayEnd.signal() }
-    let read = Task {
-      defer { isReading.finish() }
-      try await reader.read { tx in
-        let _: Int? = try tx.value("SELECT count(*) FROM notes")
-        isReading.finish()
-        mayEnd.wait()
-      }
-    }
-    for await _ in reading {}
+    let release = try await holdTheClears()
 
     try await locked(model, id: id)
     #expect(model.detail == .lockedLook(LockedLine()))
     try #require(try storeFiles(at: storePath, holding: words) != [], "the read held nothing")
 
-    mayEnd.signal()
-    try await read.value
+    try await release()
     try await waitUntil("the text to leave the store's files") {
       try storeFiles(at: storePath, holding: words) == []
     }
@@ -5959,7 +6039,7 @@ struct AppModelTests {
     model.select(id)
     await model.settled()
 
-    func endSession(to password: String) async throws {
+    func endSession(to password: Password) async throws {
       try await api.replaceKeyring(
         with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: password))
       keychain.delete()
@@ -6250,7 +6330,7 @@ struct AppModelTests {
   }
 
   /// Another account's keyring opens under this device's password too: no password tells the two databases apart.
-  private func open(_ database: StrangeDatabase, password: String = "pw") async throws {
+  private func open(_ database: StrangeDatabase, password: Password = "pw") async throws {
     try await api.empty()
     if database == .anotherAccounts {
       try await api.replaceKeyring(
@@ -8217,7 +8297,7 @@ struct AppModelTests {
   /// The change gives the session its new password and asks for its commit behind the open's turn, so the row stands still at
   /// that turn and moves right after it.
   @Test(arguments: [nil, "pw", "pw2"])
-  func anOpenWhoseTurnComesBetweenAChangesPasswordAndItsCommitOpensTheNote(typed: String?)
+  func anOpenWhoseTurnComesBetweenAChangesPasswordAndItsCommitOpensTheNote(typed: Password?)
     async throws
   {
     defer { keychain.delete() }
@@ -8377,6 +8457,42 @@ struct AppModelTests {
     try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
     #expect(model.lockSheet == LockSheet(noteID: id, failure: .changedElsewhere))
     await attempt.value
+  }
+
+  /// The note is under an earlier password. The line that says how the open ended is waited for in its category, and what
+  /// was typed is looked for in every one.
+  @Test(arguments: [true, false])
+  func theEndOfAnOpenIsLoggedWithoutWhatWasTyped(theRecordTakesIt: Bool) async throws {
+    defer { keychain.delete() }
+    let accounts = UUID().uuidString
+    _ = try await launched(password: Password(accounts))
+    let id = UUID().uuidString.lowercased()
+    try await otherStore().createNote(id: id, text: "sealed before", now: 1)
+    let earlier = try NotesCrypto.sealLockedNote(
+      "sealed before", key: NotesCrypto.makeLockedNoteKey(password: "an earlier password"))
+    try #require(
+      try await otherStore().sealPlainNote(id: id, now: 1) { _ in earlier }.isSealed)
+    let model = try await relaunched()
+    model.select(id)
+    await model.settled()
+    try #require(model.detail == .prompt(LockedLine()))
+
+    let logs = ["session", "store", "sync", "keychain"].map { SystemLog(of: $0) }
+    let typed = theRecordTakesIt ? accounts : UUID().uuidString
+    await model.openLockedNote(id: id, password: Password(typed))
+    try #require(
+      model.detail
+        == .prompt(
+          LockedLine(failure: theRecordTakesIt ? .lockedWithAnotherPassword : .wrongPassword)))
+    try #require(model.hasVerifiedPassword == theRecordTakesIt)
+    let ended = try await logs[0].lines(with: "the end of the open") {
+      $0.hasPrefix("the open of note \(id) ended ")
+    }
+    var lines = ended
+    for log in logs { lines += try await log.linesSoFar() }
+    #expect(!lines.contains { $0.contains(typed) }, "a line of the log holds what was typed")
+    let end = theRecordTakesIt ? "refused" : "wrongPassword"
+    #expect(ended.contains("the open of note \(id) ended \(end)"))
   }
 
   /// The note's own password opens it and the session's does not: either way the record is asked about the session's.
@@ -9679,7 +9795,7 @@ struct AppModelTests {
     return model.changeForm?.isShown == false
   }
 
-  private func endSession(of model: AppModel, unlockedBy password: String) async throws {
+  private func endSession(of model: AppModel, unlockedBy password: Password) async throws {
     try await api.replaceKeyring(
       with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: password))
     keychain.delete()

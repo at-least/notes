@@ -30,7 +30,7 @@
           "why": "folders that no test removes pile up on the Mac by the hundred thousand; TemporaryFolder.swift makes and removes them, app/UITests, which is not read here, removes its own, and an .open( after an M is AES.GCM's",
           "refuse-lines": {
             "pattern": "emporaryDirectory|itemReplacementDirectory|mkdtemp|mkstemp|(^|[^M])\\.open\\((path:|$)",
-            "among": ["app/NotesTests", "app/NotesCore/Tests"],
+            "among": ["app/NotesTests", "app/NotesMacTests", "app/NotesCore/Tests"],
             "except": ["app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"]
           },
           "fix": "the test makes a temporary file or opens a store that nothing removes or closes: write @Test(.temporaryFolder), then tempStoreURL(_:) and openStore(at:) (app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift)"
@@ -96,7 +96,7 @@
           "why": "the app's unit tests run beside each other in one process: one that runs alone holds the Mac's one simulator turn, for which every other project's gate waits; and one that is switched off, ends itself or is known to fail passes whatever the app does",
           "refuse-lines": {
             "pattern": "\\.serialized|\\.disabled\\b|\\.enabled\\(|withKnownIssue|Test\\.cancel",
-            "among": ["app/NotesTests"]
+            "among": ["app/NotesTests", "app/NotesMacTests"]
           },
           "fix": "the test runs alone or not at all, or its failure is none: take the trait, the withKnownIssue or the Test.cancel out, and mend what fails (AGENTS.md, Where a new test goes, says what the tests that run beside each other share)"
         },
@@ -105,10 +105,64 @@
           "why": "the app's unit tests share the main actor, so a second is no second: what is to happen can come after it, and what is not to happen too. Waiting.swift holds the waits, and a look at Date.now by itself measures nothing",
           "refuse-lines": {
             "pattern": "[Ss]leep\\(|ContinuousClock|SuspendingClock|DispatchTime|CACurrentMediaTime|systemUptime|asyncAfter|timeout:|\\bTimer\\b|run\\(until:|timeIntervalSince(\\(|Now)|distance\\(to:|\\.timeLimit\\(|makeTimerSource|afterDelay:",
-            "among": ["app/NotesTests"],
+            "among": ["app/NotesTests", "app/NotesMacTests"],
             "except": ["app/NotesTests/Waiting.swift"]
           },
           "fix": "the test waits or measures by a clock: write waitUntil(\"the …\") { … } for what happens, await time.pass(Waits.standard.…) for a wait of the model's, and derivations.close() and .open() for what a derivation is to outlast (app/NotesTests/Waiting.swift); what must not happen is looked for once the thing behind which it would have come has ended"
+        },
+        {
+          "check": "the-users-own-in-files-no-mac-test-holds",
+          "why": "app/Package.swift leaves these two files out of what the tests of the Mac's code are built with, which run in no simulator: what they reached would be the signed-in user's own",
+          "refuse-lines": {
+            "pattern": "SecItem(Add|Update|CopyMatching|Delete)\\b|applicationSupportDirectory|URLSessionNotesAPI\\(|NSPasteboard\\.general|NSApp\\b|NSApplication\\.shared|NSRunningApplication",
+            "among": ["app/Notes"],
+            "except": ["app/Notes/NotesApp.swift", "app/Notes/SystemKeychain.swift"]
+          },
+          "fix": "app/NotesMacTests would reach the user's Keychain, store, server or screen through this line: put the call into app/Notes/SystemKeychain.swift or app/Notes/NotesApp.swift, and give it to the code that uses it as a parameter"
+        },
+        {
+          "check": "mac-tests-stay-in-their-process",
+          "why": "the tests of the Mac's code run beside whoever is signed in: a window, a Keychain item, the general pasteboard and a server would be theirs",
+          "refuse-lines": {
+            "pattern": "SecItem(Add|Update|CopyMatching|Delete)\\b|\\bNSApp\\b|\\bactivate\\(|[oO]rderFront|makeKey|\\borderBack|\\border\\(|NSPasteboard\\.general|\\.general\\b|\\.paste\\(|\\bpaste\\(|URLSession|homeDirectory|applicationSupportDirectory|\\.terminate\\(|setActivationPolicy|runModal",
+            "among": ["app/NotesMacTests"]
+          },
+          "fix": "the test would reach the screen, the Keychain, the pasteboard or a server of whoever is signed in: take windowNeverShown() (app/NotesMacTests/WindowNeverShown.swift), NotesOnAMac's item in memory and its fake server (app/NotesMacTests/NotesOnAMac.swift), and readSelection(from:) with a pasteboard of the test's own name"
+        },
+        {
+          "check": "the-log-takes-log-lines-alone",
+          "why": "a line of the log is public as it is written, and so is what the system keeps of a stop: LogLine takes no String, so no password, key or text of a note comes into one (PLAN.md, Records). What Swift itself says as it stops the app is not seen",
+          "refuse-lines": {
+            "pattern": "\\bLogger\\b|\\bOSLog|\\bos_log|\\bNSLog|import os\\b|privacy:|\\b(print|debugPrint|dump|fputs|puts|fatalError|precondition|preconditionFailure|assert|assertionFailure)\\(|\\b(describing|reflecting):|\\btry!|\\bstandard(Error|Output)\\b|\\bstd(err|out)\\b",
+            "among": ["app/Notes", "app/NotesCore/Sources"],
+            "except": ["app/NotesCore/Sources/NotesLog/Log.swift", "app/NotesCore/Sources/NotesLog/LogLine.swift"]
+          },
+          "fix": "the line can show a password, a key or a note's text: log by Log(.<category>).error(\"…\") and stop by stopTheProgram(\"…\"), whose words take a number, \\(id: …), \\(error) and what else app/NotesCore/Sources/NotesLog/LogLine.swift names, and for a value's kind \\(typeOf: …); a case is given a nameInTheLog, a StaticString"
+        },
+        {
+          "check": "what-a-log-line-takes-is-listed",
+          "why": "an overload that takes a text into a line, and an error whose own words a line quotes, are where a note's text or a password could come into the log: they stand in one file of each module, with what they quote beside them, and ServerAddress.swift has the error that quotes a build setting",
+          "refuse-lines": {
+            "pattern": "\\bappend\\(words:|func appendInterpolation|\\bErrorForTheLog\\b",
+            "among": ["app/Notes", "app/NotesCore/Sources"],
+            "except": [
+              "app/Notes/ServerAddress.swift",
+              "app/NotesCore/Sources/NotesAPI/LogLine.swift",
+              "app/NotesCore/Sources/NotesCrypto/LogLine.swift",
+              "app/NotesCore/Sources/NotesLog/LogLine.swift",
+              "app/NotesCore/Sources/NotesSync/LogLine.swift"
+            ]
+          },
+          "fix": "give the line a value that LogLine takes already (app/NotesCore/Sources/NotesLog/LogLine.swift), and leave the error a plain Error, whose type, domain and code the line then names; where that says too little, put the overload or the conformance into the LogLine.swift of its module, with what its words can quote and why that is no password, no key and nothing of a note"
+        },
+        {
+          "check": "the-servers-log-describes-errors-alone",
+          "why": "a value described whole shows every field that it has by then, a request's body too. Not seen is a value written into a line by itself, as \\(put): the server is sent notes and keys sealed alone",
+          "refuse-lines": {
+            "pattern": "\\b(print|debugPrint|dump)\\(|\\breflecting:|\\bdescribing:(?! error\\))",
+            "among": ["server/Sources"]
+          },
+          "fix": "name in the line the one field that it is about, and an error alone by String(describing: error)"
         },
         {
           "check": "one-kdf-work-factor",
@@ -215,6 +269,12 @@
           "fix": "app/NotesCore does not build: mend each error above"
         },
         {
+          "check": "mac-tests-build",
+          "run": ["swift", "build", "--build-tests"],
+          "in": "app",
+          "fix": "the tests of the Mac's code (app/Package.swift) do not build: mend each error above"
+        },
+        {
           "check": "macos-build",
           "run": [
             "xcodebuild",
@@ -263,6 +323,13 @@
           },
           "stops-after": 600,
           "reads": ["app/NotesCore", "note-put-cases.json", "server/Sources/NotesHTTP/Server.swift"]
+        },
+        {
+          "step": "mac-unit",
+          "why": "the app's other unit tests run in the iPhone's app, and the Mac's UI tests are run by hand",
+          "swift-test": { "package": "app", "targets": ["NotesMacTests"] },
+          "stops-after": 600,
+          "reads-its-sources": true
         },
         {
           "step": "release-builds",
@@ -316,6 +383,7 @@
             "app/NotesCore/Sources",
             "app/NotesCore/Tests/NotesSyncTestSupport/ServerStandIn.swift",
             "app/NotesTests",
+            "app/NotesCore/Tests/NotesSyncTestSupport/ShownInTests.swift",
             "app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"
           ]
         },
