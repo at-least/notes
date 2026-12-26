@@ -3298,7 +3298,8 @@ final class AppModel {
       storeLog.log(
         "note \(id: row.id) was not deleted: it holds another content than the screen showed"
       )
-      if let typed = self.session?.typing[row.id], typed.run.waiting == 0 {
+      // One that the store took stands there too, until a read of the list lands
+      if let typed = self.session?.typing[row.id], typed.isRefused, typed.run.waiting == 0 {
         logUnwrittenEdit(
           of: row.id, "the store had refused it, and its note was then to be deleted")
       }

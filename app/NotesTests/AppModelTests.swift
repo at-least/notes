@@ -5176,6 +5176,37 @@ struct AppModelTests {
     #expect(!said.contains { $0.contains("private word") })
   }
 
+  /// The written edit's typing stands still at the delete, as the read of the list behind it was refused.
+  @Test(arguments: [false, true])
+  func aDeleteThatLeavesItsNoteLogsTheEditBeforeItAsNotWrittenWhereTheStoreRefusedItAlone(
+    isWritten: Bool
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let other = try await noted(model, "other")
+    let id = try await noted(model, "A")
+    let log = SystemLog(of: "store")
+    if isWritten {
+      try await refuseReadsOfTheListOnceWritten(id, spoiling: other)
+      try await edit("Ab", into: id, of: model)
+      try #require(model.noteStoreFailure == .couldNotRead, "a read of the list landed")
+      try await exec("DROP TRIGGER spoil")
+    } else {
+      try await refuseWrites()
+      try await edit("Ab", into: id, of: model)
+      try await allowWrites()
+    }
+    try await editInTheStore(id, from: isWritten ? "Ab" : "A", to: "from elsewhere")
+
+    await delete(try #require(model.selectedNote), of: model)
+    try #require(model.attentionLine == .changedBeforeDelete, "the delete took the note")
+    let isSaid = try await log.linesSoFar().contains {
+      $0
+        == "an edit of note \(id) was not written: the store had refused it, and its note was then to be deleted"
+    }
+    #expect(isSaid == !isWritten)
+  }
+
   @Test
   func aLockPressBehindAnEditThatFindsTheRowMovedClosesTheNoteWithBothTextsLocked() async throws {
     defer { keychain.delete() }
