@@ -1,5 +1,6 @@
 import Foundation
 import NotesCrypto
+import NotesLog
 import Testing
 
 @testable import Notes_iOS
@@ -52,5 +53,25 @@ struct UITestHooksTests {
     #expect(
       try #require(UITestHooks(launchArguments: given)).passwordToSetUp
         == "bridge lantern cactus")
+  }
+
+  /// The file is what the test shows; the log is all there is where it cannot be written.
+  @Test(.temporaryFolder, arguments: [true, false])
+  func whyNoPasswordWasSetUpIsInTheLogWhetherOrNotItsFileIsWritten(theFolderIsThere: Bool)
+    async throws
+  {
+    let folder = try TemporaryFolder.ofThisTest().url
+    let directory = theFolderIsThere ? folder : folder.appendingPathComponent("missing")
+    let file = directory.appendingPathComponent(UITestPasswordSetUp.failureFileName)
+    let log = SystemLog(of: "session")
+
+    UITestPasswordSetUp.say(.init(why: "the reason \(theFolderIsThere)"), in: directory)
+
+    let lines = try await log.linesSoFar().filter { $0.contains(file.path) }
+    #expect(lines.first == "the reason \(theFolderIsThere); the test reads this in \(file.path)")
+    #expect(lines.count == (theFolderIsThere ? 1 : 2), "\(lines)")
+    #expect(
+      (try? String(contentsOf: file, encoding: .utf8))
+        == (theFolderIsThere ? "the reason true" : nil))
   }
 }

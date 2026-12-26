@@ -36,7 +36,7 @@ public struct LockedNote: Sendable, Equatable, NotShown {
   func knownForm() throws(NotesCrypto.Error) -> Form {
     guard let form else {
       throw .unsupportedBlobFormat(
-        found: NotesCrypto.formatByte(of: bytes), reads: "0x03 or 0x04")
+        found: "\(formatByteOf: bytes)", reads: "0x03 or 0x04")
     }
     return form
   }
@@ -160,11 +160,11 @@ extension NotesCrypto {
     -> LockedNote
   {
     guard isLockedNote(blob) else {
-      throw Error.unsupportedBlobFormat(found: formatByte(of: blob), reads: "0x02")
+      throw Error.unsupportedBlobFormat(found: "\(formatByteOf: blob)", reads: "0x02")
     }
     let inside = try open(blob.dropFirst(), key: key, aad: lockedBlobAAD(id))
     guard !inside.isEmpty else {
-      throw Error.unsupportedBlobFormat(found: formatByte(of: inside), reads: "a locked note")
+      throw Error.unsupportedBlobFormat(found: "\(formatByteOf: inside)", reads: "a locked note")
     }
     return LockedNote(bytes: inside)
   }

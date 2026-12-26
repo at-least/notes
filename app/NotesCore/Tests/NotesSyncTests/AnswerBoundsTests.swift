@@ -1,4 +1,5 @@
 import Foundation
+import NotesLog
 import NotesSyncTestSupport
 import OneSQLite
 import Testing
@@ -99,28 +100,47 @@ func aCallCancelledWhileItsAnswerComesIsNoAnswer() async throws {
 @Test func aRefusedAnswerSaysInTheLogWhatWasFoundAndWhatIsWanted() {
   let tooLarge = NotesAPIError.refusedAnswer(.tooLarge(most: 10, came: 12))
   #expect(
-    String(describing: tooLarge)
+    ("\(tooLarge)" as LogLine).text
       == "refusedAnswer(the body of an answer is to have at most 10 bytes, and 12 had come when its reading was stopped)"
   )
   let field = NotesAPIError.refusedAnswer(
-    .field("notes[0].id", held: String(repeating: "x", count: 41), wanted: "a note's id"))
+    .field(
+      "notes[0].id", found: "\(textOfTheServer: String(repeating: "x", count: 41))",
+      wanted: "a note's id"))
   #expect(
-    String(describing: field)
+    ("\(field)" as LogLine).text
       == "refusedAnswer(the field notes[0].id held \"\(String(repeating: "x", count: 40))\" and more, and is to hold a note's id)"
   )
 }
 
-/// The same check as an answer's reads the column, and its own words would name an answer's field.
-@Test(.temporaryFolder) func aDamagedBaseIsAnErrorThatNamesItsNoteAndWhatItHeld() async throws {
-  let path = try tempStoreURL("damaged-base")
+/// The errors of the decoder and of an answer's check name neither, and may quote what they read.
+@Test(
+  .temporaryFolder,
+  arguments: [
+    (SyncColumn.base, "base", #"{"E1":1}"#), (.base, "base", #"{"e1":"tortoise"}"#),
+    (.base, "base", "tortoise"), (.base, "base", ""),
+    (.sent, "sent", #"{"a":1}"#), (.sent, "sent", "tortoise"), (.sent, "sent", "[1]"),
+    (.sent, "sent", ""),
+  ])
+func aDamagedColumnIsAnErrorThatNamesItsNoteAndTheLengthOfWhatItHeld(
+  column: SyncColumn, name: String, held: String
+) async throws {
+  let path = try tempStoreURL("damaged-column")
   let store = try await openStore(at: path)
   let id = testID()
   try await store.createNote(id: id, text: "typed", now: 1)
   try await withFile(path, file: .mustExist) { db in
-    try await db.write { tx in try tx.execute("UPDATE notes SET base = '{\"E1\":1}'") }
+    try await db.write { tx in
+      try tx.execute("UPDATE notes SET \(identifier: name) = \(held)")
+    }
   }
-  let error = await #expect(throws: LocalStoreError.self) { try await store.storedNote(id: id) }
-  let said = String(describing: try #require(error))
-  #expect(said.contains("in the column base of note \(id)"))
-  #expect(said.contains("held \"E1\""))
+  let error = try #require(
+    await #expect(throws: (any Error).self) { try await store.storedNote(id: id) })
+  let line: LogLine = "\(error)"
+  #expect(
+    line.text.contains(
+      "in the column \(name) of note \(id): it holds a text of \(held.utf8.count) bytes, "),
+    "\(line)")
+  #expect(NeverShown.shown(of: line) == [])
+  #expect(error as? LocalStoreError == .damagedColumn(column, id: id, length: held.utf8.count))
 }

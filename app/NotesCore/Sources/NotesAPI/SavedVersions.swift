@@ -18,19 +18,18 @@ public struct SavedVersions: Codable, Equatable, Sendable {
   /// Of a JSON object of epochs and numbers from 1; for any other it throws, naming the epoch or the number at fault.
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: Epoch.self)
-    let place = decoder.codingPath.last.map {
-      WireForm.name(of: $0, at: Array(decoder.codingPath.dropLast()))
-    }
+    let place: LogLine =
+      decoder.codingPath.isEmpty ? "versions" : "\(placeInAnAnswer: decoder.codingPath)"
     var numbers: [String: Int] = [:]
     for key in container.allKeys {
-      let epoch = try WireForm.epoch(key.stringValue, in: "\(place ?? "versions"), a name in it,")
-      let field = "\(place ?? "versions").\(epoch)"
-      let wanted = "a whole number from 1"
+      let epoch = try WireForm.epoch(key.stringValue, in: "\(place), a name in it,")
+      let field: LogLine = "\(place).\(textOfTheServer: epoch)"
+      let wanted: LogLine = "a whole number from 1"
       guard let number = try? container.decode(Int.self, forKey: key) else {
         throw RefusedAnswer.field(field, found: "no whole number", wanted: wanted)
       }
       guard number >= 1 else {
-        throw RefusedAnswer.field(field, found: String(number), wanted: wanted)
+        throw RefusedAnswer.field(field, found: "\(number)", wanted: wanted)
       }
       numbers[epoch] = number
     }
@@ -94,6 +93,6 @@ extension KeyedDecodingContainer {
 
   func decodeEpoch(forKey key: Key) throws -> String {
     try WireForm.epoch(
-      decode(String.self, forKey: key), in: WireForm.name(of: key, at: codingPath))
+      decode(String.self, forKey: key), in: "\(placeInAnAnswer: codingPath + [key])")
   }
 }

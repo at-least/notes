@@ -20,11 +20,17 @@ public enum OtherServer: Equatable, Sendable {
   case anotherKeyring
 }
 
-public enum KeychainReadFailure: Error {
+public enum KeychainReadFailure: ErrorForTheLog {
   case unreadable
+
+  public var lineInTheLog: LogLine {
+    switch self {
+    case .unreadable: "the Keychain was not read"
+    }
+  }
 }
 
-enum SyncEnd: Error, Equatable {
+enum SyncEnd: ErrorForTheLog, Equatable {
   case offline
   case serverProblem
   case cantSync
@@ -39,6 +45,25 @@ enum SyncEnd: Error, Equatable {
   /// The server was started since this run read its keyring, on another database it may be: what the run looked at says
   /// nothing of what the server has now.
   case serverStartedAgain
+
+  var lineInTheLog: LogLine {
+    switch self {
+    case .offline: "offline"
+    case .serverProblem: "serverProblem"
+    case .cantSync: "cantSync"
+    case .noKeyOnDevice: "noKeyOnDevice"
+    case .serverWithoutTheNotes(.noKeyring): "serverWithoutTheNotes: it has no keyring"
+    case .serverWithoutTheNotes(.anotherKeyring):
+      "serverWithoutTheNotes: its keyring is of another key"
+    case .keychainUnreadable: "keychainUnreadable"
+    case .keyringUnusable(let why): "keyringUnusable: \(why)"
+    case .undecryptable(let id, let versions, let editedAt):
+      "undecryptable: note \(id: id) on versions \(versions), edited at \(editedAt)"
+    case .otherForm: "otherForm"
+    case .untrustedServer: "untrustedServer"
+    case .serverStartedAgain: "serverStartedAgain"
+    }
+  }
 
   init(_ error: NotesAPIError) {
     switch error {

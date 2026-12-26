@@ -126,16 +126,17 @@ private func withState(_ path: URL, _ statement: SQL) async throws {
     ("epoch", "", "an epoch, 1 to 32 characters of a-z and 0-9"),
     ("resync", "2", "0 or 1"),
   ])
-func aDamagedResumePointIsAnErrorThatNamesItsRowAndWhatItHeld(
-  row: String, held: String, wanted: String
+func aDamagedResumePointIsAnErrorThatNamesItsRowAndTheLengthOfWhatItHeld(
+  row: StaticString, held: String, wanted: LogLine
 ) async throws {
   let path = try tempStoreURL("damaged")
   let store = try await openStore(at: path)
   try await store.writePullPage(naming: [], resume: 3, epoch: "e1", walk: nil) { _ in [] }
-  try await withState(path, "UPDATE sync_state SET value = \(held) WHERE key = \(row)")
+  try await withState(path, "UPDATE sync_state SET value = \(held) WHERE key = \(row.description)")
 
   await #expect(
-    throws: LocalStoreError.damagedPullPoint(row: row, found: "\"\(held)\"", wanted: wanted)
+    throws: LocalStoreError.damagedPullPoint(
+      row: "\(row)", found: "\(lengthOf: held)", wanted: wanted)
   ) { try await store.pullPoint() }
 }
 
@@ -146,8 +147,8 @@ func aDamagedResumePointIsAnErrorThatNamesItsRowAndWhatItHeld(
     ("resume", ["resume"]), ("epoch", ["epoch"]), ("resync", ["resync"]),
     ("resume", ["resume", "epoch"]), ("resume", ["resume", "resync"]),
     ("epoch", ["epoch", "resync"]),
-  ])
-func aResumePointThatLacksAnyOfItsRowsIsAnErrorThatNamesOne(row: String, missing: [String])
+  ] as [(StaticString, [String])])
+func aResumePointThatLacksAnyOfItsRowsIsAnErrorThatNamesOne(row: StaticString, missing: [String])
   async throws
 {
   let path = try tempStoreURL("lacking")
@@ -157,7 +158,7 @@ func aResumePointThatLacksAnyOfItsRowsIsAnErrorThatNamesOne(row: String, missing
   try await withState(path, "DELETE FROM sync_state WHERE key IN (\(missing))")
 
   let error = await #expect(throws: LocalStoreError.self) { try await store.pullPoint() }
-  guard case .damagedPullPoint(row, found: "nothing", _) = error else {
+  guard case .damagedPullPoint("\(row)", found: "nothing", _) = error else {
     Issue.record("the point that lacks \(missing) ended as \(String(describing: error))")
     return
   }
@@ -179,7 +180,7 @@ func aResumePointThatLacksAnyOfItsRowsIsAnErrorThatNamesOne(row: String, missing
   let (damaged, asked) = try await run(on: store, last)
   #expect(damaged.end == .cantSync)
   #expect(asked == 0)
-  let found = "holds \"\(long.prefix(40))\" and more in its row resume"
+  let found = "holds a text of 100 bytes in its row resume"
   #expect(damaged.lines.last?.text.contains(found) == true, "\(damaged.lines)")
   #expect(
     damaged.lines.last?.text.contains(

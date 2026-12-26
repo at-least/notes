@@ -8,41 +8,52 @@ private let storeLog = Log(.store)
 
 /// A note id with a capital: the server takes lowercase ids alone, and the id in a blob's authenticated data must be
 /// the one on the wire.
-public struct NoteIDNotLowercase: Error, Equatable {
+public struct NoteIDNotLowercase: ErrorForTheLog, Equatable {
   public let id: String
 
   public init(id: String) {
     self.id = id
   }
+
+  public var lineInTheLog: LogLine {
+    "a new note was given the id \(id: id), and an id is a UUID in small letters: look at what made it"
+  }
 }
 
-enum LocalStoreError: Error, Equatable, CustomStringConvertible, LocalizedError {
+/// The columns of a note's row that hold JSON.
+enum SyncColumn: Equatable {
+  case base
+  case sent
+}
+
+enum LocalStoreError: ErrorForTheLog, Equatable {
   /// A file that is not of this build's form, by its number (`PRAGMA user_version`): an earlier app's or a later build's.
-  case otherForm(path: String, version: Int)
+  case otherForm(file: URL, version: Int)
   case noRevisionCounter
   /// A page's write was decided on a note that its own transaction does not find: on none, or one of another revision or base.
   case pageWriteFoundNoNote(id: String)
-  /// `why` says what the column held.
-  case damagedBase(id: String, why: LogLine)
+  /// A column of a note's row does not hold what this store writes there: nothing says what a text of `length` bytes that
+  /// came there otherwise is, so nothing of it is kept.
+  case damagedColumn(SyncColumn, id: String, length: Int)
   /// The rows of `sync_state` that say where the pull stands are written together, and one of them is not as it was written.
-  case damagedPullPoint(row: String, found: String, wanted: String)
+  case damagedPullPoint(row: LogLine, found: LogLine, wanted: LogLine)
 
-  var description: String {
+  var lineInTheLog: LogLine {
     switch self {
-    case .otherForm(let path, let version):
-      "the store file \(path) is of form \(version), and this build reads form \(LocalStore.fileVersion) alone: open it with the build that made it, or move it, and the files beside it named as it is with -wal and -shm after, to another folder, and the app makes a new one"
+    case .otherForm(let file, let version):
+      "the store file \(path: file) is of form \(version), and this build reads form \(LocalStore.fileVersion) alone: open it with the build that made it, or move it, and the files beside it named as it is with -wal and -shm after, to another folder, and the app makes a new one"
     case .noRevisionCounter:
       "sync_state holds no \"\(revisionKey)\", which is written as the store file is made"
     case .pageWriteFoundNoNote(let id):
-      "the page's write to note \(id) found no such row, though it was decided on the note as the same transaction read it: nothing of the page is written; look at what decided it (SyncDecisions.pullWrites)"
-    case .damagedBase(let id, let why):
-      "the table notes of the store file is damaged in the column base of note \(id): \(why); what it held cannot be known, so look at what wrote it (LocalStore)"
+      "the page's write to note \(id: id) found no such row, though it was decided on the note as the same transaction read it: nothing of the page is written; look at what decided it (SyncDecisions.pullWrites)"
+    case .damagedColumn(.base, let id, let length):
+      "the table notes of the store file is damaged in the column base of note \(id: id): it holds a text of \(length) bytes, and is to hold a JSON object of epochs, each with a whole number from 1; look at what wrote it (LocalStore)"
+    case .damagedColumn(.sent, let id, let length):
+      "the table notes of the store file is damaged in the column sent of note \(id: id): it holds a text of \(length) bytes, and is to hold a JSON list of texts, the hashes of the blobs that were put; look at what wrote it (LocalStore)"
     case .damagedPullPoint(let row, let found, let wanted):
       "the table sync_state of the store file holds \(found) in its row \(row), and is to hold \(wanted) there: nothing was pulled; DELETE FROM sync_state WHERE key IN ('\(resumeKey)', '\(epochKey)', '\(resyncKey)') has the next sync pull every note again from the beginning, and takes nothing that is on this device"
     }
   }
-
-  var errorDescription: String? { description }
 }
 
 private let noteColumns: SQL =
@@ -51,15 +62,15 @@ private let noteColumns: SQL =
 /// What a `Note` holds: the list is read again and again, and decodes no column of the sync's.
 private let livingColumns: SQL = "id, text, blob, edited_at, waiting"
 
-private let resumeKey = "resume"
-private let epochKey = "epoch"
-private let resyncKey = "resync"
+private let resumeKey: StaticString = "resume"
+private let epochKey: StaticString = "epoch"
+private let resyncKey: StaticString = "resync"
 /// How many puts of one note that got no answer are remembered, the newest. A save forgotten that way is met as another
 /// device's text would be: it costs no text but a conflict copy, a plain one where the save was of a text that was locked
 /// since.
 let sentKept = 100
 /// The last revision a write took: kept apart from the rows, so a removed row's revision is never taken again.
-private let revisionKey = "revision"
+private let revisionKey: StaticString = "revision"
 
 private let schema: [SQL] = [
   """
@@ -145,7 +156,7 @@ public final class LocalStore: Sendable {
       let holdsNothing: Bool =
         try tx.value("SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)") ?? false
       guard version == 0, holdsNothing else {
-        throw LocalStoreError.otherForm(path: path.path, version: version)
+        throw LocalStoreError.otherForm(file: path, version: version)
       }
       for statement in schema { try tx.execute(statement) }
       try setSyncValue(revisionKey, to: "0", in: tx)
@@ -429,17 +440,18 @@ public final class LocalStore: Sendable {
         let key: String = try row["key"]
         state[key] = try row["value"]
       }
-      if [resumeKey, epochKey, resyncKey].allSatisfy({ state[$0] == nil }) { return nil }
-      func read<Value>(_ key: String, _ wanted: String, as value: (String) -> Value?)
-        throws(LocalStoreError) -> Value
-      {
-        guard let held = state[key] else {
-          throw .damagedPullPoint(row: key, found: "nothing", wanted: wanted)
+      if [resumeKey, epochKey, resyncKey].allSatisfy({ state[$0.description] == nil }) {
+        return nil
+      }
+      // A damaged row can hold any text, so the length of it alone is shown
+      func read<Value>(
+        _ key: StaticString, _ wanted: LogLine, as value: (String) -> Value?
+      ) throws(LocalStoreError) -> Value {
+        guard let held = state[key.description] else {
+          throw .damagedPullPoint(row: "\(key)", found: "nothing", wanted: wanted)
         }
         guard let value = value(held) else {
-          let shown = String(held.unicodeScalars.prefix(40))
-          let rest = shown.unicodeScalars.count < held.unicodeScalars.count ? " and more" : ""
-          throw .damagedPullPoint(row: key, found: "\"\(shown)\"\(rest)", wanted: wanted)
+          throw .damagedPullPoint(row: "\(key)", found: "\(lengthOf: held)", wanted: wanted)
         }
         return value
       }
@@ -493,13 +505,12 @@ public final class LocalStore: Sendable {
 
 private func readNote(_ row: SQLiteRow) throws -> StoredNote {
   let deleted: Int = try row["deleted"]
-  let sent: String = try row["sent"]
   let id: String = try row["id"]
   return StoredNote(
     id: id, body: deleted == 1 ? .deleted : .living(try readContent(row)),
     updatedAt: try row["edited_at"],
     base: try readBase(row, of: id), waiting: try readWaiting(row),
-    sent: try JSONDecoder().decode([SentHash].self, from: Data(sent.utf8)),
+    sent: try readSent(row, of: id),
     typedCopy: (try row["typed_copy"] as String?).map(TypedCopy.init(column:)),
     revision: try row["revision"])
 }
@@ -509,7 +520,16 @@ private func readBase(_ row: SQLiteRow, of id: String) throws -> SavedVersions {
   do {
     return try SavedVersions(json: base)
   } catch {
-    throw LocalStoreError.damagedBase(id: id, why: "\(error)")
+    throw LocalStoreError.damagedColumn(.base, id: id, length: base.utf8.count)
+  }
+}
+
+private func readSent(_ row: SQLiteRow, of id: String) throws -> [SentHash] {
+  let sent: String = try row["sent"]
+  do {
+    return try JSONDecoder().decode([SentHash].self, from: Data(sent.utf8))
+  } catch {
+    throw LocalStoreError.damagedColumn(.sent, id: id, length: sent.utf8.count)
   }
 }
 
@@ -544,7 +564,9 @@ private func readNotes(_ ids: [String], in tx: SQLiteReadTx) throws -> [String: 
   guard !ids.isEmpty else { return [:] }
   let found = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE id IN (\(ids))").map(
     readNote)
-  return Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
+  return Dictionary(found.map { ($0.id, $0) }) { note, _ in
+    stopTheProgram("two rows of the table notes are of note \(id: note.id), its primary key")
+  }
 }
 
 private func readLockedIDs(_ tx: SQLiteReadTx) throws -> [String] {
@@ -568,7 +590,7 @@ private func delete(_ tx: SQLiteWriteTx, _ note: StoredNote, now: Int) throws {
 /// The revision the next write of a content takes: one past every revision taken before, removed rows' included.
 private func nextRevision(_ tx: SQLiteWriteTx) throws -> Int {
   let last: Int? = try tx.value(
-    "SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = \(revisionKey)")
+    "SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = \(revisionKey.description)")
   guard let last else { throw LocalStoreError.noRevisionCounter }
   try setSyncValue(revisionKey, to: String(last + 1), in: tx)
   return last + 1
@@ -771,9 +793,9 @@ private func sweep(_ tx: SQLiteWriteTx) throws -> Int {
   return swept
 }
 
-private func setSyncValue(_ key: String, to value: String, in tx: SQLiteWriteTx) throws {
+private func setSyncValue(_ key: StaticString, to value: String, in tx: SQLiteWriteTx) throws {
   try tx.execute(
-    "INSERT INTO sync_state (key, value) VALUES (\(key), \(value)) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    "INSERT INTO sync_state (key, value) VALUES (\(key.description), \(value)) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
   )
 }
 

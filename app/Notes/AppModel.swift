@@ -811,7 +811,8 @@ enum OpenEnd: Equatable {
     case .unconfirmed(.noConnection): "unconfirmed: the server is out of reach"
     case .unconfirmed(.otherForm): "unconfirmed: the server is of another form"
     case .unconfirmed(.keyringUnusable): "unconfirmed: the record is unusable"
-    case .unconfirmed: "unconfirmed"
+    case .unconfirmed(.couldNotUnlock): "unconfirmed: the record was not checked, for another cause"
+    case .unconfirmed: "unconfirmed, by a message that has no name in the log"
     }
   }
 }
@@ -1144,7 +1145,9 @@ struct Session: NotShown {
   /// Puts each row a write of this session left, or found locked, in its place in the list, ahead of the read that follows
   /// the write: a locked note is not shown plain until then. One the list holds no longer stays out of it.
   mutating func showWritten(_ rows: [Note]) {
-    let written = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    let written = Dictionary(rows.map { ($0.id, $0) }) { row, _ in
+      stopTheProgram("two of the rows written are of note \(id: row.id)")
+    }
     notes = notes.map { written[$0.id] ?? $0 }
   }
 

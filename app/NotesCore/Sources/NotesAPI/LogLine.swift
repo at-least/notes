@@ -3,9 +3,11 @@ public import NotesLog
 // What a line may hold of the values that go to the server and come from it.
 
 extension LogLine.Interpolation {
-  /// A note's id, which this device or another made: a text of another form is not shown.
+  /// A note's id, a UUID that this device or another made, in capitals too, which `NoteIDNotLowercase` is about: a text of
+  /// another form is not shown.
   public mutating func appendInterpolation(id: String) {
-    append(words: WireForm.isNoteID(id) ? id : Self.instead(of: id, whichIsNo: "note's id"))
+    append(
+      words: WireForm.isNoteID(id.lowercased()) ? id : Self.instead(of: id, whichIsNo: "note's id"))
   }
 
   /// Each once and in order, or `none`.
@@ -29,14 +31,27 @@ extension LogLine.Interpolation {
     append(words: versions.json)
   }
 
+  /// The first 40 Unicode scalars of a text that an answer of the server held, as a single character has no greatest length.
+  /// It can quote whatever the server sends: to the server go a note's text and a key sealed alone, and no password. It is for
+  /// no text from elsewhere.
+  public mutating func appendInterpolation(textOfTheServer text: String) {
+    let shown = text.unicodeScalars.prefix(40)
+    append(words: "\"\(String(shown))\"\(shown.endIndex < text.endIndex ? " and more" : "")")
+  }
+
+  /// The place of a field in an answer, as `notes[3].id`: the names that this module's `CodingKeys` spell, and numbers.
+  mutating func appendInterpolation(placeInAnAnswer path: [any CodingKey]) {
+    let place = path.reduce(into: "") { place, key in
+      if let index = key.intValue {
+        place += "[\(index)]"
+      } else {
+        place += (place.isEmpty ? "" : ".") + key.stringValue
+      }
+    }
+    append(words: place)
+  }
+
   private static func instead(of text: String, whichIsNo kind: String) -> String {
     "(a text of \(text.utf8.count) bytes that is no \(kind))"
   }
 }
-
-/// Its words quote a number, or the first scalars of a field of the server's that has not the contract's form (`Wire.swift`):
-/// the server is sent a note's text and a key sealed alone, and no password.
-extension RefusedAnswer: ErrorForTheLog {}
-
-/// Its words quote numbers, and those of a `RefusedAnswer`.
-extension NotesAPIError: ErrorForTheLog {}

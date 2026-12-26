@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import NotesLog
+import NotesSyncTestSupport
 import Testing
 
 @testable import NotesCrypto
@@ -292,10 +294,14 @@ private func locked(_ text: String = "secret", as form: LockedNote.Form = .note)
 }
 
 /// The bytes behind the format byte are those of a lock that the password opens, so nothing but the form refuses it.
-@Test(arguments: [0x00, 0x01, 0x02, 0x05, 0xFF] as [UInt8])
-func aLockedNoteOfAFormThisBuildDoesNotKnowIsKeptAsItIsAndNeitherOpenedNorSealedAnew(form: UInt8)
-  throws
-{
+@Test(
+  arguments: [
+    (0x00, "the format byte 0x00"), (0x01, "the format byte 0x01"), (0x02, "the format byte 0x02"),
+    (0x05, "the format byte 0x05"), (0xFF, "the format byte 0xFF"),
+  ] as [(UInt8, LogLine)])
+func aLockedNoteOfAFormThisBuildDoesNotKnowIsKeptAsItIsAndNeitherOpenedNorSealedAnew(
+  form: UInt8, found: LogLine
+) throws {
   let (note, key) = try locked()
   let bytes = Data([form]) + note.bytes.dropFirst()
   let later = LockedNote(bytes: bytes)
@@ -308,7 +314,6 @@ func aLockedNoteOfAFormThisBuildDoesNotKnowIsKeptAsItIsAndNeitherOpenedNorSealed
   let sent = try NotesCrypto.encryptLockedNote(later, id: noteID, key: master)
   #expect(try NotesCrypto.decryptLockedNote(sent, id: noteID, key: master) == later)
 
-  let found = "the format byte 0x" + Data([form]).hexEncoded.uppercased()
   let refusal = NotesCrypto.Error.unsupportedBlobFormat(found: found, reads: "0x03 or 0x04")
   #expect(throws: refusal) { try NotesCrypto.unlockLockedNote(later, password: password) }
   #expect(throws: refusal) { try NotesCrypto.makeLockedNoteKey(password: "n", toReseal: later) }
@@ -555,7 +560,7 @@ func aCountOfRoundsFarAboveThisBuildsIsRefusedBeforeTheDerivation(rounds: Int) t
 @Test func aRefusedFormSaysWhatWasFoundAndWhatThisBuildReads() throws {
   let key = NotesCrypto.makeMasterKey()
   let device = try locked().note.bytes
-  func found(_ found: String, _ reads: String, _ work: () throws -> Any) {
+  func found(_ found: LogLine, _ reads: LogLine, _ work: () throws -> Any) {
     #expect(unreadForm(work) == .unsupportedBlobFormat(found: found, reads: reads))
   }
   found("the format byte 0x05", "0x01") {
@@ -571,7 +576,7 @@ func aCountOfRoundsFarAboveThisBuildsIsRefusedBeforeTheDerivation(rounds: Int) t
   found("a locked note of 30 bytes", "81 bytes or more") {
     try NotesCrypto.unlockLockedNote(LockedNote(bytes: device.prefix(30)), password: password)
   }
-  let fields = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
+  let fields: LogLine = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
   found("a keyring that is no JSON object", fields) {
     try NotesCrypto.keyringKeyID(Data("damaged".utf8))
   }
@@ -588,8 +593,15 @@ func aCountOfRoundsFarAboveThisBuildsIsRefusedBeforeTheDerivation(rounds: Int) t
   found("the kdf \"argon2id\"", "\"pbkdf2-sha256\"") {
     try NotesCrypto.keyringKeyID(keyringWith("kdf", setTo: "argon2id"))
   }
-  found("the kdf \"\(String(repeating: "k", count: 40))…\"", "\"pbkdf2-sha256\"") {
-    try NotesCrypto.keyringKeyID(keyringWith("kdf", setTo: String(repeating: "k", count: 41)))
+  let noName: [(kdf: String, said: LogLine)] = [
+    (String(repeating: "k", count: 41), "the kdf a text of 41 bytes that is no KDF's name"),
+    ("Scrypt", "the kdf a text of 6 bytes that is no KDF's name"),
+    ("", "the kdf a text of 0 bytes that is no KDF's name"),
+  ]
+  for (kdf, said) in noName {
+    found(said, "\"pbkdf2-sha256\"") {
+      try NotesCrypto.keyringKeyID(keyringWith("kdf", setTo: kdf))
+    }
   }
 }
 

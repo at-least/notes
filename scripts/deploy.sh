@@ -1,7 +1,9 @@
 #!/bin/sh
-# Runs on boss: installs the release binary that the gate built and tested for HEAD's commit, restarts the unit, and asks
-# the server whether it is that commit's. It builds nothing: one-gate shipped refuses files that are not HEAD's and a tree
-# that no full run passed for on this machine, and says the run that mends it.
+# scripts/deploy.sh <worker>
+#
+# Runs on boss: installs the release binary that the gate built and tested on the worker for HEAD's commit, restarts the
+# unit, and asks the server whether it is that commit's. It builds nothing: scripts/fetch-release.sh brings the file, and
+# refuses where there is none to bring.
 #
 # However it ends, but by a SIGKILL, it leaves a row in deploys.tsv: the time in UTC, the commit or "unknown", the step it
 # had reached, its exit status, and whether the commit's file was in place by then: "in place", "not in place", or "not
@@ -69,16 +71,19 @@ fail() {
   exit 1
 }
 
-begin prepare "the folders it writes into, and HEAD's commit"
+begin prepare "the folders it writes into, HEAD's commit, and the worker it is given"
 mkdir -p "$(dirname "$records")" "$(dirname "$installed")"
 cd "$(dirname "$0")/.."
 revision=$(git rev-parse HEAD)
+if [ $# -ne 1 ] || [ -z "$1" ]; then
+  echo "deploy: it is given one word that is not empty, the worker on which one-gate test --all passed for this commit, and was given $#: scripts/deploy.sh worker1" >&2
+  exit 2
+fi
 folder=$(mktemp -d)
 
-begin take "the file that the gate built and tested for $revision"
-# Where one-gate shipped puts it: the path that one-gate.json's "ships" names
-file="$folder/server/.build/deployed/release/notes"
-one-gate shipped "$folder"
+begin take "the file that the gate built and tested on $1 for $revision"
+file="$folder/notes"
+scripts/fetch-release.sh "$1" "$folder"
 
 begin install "$installed"
 # Under another name first: a rename puts it in place whole or not at all. Where it comes to none, the end takes it away

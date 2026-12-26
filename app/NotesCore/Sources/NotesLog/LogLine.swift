@@ -54,24 +54,31 @@ public struct LogLine: ExpressibleByStringInterpolation, Equatable, Sendable,
       text += file.isFileURL ? file.path : "an address that is no file's"
     }
 
+    /// How long a text is that the line is not to show, and nothing of the text.
+    public mutating func appendInterpolation(lengthOf text: String) {
+      self.text += "a text of \(text.utf8.count) bytes"
+    }
+
     /// The name of the value's type, and nothing of the value.
     public mutating func appendInterpolation(typeOf value: Any?) {
       text += value.map { "\(type(of: $0))" } ?? "nothing"
     }
 
-    /// The error's own words where it is an `ErrorForTheLog`. Of any other its type, its domain and its code alone, as its
+    /// The line that an `ErrorForTheLog` gives of itself. Of any other its type, its domain and its code alone, as its
     /// words can quote what it was found in: an `EncodingError` the value, a `DecodingError` a part of the input.
     public mutating func appendInterpolation(_ error: any Error) {
-      guard error is any ErrorForTheLog else {
-        let system = error as NSError
-        text += "\(type(of: error)) (\(system.domain) \(system.code))"
+      if let itself = error as? any ErrorForTheLog {
+        text += itself.lineInTheLog.text
         return
       }
-      text += String(describing: error)
+      let system = error as NSError
+      text += "\(type(of: error)) (\(system.domain) \(system.code))"
     }
   }
 }
 
-/// An error whose words, as `String(describing:)` gives them, hold no password, no key and nothing of a note's text or title:
-/// a line of the log quotes them whole. Beside each conformance stands what its words quote, where it is a text.
-public protocol ErrorForTheLog: Error {}
+/// An error that says itself what a line of the log holds of it. That is a `LogLine` as any other, so what the error carries
+/// as a text comes into it by an overload that takes such a text, or not at all.
+public protocol ErrorForTheLog: Error {
+  var lineInTheLog: LogLine { get }
+}

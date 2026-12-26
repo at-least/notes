@@ -30,7 +30,6 @@ These are settled; do not reopen them in code or in questions.
 | CryptoKit has no password-based KDF in the iOS 27.2 SDK | measured: no `pbkdf`/`argon` symbol in `CryptoKit.swiftinterface` |
 | CommonCrypto has PBKDF2-HMAC-SHA256 | measured: `CCKeyDerivationPBKDF`, `kCCPRFHmacAlgSHA256` in `CommonKeyDerivation.h` |
 | OWASP: PBKDF2-HMAC-SHA256 at 600,000 iterations or more | measured: Password Storage Cheat Sheet line 14 |
-| boss has Swift 6.4.3, installed by swiftly | measured 2026-12-22 |
 | notes is not installed on boss: the owner had it removed on 2026-12-14 (unit, binary, Caddy site, and the dataset `/srv/db`). The last copy of the database is on the NAS, `/vault/db/notes/notes.db`, no longer pulled. Nothing of it is carried over, nor any account or app's store of before: notes starts over, every device gets the new app fresh, and that copy is the owner's to delete | told 2026-12-14, the starting over 2026-12-23 |
 | A hung connection, on which nothing comes or goes, holds the editor and the forms for at most `longestIdle` of `URLSessionNotesAPI`, 20 s, and longer by the time that what the request sends takes on the slowest line served, 56 kbit/s, as the session sees nothing go while a piece of up to 2 MiB does. One on which something trickles holds them until `longestRequest` there, 30 minutes, which the largest put and its answer have time in on the slowest line served. Both are bounds of one request. A sync makes many, one for each page and for each note that it sends, and has no bound of its own: it goes on for as long as each of them ends in time, and the first that does not ends it in silence, as a lost connection does | the bounds are set in the app's own `URLSession` and held by tests; that 20 s are short enough is guessed 2026-12-05 |
 | Undo's target on iPhone is 44 pt: a footnote's word alone is a tap of about 30 by 15 pt | measured 2026-12-06 |
@@ -73,14 +72,14 @@ what an install builds again, by the numbered steps in Stages, 2. Deploy, and in
 
 ## Repository layout
 
-One repo, kept on boss; the mini runs macOS's half of the gate on what boss's checkout holds (AGENTS.md, "On macOS"). On
-the mini the gate runs every part (the app builds and tests on macOS alone), on boss and on GitHub's machine the rules
-and the server's part.
+One repo, kept on boss, where nothing of it is built or tested: a worker runs Linux's half of the gate on what boss's
+checkout holds, the mini macOS's half (AGENTS.md, "Gates" and "On macOS"). On the mini the gate runs every part (the app
+builds and tests on macOS alone), on a worker and on GitHub's machine the rules and the server's part.
 
 ```
 README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
-server/                 Swift package `notes-server`, built and tested on the mini and on boss
+server/                 Swift package `notes-server`, built and tested on the mini and on a worker
   Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
                         NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
                         every dependency at an exact version
@@ -122,8 +121,9 @@ checks/                 Swift package of what the gate runs that one-gate.json c
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
 scripts/build-release.sh
                         the release binary that is deployed, as the gate builds it to test it
-scripts/deploy.sh       run on boss: install that very file as ~/.local/bin/notes, restart notes.service, and record how
-                        it ended
+scripts/fetch-release.sh
+                        run on boss: bring that very file from the worker whose gate built and tested it
+scripts/deploy.sh       run on boss: install it as ~/.local/bin/notes, restart notes.service, and record how it ended
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -247,8 +247,8 @@ CREATE TABLE revisions (                -- append-only; write-only in v1, read b
 ) STRICT;
 CREATE TABLE keyring (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
-  version    INTEGER NOT NULL,
-  blob       BLOB NOT NULL
+  version    INTEGER NOT NULL CHECK (version >= 1),
+  blob       BLOB NOT NULL CHECK (length(blob) > 0)
 ) STRICT;
 ```
 
@@ -731,7 +731,7 @@ counter kept in `sync_state`, written as the file is made, never a value taken b
 answer would end the wait of the undone edit; and the revision alone says whether somebody wrote a copy since this
 device did (`typed_copy`, below). A write of what a note stands on or waits for (`base`, `waiting`, `sent`) leaves the
 `revision`. `writeEdit` writes a typed text and answers which row took it, as one whose row changed meanwhile ends as an
-edit does that meets another device's at a push (Push, the table):
+edit does that meets another device's at a push ("What a sync decides", the table):
 - The row holds another text ("text / another text"): the note takes the typed text on the base its row stands on, and a
   new note (new id, base `{}`, the row's `edited_at`) holds the row's text under the same `Conflicted copy of` line,
   dated by that time; both wait.
@@ -976,7 +976,7 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
 **Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then carried
 as a value; the pull is their only writer, and writes the three together. A file that has none of the three rows had no
 pull yet; one that lacks a row of the three beside another, or holds something else in one than a pull writes, is damaged:
-the pull does not begin, and the error names the row, what it held and how it is mended
+the pull does not begin, and the error names the row, the length of what it held and how it is mended
 (`LocalStoreError.damagedPullPoint`). Where the run's epoch is the stored one, the pull begins at `resume`. Where
 it is another, this is a full resync: the pull begins at 0, and remembers every id it returns (a walk of one page starts
 its id list afresh before it sweeps). `GET /v1/changes?since=…` until `more` is false; a page of another epoch than the
@@ -1180,13 +1180,12 @@ waiting to sync show nothing; they resolve on their own.
 
 ## Stages
 
-Each stage ends with its gate passing, then a commit. Stage 2 runs on boss, 3–6 on the mini.
+Each stage ends with its gate passing, then a commit. Stage 1 is gated on a worker, 2 is done on boss with the file that a
+worker built, 3–6 are gated on the mini.
 
-The gate is `one-gate test --all`, the whole suite once for every change ready: Linux's on GitHub's machine
-(`.github/workflows/gate.yml`), macOS's on the mini, by its `one-gate test-main`. By hand it is run
-once before an app release, and on boss before a deploy (2. Deploy, step 4), also of a commit that has passed on both
-systems, as that run alone keeps the file that is installed. Nobody else runs the whole suite: a builder runs
-`one-gate test`, every check and the test steps whose files changed. A format, build or rule
+The gate is `one-gate test --all`, the whole suite once for every change ready; where and when it runs, and what a builder
+runs instead, is in AGENTS.md, "Gates". A deploy has a run of its own (2. Deploy, step 4), also of a commit that has
+passed on both systems, as the file that is installed is kept where that run was. A format, build or rule
 check that fails ends the gate at once. A test step that fails is named and the other test steps run, so one run shows
 every failure; the last line names them all and no pass of the tree is recorded. A pass records the working copy's tree,
 and a change whose tree is recorded is merged on that record.
@@ -1195,7 +1194,7 @@ and a change whose tree is recorded is merged on that record.
    routes, their answers and the log line), the executables `notes` and `notes-rehearsal`. The contract's tests are
    `server/Tests/AcceptanceTests`, one per rule of the contract above, over HTTP alone (`Support.swift` holds the
    harness and the fixtures); the store's unit tests are `server/Tests/NotesStoreTests`. Gate:
-   `one-gate test` on boss.
+   `on-worker one-gate test`.
 2. **Deploy**. Before the server is deployed the app's half of the Server contract is in the app, every device has that
    app, and the one from before is deleted there. The app from before asks under `/v1` too, so no 404 stops it. Each
    put of it is a 400, as it sends no `epoch`: it can neither set a password nor send a note, and it would go on trying.
@@ -1207,8 +1206,9 @@ and a change whose tree is recorded is merged on that record.
       names the dataset: mounted later, it would cover the folder and the database made below, and the next start would
       find none.
    2. The folder of the database: `sudo install -d -o newlix /srv/db/notes`.
-   3. `notes.service`, a unit (`User = newlix`), is put into dotfiles `debian/boss/services/system/`, and a block for the
-      host of `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
+   3. `notes.service`, a unit (`User = newlix`) that leaves the standard output and the standard error both to the journal
+      and names no file for either, is put into dotfiles `debian/boss/services/system/`, and a block for the host of
+      `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
       folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit is
       enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
       - `systemctl is-enabled notes` prints `enabled`;
@@ -1217,17 +1217,19 @@ and a change whose tree is recorded is merged on that record.
         `sudo systemctl stop notes`, then `sudo systemctl reset-failed notes`, and it prints `inactive`;
       - `curl -sS -o /dev/null -w '%{http_code}\n' https://notes.example.com/healthz`, with the real host in its place, prints
         `502`: Caddy has read the block, and no server is behind it yet.
-   4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted: `one-gate test
-      --all`. It keeps the file that steps 5 and 6 take, for that commit and on this machine alone, so the checkout stays at
-      that commit until step 6 is done, and a pass of GitHub's or of another machine's does not do.
+   4. In the checkout of this repository, at the commit of main to deploy and with nothing uncommitted:
+      `on-worker --on worker1 one-gate test --all`. It keeps the file that steps 5 and 6 take, for that commit and on that
+      worker alone, so the checkout stays at that commit until step 6 is done, both steps name the same worker, and a pass
+      of GitHub's or of another machine's does not do. worker2 does as well, named in all three.
    5. In the same checkout the database is made, with the file that step 6 installs, as no start makes one:
-      `(folder=; trap 'rm -rf "$folder"' EXIT; trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && one-gate shipped "$folder" && "$folder/server/.build/deployed/release/notes" make-new-database)`.
+      `(folder=; trap 'rm -rf "$folder"' EXIT; trap 'exit 1' HUP INT TERM; folder=$(mktemp -d) && scripts/fetch-release.sh worker1 "$folder" && "$folder/notes" make-new-database)`.
       It ends with status 0 once the database is made. After any other status something may be at its path all the same, as
       where an interrupt came late or the disk was full once the file was opened. Once what the lines above name is
       mended, the line is run again: where nothing is there it makes the database, and where something is, it changes
       nothing, and says so and what to do with it. The temporary folder is gone however the line ends, but by a SIGKILL
       or a SIGQUIT.
-   6. In the same checkout: `scripts/deploy.sh`. Its last line says that the commit is deployed, or at which step it failed.
+   6. In the same checkout: `scripts/deploy.sh worker1`. Its last line says that the commit is deployed, or at which step
+      it failed.
    7. Gate: from the mini, `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
       `systemctl is-active notes` on boss prints `active`.
 
@@ -1235,10 +1237,12 @@ and a change whose tree is recorded is merged on that record.
    looked for, and once found it is put in place as one that goes back is, below; `make-new-database` is no way out of that.
 
    What is deployed is the very file that the gate tested: the step `release` of `one-gate.json` builds it, a static binary
-   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. `scripts/deploy.sh`
-   takes it with `one-gate shipped`, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the
-   server does not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had
-   it removed).
+   (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. The build names no
+   processor, so it is for any x86-64 one: a worker's is Intel's, boss's is AMD's. `scripts/fetch-release.sh` has
+   `one-gate shipped` give the file on the worker, brings it to boss and compares its sha256 on both. `scripts/deploy.sh`
+   takes it by that script, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the server does
+   not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had it
+   removed).
 
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
    Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
@@ -1288,10 +1292,10 @@ and a change whose tree is recorded is merged on that record.
 4. **NotesCore store and sync**. `NotesAPI` takes its base URL as a parameter. The fake `NotesAPI` that applies the
    server contract above lives in `NotesCore/Tests/NotesSyncTestSupport`; acceptance tests (entry points only) in
    `NotesCore/Tests/NotesSyncAcceptanceTests`, unit tests in `NotesCore/Tests/NotesSyncTests`. End-to-end test
-   (`NOTES_E2E=1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
-   `notes-rehearsal` of its own checkout on boss over ssh, starts it (a port the system picks, a database in its own
-   directory) and runs two `Sync` instances with separate stores against it. The server is ended there as well, its
-   database copied, served and written on, put back and served again, and the two devices go on.
+   (`NOTES_E2E=worker1`; the ordinary gate stays hermetic), in `NotesSyncAcceptanceTests/EndToEndTests.swift`: it builds
+   `notes-rehearsal` of its own checkout over ssh on the machine named so, starts it (a port the system picks, a database
+   in its own directory) and runs two `Sync` instances with separate stores against it. The server is ended there as
+   well, its database copied, served and written on, put back and served again, and the two devices go on.
 5. **App**. xcodegen project, one app target per platform (`Notes` on macOS, `Notes_iOS` on iOS), one scheme per
    platform. Each run of the iOS tests has a simulator of its own, which the gate makes and deletes.
    Unit tests in `app/NotesTests`, those of what the Mac's code alone does in `app/NotesMacTests`, UI tests in
@@ -1320,7 +1324,9 @@ and a change whose tree is recorded is merged on that record.
 
 ## Records
 
-What is kept, and the query that reads it:
+What is kept, and the query that reads it. The server's log is the journal alone, that of the unit `notes`: it writes to
+its two standard streams and to no file. How long the journal keeps a line, by time and by size, is a setting of boss's, in
+dotfiles.
 
 - Requests (when the server is installed; it is not, since 2026-12-14): the server logs one line per request to the
   `notes` unit's journal: method, path, status, duration in ms, the client's address (caddy's `X-Forwarded-For`), and
@@ -1351,11 +1357,10 @@ What is kept, and the query that reads it:
   `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,save_number,deleted,created_at,length(blob) from revisions order by created_at"'`
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh boss "journalctl -u notes -g 'built from'"`).
-- Gate passes: the full run on each system (Linux's on GitHub's machine, by `.github/workflows/gate.yml`; macOS's on the
-  mini, by its `one-gate test-main`) writes a git note of its pass on the commit and pushes it (`refs/notes/gate/linux`
-  and `refs/notes/gate/macos`). `one-gate passed [<commit>]` refuses until both are there. A run that failed on GitHub
-  writes `refs/notes/gate-failed` instead, with the run's address and the end of what it printed: `gh run list --workflow
-  gate`.
+- Gate passes: the full run on each system (AGENTS.md, "Gates") writes a git note of its pass on the commit and pushes it
+  (`refs/notes/gate/linux` and `refs/notes/gate/macos`). `one-gate passed [<commit>]` refuses until both are there. A run
+  that failed on GitHub writes `refs/notes/gate-failed` instead, with the run's address and the end of what it printed:
+  `gh run list --workflow gate`.
 - The iOS test runs' output: of a run that failed, what xcodebuild printed and the run's `.xcresult`, its screenshots
   with it, in `~/.cache/one-gate/failures` on the mini, for some days. The tests that took longest in the newest whole
   run: `one-gate times`. The gate takes the app's stacks (`sample`) when it ends a run that printed nothing for ten
@@ -1370,28 +1375,34 @@ What is kept, and the query that reads it:
   - In the app and NotesCore a line, and what the program says as it stops itself, is a `LogLine`
     (`app/NotesCore/Sources/NotesLog/LogLine.swift`), which `Log` and `stopTheProgram` take. It takes the program's own
     words and the values that its overloads of `appendInterpolation` name, and no `String` and no `Data` by itself: so
-    the types keep such a secret out where a value is written into a line. What they do not keep is what the words say
-    that a line takes whole: those of an overload that is given a text (`id:`, `epoch:`), and those of an error whose
-    type is an `ErrorForTheLog`. That these hold no secret is kept by whoever writes or changes the overload or the
-    error, with the comment beside it or beside the conformance. Any other error is in a line by its type, domain and
-    code alone.
-  - In the app's shipped code a type of its own or of NotesCore's that holds a password or a note's text or title
-    itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
+    the types keep such a secret out where a value is written into a line. An error whose type is an `ErrorForTheLog`
+    gives its own line, a `LogLine` as any other (`lineInTheLog`), so a text that it carries does not come into one by
+    itself; any other error is in a line by its type, domain and code alone. What the types do not keep is what an
+    overload shows that is given a text: `id:`, `epoch:` and `kdf:` show one of their form and of any other its length,
+    `lengthOf:` the length alone, `textOfTheServer:` the first characters of a text that the server sent, which is sent
+    no password and nothing unsealed, and OneSQLite's errors are quoted by the package's own words. That these hold no
+    secret is kept by whoever writes, changes or calls the overload, with the comment beside it
+    (`LogLineTests`: of a value that a row held, OneSQLite's words name the kind).
+  - In the app's shipped code a type of its own or of NotesCore's that holds a password, a note's text or title, or a
+    blob itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
     type's name and nothing that it holds. The views and the editor are not: they hold what is typed and shown as a
     `String`, and a password is a `Password`, which is `NotShown`, from where it leaves the field it was typed into. A
     type that holds a key is `NotShown`, or holds it as CryptoKit's `SymmetricKey`, which shows nothing of the key
-    (`NotShownTests`). The fake server of the Debug builds holds a test's texts in a type that is not `NotShown`. Nor
-    is every type that holds a blob (`NoteContent`, `PutNoteBody` and `PutKeyringBody` are not): what keeps a blob out
-    of a line is `LogLine` alone.
+    (`NotShownTests`). That a type which holds one of these is `NotShown` is kept by whoever writes it: nothing refuses
+    one that is not. In the Debug builds the fake server's state is, and `ServerStandIn`, which has the rows in it, is
+    not.
   - Two checks of `one-gate.json` read those sources. `the-log-takes-log-lines-alone` refuses the ways to a log, a
-    print or a stop that its pattern names, and sees no other: not `syslog`, a write to a `FileHandle` made of a
-    descriptor, an `NSException`, or `print` handed on as a function, nor what Swift itself says as it stops the app.
-    `what-a-log-line-takes-is-listed` refuses a new overload, and a new `ErrorForTheLog`, outside the files it names.
+    print or a stop that its pattern names: the system's logs, signposts and `syslog`, what writes to the standard
+    output or error, by a descriptor's number too, `print` and `dump`, handed on as a function too, the stops, an
+    `NSException` that the source makes, and `Dictionary(uniqueKeysWithValues:)`, whose stop names the key. It sees no
+    other: not a write to a descriptor that a variable holds, nor what Swift or a framework says by itself as it stops
+    the app.
+    `what-a-log-line-takes-is-listed` refuses a new overload outside the files it names.
   - The server is sent notes and keys sealed alone, and no password. Of a request's body its lines hold the names, the
     numbers and the epochs that a refusal names, and, where a body is refused for more than ASCII, the place of the one
     byte or `\u` escape that was found, and the byte's value (`refusalOfMoreThanASCII`). Its check,
-    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error; it does
-    not see a value written into a line by itself, as `\(put)`.
+    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error nor an
+    error's type; it does not see a value written into a line by itself, as `\(put)`.
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync run (its
   end with the cause: which keyring a server without this device's notes has, the API error with its HTTP status, an
   answer that the contract rules out with the versions or the points that show it, a server started since the run read

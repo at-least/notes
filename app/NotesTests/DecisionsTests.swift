@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import NotesLog
 import NotesSync
 import Security
 import Testing
@@ -343,6 +344,21 @@ struct DecisionsTests {
     check: Decisions.KeyringCheck, end: OpenEnd
   ) {
     #expect(Decisions.typedOpenRefusal(keyring: check, typed: "typed") == end)
+  }
+
+  /// The line that says how an open ended has nothing else that tells one cause from another.
+  @Test func eachEndOfARefusedOpenHasANameOfItsOwnInTheLog() {
+    let checks: [Decisions.KeyringCheck] = [
+      .opens, .refuses, .unusable, .unreachable, .otherForm, .unknown,
+    ]
+    let names = checks.map {
+      Decisions.typedOpenRefusal(keyring: $0, typed: "typed").nameInTheLog.description
+    }
+    #expect(Set(names).count == checks.count, "\(names)")
+    let unnamed = OpenEnd.unconfirmed(.tryAgain).nameInTheLog.description
+    #expect(!names.contains(unnamed), "\(names)")
+    #expect(!names.contains("unconfirmed"), "\(names)")
+    #expect(unnamed.contains("no name in the log"))
   }
 
   @Test func aChangeEndsOnAReadOfTheRecordThatFailed() {

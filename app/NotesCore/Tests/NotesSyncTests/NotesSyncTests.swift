@@ -450,7 +450,7 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 }
 
 @Test func anUnreadableKeyringIsUnusableAndSaysNothingOfTheServersNotes() throws {
-  let fields = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
+  let fields: LogLine = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
   let noObject = NotesCrypto.Error.unsupportedBlobFormat(
     found: "a keyring that is no JSON object", reads: fields)
   #expect(
@@ -1923,7 +1923,7 @@ func aPagesWriteThatDoesNotFindItsNoteIsAnErrorThatNamesItAndNothingOfThePageLan
       try await page(store, .insert(id: other, .text("server"), base: v(1), editedAt: 2), stale)
     }
     #expect(refusal == .pageWriteFoundNoNote(id: id))
-    #expect("\(refusal)".contains("note \(id) "))
+    #expect(refusal.lineInTheLog.text.contains("note \(id) "))
     #expect(try await store.pullPoint() == nil, "\(edit)")
     #expect(try await store.notes().map(\.id) == [id], "\(edit)")
     #expect(try await store.writePushAnswer(stale) == false, "\(edit)")
@@ -2291,7 +2291,8 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
   #expect(
     !FileManager.default.fileExists(atPath: url.path + "-wal"), "the refused file was left open")
   #expect(
-    "\(refusal)".contains("\(url.path) is of form \(form)"), "the open threw \(refusal)")
+    refusal.lineInTheLog.text.contains("\(url.path) is of form \(form)"),
+    "the open threw \(refusal)")
   #expect(try Data(contentsOf: url) == before)
 }
 

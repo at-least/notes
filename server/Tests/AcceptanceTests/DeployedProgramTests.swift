@@ -129,6 +129,8 @@ extension ServerAcceptance {
   @Test(
     arguments: [
       ([], "no word"), (["/no-such-folder/a.db", "--host"], "\"/no-such-folder/a.db\" \"--host\""),
+      // Taken for a path, it would be in a folder that is not there, so that no file is left where the tests run
+      (["--no-such-folder/a.db"], "\"--no-such-folder/a.db\""),
     ])
   func theRehearsalsProgramSaysTheWordsItWasGivenAndCannotTake(words: [String], said: String)
     async throws

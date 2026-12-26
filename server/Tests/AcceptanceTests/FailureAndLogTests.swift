@@ -33,37 +33,50 @@ extension ServerAcceptance {
     }
   }
 
-  /// Two writes wait for the writer that another connection holds, and the client of the second is gone before the hold
-  /// ends. The first keeps the server's own writer busy: a write is only ever cancelled before it begins.
+  /// Two writes wait for the writer that another connection holds, and the clients of both are gone before the hold ends. The
+  /// one that is first at the server's own writer has begun and keeps it busy, and the other waits behind it: a write is only
+  /// ever cancelled before it begins. Which is which nothing here says, so neither is counted on.
   @Test func aWriteIsNotCancelledByItsRequest() async throws {
     let puts = PutsReached()
     try await withOneEventLoop { loop in
       try await withServer(now: puts.clock, on: loop) { s in
         try await withTheWriterHeld(of: s) { endTheHold in
-          async let first = s.client.putNote(id: noteB, base: [:], blob: blobOf("x"))
-          await puts.wait(for: 1)
-          // On a connection of the test's own, which is closed at once: URLSession, cancelled, may not have sent anything
-          let connection = try RawConnection(
-            host: "127.0.0.1", port: try #require(s.client.baseURL.port))
           let body = try noteBody(
             epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x"))
-          let head =
-            "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
-          try await connection.send(Data(head.utf8) + body)
-          await puts.wait(for: 1)
-          connection.end()
-          // Its close as well
+          // On connections of the test's own, which are closed at once: URLSession, cancelled, may not have sent anything
+          for id in [noteA, noteB] {
+            let connection = try RawConnection(
+              host: "127.0.0.1", port: try #require(s.client.baseURL.port))
+            defer { connection.end() }
+            let head =
+              "PUT /v1/notes/\(id) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
+            try await connection.send(Data(head.utf8) + body)
+            try await puts.wait(for: 1)
+          }
+          // Their closes as well
           try await waitUntilTheServerHasReadWhatWasSent(s)
           endTheHold()
-          #expect(try await first.status == 200)
         }
-        // Where the write of the client that left is never made, the test ends at its limit
-        while try changePage(try await s.client.changes(since: 0)).notes.map(\.id) != [
-          noteB, noteA,
-        ] {
-          try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntilTheServerHolds([noteA, noteB], s)
       }
+    }
+  }
+
+  /// Returns once the server holds the notes `ids`, in whatever order they came. Where the test is cancelled first, as at
+  /// its time limit, it records what the server holds: what is thrown by then is shown nowhere.
+  private func waitUntilTheServerHolds(_ ids: Set<String>, _ served: Served) async throws {
+    var held: [String] = []
+    do {
+      while true {
+        held = try changePage(try await served.client.changes(since: 0)).notes.map(\.id)
+        if Set(held) == ids { return }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+    } catch {
+      if Task.isCancelled {
+        Issue.record("the server was to hold the notes \(ids.sorted()), and holds \(held)")
+      }
+      throw error
     }
   }
 
@@ -495,7 +508,7 @@ extension ServerAcceptance {
                   (text, try await client.putNote(id: noteA, base: [:], blob: text))
                 }
               }
-              await puts.wait(for: texts.count)
+              try await puts.wait(for: texts.count)
               endTheHold()
               return try await group.reduce(into: []) { $0.append($1) }
             }
