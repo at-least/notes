@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
-import NotesAPI
 import NotesSyncTestSupport
 import Testing
 
+@testable import NotesAPI
 @testable import NotesCrypto
 @testable import NotesSync
 
@@ -54,6 +54,19 @@ import Testing
           salt: NeverShown.bytes,
           sealed: NeverShown.bytes)) == [])
     #expect(NeverShown.shown(of: KeyringResponse(version: 1, blob: NeverShown.bytes)) == [])
+  }
+
+  @Test func aBlobOnItsWayShowsNothing() {
+    let content = NoteContent.live(NeverShown.bytes)
+    #expect(NeverShown.shown(of: content) == [])
+    #expect(
+      NeverShown.shown(of: NoteRow(id: "a", versions: .none, content: content, updatedAt: 1)) == [])
+    #expect(
+      NeverShown.shown(
+        of: PutNoteBody(base: .none, isSameAsBase: false, content: content, epoch: "e1")) == [])
+    #expect(
+      NeverShown.shown(of: PutKeyringBody(baseVersion: 0, blob: NeverShown.bytes, epoch: "e1"))
+        == [])
   }
 
   @Test(arguments: [true, false])

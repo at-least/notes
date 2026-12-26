@@ -83,7 +83,7 @@ public struct KeyringResponse: Decodable, Sendable, Equatable, NotShown {
   }
 }
 
-public enum NoteContent: Sendable, Equatable {
+public enum NoteContent: Sendable, Equatable, NotShown {
   case live(Data)
   case deleted
 }

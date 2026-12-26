@@ -1,4 +1,5 @@
 public import Foundation
+import NotesLog
 
 public struct URLSessionNotesAPI: NotesAPI {
   private let baseURL: URL
@@ -231,7 +232,7 @@ private final class AnswerDelegate: NSObject, URLSessionDataDelegate {
 
 /// A note put's body, whose hand-written encode sends `blob` as a literal null, which the server's contract
 /// requires: the synthesized one omits the key.
-private struct PutNoteBody: Encodable {
+struct PutNoteBody: Encodable, NotShown {
   let base: SavedVersions
   let isSameAsBase: Bool
   let isDeleted: Bool
@@ -268,7 +269,7 @@ private struct PutNoteBody: Encodable {
   }
 }
 
-private struct PutKeyringBody: Encodable {
+struct PutKeyringBody: Encodable, NotShown {
   let baseVersion: Int
   let blob: Data
   let epoch: String

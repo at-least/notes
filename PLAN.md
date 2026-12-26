@@ -1340,14 +1340,14 @@ What is kept, and the query that reads it:
     no password and nothing unsealed, and OneSQLite's errors are quoted by the package's own words. That these hold no
     secret is kept by whoever writes, changes or calls the overload, with the comment beside it
     (`LogLineTests`: of a value that a row held, OneSQLite's words name the kind).
-  - In the app's shipped code a type of its own or of NotesCore's that holds a password or a note's text or title
-    itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
+  - In the app's shipped code a type of its own or of NotesCore's that holds a password, a note's text or title, or a
+    blob itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
     type's name and nothing that it holds. The views and the editor are not: they hold what is typed and shown as a
     `String`, and a password is a `Password`, which is `NotShown`, from where it leaves the field it was typed into. A
     type that holds a key is `NotShown`, or holds it as CryptoKit's `SymmetricKey`, which shows nothing of the key
-    (`NotShownTests`). The fake server of the Debug builds holds a test's texts in a type that is not `NotShown`. Nor
-    is every type that holds a blob (`NoteContent`, `PutNoteBody` and `PutKeyringBody` are not): what keeps a blob out
-    of a line is `LogLine` alone.
+    (`NotShownTests`). That a type which holds one of these is `NotShown` is kept by whoever writes it: nothing refuses
+    one that is not. In the Debug builds the fake server's state is, and `ServerStandIn`, which has the rows in it, is
+    not.
   - Two checks of `one-gate.json` read those sources. `the-log-takes-log-lines-alone` refuses the ways to a log, a
     print or a stop that its pattern names, and sees no other: not `syslog`, a write to a `FileHandle` made of a
     descriptor, an `NSException`, or `print` handed on as a function, nor what Swift itself says as it stops the app.

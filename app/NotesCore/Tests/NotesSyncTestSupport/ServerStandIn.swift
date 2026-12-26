@@ -189,7 +189,7 @@
 
     private static func refuseTooLarge(_ body: some Encodable) throws(NotesAPIError) {
       guard let sent = try? JSONEncoder().encode(body) else {
-        fatalError("the body \(body) did not encode as JSON")
+        fatalError("a body of the type \(type(of: body)) did not encode as JSON")
       }
       guard sent.count <= URLSessionNotesAPI.mostBytesOfABody else { throw .tooLarge }
     }

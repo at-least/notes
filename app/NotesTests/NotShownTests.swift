@@ -54,6 +54,16 @@ struct NotShownTests {
     #expect(NeverShown.shown(of: Detail.copy(text: NeverShown.text)) == [])
   }
 
+  @Test
+  func whatATestScriptsOfTheFakeServerShowsNothing() {
+    let lock = FakeServerAPI.State.Lock(bytes: NeverShown.bytes, updatedAt: 1)
+    #expect(NeverShown.shown(of: lock) == [])
+    var state = FakeServerAPI.State()
+    state.edits = ["a": NeverShown.text]
+    state.locks = ["a": lock]
+    #expect(NeverShown.shown(of: state) == [])
+  }
+
   /// A digest tells whether a text that somebody guesses is the one.
   @Test
   func whatTheScreenShowedOfANoteShowsNothing() throws {
