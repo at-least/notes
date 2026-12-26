@@ -21,7 +21,7 @@ private func paddedHex(_ number: Int, _ width: Int) -> String {
 }
 
 @MainActor
-@Suite(.temporaryFolder)
+@Suite(.temporaryFolder, .windows)
 struct AppModelTests {
   private let directory: URL
   private let keychain = MasterKeychain(tempStoreSuffix: ".tests." + UUID().uuidString)
@@ -3835,19 +3835,6 @@ struct AppModelTests {
 
   private func textView(in view: UIView) -> UITextView? {
     view as? UITextView ?? view.subviews.lazy.compactMap { textView(in: $0) }.first
-  }
-
-  /// `view` in a window on the simulator's screen until the test ends.
-  private func onScreen(_ view: some View) async throws -> UIWindow {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.first as? UIWindowScene, "the test's app has no scene")
-    let window = UIWindow(windowScene: scene)
-    window.rootViewController = UIHostingController(rootView: view)
-    window.makeKeyAndVisible()
-    try TemporaryFolder.ofThisTest().atTheTestsEnd {
-      await MainActor.run { window.isHidden = true }
-    }
-    return window
   }
 
   /// The editor of `model`'s open note, on the simulator's screen until the test ends.

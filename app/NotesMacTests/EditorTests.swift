@@ -6,7 +6,7 @@ import Testing
 
 /// The Mac's editor on the app's own notes screen, in a window that is never shown.
 @MainActor
-@Suite(.temporaryFolder)
+@Suite(.temporaryFolder, .windows)
 struct EditorTests {
   @Test
   func aSyncsTextReplacesTheOneInTheEditorWithTheCaretAtItsEndAndNoUndoBringsTheOldOneBack()

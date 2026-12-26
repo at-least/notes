@@ -163,14 +163,10 @@ struct NotesOnAMac {
 
   /// The app's own notes screen, in a window that is never shown.
   func screen() throws -> NotesScreen {
+    guard let windows = TestWindowsTrait.current else { throw NoTestWindows() }
     let window = windowNeverShown()
     window.contentView = NSHostingView(rootView: ContentView(model: model))
-    try TemporaryFolder.ofThisTest().atTheTestsEnd {
-      await MainActor.run {
-        if window.isVisible { Issue.record("the test showed its window on the screen") }
-        window.contentView = nil
-      }
-    }
+    windows.keep(window)
     return NotesScreen(window: window)
   }
 }
