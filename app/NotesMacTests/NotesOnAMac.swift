@@ -81,8 +81,8 @@ struct NotesOnAMac {
   private let keychain: MasterKeychain
   private let item = KeychainItem()
 
-  /// Once its password is set up and the notes screen stands.
-  init() async throws {
+  /// Once its password is set up and the notes screen stands; not started, its model still launches.
+  init(isStarted: Bool = true) async throws {
     let folder = try TemporaryFolder.ofThisTest()
     let keychain = MasterKeychain(service: "in memory", calls: item.calls)
     let api = FakeServerAPI(
@@ -107,6 +107,7 @@ struct NotesOnAMac {
       keychain: keychain,
       idiom: .mac, waits: waits, runAfter: time.runAfter,
       timeGoneBy: { [time] in time.now }, beforeDerivation: { await derivations.pass() })
+    guard isStarted else { return }
     await model.start()
     await model.beginSetup(password: Self.password)
     guard case .notes = model.route else { throw DidNot("the setup ended on \(model.route)") }

@@ -1068,6 +1068,8 @@ device and a note waiting to sync show nothing; they resolve on their own.
   they are and makes no other in their place, and the log has OneSQLite's words whole. Where the file is empty, or gone,
   and no log with bytes is beside it, the open is not refused: it makes a new store, as at the app's first start, and what
   was never sent is not in it.
+- A window that goes away while its launch still decides the first screen leaves it undecided, and starts no sync: the
+  window that comes next decides anew. The read that the going cancelled says nothing of the server.
 - Screens: setup or unlock (when the Keychain has no master key), `NavigationSplitView` with the note list (newest
   first, ties by id, in-memory local search, New Note, swipe to delete, on macOS the File menu's Delete Note too, which
   no key presses (a key held down is sent over and over, each delete selects the next note, and Undo brings the last one

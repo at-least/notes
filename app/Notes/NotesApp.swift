@@ -288,10 +288,7 @@ private struct AppRootView: View {
   #if canImport(AppKit) && DEBUG
     @MainActor
     private func activateUntilActive() async {
-      while !NSApp.isActive {
-        NSApp.activate(ignoringOtherApps: true)
-        try? await Task.sleep(for: .milliseconds(500))
-      }
+      await askUntil({ NSApp.isActive }, ask: { NSApp.activate(ignoringOtherApps: true) })
     }
   #endif
 

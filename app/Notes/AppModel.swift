@@ -1699,12 +1699,15 @@ final class AppModel {
     let generation = routeGeneration
     #if os(macOS)
       async let next = launchRoute()
+      // A cancellation ends the sleep, and the look at it below ends the start
       try? await Task.sleep(for: waits.launchFloor)
       let destination = await next
     #else
       let destination = await launchRoute()
     #endif
-    guard generation == routeGeneration else { return }
+    // The view that began the start is gone, and a read that it cancelled says nothing of the server: the route stays
+    // as it is, and the view that comes next starts anew
+    guard generation == routeGeneration, !Task.isCancelled else { return }
     await go(destination)
     await syncNow()
   }

@@ -36,4 +36,14 @@
       }
     }
   }
+
+  /// Calls `ask` and again half a second later, until `isDone` says so or the task is cancelled.
+  @MainActor
+  func askUntil(_ isDone: () -> Bool, ask: () -> Void) async {
+    // Once cancelled a sleep ends at once, and the loop would spin on the main actor
+    while !Task.isCancelled, !isDone() {
+      ask()
+      try? await Task.sleep(for: .milliseconds(500))
+    }
+  }
 #endif
