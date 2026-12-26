@@ -6,12 +6,16 @@ import NotesSync
 import NotesSyncTestSupport
 import Testing
 
+/// The machine the rehearsal's server runs on, by the name that ssh knows it by: whoever starts the rehearsal names it.
+private let serversHost = ProcessInfo.processInfo.environment["NOTES_E2E"]
+
 @Test(
   .temporaryFolder,
   .enabled(
-    if: ProcessInfo.processInfo.environment["NOTES_E2E"] == "1", "rehearsal: run with NOTES_E2E=1"))
-func twoDevicesSyncThroughBossServer() async throws {
-  let server = ServerOnBoss()
+    if: serversHost != nil,
+    "rehearsal: run with NOTES_E2E=<the machine the server is to run on>, as NOTES_E2E=worker1"))
+func twoDevicesSyncThroughAServerOnAnotherMachine() async throws {
+  let server = ServerOnAnotherMachine(host: try #require(serversHost))
   defer { server.remove() }
   try server.build()
   let api = try await server.start()
@@ -88,13 +92,16 @@ func twoDevicesSyncThroughBossServer() async throws {
   #expect(try await deviceB.store.notes().count == 6, "an edit after the restore made a copy")
 }
 
-/// The server of the checkout this file was compiled in, built and run on boss in a folder of this run's own.
-private final class ServerOnBoss {
+/// The server of the checkout this file was compiled in, built and run on `host` in a folder of this run's own.
+private final class ServerOnAnotherMachine {
   private static let database = "rehearsal.db"
+  private let host: String
   private let folder = "/tmp/notes-e2e-\(UUID().uuidString.prefix(8))"
   private var log: String { "\(folder).log" }
   private var binary = ""
   private var pid: String?
+
+  init(host: String) { self.host = host }
 
   func build() throws {
     // This file lies in app/NotesCore/Tests/NotesSyncAcceptanceTests of the checkout
@@ -104,11 +111,11 @@ private final class ServerOnBoss {
     let server = checkout.appending(path: "server/").path(percentEncoded: false)
     try runCommand(
       "/usr/bin/rsync",
-      arguments: ["-a", "--delete", "--exclude", ".build", server, "boss:\(folder)/"],
+      arguments: ["-a", "--delete", "--exclude", ".build", server, "\(host):\(folder)/"],
       label: "rsync")
-    try onBoss("cd \(folder) && swift build --product notes-rehearsal", label: "swift build")
+    try onHost("cd \(folder) && swift build --product notes-rehearsal", label: "swift build")
     // The folder SwiftPM builds into differs by toolchain, so the build is asked where it put the binary.
-    let built = try onBoss(
+    let built = try onHost(
       "cd \(folder) && swift build --product notes-rehearsal --show-bin-path",
       label: "find the binary")
     binary = built + "/notes-rehearsal"
@@ -118,21 +125,22 @@ private final class ServerOnBoss {
   func start() async throws -> URLSessionNotesAPI {
     // A subshell that execs, not `cd … && nohup … &`: that backgrounds the whole list, and a bash subshell holds the
     // ssh channel's stdout, so the ssh client never returns.
-    pid = try onBoss(
+    pid = try onHost(
       "( cd \(folder) && exec \(binary) \(Self.database) >\(log) 2>&1 </dev/null ) & echo $!",
       label: "start server")
     var port: Int?
     for _ in 0..<30 {
-      port = (try? onBoss("grep -o 'listening on .*' \(log)", label: "read the port")).flatMap {
+      port = (try? onHost("grep -o 'listening on .*' \(log)", label: "read the port")).flatMap {
         Int($0.split(separator: ":").last ?? "")
       }
       if port != nil { break }
       try await Task.sleep(for: .seconds(1))
     }
     let servedPort = try #require(port, "the server logged no port")
-    let address = try onBoss("tailscale ip -4", label: "ask the server's address")
+    let address = try onHost("tailscale ip -4", label: "ask the server's address")
     let baseURL = try #require(
-      URL(string: "http://\(address):\(servedPort)"), "tailscale ip -4 on boss said '\(address)'")
+      URL(string: "http://\(address):\(servedPort)"), "tailscale ip -4 on \(host) said '\(address)'"
+    )
     try runCommand(
       "/usr/bin/curl",
       arguments: ["-fsS", "-m", "5", baseURL.appendingPathComponent("healthz").absoluteString],
@@ -143,7 +151,7 @@ private final class ServerOnBoss {
   /// Returns once the server is gone: it closes its database before that.
   func stop() throws {
     guard let pid else { return }
-    try onBoss(
+    try onHost(
       "kill \(pid) && for n in $(seq 100); do kill -0 \(pid) 2>/dev/null || exit 0; sleep 0.1; done; "
         + "echo 'the server still runs 10 s after its SIGTERM' >&2; exit 1",
       label: "stop server")
@@ -151,23 +159,23 @@ private final class ServerOnBoss {
   }
 
   func copyTheDatabase() throws {
-    try onBoss(
+    try onHost(
       "cd \(folder) && mkdir copy && cp \(Self.database)* copy/", label: "copy the database")
   }
 
   func putTheCopyBack() throws {
-    try onBoss(
+    try onHost(
       "cd \(folder) && rm \(Self.database)* && cp copy/* .", label: "put the copy back")
   }
 
   func remove() {
     let kill = pid.map { "kill \($0) 2>/dev/null;" } ?? ""
-    _ = try? onBoss("\(kill) rm -rf \(folder) \(log)", label: "cleanup")
+    _ = try? onHost("\(kill) rm -rf \(folder) \(log)", label: "cleanup")
   }
 
   @discardableResult
-  private func onBoss(_ command: String, label: String) throws -> String {
-    try runCommand("/usr/bin/ssh", arguments: ["boss", command], label: label)
+  private func onHost(_ command: String, label: String) throws -> String {
+    try runCommand("/usr/bin/ssh", arguments: [host, command], label: label)
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }

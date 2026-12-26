@@ -13,13 +13,16 @@ session and cannot read out of the code.
 ## Gates
 
 - `one-gate test` runs the gate that `one-gate.json` describes, before each stage's commit: OneGate's standard, every
-  check, and the test steps whose `reads` hold a change. The app builds on macOS alone, so a change to it is gated there
-  too ("On macOS", below), any other on boss alone. `one-gate test --all`, every step of the system it runs on, runs at
-  a push to main: Linux's on GitHub's machine (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a
-  tip that failed for no fault of its own), macOS's on the mini, by its `one-gate test-main`; by hand it runs once,
-  before an app release, and on boss before a deploy, which installs the file that this run built and tested there.
+  check, and the test steps whose `reads` hold a change. boss, where the checkouts are, builds, tests and gates nothing:
+  a session there runs Linux's half as `on-worker one-gate test` (dotfiles `bin/on-worker`), on what the checkout holds.
+  The app builds on macOS alone, so a change to it is gated there too ("On macOS", below).
+- `one-gate test --all`, every step of the system it runs on, runs at a push to main on GitHub's machine for Linux
+  (`.github/workflows/gate.yml`; `gh workflow run gate` runs it again for a tip that failed for no fault of its own), and
+  by night on the user's own machines, by `fleet gates`. By hand it runs once, before an app release, for a commit of
+  main: `fleet gate linux|macos notes <commit>`. A deploy has a run of its own, on the worker whose file it installs
+  (PLAN.md, 2. Deploy).
 - `one-gate passed [<commit>]` says whether the commit has a full pass on both systems, and what is missing when it has not:
-  a commit that has both is not gated again but for a deploy, whose file boss's own `one-gate test --all` alone keeps, and
+  a commit that has both is not gated again but for a deploy, whose file only the worker that ran its gate keeps, and
   an app release asks `one-gate passed` first. A run that failed on GitHub leaves a note on its commit in
   `refs/notes/gate-failed`.
 - A check that fails ends the gate at once; a failing test step is named and the other test steps run.
@@ -48,9 +51,9 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
 - The app's half of the gate: `on-mini one-gate test`. The iOS UI tests in it take about 15 minutes; run nothing heavy
   on the mini beside them, as a UI test fails under load. The gate outlives a 10-minute background shell:
   `nohup on-mini one-gate test > gate.log 2>&1 &`, then wait for that process to end and read the log's last lines.
-- The rehearsal, `EndToEndTests`: two devices against the checkout's server, which the test builds and starts on boss
-  over ssh. No gate runs it. In `app/NotesCore`:
-  `on-mini env NOTES_E2E=1 swift test --filter twoDevicesSyncThroughBossServer`.
+- The rehearsal, `EndToEndTests`: two devices against the checkout's server, which the test builds and starts over ssh
+  on the machine that `NOTES_E2E` names, a worker. No gate runs it. In `app/NotesCore`:
+  `on-mini env NOTES_E2E=worker1 swift test --filter twoDevicesSyncThroughAServerOnAnotherMachine`.
 - The macOS UI tests, which no gate runs either, for what only the app on the screen shows (the menu, the windows'
   focus): a run takes the mini's one screen for about ten minutes and, at a test that fails over products on the
   external volume, where the gate builds, stands still at a question (below).

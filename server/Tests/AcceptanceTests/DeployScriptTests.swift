@@ -21,6 +21,11 @@ private struct Gate: Decodable {
   }
 }
 
+/// The worker that a script under test is given, by the name that its refusals give as the example.
+private let worker = "worker1"
+/// What the stand-in of `git` says HEAD is.
+private let commit = "5f0e7c1d9a3b48265c7d0e1f2a3b4c5d6e7f8091"
+
 extension ServerAcceptance {
   #if os(Linux)
     @Test func theFileThatIsShippedIsTheOneThatIsTested() throws {
@@ -31,6 +36,7 @@ extension ServerAcceptance {
     /// One way a deploy can end: the stand-ins that are other than in a deploy where all goes well, and what is to come of it.
     struct DeployEnd: Sendable, CustomTestStringConvertible {
       let testDescription: String
+      var words = [worker]
       var standIns: [String: String] = [:]
       let step: String
       let status: Int32
@@ -65,13 +71,27 @@ extension ServerAcceptance {
           step: "prepare", status: 128, isCommitKnown: false, place: "not compared",
           says: "fatal: detected dubious ownership"),
         DeployEnd(
+          testDescription: "no worker is named", words: [], step: "prepare", status: 2,
+          place: "not compared", says: "and was given 0: scripts/deploy.sh worker1"),
+        DeployEnd(
+          testDescription: "the worker is an empty word", words: [""], step: "prepare", status: 2,
+          place: "not compared", says: "and was given 1: scripts/deploy.sh worker1"),
+        DeployEnd(
+          testDescription: "a word follows the worker", words: [worker, "now"], step: "prepare",
+          status: 2, place: "not compared", says: "and was given 2: scripts/deploy.sh worker1"),
+        DeployEnd(
           testDescription: "no folder can be made for the file",
           standIns: ["mktemp": "echo 'No space left on device' >&2; exit 1"],
           step: "prepare", status: 1, place: "not compared", says: "No space left on device"),
         DeployEnd(
-          testDescription: "the gate gives no file",
+          testDescription: "the worker has no file to give",
           standIns: ["one-gate": "echo 'no full run passed for this tree' >&2; exit 1"],
           step: "take", status: 1, place: "not compared", says: "no full run passed for this tree"),
+        DeployEnd(
+          testDescription: "the file that came is not the worker's",
+          standIns: ["rsync": "printf other >\"$3\""],
+          step: "take", status: 1, place: "not compared",
+          says: "the file that came is not the one that worker1 gave"),
         DeployEnd(
           testDescription: "the file cannot be copied",
           standIns: ["install": "printf ne >\"$4\"; echo 'No space left on device' >&2; exit 1"],
@@ -112,10 +132,9 @@ extension ServerAcceptance {
           step: "commit", status: 1, place: "in place", says: "deploy: journalctl gave none"),
       ])
     func aDeployLeavesOneRowHoweverItEndsAndSaysEachStep(end: DeployEnd) async throws {
-      let commit = try await output(of: "git", "-C", repository.path, "rev-parse", "HEAD")
-      let script = [repository.appendingPathComponent("scripts/deploy.sh").path]
       let deploy = try await deployOfStandIns(
-        script, standIns: end.standIns, isTheFirst: end.isTheFirst, commit: commit)
+        [path(ofScript: "deploy.sh")] + end.words, standIns: end.standIns,
+        isTheFirst: end.isTheFirst)
       let said = deploy.ended.output
       #expect(deploy.ended.status == end.status, "\(said)")
       let lines = said.split(separator: "\n")
@@ -139,47 +158,169 @@ extension ServerAcceptance {
     }
 
     /// As where the connection it was started over is lost, or its output is piped into a program that has read enough. The
-    /// stand-in of `one-gate` says that it was called and waits until the reader has closed the output, so the line of the
-    /// step after it is the first that nobody can read. The signs go by two pipes beside the output, which the outer shell
-    /// holds open: no opening of one waits for its other end. The reader is given its sign at the script's end too, so a
-    /// script that never calls `one-gate` leaves nobody waiting.
+    /// stand-in of `install` says that it was called and waits until the reader has closed the output, so the line of the
+    /// step after it is the first that nobody can read, and one of the deploy's own, not of a script that it runs. The signs
+    /// go by two pipes beside the output, which the outer shell holds open: no opening of one waits for its other end. The
+    /// reader is given its sign at the script's end too, so a script that never calls `install` leaves nobody waiting.
     @Test func aDeployWhoseOutputNobodyReadsAnyMoreLeavesItsRow() async throws {
-      let commit = try await output(of: "git", "-C", repository.path, "rev-parse", "HEAD")
-      let script = repository.appendingPathComponent("scripts/deploy.sh").path
       let deploy = try await deployOfStandIns(
         [
           "/bin/sh", "-c",
           """
           cd "$HOME" && mkfifo called closed && exec 3<>called 4<>closed &&
-            { "$0" 2>&1; echo >&3; } | { read -r _ <&3; exec <&-; echo >&4; }
+            { "$0" "$1" 2>&1; echo >&3; } | { read -r _ <&3; exec <&-; echo >&4; }
           """,
-          script,
+          path(ofScript: "deploy.sh"), worker,
         ],
         standIns: [
-          "one-gate":
-            "echo >\"$HOME/called\"; read -r _ <\"$HOME/closed\"; \(shipsTheNewFile(at: try shippedFile()))"
-        ], commit: commit)
-      #expect(deploy.installed == "old")
+          "install":
+            "echo >\"$HOME/called\"; read -r _ <\"$HOME/closed\"; exec /usr/bin/install \"$@\""
+        ])
+      #expect(deploy.installed == "new")
       #expect(deploy.programs == ["notes"])
       #expect(deploy.leftInItsTemporaryFolder.isEmpty)
-      #expect(deploy.row == [commit, "install", "141", "not in place"])
+      #expect(deploy.row == [commit, "restart", "141", "in place"])
+    }
+
+    /// One way that the fetch of the file from a worker can end, by itself and not in a deploy.
+    struct FetchEnd: Sendable, CustomTestStringConvertible {
+      let testDescription: String
+      var words = [worker, "."]
+      var standIns: [String: String] = [:]
+      let status: Int32
+      let says: String
+      /// Whether it ends before any other machine is asked for anything.
+      var isBeforeTheWorker = false
+    }
+
+    /// `scripts/fetch-release.sh` with the same stand-ins, started in the folder that the file is to go into. Each refusal
+    /// names what mends it, and none leaves a file there.
+    @Test(
+      arguments: [
+        FetchEnd(
+          testDescription: "all goes well", status: 0,
+          says: "/notes is the file of COMMIT from worker1:"),
+        FetchEnd(
+          testDescription: "no worker is named", words: [], status: 2,
+          says: "and was given 0: scripts/fetch-release.sh worker1 <folder>",
+          isBeforeTheWorker: true),
+        FetchEnd(
+          testDescription: "the worker is an empty word", words: ["", "."], status: 2,
+          says: "and was given 2: scripts/fetch-release.sh worker1 <folder>",
+          isBeforeTheWorker: true),
+        FetchEnd(
+          testDescription: "no folder is named", words: [worker], status: 2,
+          says: "and was given 1: scripts/fetch-release.sh worker1 <folder>",
+          isBeforeTheWorker: true),
+        FetchEnd(
+          testDescription: "the folder is not there", words: [worker, "none"], status: 2,
+          says: "none is no folder that the file can go into: make it, then run this again",
+          isBeforeTheWorker: true),
+        FetchEnd(
+          testDescription: "the checkout holds what is not committed",
+          standIns: [
+            "git": "if [ \"$1\" = status ]; then echo '?? new.swift'; else echo \(commit); fi"
+          ],
+          status: 1,
+          says:
+            "holds what is not committed (git status --porcelain lists it), and the file is a commit's: commit it or put it away",
+          isBeforeTheWorker: true),
+        FetchEnd(
+          testDescription: "the worker is not reached",
+          standIns: ["on-worker": "echo 'on-worker: worker1 is not chosen' >&2; exit 255"],
+          status: 1,
+          says:
+            "worker1 was not reached, or the connection to it broke, as on-worker says above: run this again once ssh worker1 is answered"
+        ),
+        FetchEnd(
+          testDescription: "no run of the commit passed on the worker",
+          standIns: ["one-gate": "echo 'no full run passed for this tree' >&2; exit 1"],
+          status: 1,
+          says:
+            "passed there for COMMIT: on-worker --on worker1 one-gate test --all, then run this again"
+        ),
+        FetchEnd(
+          testDescription: "on-worker refuses its words",
+          standIns: ["on-worker": "echo 'on-worker: run it on boss' >&2; exit 2"], status: 1,
+          says: "on-worker --on worker1 ended with 2, for what stands above"),
+        FetchEnd(
+          testDescription: "the worker gives no sum", standIns: ["on-worker": "echo done"],
+          status: 1, says: "printed no line of sha256sum's"),
+        FetchEnd(
+          testDescription: "the copy breaks off",
+          standIns: ["rsync": "echo 'rsync: connection unexpectedly closed' >&2; exit 12"],
+          status: 1, says: "rsync did not bring worker1:"),
+        FetchEnd(
+          testDescription: "another file came", standIns: ["rsync": "printf other >\"$3\""],
+          status: 1, says: "the file that came is not the one that worker1 gave, and is deleted"),
+      ])
+    func aFetchBringsTheWorkersFileOrSaysWhatMendsIt(end: FetchEnd) async throws {
+      try await withStandIns(end.standIns) { places in
+        let ended = try await ended(
+          [
+            "/bin/sh", "-c", "cd \"$TMPDIR\" && exec \"$0\" \"$@\"",
+            path(ofScript: "fetch-release.sh"),
+          ]
+            + end.words, environment: places.environment)
+        let said = ended.output
+        #expect(ended.status == end.status, "\(said)")
+        #expect(said.contains(end.says.replacing("COMMIT", with: commit)), "\(said)")
+        #expect(!said.contains(" was asked for "), "\(said)")
+        #expect(said.contains(" is asked of worker1") == !end.isBeforeTheWorker, "\(said)")
+        #expect(
+          said.split(separator: "\n").last?.hasPrefix("fetch-release: ") == true, "\(said)")
+        let came = try FileManager.default.contentsOfDirectory(atPath: places.temporary.path)
+        #expect(came == (end.status == 0 ? ["notes"] : []))
+        guard end.status == 0 else { return }
+        #expect(
+          try String(
+            contentsOf: places.temporary.appendingPathComponent("notes"), encoding: .utf8) == "new")
+        // the sha256 of "new", by sha256sum
+        let sum = "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"
+        #expect(said.contains("sha256 \(sum) there and \(sum) here"), "\(said)")
+      }
+    }
+
+    /// The folder on the worker is emptied before the file is put into it, and that folder alone: the builds beside it are what
+    /// the next run there builds on.
+    @Test func aFetchEmptiesItsOwnFolderOnTheWorkerAlone() async throws {
+      try await withStandIns([:]) { places in
+        let build = places.worktree.appendingPathComponent("server/.build")
+        let files = FileManager.default
+        for folder in ["shipped", "debug"] {
+          let made = build.appendingPathComponent(folder)
+          try files.createDirectory(at: made, withIntermediateDirectories: true)
+          try Data("before".utf8).write(to: made.appendingPathComponent("before"))
+        }
+        let ended = try await ended(
+          [path(ofScript: "fetch-release.sh"), worker, places.temporary.path],
+          environment: places.environment)
+        #expect(ended.status == 0, "\(ended.output)")
+        #expect(
+          try files.contentsOfDirectory(atPath: build.appendingPathComponent("shipped").path)
+            == ["server"])
+        #expect(
+          try files.contentsOfDirectory(atPath: build.appendingPathComponent("debug").path)
+            == ["before"])
+      }
+    }
+
+    private func path(ofScript name: String) -> String {
+      repository.appendingPathComponent("scripts/\(name)").path
     }
 
     private func shippedFile() throws -> String {
       try #require(try Gate.step("release").ships?.files.first)
     }
 
-    /// What a stand-in of `one-gate` runs to put a new file where `one-gate shipped` does.
-    private func shipsTheNewFile(at path: String) -> String {
-      "[ \"$1\" = shipped ] && mkdir -p \"$2/$(dirname \(path))\" && printf new >\"$2/\(path)\""
-    }
-
     /// The words that a program which asks or changes the machine's own server may be given: another unit, another port or a
     /// start before the newest would have the deploy pass over a server that is not the one it installed. `sudo` starts what it
-    /// is given, so a program named by its path would be the machine's own and no stand-in.
+    /// is given, so a program named by its path would be the machine's own and no stand-in. `git` is given what the scripts
+    /// ask of the checkout, whose files are not committed yet where a change of them is tested.
     private func wordsItMayBeGiven(_ program: String) throws -> [[String]]? {
       let ofTheNewestStart = ["--unit", "notes", "--invocation=0", "--output", "cat", "--no-pager"]
       switch program {
+      case "git": return [["rev-parse", "HEAD"], ["status", "--porcelain"]]
       case "sudo": return [["systemctl", "restart", "notes"]]
       case "systemctl": return [["restart", "notes"]]
       case "curl":
@@ -201,8 +342,21 @@ extension ServerAcceptance {
 
     /// The first lines of a stand-in of `program`, whatever it stands in for: they end it where it is given other words, or, as
     /// the unit is root's to restart, where it is `systemctl` and no `sudo` started it. Each word is compared on a line of its
-    /// own, in brackets, which show where it ends.
+    /// own, in brackets, which show where it ends. `on-worker` and `rsync` are given a path of the test's own, so they are held
+    /// to the worker that was named, and `one-gate` to the worker: it is not run on this machine.
     private func refusalOfOtherWords(_ program: String) throws -> String? {
+      switch program {
+      case "on-worker":
+        return
+          "[ \"$1 $2\" = '--on \(worker)' ] || { echo \"on-worker was asked for $*\" >&2; exit 64; }"
+      case "rsync":
+        return
+          "case \"$# $1 $2\" in '3 -a \(worker):/'*) ;; *) echo \"rsync was asked for $*\" >&2; exit 64 ;; esac"
+      case "one-gate":
+        return
+          "[ \"${STARTED_BY_ON_WORKER-} $# $1\" = 'yes 2 shipped' ] || { echo \"one-gate was asked for $*\" >&2; exit 64; }"
+      default: break
+      }
       guard let allowed = try wordsItMayBeGiven(program) else { return nil }
       let patterns = allowed.map { "'\($0.map { "<\($0)>" }.joined(separator: "\n"))'" }
       let ofWords =
@@ -225,26 +379,46 @@ extension ServerAcceptance {
       let row: [String]
     }
 
-    /// Runs `command`, which is to run the deploy's script, where the file "old" is installed, or none where it `isTheFirst`,
-    /// with `standIns` in place of those of a deploy where all goes well.
-    private func deployOfStandIns(
-      _ command: [String], standIns: [String: String], isTheFirst: Bool = false, commit: String
-    ) async throws -> StandInDeploy {
+    /// The folders of a run with stand-ins, and the environment in which it finds them first.
+    private struct StandInPlaces {
+      let programs: URL
+      let home: URL
+      let temporary: URL
+      /// What stands in for the worktree that `on-worker` has on the worker.
+      let worktree: URL
+
+      var environment: [String: String] {
+        [
+          "PATH": "\(programs.path):/usr/bin:/bin", "HOME": home.path, "TMPDIR": temporary.path,
+        ]
+      }
+    }
+
+    /// Runs `test` where every program that the scripts call to ask or change a machine, this one or a worker, is a stand-in:
+    /// those of a run where all goes well, and `standIns` in their place. That of `ssh` is called by none of them: it stands
+    /// there so that a script which begins to call it reaches no machine.
+    private func withStandIns(
+      _ standIns: [String: String], _ test: (StandInPlaces) async throws -> Void
+    ) async throws {
       let shipped = try shippedFile()
-      var result: StandInDeploy?
       try await withTemporaryFolder { folder in
+        let places = StandInPlaces(
+          programs: folder.appendingPathComponent("programs"),
+          home: folder.appendingPathComponent("home"),
+          temporary: folder.appendingPathComponent("temporary"),
+          worktree: folder.appendingPathComponent("worktree"))
         let files = FileManager.default
-        let programs = folder.appendingPathComponent("programs")
-        let home = folder.appendingPathComponent("home")
-        let temporary = folder.appendingPathComponent("temporary")
-        let bin = home.appendingPathComponent(".local/bin")
-        for made in [programs, home, temporary] + (isTheFirst ? [] : [bin]) {
+        for made in [places.programs, places.home, places.temporary, places.worktree] {
           try files.createDirectory(at: made, withIntermediateDirectories: true)
         }
-        let installed = bin.appendingPathComponent("notes")
-        if !isTheFirst { try Data("old".utf8).write(to: installed) }
         let allGoesWell = [
-          "one-gate": "\(shipsTheNewFile(at: shipped)) && echo \"$2/\(shipped)\"",
+          "git": "[ \"$1\" = status ] || echo \(commit)",
+          "on-worker":
+            "shift 2; cd '\(places.worktree.path)' && echo \"on-worker: $* began\" && STARTED_BY_ON_WORKER=yes exec \"$@\"",
+          "one-gate":
+            "mkdir -p \"$2/$(dirname \(shipped))\" && printf new >\"$2/\(shipped)\" && echo \"$2/\(shipped)\"",
+          "rsync": "cp \"${2#*:}\" \"$3\"",
+          "ssh": "echo \"ssh was asked for $*\" >&2; exit 64",
           "sudo": "STARTED_BY_SUDO=yes exec \"$@\"",
           "systemctl": ":",
           "curl": "echo ok",
@@ -252,19 +426,33 @@ extension ServerAcceptance {
           "sleep": ":",
         ]
         for (name, body) in allGoesWell.merging(standIns, uniquingKeysWith: { $1 }) {
-          let program = programs.appendingPathComponent(name)
+          let program = places.programs.appendingPathComponent(name)
           let lines = ["#!/bin/sh", try refusalOfOtherWords(name), body].compactMap { $0 }
           try Data(lines.map { $0 + "\n" }.joined().utf8).write(to: program)
           try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
         }
-        let ended = try await ended(
-          command,
-          environment: [
-            "PATH": "\(programs.path):/usr/bin:/bin", "HOME": home.path, "TMPDIR": temporary.path,
-          ])
+        try await test(places)
+      }
+    }
+
+    /// Runs `command`, which is to run the deploy's script, where the file "old" is installed, or none where it `isTheFirst`,
+    /// with `standIns` in place of those of a deploy where all goes well.
+    private func deployOfStandIns(
+      _ command: [String], standIns: [String: String], isTheFirst: Bool = false
+    ) async throws -> StandInDeploy {
+      var result: StandInDeploy?
+      try await withStandIns(standIns) { places in
+        let files = FileManager.default
+        let bin = places.home.appendingPathComponent(".local/bin")
+        let installed = bin.appendingPathComponent("notes")
+        if !isTheFirst {
+          try files.createDirectory(at: bin, withIntermediateDirectories: true)
+          try Data("old".utf8).write(to: installed)
+        }
+        let ended = try await ended(command, environment: places.environment)
         let table = try String(
-          contentsOf: home.appendingPathComponent(".local/state/notes/deploys.tsv"), encoding: .utf8
-        )
+          contentsOf: places.home.appendingPathComponent(".local/state/notes/deploys.tsv"),
+          encoding: .utf8)
         let rows = table.split(separator: "\n")
         try #require(rows.count == 1, "\(table)")
         let columns = rows[0].split(separator: "\t").map(String.init)
@@ -274,7 +462,7 @@ extension ServerAcceptance {
           installed: files.fileExists(atPath: installed.path)
             ? try String(contentsOf: installed, encoding: .utf8) : nil,
           programs: try files.contentsOfDirectory(atPath: bin.path),
-          leftInItsTemporaryFolder: try files.contentsOfDirectory(atPath: temporary.path),
+          leftInItsTemporaryFolder: try files.contentsOfDirectory(atPath: places.temporary.path),
           time: columns[0], row: Array(columns.dropFirst()))
       }
       return try #require(result)
