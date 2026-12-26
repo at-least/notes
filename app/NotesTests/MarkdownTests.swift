@@ -205,6 +205,74 @@ struct MarkdownTests {
     #expect(Shown(before).pressing(tool).description == after)
   }
 
+  /// Italic and bold share the star, and a press of Italic leaves the pair of bold whole.
+  @Test(arguments: [
+    // Italic's pair holds more than bold's, so one run has both marks and the other bold's alone
+    ("***⟦one⟧** two*", "**⟦one⟧** two"), ("*one **⟦two⟧***", "one **⟦two⟧**"),
+    ("***on‸e** two*", "**on‸e** two"), ("⟦***one**⟧ two*", "⟦**one**⟧ two"),
+    ("**⟦*one⟧** two*", "**⟦one⟧** two"), ("***one** ⟦two⟧*", "**one** ⟦two⟧"),
+    // Bold's pair holds more than italic's
+    ("***⟦one⟧* two**", "**⟦one⟧ two**"), ("**one *⟦two⟧***", "**one ⟦two⟧**"),
+  ])
+  private func italicTakesItsOwnPairAwayAndLeavesBolds(before: String, after: String) {
+    #expect(Shown(before).pressing(.italic).description == after)
+  }
+
+  /// The star beside the selection is not one of a pair for certain, and to take it would take one of bold's with it.
+  @Test(arguments: [
+    ("***⟦one⟧** 5*3", "****⟦one⟧*** 5*3"), ("2***⟦x⟧**3", "2****⟦x⟧***3"),
+    ("a **⟦b⟧* c**", "a ***⟦b⟧** c**"), ("**a**⟦b⟧*c", "**a***⟦b⟧**c"),
+  ])
+  private func italicBreaksNoPairOfBoldAndASecondPressGivesTheTextBack(
+    before: String, once: String
+  ) {
+    let first = Shown(before).pressing(.italic)
+    #expect(first.description == once)
+    #expect(first.pressing(.italic).description == before)
+  }
+
+  /// As many backticks as open a span of code close it, and any other number between them is its text.
+  @Test(arguments: [
+    ("``⟦a⟧``", "⟦a⟧"), ("``on‸e two``", "on‸e two"), ("⟦``a``⟧", "⟦a⟧"), ("⟦``a⟧``", "⟦a⟧"),
+    ("```⟦a⟧```", "⟦a⟧"), ("``⟦a`b⟧``", "⟦a`b⟧"), ("⟦``a`b``⟧", "⟦a`b⟧"),
+    ("``a`b ⟦c⟧``", "a`b ⟦c⟧"), ("``⟦a⟧ `b``", "⟦a⟧ `b"), ("``a `⟦b⟧` c``", "a `⟦b⟧` c"),
+    // A part of the selection is marked: the longest mark stands round it all, as a shorter one can be in the text
+    ("⟦``a`c`` b⟧", "``⟦a`c b⟧``"), ("``a ⟦b`` c⟧", "``a ⟦b c⟧``"),
+    ("⟦a ``b⟧ c``", "``⟦a b⟧ c``"), ("`a ⟦b` ``c`d``⟧", "``a ⟦b c`d⟧``"),
+    ("⟦``c`d`` `a⟧ b`", "``⟦c`d a⟧ b``"),
+  ])
+  private func codeReadsAMarkOfAnyLengthAsOne(before: String, after: String) {
+    #expect(Shown(before).pressing(.code).description == after)
+  }
+
+  @Test(arguments: [
+    ("a`‸b", "a``‸`b"), ("``a‸``a``", "``a`‸```a``"),
+    ("a‸`b", "a`‸``b"), ("5`⟦x⟧ 3", "5``⟦x⟧` 3"), ("5``⟦x⟧ 3", "5```⟦x⟧` 3"),
+    ("``⟦a⟧ b", "```⟦a⟧` b"), ("`a`⟦b⟧``c``", "`a``⟦b⟧```c``"), ("⟦``a` b⟧", "`⟦``a` b⟧`"),
+    // Its text begins with a backtick, or two typed ones stand there and a press wrote the rest: the text is the same
+    ("``⟦a⟧` b``", "```⟦a⟧`` b``"), ("`x ``⟦y⟧` z", "`x ```⟦y⟧`` z"),
+  ])
+  private func codeTakesNoBacktickOfAnotherLengthAndASecondPressGivesTheTextBack(
+    before: String, once: String
+  ) {
+    let first = Shown(before).pressing(.code)
+    #expect(first.description == once)
+    #expect(first.pressing(.code).description == before)
+  }
+
+  /// After the first press the text reads in two ways, and no press takes what may have been typed.
+  @Test(arguments: [
+    (Tool.code, "``a``⟦b⟧c``", "``a```⟦b⟧`c``", "``a````⟦b⟧``c``"),
+    (.italic, "**5⟦b⟧*", "**5*⟦b⟧**", "**5**⟦b⟧***"),
+  ])
+  private func aSecondPressInDoubtWritesMoreAndTakesNothingThatWasTyped(
+    tool: Tool, before: String, once: String, twice: String
+  ) {
+    let first = Shown(before).pressing(tool)
+    #expect(first.description == once)
+    #expect(first.pressing(tool).description == twice)
+  }
+
   /// A heading's mark makes one at the line's start alone, so it goes in front of the indentation.
   @Test(arguments: [
     ("  - on‸e", "###   - on‸e", "###   on‸e", "  on‸e"),

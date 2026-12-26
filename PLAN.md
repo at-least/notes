@@ -1117,7 +1117,13 @@ waiting to sync show nothing; they resolve on their own.
   takes its marks away, and where only a part is marked it marks all first. The characters of a mark are typed for
   themselves too (`5*3`), and those stay: two are a pair where they stand right beside the selection, as a press writes
   them, or where the first can but open, the second can but close and none is between them. In doubt a press writes its
-  own marks, which a second press takes away. What was selected stays selected; after Link over a selection the address
+  own marks, which a second press takes away. Italic takes no star that a pair of bold needs: over `one` in
+  `***one** two*` its own pair goes, the first star and the last. For Code a run of backticks of any length is one mark,
+  closed by the next run of that length, and a run of another length between them is text: a press in or over
+  a span between two backticks on each side takes all four away, and where such a span is a part of what is selected,
+  two stand round the whole. With runs of different lengths right beside the selection it is in doubt where one of them
+  is a mark of another span, or where they stand inside one. Where the marks that a press wrote beside typed ones could be
+  read as another pair, a second press writes more, as it takes nothing that may have been typed; an undo takes them. What was selected stays selected; after Link over a selection the address
   is, as it is typed next. List marks every line that the selection touches, Heading the one that it starts on, at the
   line's very start, as it makes a heading nowhere else; each finds its mark behind the other's. A caret beside a link
   is not in it. A link whose address was typed gives both back, the label and the address, as both are the person's

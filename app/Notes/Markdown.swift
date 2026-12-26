@@ -279,86 +279,183 @@ enum Markdown {
   }
 }
 
-/// Marks that stand on both sides of a text inside a line: a run of one character, of which `length` make the mark.
+/// Marks that stand on both sides of a text inside a line: a run of one character.
 ///
 /// Bold and italic share the character, so a run is read by its length: one is italic's, two are bold's, three are both.
+/// Backticks are not shared: a run of any length is one mark, which a run of the same length closes, and one of another
+/// length between the two is text.
 ///
 /// The same character is typed for itself, as in `5*3`. So two marks are a pair only where what stands beside them leaves
 /// no other reading: the first can but open, the second can but close, and no mark is between them. Any other one stays, as
 /// a press that writes marks too many is taken back by a second one, and nothing brings back a character that was typed.
-private struct InlineMark {
+private struct InlineMark: Equatable {
   let character: Character
+  /// Of the mark that a press writes, and of each mark in a run where a run can hold more than one.
   let length: Int
+  var isAWholeRun = false
 
   static let bold = InlineMark(character: "*", length: 2)
   static let italic = InlineMark(character: "*", length: 1)
-  static let code = InlineMark(character: "`", length: 1)
+  static let code = InlineMark(character: "`", length: 1, isAWholeRun: true)
 
-  private var text: String { String(repeating: character, count: length) }
+  private func text(ofLength length: Int) -> String {
+    String(repeating: character, count: length)
+  }
 
   private struct Mark {
     enum Role { case opens, closes, unknown }
 
-    let place: Int
+    let range: NSRange
     let role: Role
   }
 
+  private struct Pair {
+    let opening: Mark
+    let closing: Mark
+  }
+
   func changes(in text: NSString, over selection: NSRange) -> [Markdown.Change] {
-    // As a press writes them, whatever stands round them
-    if standsBetweenItsMarks(selection, in: text) {
-      return [
-        removal(at: selection.location - length), removal(at: selection.upperBound),
-      ]
+    let marks = marks(in: text, around: selection)
+    let pairs = pairs(of: marks) { $0.role == .opens && $1.role == .closes }
+    let around = pairs.first {
+      $0.opening.range.location < selection.location
+        && $0.closing.range.location >= selection.upperBound
     }
-    let start = Markdown.line(of: text, at: selection.location).location
-    let end = Markdown.line(of: text, at: selection.upperBound).upperBound
-    let before = marks(in: text, NSRange(location: start, length: selection.location - start))
-    let inside = marks(in: text, selection)
-    let after = marks(
-      in: text, NSRange(location: selection.upperBound, length: end - selection.upperBound),
-      isBehindTheSelection: true)
-
-    if inside.count == 2, inside[0].place == selection.location,
-      inside[1].place == selection.upperBound - length
-    {
-      return inside.map { removal(at: $0.place) }
-    }
-    // Where a part is marked already, or the selection cuts a marked part, the marks inside go and one pair stands
-    // round the whole
-    var isOpenBefore = false
-    var isClosedAfter = false
-    var taken: [Markdown.Change] = []
-    let marks = before + inside + after
-    for (opening, closing) in zip(marks, marks.dropFirst())
-    where opening.role == .opens && closing.role == .closes {
-      let opensBefore = opening.place < selection.location
-      let closesAfter = closing.place >= selection.upperBound
-      if opensBefore, closesAfter {
-        return [removal(at: opening.place), removal(at: closing.place)]
-      }
-      let isBesideTheSelection =
-        closing.place < selection.location || opening.place >= selection.upperBound
-      if isBesideTheSelection { continue }
-      if opensBefore { isOpenBefore = true } else { taken.append(removal(at: opening.place)) }
-      if closesAfter { isClosedAfter = true } else { taken.append(removal(at: closing.place)) }
-    }
-    let opening = Markdown.Change(
-      range: NSRange(location: selection.location, length: 0), text: self.text)
-    let closing = Markdown.Change(
-      range: NSRange(location: selection.upperBound, length: 0), text: self.text, closes: true)
-    return (isOpenBefore ? [] : [opening]) + taken + (isClosedAfter ? [] : [closing])
-  }
-
-  private func removal(at place: Int) -> Markdown.Change {
-    Markdown.Change(range: NSRange(location: place, length: length))
-  }
-
-  private func standsBetweenItsMarks(_ selection: NSRange, in text: NSString) -> Bool {
     let before = run(in: text, from: selection.location - 1, by: -1)
     let after = run(in: text, from: selection.upperBound, by: 1)
-    guard before >= length, after >= length else { return false }
+    // Runs of backticks that differ in length: a press wrote one on each side beside those that were typed, or all were
+    let isInDoubt = isAWholeRun && before > 0 && after > 0 && before != after
+    if let around, isAWholeRun, around.opening.range.upperBound < selection.location,
+      around.closing.range.location > selection.upperBound
+    {
+      // What stands right beside the selection is the text of this code. Round a caret it is one run, which a press parted
+      if !isInDoubt { return removal(of: around) }
+      if selection.length > 0 { return joining([], to: selection) }
+    }
+    if let beside = marksBeside(selection, in: text) { return beside }
+    if isInDoubt { return joining([], to: selection) }
+    if let around { return removal(of: around) }
+
+    let inside = marks.filter {
+      $0.range.location >= selection.location && $0.range.upperBound <= selection.upperBound
+    }
+    if let first = inside.first, let last = inside.last,
+      first.range.location == selection.location, last.range.upperBound == selection.upperBound,
+      inside.filter({ $0.range.length == first.range.length }).count == 2,
+      last.range.length == first.range.length
+    {
+      return removal(of: Pair(opening: first, closing: last))
+    }
+    let touched = pairs.filter {
+      $0.closing.range.location >= selection.location
+        && $0.opening.range.location < selection.upperBound
+    }
+    return joining(touched, to: selection)
+  }
+
+  /// One pair of marks round the whole selection. Where a part of it is marked already, or it cuts a marked part, by the
+  /// pairs `joined`, their marks inside go and those outside stay.
+  private func joining(_ joined: [Pair], to selection: NSRange) -> [Markdown.Change] {
+    // A shorter mark than one that goes could stand in the text as well, and would end the whole there
+    let mark = self.text(
+      ofLength: joined.map(\.opening.range.length).reduce(length, max))
+    var opening = Markdown.Change(
+      range: NSRange(location: selection.location, length: 0), text: mark)
+    var closing = Markdown.Change(
+      range: NSRange(location: selection.upperBound, length: 0), text: mark, closes: true)
+    var taken: [Markdown.Change] = []
+    for pair in joined {
+      if pair.opening.range.location < selection.location {
+        opening.range = pair.opening.range
+      } else {
+        taken.append(Markdown.Change(range: pair.opening.range))
+      }
+      if pair.closing.range.location >= selection.upperBound {
+        closing.range = pair.closing.range
+      } else {
+        taken.append(Markdown.Change(range: pair.closing.range))
+      }
+    }
+    return [opening] + taken + [closing]
+  }
+
+  private func removal(of pair: Pair) -> [Markdown.Change] {
+    [Markdown.Change(range: pair.opening.range), Markdown.Change(range: pair.closing.range)]
+  }
+
+  /// The removal of the marks right beside the selection, which are a pair as a press writes them, whatever stands round
+  /// them. Nil where one side has none, and where one of them is a part of another pair.
+  private func marksBeside(
+    _ selection: NSRange, in text: NSString
+  ) -> [Markdown.Change]? {
+    let before = run(in: text, from: selection.location - 1, by: -1)
+    let after = run(in: text, from: selection.upperBound, by: 1)
+    guard isBetweenRuns(selection, in: text) else { return nil }
+    func removal(ofLength taken: Int) -> [Markdown.Change] {
+      [
+        Markdown.Change(range: NSRange(location: selection.location - taken, length: taken)),
+        Markdown.Change(range: NSRange(location: selection.upperBound, length: taken)),
+      ]
+    }
+    if isAWholeRun, before == after { return removal(ofLength: before) }
+    if self == .bold { return removal(ofLength: length) }
     // Two on each side are bold's
-    return length > 1 || before % 2 == 1 || after % 2 == 1
+    if self == .italic, before.isMultiple(of: 2), after.isMultiple(of: 2) { return nil }
+    let changes = removal(ofLength: length)
+    // Round a caret they are one run, which a press parted
+    if selection.length == 0 { return changes }
+    let left = NSMutableString(string: text)
+    for change in changes.reversed() { left.deleteCharacters(in: change.range) }
+    let shared = self == .italic ? InlineMark.bold : self
+    let isAnotherBroken =
+      shared.countOfPairs(
+        in: left,
+        around: NSRange(location: selection.location - length, length: selection.length))
+      < shared.countOfPairs(in: text, around: selection)
+    return isAnotherBroken ? nil : changes
+  }
+
+  /// Whether a run that is long enough for a mark stands right beside the selection, on both of its sides.
+  private func isBetweenRuns(_ selection: NSRange, in text: NSString) -> Bool {
+    run(in: text, from: selection.location - 1, by: -1) >= length
+      && run(in: text, from: selection.upperBound, by: 1) >= length
+  }
+
+  /// The pairs that a press may break, of which one mark that can but open or close is enough, or the place right beside the
+  /// selection: in doubt they are left whole.
+  private func countOfPairs(in text: NSString, around selection: NSRange) -> Int {
+    let isBetweenRuns = isBetweenRuns(selection, in: text)
+    // A run of backticks that the selection cuts is one mark all the same
+    let marks =
+      isAWholeRun
+      ? marks(in: text, lines(of: text, touchedBy: selection))
+      : marks(in: text, around: selection)
+    return pairs(of: marks) { opening, closing in
+      if !isAWholeRun, isBetweenRuns, opening.range.location < selection.location,
+        closing.range.location >= selection.upperBound
+      {
+        return true
+      }
+      return opening.role != .closes && closing.role != .opens
+        && (opening.role == .opens || closing.role == .closes)
+    }.count
+  }
+
+  /// Each mark with the next one of its length, where `isPair` says that they are one. What is between them is in no other.
+  private func pairs(of marks: [Mark], where isPair: (Mark, Mark) -> Bool) -> [Pair] {
+    var pairs: [Pair] = []
+    var index = 0
+    while index < marks.count {
+      let opening = marks[index]
+      let next = marks[(index + 1)...].firstIndex { $0.range.length == opening.range.length }
+      if let next, isPair(opening, marks[next]) {
+        pairs.append(Pair(opening: opening, closing: marks[next]))
+        index = next + 1
+      } else {
+        index += 1
+      }
+    }
+    return pairs
   }
 
   private func run(in text: NSString, from place: Int, by step: Int) -> Int {
@@ -373,6 +470,25 @@ private struct InlineMark {
 
   private func isMark(_ unit: unichar) -> Bool {
     character.utf16.first == unit
+  }
+
+  /// The marks of the lines that the selection touches, in the text's order.
+  private func marks(in text: NSString, around selection: NSRange) -> [Mark] {
+    let lines = lines(of: text, touchedBy: selection)
+    return marks(
+      in: text,
+      NSRange(location: lines.location, length: selection.location - lines.location))
+      + marks(in: text, selection)
+      + marks(
+        in: text,
+        NSRange(location: selection.upperBound, length: lines.upperBound - selection.upperBound),
+        isBehindTheSelection: true)
+  }
+
+  private func lines(of text: NSString, touchedBy selection: NSRange) -> NSRange {
+    let start = Markdown.line(of: text, at: selection.location).location
+    let end = Markdown.line(of: text, at: selection.upperBound).upperBound
+    return NSRange(location: start, length: end - start)
   }
 
   /// The marks in `range`, in the text's order, but for those that can neither open nor close.
@@ -391,13 +507,19 @@ private struct InlineMark {
         ofTheRunAt: place, in: text,
         isRightBehindTheSelection: isBehindTheSelection && place == range.location)
       if let role {
-        marks += (0..<(length == 1 ? count % 2 : count / length)).map {
-          Mark(place: place + $0 * length, role: role)
+        marks += rangesOfMarks(inTheRunAt: place, ofLength: count).map {
+          Mark(range: $0, role: role)
         }
       }
       place += count
     }
     return marks
+  }
+
+  private func rangesOfMarks(inTheRunAt place: Int, ofLength count: Int) -> [NSRange] {
+    if isAWholeRun { return [NSRange(location: place, length: count)] }
+    let marks = length == 1 ? count % 2 : count / length
+    return (0..<marks).map { NSRange(location: place + $0 * length, length: length) }
   }
 
   /// A mark opens where a character that is no space follows it, and closes where one stands before it. Between two such
