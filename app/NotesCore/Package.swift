@@ -41,12 +41,12 @@ let package = Package(
       swiftSettings: strict
     ),
     .testTarget(
-      name: "NotesCryptoTests", dependencies: ["NotesCrypto", "NotesSyncTestSupport"],
+      name: "NotesCryptoTests", dependencies: ["NotesLog", "NotesCrypto", "NotesSyncTestSupport"],
       swiftSettings: strict
     ),
     .testTarget(
       name: "NotesSyncAcceptanceTests",
-      dependencies: ["NotesCrypto", "NotesAPI", "NotesSync", "NotesSyncTestSupport"],
+      dependencies: ["NotesLog", "NotesCrypto", "NotesAPI", "NotesSync", "NotesSyncTestSupport"],
       swiftSettings: strict
     ),
     .testTarget(

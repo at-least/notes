@@ -1,4 +1,5 @@
 import Foundation
+import NotesLog
 import NotesSyncTestSupport
 import OneSQLite
 import Testing
@@ -86,13 +87,15 @@ func aCallCancelledWhileItsAnswerComesIsNoAnswer() async throws {
 @Test func aRefusedAnswerSaysInTheLogWhatWasFoundAndWhatIsWanted() {
   let tooLarge = NotesAPIError.refusedAnswer(.tooLarge(most: 10, came: 12))
   #expect(
-    String(describing: tooLarge)
+    ("\(tooLarge)" as LogLine).text
       == "refusedAnswer(the body of an answer is to have at most 10 bytes, and 12 had come when its reading was stopped)"
   )
   let field = NotesAPIError.refusedAnswer(
-    .field("notes[0].id", held: String(repeating: "x", count: 41), wanted: "a note's id"))
+    .field(
+      "notes[0].id", found: "\(textOfTheServer: String(repeating: "x", count: 41))",
+      wanted: "a note's id"))
   #expect(
-    String(describing: field)
+    ("\(field)" as LogLine).text
       == "refusedAnswer(the field notes[0].id held \"\(String(repeating: "x", count: 40))\" and more, and is to hold a note's id)"
   )
 }
@@ -107,7 +110,7 @@ func aCallCancelledWhileItsAnswerComesIsNoAnswer() async throws {
     try await db.write { tx in try tx.execute("UPDATE notes SET base = '{\"E1\":1}'") }
   }
   let error = await #expect(throws: LocalStoreError.self) { try await store.storedNote(id: id) }
-  let said = String(describing: try #require(error))
+  let said = try #require(error).lineInTheLog.text
   #expect(said.contains("in the column base of note \(id)"))
   #expect(said.contains("held \"E1\""))
 }

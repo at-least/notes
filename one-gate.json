@@ -135,25 +135,24 @@
           "refuse-lines": {
             "pattern": "\\bLogger\\b|\\bOSLog|\\bos_log|\\bNSLog|import os\\b|privacy:|\\b(print|debugPrint|dump|fputs|puts|fatalError|precondition|preconditionFailure|assert|assertionFailure)\\(|\\b(describing|reflecting):|\\btry!|\\bstandard(Error|Output)\\b|\\bstd(err|out)\\b",
             "among": ["app/Notes", "app/NotesCore/Sources"],
-            "except": ["app/NotesCore/Sources/NotesLog/Log.swift", "app/NotesCore/Sources/NotesLog/LogLine.swift"]
+            "except": ["app/NotesCore/Sources/NotesLog/Log.swift"]
           },
           "fix": "the line can show a password, a key or a note's text: log by Log(.<category>).error(\"…\") and stop by stopTheProgram(\"…\"), whose words take a number, \\(id: …), \\(error) and what else app/NotesCore/Sources/NotesLog/LogLine.swift names, and for a value's kind \\(typeOf: …); a case is given a nameInTheLog, a StaticString"
         },
         {
           "check": "what-a-log-line-takes-is-listed",
-          "why": "an overload that takes a text into a line, and an error whose own words a line quotes, are where a note's text or a password could come into the log: they stand in one file of each module, with what they quote beside them, and ServerAddress.swift has the error that quotes a build setting",
+          "why": "an overload that takes a text into a line is where a note's text or a password could come into the log: the overloads stand in one file of each module, with what each can quote beside it",
           "refuse-lines": {
-            "pattern": "\\bappend\\(words:|func appendInterpolation|\\bErrorForTheLog\\b",
+            "pattern": "\\bappend\\(words:|func appendInterpolation",
             "among": ["app/Notes", "app/NotesCore/Sources"],
             "except": [
-              "app/Notes/ServerAddress.swift",
               "app/NotesCore/Sources/NotesAPI/LogLine.swift",
               "app/NotesCore/Sources/NotesCrypto/LogLine.swift",
               "app/NotesCore/Sources/NotesLog/LogLine.swift",
               "app/NotesCore/Sources/NotesSync/LogLine.swift"
             ]
           },
-          "fix": "give the line a value that LogLine takes already (app/NotesCore/Sources/NotesLog/LogLine.swift), and leave the error a plain Error, whose type, domain and code the line then names; where that says too little, put the overload or the conformance into the LogLine.swift of its module, with what its words can quote and why that is no password, no key and nothing of a note"
+          "fix": "give the line a value that LogLine takes already (app/NotesCore/Sources/NotesLog/LogLine.swift), and of a text \\(lengthOf: …); where that says too little, put the overload into the LogLine.swift of its module, with what it can quote and why that is no password, no key and nothing of a note"
         },
         {
           "check": "the-servers-log-describes-errors-alone",

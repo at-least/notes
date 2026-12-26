@@ -79,9 +79,6 @@ extension KeyringBlob {
   /// the square of the length of a run of accents, and nobody vouches for them before a password opens the keyring.
   private static let mostBytesRead = 4096
 
-  /// How much of a text that the keyring holds an error shows, in Unicode scalars, as a character has no greatest length.
-  private static let mostShown = 40
-
   fileprivate init(decoded blob: Data) throws {
     guard blob.count <= Self.mostBytesRead else {
       throw NotesCrypto.Error.unsupportedBlobFormat(
@@ -101,22 +98,20 @@ extension KeyringBlob {
         reads: "\(NotesCrypto.keyringFormatVersion)")
     }
     guard keyring.kdf == Self.kdfName else {
-      let shown = keyring.kdf.unicodeScalars.prefix(Self.mostShown)
       throw NotesCrypto.Error.unsupportedBlobFormat(
-        found: "the kdf \"\(String(shown))\(shown.endIndex < keyring.kdf.endIndex ? "…" : "")\"",
-        reads: "\"\(Self.kdfName)\"")
+        found: "the kdf \(kdf: keyring.kdf)", reads: "\(kdf: Self.kdfName)")
     }
     self = keyring
   }
 
   /// The field that did not decode, by its name alone: the decoder's own words may quote what the keyring holds.
-  private static func damage(_ error: any Error) -> String {
+  private static func damage(_ error: any Error) -> LogLine {
     switch error {
-    case DecodingError.keyNotFound(let field, _):
-      "without \(field.stringValue)"
+    case DecodingError.keyNotFound(let field as CodingKeys, _):
+      "without \(field)"
     case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context),
       DecodingError.dataCorrupted(let context):
-      context.codingPath.last.map { "whose \($0.stringValue) is of another kind" }
+      (context.codingPath.last as? CodingKeys).map { "whose \($0) is of another kind" }
         ?? "that is no JSON object"
     default:
       "that did not decode"

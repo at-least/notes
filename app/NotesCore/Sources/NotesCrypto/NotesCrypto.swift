@@ -1,17 +1,25 @@
 import CommonCrypto
 public import CryptoKit
 public import Foundation
-import NotesLog
+public import NotesLog
 
 public enum NotesCrypto: Sendable {
   private static let noteFormatVersion: UInt8 = 0x01
 
-  public enum Error: Swift.Error, Equatable {
-    /// A form that this build does not read, or a damaged one: what was found, and what this build reads in its place. It
-    /// holds no key, no password and no text.
-    case unsupportedBlobFormat(found: String, reads: String)
+  public enum Error: ErrorForTheLog, Equatable {
+    /// A form that this build does not read, or a damaged one: what was found, and what this build reads in its place.
+    case unsupportedBlobFormat(found: LogLine, reads: LogLine)
     case authenticationFailed
     case kdfFailed(Int32)
+
+    public var lineInTheLog: LogLine {
+      switch self {
+      case .unsupportedBlobFormat(let found, let reads):
+        "unsupportedBlobFormat: found \(found), and this build reads \(reads)"
+      case .authenticationFailed: "authenticationFailed"
+      case .kdfFailed(let status): "kdfFailed: CommonCrypto's status \(status)"
+      }
+    }
   }
 
   public static func makeMasterKey() -> SymmetricKey {
@@ -24,15 +32,9 @@ public enum NotesCrypto: Sendable {
 
   public static func decryptNote(_ blob: Data, id: String, key: SymmetricKey) throws -> String {
     guard blob.first == noteFormatVersion else {
-      throw Error.unsupportedBlobFormat(found: formatByte(of: blob), reads: "0x01")
+      throw Error.unsupportedBlobFormat(found: "\(formatByteOf: blob)", reads: "0x01")
     }
     return String(decoding: try open(blob.dropFirst(), key: key, aad: noteAAD(id)), as: UTF8.self)
-  }
-
-  /// The first byte of `bytes`, as an error names it.
-  static func formatByte(of bytes: Data) -> String {
-    guard let byte = bytes.first else { return "no byte" }
-    return "the format byte 0x" + Data([byte]).hexEncoded.uppercased()
   }
 
   private static func noteAAD(_ id: String) -> Data {

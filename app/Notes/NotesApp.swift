@@ -13,7 +13,7 @@ import SwiftUI
 private let serverURL: URL = {
   do {
     return try ServerAddress.url(
-      host: Bundle.main.object(forInfoDictionaryKey: ServerAddress.infoKey) as? String)
+      host: Bundle.main.object(forInfoDictionaryKey: ServerAddress.infoKey.description) as? String)
   } catch {
     stopTheProgram("\(error)")
   }
