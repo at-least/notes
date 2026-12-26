@@ -295,6 +295,15 @@ final class NotesUITests: XCTestCase {
       keyring["sealed"] = Data(repeating: 0, count: 60).base64EncodedString()
       return try JSONSerialization.data(withJSONObject: keyring).base64EncodedString()
     }
+
+    /// The keyring of an account of its own, whose password no test knows.
+    static func ofAnotherAccount(_ blob: Any?) throws -> String {
+      let data = try XCTUnwrap(
+        Data(base64Encoded: withAnotherPassword(blob)), "the keyring is no base64")
+      var keyring = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      keyring["keyID"] = "0000000000000000"
+      return try JSONSerialization.data(withJSONObject: keyring).base64EncodedString()
+    }
   }
 
   /// The acceptance suite's golden of a locked note's bytes on a device, sealed under another password: the fake server
@@ -1624,6 +1633,45 @@ final class NotesUITests: XCTestCase {
     XCTAssertTrue(
       isListShown(relaunched, timeout: 30),
       "the form did not go back to the notes\n\(relaunched.debugDescription)")
+  }
+
+  func testTheButtonOfTheServersPasswordSaysThatItUsesTheServer() throws {
+    let app = try launchWithPasswordSetUp()
+    XCTAssertTrue(isListShown(app, timeout: 30), "the notes did not appear")
+    app.terminate()
+
+    var state = try XCTUnwrap(readServerState(), "server state unreadable at the exchange")
+    state["notes"] = [String: Any]()
+    state["keyringBlob"] = try ServerKeyring.ofAnotherAccount(state["keyringBlob"])
+    state["starts"] = 2
+    try writeServerState(state)
+
+    let relaunched = try launchApp()
+    let line = relaunched.buttons["Use This Server…"]
+    XCTAssertTrue(
+      line.appears(within: 30),
+      "the sync said nothing of the other account's server\n\(relaunched.debugDescription)")
+    click(line)
+    let toTheForm = relaunched.buttons["Continue"]
+    XCTAssertTrue(
+      toTheForm.appears(within: 30),
+      "the window does not go on by Continue\n\(relaunched.debugDescription)")
+    click(toTheForm)
+    let field = relaunched.secureTextFields["Password"]
+    XCTAssertTrue(
+      field.appears(within: 30),
+      "Continue did not bring the form up\n\(relaunched.debugDescription)")
+    click(field)
+    field.typeText("no password of theirs")
+    let submit = relaunched.buttons["Use This Server"]
+    XCTAssertTrue(
+      submit.appears(within: 30),
+      "the form's button does not say what it does\n\(relaunched.debugDescription)")
+    XCTAssertFalse(toTheForm.exists, "the form has a Continue\n\(relaunched.debugDescription)")
+    click(submit)
+    XCTAssertTrue(
+      relaunched.staticTexts["That password is incorrect. Try again."].appears(within: 60),
+      "the button did not try the password\n\(relaunched.debugDescription)")
   }
 
   #if os(iOS)

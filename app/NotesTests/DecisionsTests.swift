@@ -295,12 +295,15 @@ struct DecisionsTests {
         == .init(password: .keep, locked: LockedState(failure: sentence, isRelocked: true)))
   }
 
-  @Test func anOpenThatOpenedDropsTheLockedStateAndOneThatFoundNoRowLeavesItAsItStood() {
+  @Test
+  func anOpenThatOpenedDropsTheLockedStateAndOneThatFoundNoRowOrThisDevicesLockLeavesItAsItStood() {
     let standing = LockedState(failure: nil, asksForPassword: true)
     #expect(
       Decisions.openOutcome(.opened, standing: standing) == .init(password: .keep, locked: nil))
-    #expect(
-      Decisions.openOutcome(.gone, standing: standing) == .init(password: .keep, locked: standing))
+    for end in [OpenEnd.gone, .lockedHere] {
+      #expect(
+        Decisions.openOutcome(end, standing: standing) == .init(password: .keep, locked: standing))
+    }
   }
 
   @Test
