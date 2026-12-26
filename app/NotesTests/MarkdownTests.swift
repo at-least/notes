@@ -294,8 +294,8 @@ struct MarkdownTests {
     #expect(Shown(before).pressing(.link).description == after)
   }
 
-  /// Heading and List write behind the indentation, and each finds the other's mark there. So a second press of each, in
-  /// whatever order, gives the line back, and a list's row keeps its depth.
+  /// Each finds its mark behind the other's. So a second press of each, in whatever order, gives the line back, and a list's
+  /// row keeps its depth.
   @Test(arguments: ["  - on‸e", "\t- ⟦one⟧", "- on‸e", "  on‸e", "\ton‸e", "on‸e"])
   func headingAndListPressedTwiceInAnyOrderGiveTheLineBack(before: String) {
     for order in [
@@ -307,16 +307,23 @@ struct MarkdownTests {
     }
   }
 
+  /// A heading's mark makes one at the line's start alone, so it goes in front of the indentation, and a list's behind it.
   @Test(arguments: [
-    ("  - on‸e", "  ### - on‸e", "  ### on‸e"), ("\t- ⟦one⟧", "\t### - ⟦one⟧", "\t### ⟦one⟧"),
-    ("- on‸e", "### - on‸e", "### on‸e"), ("  on‸e", "  ### on‸e", "  - ### on‸e"),
+    ("  - on‸e", "###   - on‸e", "###   on‸e", "  on‸e"),
+    ("\t- ⟦one⟧", "### \t- ⟦one⟧", "### \t⟦one⟧", "\t⟦one⟧"),
+    ("- on‸e", "### - on‸e", "### on‸e", "on‸e"),
+    ("  on‸e", "###   on‸e", "###   - on‸e", "  - on‸e"),
   ])
-  func onAnIndentedLineHeadingStandsBehindTheIndentationAsListDoes(
-    before: String, heading: String, thenList: String
+  func onAnIndentedLineHeadingAndListEachFindTheOthersMark(
+    before: String, heading: String, thenList: String, thenHeading: String
   ) {
     let first = Shown(before).pressing(.heading)
     #expect(first.description == heading)
-    #expect(first.pressing(.list).description == thenList)
+    #expect(Markdown.render(line: first.text).isHeading)
+    #expect(first.pressing(.heading).description == before)
+    let second = first.pressing(.list)
+    #expect(second.description == thenList)
+    #expect(second.pressing(.heading).description == thenHeading)
   }
 
   @Test func aPlainLineGainsOneHeadingLevel() {

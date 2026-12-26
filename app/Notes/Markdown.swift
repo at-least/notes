@@ -86,14 +86,12 @@ enum Markdown {
   /// Every line that the selection touches is marked, or, where all are, none.
   private static func listChanges(in text: NSString, over selection: NSRange) -> [Change] {
     let lines = lines(of: text, touchedBy: selection)
-    let markers = lines.map { lineMarkers(of: text, line: $0).list }
-    if markers.allSatisfy({ $0 != nil }) {
-      return markers.compactMap { $0.map { Change(range: $0) } }
+    let markers = lines.map { lineMarkers(of: text, line: $0) }
+    if markers.allSatisfy({ $0.list != nil }) {
+      return markers.compactMap { $0.list.map { Change(range: $0) } }
     }
-    return zip(lines, markers).filter { $1 == nil }.map { line, _ in
-      Change(
-        range: NSRange(location: endOfIndentation(of: text, line: line), length: 0),
-        text: listMarker)
+    return markers.filter { $0.list == nil }.map {
+      Change(range: NSRange(location: $0.placeOfAList, length: 0), text: listMarker)
     }
   }
 
@@ -101,20 +99,21 @@ enum Markdown {
   private static func headingChange(in text: NSString, over selection: NSRange) -> Change {
     let line = lines(of: text, touchedBy: selection)[0]
     guard let marker = lineMarkers(of: text, line: line).heading else {
-      return Change(
-        range: NSRange(location: endOfIndentation(of: text, line: line), length: 0),
-        text: headingMarker)
+      return Change(range: NSRange(location: line.location, length: 0), text: headingMarker)
     }
     return Change(
       range: marker, text: text.substring(with: marker) == headingMarker ? "" : headingMarker)
   }
 
-  /// A line can have both, in either order: each button writes its own behind the indentation, and finds it there and behind
-  /// the other's.
+  /// A line can have both, in either order: each button finds its own behind the other's, and behind the indentation of a
+  /// list's line that was made a heading, whose mark stands at the line's start, as it makes no heading elsewhere. A list's
+  /// mark goes behind that indentation too, so that the line without the heading's is a list's row of the same depth.
   private static func lineMarkers(of text: NSString, line: NSRange) -> (
-    list: NSRange?, heading: NSRange?
+    list: NSRange?, heading: NSRange?, placeOfAList: Int
   ) {
-    var markers: (list: NSRange?, heading: NSRange?)
+    var markers: (list: NSRange?, heading: NSRange?, placeOfAList: Int) = (
+      nil, nil, endOfIndentation(of: text, line: line)
+    )
     var at = line.location
     while true {
       at = endOfIndentation(
@@ -128,6 +127,9 @@ enum Markdown {
       } else if markers.heading == nil, heading.length > 0 {
         markers.heading = heading
         at = heading.upperBound
+        let behind = endOfIndentation(
+          of: text, line: NSRange(location: at, length: line.upperBound - at))
+        if heading.location == line.location, behind > at { markers.placeOfAList = behind }
       } else {
         return markers
       }
