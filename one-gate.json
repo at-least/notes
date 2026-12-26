@@ -159,10 +159,10 @@
           "check": "the-servers-log-describes-errors-alone",
           "why": "a value described whole shows every field that it has by then, a request's body too. Not seen is a value written into a line by itself, as \\(put): the server is sent notes and keys sealed alone",
           "refuse-lines": {
-            "pattern": "\\b(print|debugPrint|dump)\\(|\\breflecting:|\\bdescribing:(?! error\\))",
+            "pattern": "\\b(print|debugPrint|dump)\\(|\\breflecting:|\\bdescribing:(?! (error|type\\(of: error\\))\\))",
             "among": ["server/Sources"]
           },
-          "fix": "name in the line the one field that it is about, and an error alone by String(describing: error)"
+          "fix": "name in the line the one field that it is about, and an error alone, by String(describing: error) or by its type, String(describing: type(of: error))"
         },
         {
           "check": "one-kdf-work-factor",

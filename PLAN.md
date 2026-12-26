@@ -1352,8 +1352,8 @@ What is kept, and the query that reads it:
   - The server is sent notes and keys sealed alone, and no password. Of a request's body its lines hold the names, the
     numbers and the epochs that a refusal names, and, where a body is refused for more than ASCII, the place of the one
     byte or `\u` escape that was found, and the byte's value (`refusalOfMoreThanASCII`). Its check,
-    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error; it does
-    not see a value written into a line by itself, as `\(put)`.
+    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error nor an
+    error's type; it does not see a value written into a line by itself, as `\(put)`.
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync run (its
   end with the cause: which keyring a server without this device's notes has, the API error with its HTTP status, an
   answer that the contract rules out with the versions or the points that show it, a server started since the run read
