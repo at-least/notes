@@ -1327,17 +1327,33 @@ What is kept, and the query that reads it:
 - Deploys: `scripts/deploy.sh` appends a row to `~/.local/state/notes/deploys.tsv` on boss however it ends, but by a
   SIGKILL. The first lines of `scripts/deploy.sh` say the columns, among them the step it had reached and whether the new
   file was in place by then. `ssh boss cat .local/state/notes/deploys.tsv`
-- What a line may hold: no line of a log, no print and no message of a stop holds a password, a key, a note's text or
-  title, or a blob. In the app and NotesCore the types keep it. A line, and what a program that stops itself says, is
-  a `LogLine` (`app/NotesCore/Sources/NotesLog/LogLine.swift`), which takes the program's own words and the values
-  that its overloads of `appendInterpolation` name, and a `String` is none of them. An error is in it with its own
-  words where its type is an `ErrorForTheLog`, whose conformance says what those quote, and by its type, domain and
-  code where it is not. What holds such a secret is `NotShown`, so that a description, a debug description or a `dump`
-  of it, or of what it is in, shows its type's name alone; a password is one from where it leaves the field it was
-  typed into (`Password`). Two checks of `one-gate.json` hold it: `the-log-takes-log-lines-alone` refuses every other
-  way to a log, a print or a stop, and `what-a-log-line-takes-is-listed` a new value or error of a line outside the
-  files it names. The server is sent notes and keys sealed alone, and no password, and its lines hold nothing of a
-  body but the names, the numbers and the epochs that a refusal names.
+- What a line may hold: no line of a log, no print and no message of a stop is to hold a password, a key, a note's text
+  or title, or a blob.
+  - In the app and NotesCore a line, and what the program says as it stops itself, is a `LogLine`
+    (`app/NotesCore/Sources/NotesLog/LogLine.swift`), which `Log` and `stopTheProgram` take. It takes the program's own
+    words and the values that its overloads of `appendInterpolation` name, and no `String` and no `Data` by itself: so
+    the types keep such a secret out where a value is written into a line. What they do not keep is what the words say
+    that a line takes whole: those of an overload that is given a text (`id:`, `epoch:`), and those of an error whose
+    type is an `ErrorForTheLog`. That these hold no secret is kept by whoever writes or changes the overload or the
+    error, with the comment beside it or beside the conformance. Any other error is in a line by its type, domain and
+    code alone.
+  - In the app's shipped code a type of its own or of NotesCore's that holds a password or a note's text or title
+    itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
+    type's name and nothing that it holds. The views and the editor are not: they hold what is typed and shown as a
+    `String`, and a password is a `Password`, which is `NotShown`, from where it leaves the field it was typed into. A
+    type that holds a key is `NotShown`, or holds it as CryptoKit's `SymmetricKey`, which shows nothing of the key
+    (`NotShownTests`). The fake server of the Debug builds holds a test's texts in a type that is not `NotShown`. Nor
+    is every type that holds a blob (`NoteContent`, `PutNoteBody` and `PutKeyringBody` are not): what keeps a blob out
+    of a line is `LogLine` alone.
+  - Two checks of `one-gate.json` read those sources. `the-log-takes-log-lines-alone` refuses the ways to a log, a
+    print or a stop that its pattern names, and sees no other: not `syslog`, a write to a `FileHandle` made of a
+    descriptor, an `NSException`, or `print` handed on as a function, nor what Swift itself says as it stops the app.
+    `what-a-log-line-takes-is-listed` refuses a new overload, and a new `ErrorForTheLog`, outside the files it names.
+  - The server is sent notes and keys sealed alone, and no password. Of a request's body its lines hold the names, the
+    numbers and the epochs that a refusal names, and, where a body is refused for more than ASCII, the place of the one
+    byte or `\u` escape that was found, and the byte's value (`refusalOfMoreThanASCII`). Its check,
+    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error; it does
+    not see a value written into a line by itself, as `\(put)`.
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync run (its
   end with the cause: which keyring a server without this device's notes has, the API error with its HTTP status, an
   answer that the contract rules out with the versions or the points that show it, a server started since the run read
