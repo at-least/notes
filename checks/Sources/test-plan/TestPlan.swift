@@ -4,6 +4,8 @@ import ProcessRunner
 /// What of an .xctestplan is looked at. Xcode writes no key for what stands at its default.
 private struct Plan: Decodable {
   struct Named: Decodable {
+    /// The project of the target, `container:` and its path from the plan's folder.
+    let containerPath: String?
     let identifier: String
     let name: String
   }
@@ -52,6 +54,12 @@ private struct Plan: Decodable {
   let testTargets: [TestTarget]
   let defaultOptions: Options?
   let configurations: [Configuration]
+
+  /// Every place where the plan has options, by the words that a refusal names it with.
+  var placesOfOptions: [(place: String, options: Options)] {
+    (defaultOptions.map { [("defaultOptions", $0)] } ?? [])
+      + configurations.map { ("the options of the configuration \"\($0.name)\"", $0.options) }
+  }
 }
 
 private enum Kind: String {
@@ -59,10 +67,11 @@ private enum Kind: String {
   case uiTests = "com.apple.product-type.bundle.ui-testing"
 }
 
-/// Refuses the plan at `path` where it does not run each test of its targets as it is to: the unit tests beside each other
-/// in one process, the UI tests, which share the simulator's screen, one after another, and each test once. Refuses the
-/// `project` whose iOS test targets the plan does not all name, and its made scheme at `scheme` where that runs another plan
-/// or a test target beside this one. Gives the names of the plan's targets.
+/// Refuses the plan at `path` where it does not run each test of its targets as it is to: the unit tests beside each
+/// other in one process, the UI tests, which share the simulator's screen, one after another, and each test once.
+/// Refuses it where it names a target that is not the project's or is no test target of iOS. Refuses the `project` that
+/// cannot be read or whose iOS test targets the plan does not all name, and its made scheme at `scheme` where that runs
+/// another plan or a test target beside this one. Gives the names of the plan's targets.
 func refuseAWrongPlan(_ path: String, project: String, scheme: String) throws -> [String] {
   let plan: Plan
   do {
@@ -72,12 +81,22 @@ func refuseAWrongPlan(_ path: String, project: String, scheme: String) throws ->
   }
   let targets = try nativeTargets(of: project)
   var kinds: [Kind] = []
+  var named: Set<String> = []
   for entry in plan.testTargets {
     let name = entry.target.name
-    let productType = try refuseAStaleIdentifier(entry.target, in: path, targets, of: project)
-    guard let kind = Kind(rawValue: productType) else {
+    let target = try refuseAStaleTarget(
+      entry.target, in: "testTargets", of: path, targets, of: project)
+    guard let kind = Kind(rawValue: target.productType) else {
       throw Refused(
-        "\(path) names \(name), which is no test target but a \(productType): remove it")
+        "\(path) names \(name), which is no test target but a \(target.productType): remove it")
+    }
+    guard try isOfIOS(target, of: project) else {
+      throw Refused(
+        "\(path) names \(name), a test target of macOS in \(project), which no simulator runs: remove its entry from "
+          + "testTargets")
+    }
+    guard named.insert(entry.target.identifier).inserted else {
+      throw Refused("\(path) names \(name) twice: leave one of its entries in testTargets")
     }
     kinds.append(kind)
     guard entry.enabled != false, !entry.holdsAChoiceOfTests else {
@@ -107,8 +126,9 @@ func refuseAWrongPlan(_ path: String, project: String, scheme: String) throws ->
       "\(path) names \(kinds.contains(.unitTests) ? "no UI test target" : "no unit test target"), so the gate's step of "
         + "those tests would run none: write the target's entry into testTargets again")
   }
-  if let app = plan.defaultOptions?.targetForVariableExpansion {
-    _ = try refuseAStaleIdentifier(app, in: path, targets, of: project)
+  for (place, options) in plan.placesOfOptions {
+    guard let app = options.targetForVariableExpansion else { continue }
+    _ = try refuseAStaleTarget(app, in: place, of: path, targets, of: project)
   }
   try refuseMoreThanOneConfiguration(of: plan, at: path)
   try refuseASecondTry(in: plan, at: path)
@@ -133,11 +153,7 @@ private func refuseMoreThanOneConfiguration(of plan: Plan, at path: String) thro
 }
 
 private func refuseASecondTry(in plan: Plan, at path: String) throws {
-  var places: [String] = []
-  if plan.defaultOptions?.repeatsATest == true { places.append("defaultOptions") }
-  for configuration in plan.configurations where configuration.options.repeatsATest {
-    places.append("the options of the configuration \"\(configuration.name)\"")
-  }
+  let places = plan.placesOfOptions.filter(\.options.repeatsATest).map(\.place)
   guard places.isEmpty else {
     throw Refused(
       "\(path) has a test run more than once, and a second try makes a failure a pass: remove the keys "
@@ -153,24 +169,34 @@ private func refuseATestTargetLeftOut(
   let named = Set(plan.testTargets.map(\.target.identifier))
   for (identifier, target) in targets.sorted(by: { $0.value.name < $1.value.name })
   where !named.contains(identifier) {
-    guard let kind = Kind(rawValue: target.productType) else { continue }
-    switch target.sdks {
-    case ["macosx"]: continue
-    case ["iphoneos"]:
-      let order = kind == .uiTests ? "\"parallelizable\" : false, " : ""
-      throw Refused(
-        "\(path) does not name \(target.name), a test target of iOS in \(project), so none of its tests runs: write into "
-          + "testTargets { \(order)\"target\" : { \"containerPath\" : "
-          + "\"container:\(URL(filePath: project).lastPathComponent)\", \"identifier\" : \"\(identifier)\", "
-          + "\"name\" : \"\(target.name)\" } }")
-    default:
-      let found = target.sdks.isEmpty ? "none" : target.sdks.sorted().joined(separator: " and ")
-      throw Refused(
-        "\(path) does not name the test target \(target.name) of \(project), and whether its tests are to run here cannot "
-          + "be told: its SDKROOT is \(found), where iphoneos or macosx was looked for. Write platform: iOS or "
-          + "platform: macOS into its target in the project.yml that the project is made from")
+    guard let kind = Kind(rawValue: target.productType), try isOfIOS(target, of: project) else {
+      continue
     }
+    let order = kind == .uiTests ? "\"parallelizable\" : false, " : ""
+    throw Refused(
+      "\(path) does not name \(target.name), a test target of iOS in \(project), so none of its tests runs: write into "
+        + "testTargets { \(order)\"target\" : { \"containerPath\" : \"\(container(of: project))\", "
+        + "\"identifier\" : \"\(identifier)\", \"name\" : \"\(target.name)\" } }")
   }
+}
+
+/// Whether the test target is one of iOS, and not of macOS. Refuses one of which that cannot be told.
+private func isOfIOS(_ target: NativeTarget, of project: String) throws -> Bool {
+  switch target.sdks {
+  case ["iphoneos"]: return true
+  case ["macosx"]: return false
+  default:
+    let found = target.sdks.isEmpty ? "none" : target.sdks.sorted().joined(separator: " and ")
+    throw Refused(
+      "whether the tests of the test target \(target.name) of \(project) are to run by the plan cannot be told: its "
+        + "SDKROOT is \(found), where iphoneos or macosx was looked for. Write platform: iOS or platform: macOS into its "
+        + "target in the project.yml that the project is made from")
+  }
+}
+
+/// How the plan names the project, which stands beside it.
+private func container(of project: String) -> String {
+  "container:\(URL(filePath: project).lastPathComponent)"
 }
 
 /// Refuses the scheme where its tests are not those of the plan at `path` alone. The scheme is made with the project, so what
@@ -221,38 +247,62 @@ private struct NativeTarget {
 /// The project's targets, each by its identifier.
 private func nativeTargets(of project: String) throws -> [String: NativeTarget] {
   let file = "\(project)/project.pbxproj"
-  guard
-    let read = try? unsafe PropertyListSerialization.propertyList(
-      from: Data(contentsOf: URL(filePath: file)), format: nil),
-    let objects = (read as? [String: Any])?["objects"] as? [String: [String: Any]]
-  else {
-    throw Refused("\(file) cannot be read as an Xcode project: run `cd app && xcodegen generate`")
+  func refused(_ cause: String) -> Refused {
+    Refused(
+      "\(file) cannot be read as an Xcode project: \(cause). Run `cd app && xcodegen generate`, which makes it"
+    )
   }
-  return objects.compactMapValues { object in
-    guard object["isa"] as? String == "PBXNativeTarget", let name = object["name"] as? String,
-      let productType = object["productType"] as? String
-    else { return nil }
+  let read: Any
+  do {
+    read = try unsafe PropertyListSerialization.propertyList(
+      from: Data(contentsOf: URL(filePath: file)), format: nil)
+  } catch {
+    throw refused("\(error)")
+  }
+  guard let project = read as? [String: Any] else { throw refused("it is no dictionary") }
+  guard let held = project["objects"] else { throw refused("it has no key \"objects\"") }
+  guard let objects = held as? [String: [String: Any]] else {
+    throw refused("its \"objects\" is no dictionary of dictionaries")
+  }
+  var targets: [String: NativeTarget] = [:]
+  for (identifier, object) in objects where object["isa"] as? String == "PBXNativeTarget" {
+    func text(_ key: String) throws -> String {
+      guard let text = object[key] as? String else {
+        throw refused("its target \(identifier) has no \"\(key)\" that is a text")
+      }
+      return text
+    }
     let list = object["buildConfigurationList"] as? String
     let configurations = list.flatMap { objects[$0]?["buildConfigurations"] as? [String] } ?? []
     let sdks = configurations.map {
       (objects[$0]?["buildSettings"] as? [String: Any])?["SDKROOT"] as? String ?? "none"
     }
-    return NativeTarget(name: name, productType: productType, sdks: Set(sdks))
+    targets[identifier] = NativeTarget(
+      name: try text("name"), productType: try text("productType"), sdks: Set(sdks))
   }
+  return targets
 }
 
-/// Gives the product type of the target that `named` is.
-private func refuseAStaleIdentifier(
-  _ named: Plan.Named, in path: String, _ targets: [String: NativeTarget], of project: String
-) throws -> String {
-  if let target = targets[named.identifier], target.name == named.name { return target.productType }
+/// Gives the project's target that `named` is, which stands at `place` in the plan at `path`.
+private func refuseAStaleTarget(
+  _ named: Plan.Named, in place: String, of path: String, _ targets: [String: NativeTarget],
+  of project: String
+) throws -> NativeTarget {
+  let container = container(of: project)
+  guard named.containerPath == container else {
+    throw Refused(
+      "\(path) names in \(place) the target \(named.name) of \(named.containerPath ?? "no container"), where \(project) "
+        + "was looked for: write \"containerPath\" : \"\(container)\", or name a target of that project"
+    )
+  }
+  if let target = targets[named.identifier], target.name == named.name { return target }
   guard let identifier = targets.first(where: { $0.value.name == named.name })?.key else {
     throw Refused(
-      "\(path) names the target \(named.name), which \(project) does not have: name one of "
+      "\(path) names in \(place) the target \(named.name), which \(project) does not have: name one of "
         + targets.values.map(\.name).sorted().joined(separator: " "))
   }
   throw Refused(
-    "\(path) names the target \(named.name) by the identifier \(named.identifier), which in \(project) is "
+    "\(path) names in \(place) the target \(named.name) by the identifier \(named.identifier), which in \(project) is "
       + "\(targets[named.identifier].map { "\($0.name)'s" } ?? "no target's"): write \"identifier\" : \"\(identifier)\""
   )
 }

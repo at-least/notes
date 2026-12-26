@@ -5,8 +5,9 @@ import Testing
 @testable import test_plan
 
 @Suite struct TestPlanTests {
-  /// `sdks` are those of the target More, a unit-test bundle that no plan here names: none, where it is not to be there.
-  private static func project(more sdks: [String]) -> String {
+  /// `sdks` are those of the target More, a unit-test bundle that a plan names only where its test says so: none, where it
+  /// is not to be there.
+  private static func project(more sdks: [String] = []) -> String {
     let more =
       sdks.isEmpty
       ? ""
@@ -19,11 +20,13 @@ import Testing
       {
         objects = {
           A1 /* App */ = { isa = PBXNativeTarget; name = App; productType = "com.apple.product-type.application"; };
-          B2 = { isa = PBXNativeTarget; name = Units; productType = "\(unitTests)"; };
-          C3 = { isa = PBXNativeTarget; name = Screens; productType = "com.apple.product-type.bundle.ui-testing"; };
+          B2 = { isa = PBXNativeTarget; name = Units; productType = "\(unitTests)"; buildConfigurationList = L6; };
+          C3 = { isa = PBXNativeTarget; name = Screens; productType = "com.apple.product-type.bundle.ui-testing"; buildConfigurationList = L6; };
           D4 = { isa = PBXGroup; name = Units; };
           \(more)
           L5 = { isa = XCConfigurationList; buildConfigurations = (\(sdks.indices.map { "M\($0)" }.joined(separator: ", "))); };
+          L6 = { isa = XCConfigurationList; buildConfigurations = (IOS); };
+          IOS = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; }; };
           \(configurations.joined(separator: "\n    "))
         };
       }
@@ -49,37 +52,52 @@ import Testing
   private static let units = entry("B2", "Units")
   private static let screens = entry("C3", "Screens", #""parallelizable" : false,"#)
 
-  private static func entry(_ identifier: String, _ name: String, _ keys: String = "") -> String {
-    #"{ \#(keys) "target" : { "identifier" : "\#(identifier)", "name" : "\#(name)" } }"#
+  private static func entry(
+    _ identifier: String, _ name: String, _ keys: String = "",
+    container: String? = "container:Notes.xcodeproj"
+  ) -> String {
+    #"{ \#(keys) "target" : \#(target(identifier, name, container: container)) }"#
+  }
+
+  private static func target(
+    _ identifier: String, _ name: String, container: String? = "container:Notes.xcodeproj"
+  ) -> String {
+    let path = container.map { #""containerPath" : "\#($0)", "# } ?? ""
+    return #"{ \#(path)"identifier" : "\#(identifier)", "name" : "\#(name)" }"#
   }
 
   private static func configuration(_ name: String, _ options: String = "") -> String {
     #"{ "id" : "\#(name)", "name" : "\#(name)", "options" : { \#(options) } }"#
   }
 
-  /// What the check says of a plan with `entries`, nil where it takes the plan. With no `scheme` there is no such file.
+  /// What the check says of a plan with `entries`, or of one that is the text `written`, nil where it takes the plan. With no
+  /// `project` or no `scheme` there is no such file, and with `isThePlanThere` false no plan.
   private func refusal(
-    of entries: [String] = [screens, units], app: String = "A1", options: String = "",
+    of entries: [String] = [screens, units], app: String = target("A1", "App"),
+    options: String = "",
     configured: String = "", configurations: String? = nil,
-    project made: String = project(more: []),
-    scheme: String? = scheme(plans: ["Notes.xctestplan"])
+    project made: String? = project(),
+    scheme: String? = scheme(plans: ["Notes.xctestplan"]),
+    written: String? = nil, isThePlanThere: Bool = true
   ) throws -> String? {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let project = folder.appending(path: "Notes.xcodeproj")
     try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
-    try Data(made.utf8).write(to: project.appending(path: "project.pbxproj"))
+    try made.map {
+      try Data($0.utf8).write(to: project.appending(path: "project.pbxproj"))
+    }
     let schemeFile = folder.appending(path: "Notes-iOS.xcscheme")
     try scheme.map { try Data($0.utf8).write(to: schemeFile) }
     let plan = folder.appending(path: "Notes.xctestplan")
     let text = """
       {
         "configurations" : [ \(configurations ?? Self.configuration("Only", configured)) ],
-        "defaultOptions" : { \(options) "targetForVariableExpansion" : { "identifier" : "\(app)", "name" : "App" } },
+        "defaultOptions" : { \(options) "targetForVariableExpansion" : \(app) },
         "testTargets" : [ \(entries.joined(separator: ", ")) ]
       }
       """
-    try Data(text.utf8).write(to: plan)
+    if isThePlanThere { try Data((written ?? text).utf8).write(to: plan) }
     do {
       _ = try refuseAWrongPlan(plan.path, project: project.path, scheme: schemeFile.path)
       return nil
@@ -113,13 +131,116 @@ import Testing
         try refusal(of: [Self.screens, Self.entry(stale, "Units")]), "\(stale)")
       #expect(said.contains(#"write "identifier" : "B2""#), "\(said)")
     }
-    let said = try #require(try refusal(of: [Self.screens, Self.units], app: "FF"))
+    let said = try #require(
+      try refusal(of: [Self.screens, Self.units], app: Self.target("FF", "App")))
     #expect(said.contains(#"write "identifier" : "A1""#), "\(said)")
   }
 
   @Test func aTargetTheProjectDoesNotHaveIsRefused() throws {
     let said = try #require(try refusal(of: [Self.screens, Self.units, Self.entry("B2", "Gone")]))
     #expect(said.contains("name one of App Screens Units"), "\(said)")
+  }
+
+  @Test func aPlanThatNamesATargetTwiceIsRefused() throws {
+    let said = try #require(try refusal(of: [Self.screens, Self.units, Self.units]))
+    #expect(said.contains("names Units twice"), "\(said)")
+    #expect(said.contains("leave one of its entries in testTargets"), "\(said)")
+  }
+
+  @Test func aConfigurationThatNamesAStaleTargetForTheVariablesIsRefused() throws {
+    for (identifier, name, wanted) in [
+      ("FF", "App", #"write "identifier" : "A1""#), ("A1", "Gone", "name one of App Screens Units"),
+    ] {
+      let key = #""targetForVariableExpansion" : \#(Self.target(identifier, name))"#
+      let said = try #require(try refusal(configured: key), "\(name)")
+      #expect(said.contains(#"in the options of the configuration "Only""#), "\(said)")
+      #expect(said.contains(wanted), "\(said)")
+    }
+    let current = #""targetForVariableExpansion" : \#(Self.target("A1", "App"))"#
+    #expect(try refusal(configured: current) == nil)
+  }
+
+  @Test(arguments: ["container:Other.xcodeproj", nil])
+  func aTargetOfAnotherProjectIsRefusedWithTheContainerToWrite(container: String?) throws {
+    let wanted = #"write "containerPath" : "container:Notes.xcodeproj""#
+    let units = Self.entry("B2", "Units", container: container)
+    let app = Self.target("A1", "App", container: container)
+    for said in [
+      try refusal(of: [Self.screens, units]), try refusal(app: app),
+      try refusal(configured: #""targetForVariableExpansion" : \#(app)"#),
+    ] {
+      let said = try #require(said)
+      #expect(said.contains(wanted), "\(said)")
+      #expect(said.contains(container ?? "no container"), "\(said)")
+    }
+  }
+
+  @Test func aPlanThatNamesATestTargetOfMacOSIsRefused() throws {
+    let made = Self.project(more: ["SDKROOT = macosx;", "SDKROOT = macosx;"])
+    let entries = [Self.screens, Self.units, Self.entry("E5", "More")]
+    let said = try #require(try refusal(of: entries, project: made))
+    #expect(said.contains("names More, a test target of macOS"), "\(said)")
+    #expect(said.contains("remove its entry"), "\(said)")
+  }
+
+  @Test func aPlanThatNamesATestTargetWhosePlatformCannotBeToldIsRefused() throws {
+    let made = Self.project(more: ["SDKROOT = auto;"])
+    let entries = [Self.screens, Self.units, Self.entry("E5", "More")]
+    let said = try #require(try refusal(of: entries, project: made))
+    #expect(said.contains("its SDKROOT is auto"), "\(said)")
+    #expect(said.contains("Write platform: iOS or platform: macOS"), "\(said)")
+  }
+
+  @Test func aPlanThatNamesATargetThatIsNoTestsIsRefused() throws {
+    let said = try #require(try refusal(of: [Self.screens, Self.units, Self.entry("A1", "App")]))
+    #expect(
+      said.contains("names App, which is no test target but a com.apple.product-type.application"),
+      "\(said)")
+    #expect(said.contains("remove it"), "\(said)")
+  }
+
+  /// It is a key all the same, whatever Xcode would make of it.
+  @Test func aPlanWithANullForWhetherTheTestsRunBesideEachOtherIsRefused() throws {
+    let null = #""parallelizable" : null,"#
+    for entries in [
+      [Self.screens, Self.entry("B2", "Units", null)],
+      [Self.entry("C3", "Screens", null), Self.units],
+    ] {
+      let said = try #require(try refusal(of: entries))
+      #expect(said.contains("cannot be read as a test plan"), "\(said)")
+      #expect(said.contains("parallelizable"), "\(said)")
+    }
+  }
+
+  @Test func aPlanThatIsNotThereOrIsNoneIsRefusedWithTheCause() throws {
+    let ofNone = try #require(try refusal(isThePlanThere: false))
+    #expect(ofNone.contains("Notes.xctestplan cannot be read as a test plan"), "\(ofNone)")
+    #expect(ofNone.contains("no such file"), "\(ofNone)")
+    let ofNoJSON = try #require(try refusal(written: "no plan"))
+    #expect(ofNoJSON.contains("cannot be read as a test plan"), "\(ofNoJSON)")
+    #expect(ofNoJSON.contains("JSON"), "\(ofNoJSON)")
+    let ofNoTargets = try #require(try refusal(written: #"{ "configurations" : [] }"#))
+    #expect(ofNoTargets.contains("testTargets"), "\(ofNoTargets)")
+  }
+
+  @Test(arguments: [
+    (nil, "no such file"), ("no project {", "Unexpected character"),
+    ("( A1 )", "it is no dictionary"), ("{ archiveVersion = 1; }", #"it has no key "objects""#),
+    (#"{ objects = ( A1 ); }"#, #"its "objects" is no dictionary of dictionaries"#),
+    (#"{ objects = { A1 = App; }; }"#, #"its "objects" is no dictionary of dictionaries"#),
+    (
+      "{ objects = { A1 = { isa = PBXNativeTarget; name = App; }; }; }", #"A1 has no "productType""#
+    ),
+    (
+      #"{ objects = { A1 = { isa = PBXNativeTarget; productType = "a.b"; }; }; }"#,
+      #"A1 has no "name""#
+    ),
+  ])
+  func aProjectThatIsNotThereOrIsNoneIsRefusedWithTheCause(made: String?, cause: String) throws {
+    let said = try #require(try refusal(project: made))
+    #expect(said.contains("project.pbxproj cannot be read as an Xcode project"), "\(said)")
+    #expect(said.contains(cause), "\(said)")
+    #expect(said.contains("Run `cd app && xcodegen generate`"), "\(said)")
   }
 
   @Test(arguments: [

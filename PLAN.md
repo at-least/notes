@@ -116,8 +116,9 @@ checks/                 Swift package of what the gate runs that one-gate.json c
   Sources/release-builds/
                         refuses a Release build of the app that holds what only a UI test is to reach, or that is
                         built without its server's host
-  Sources/test-plan/    refuses a test plan of the iOS app that would not run each test once and as it is to, and a
-                        project or a scheme that has a test the plan does not run
+  Sources/test-plan/    refuses a test plan of the iOS app that would not run each test once and as it is to, or that
+                        names a target that is not the project's or is no test target of iOS, and a project or a scheme
+                        that has a test the plan does not run
 .github/workflows/gate.yml
                         when GitHub's machine runs Linux's whole gate, by OneGate's workflow
 scripts/build-release.sh
