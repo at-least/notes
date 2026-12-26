@@ -9432,8 +9432,13 @@ struct AppModelTests {
           ] : []))
   }
 
-  /// The key is gone right after the Undo of a locked note that a change did not find: once the change has ended, and
-  /// between its last look for locked notes and its end, for which both the look at the note and the session's end wait.
+  /// The key is gone right after the Undo of a locked note that a change did not find.
+  ///
+  /// - Once the change has ended: the look at the note is held at its derivation, and the session stands until it is done. An
+  ///   end that does not wait for the look leaves the screen in the turn that it begins in.
+  /// - As the change still has its last read to do: the end of the session and the look both wait for the change, and the
+  ///   note is named all the same. An end that does not wait for the look fails here only where it goes on before the look
+  ///   has taken the session's password, which nothing here decides.
   @Test(arguments: [false, true])
   func aLockedNoteBroughtBackAsTheKeyGoesIsNamedInTheNextSession(asTheChangeEnds: Bool)
     async throws
@@ -9459,17 +9464,21 @@ struct AppModelTests {
       #expect(await attempt.value)
     }
 
+    if !asTheChangeEnds { await derivations.close() }
     model.undoDelete()
-    if asTheChangeEnds {
-      try await waitUntil("the end of the Undo's act") { model.actsLeft == 0 }
-      try #require(model.besideTheActsLeft == 1, "the look at the note did not wait for the change")
+    try await waitUntil("the end of the Undo's act") { model.actsLeft == 0 }
+    if !asTheChangeEnds {
+      try await waitUntil("the look's derivation") { await derivations.heldCount == 1 }
     }
+    try #require(model.besideTheActsLeft == 1, "the look at the note has ended")
     keychain.delete()
     var isEnding = false
     let editor = Composing { isEnding = true }
     model.editor = editor
     let sync = Task { await model.syncNow() }
     try await waitUntil("the session's end begun") { isEnding }
+    #expect(screen(model) == "ready", "the session ended before the look at the note")
+    await derivations.open()
     await listReads.open()
     #expect(await attempt.value)
     await sync.value
