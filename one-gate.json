@@ -49,7 +49,7 @@
           "check": "server-acceptance-tests-have-a-limit",
           "why": "ServerAcceptance and DeployedProgramTests have the time limit: a test outside them that waits for what does not come holds the gate until the step's own bound. What is indented is not looked at, so an #if around tests is refused where it stands outside them. Not seen are tests in an #if canImport( and in a type whose name does not end in Tests",
           "refuse-lines": {
-            "pattern": "^(@Suite(?!\\(.*\\.timeLimit\\()|#if (?!canImport\\()|(@\\w+ )*(@Test\\b|[\\w ]*\\b(struct|class|enum|actor) \\w+Tests\\b))",
+            "pattern": "^(#if (?!canImport\\()|(@(?!Suite\\b)\\w+(\\(.*\\))? )*(@Suite(?!\\(.*\\.timeLimit\\()|@Test\\b|[\\w ]*\\b(struct|class|enum|actor) \\w+Tests\\b))",
             "among": ["server/Tests/AcceptanceTests"]
           },
           "fix": "the test has no time limit: write it, and an #if around it, inside extension ServerAcceptance { … } (server/Tests/AcceptanceTests/ServerAcceptance.swift)"
