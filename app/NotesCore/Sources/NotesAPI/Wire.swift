@@ -36,7 +36,7 @@ public enum WireForm: Sendable {
   }
 
   /// `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, as the server takes one.
-  static func isNoteID(_ text: String) -> Bool {
+  public static func isNoteID(_ text: String) -> Bool {
     let dashes = [8, 13, 18, 23]
     return text.utf8.count == 36
       && text.utf8.enumerated().allSatisfy { place, byte in

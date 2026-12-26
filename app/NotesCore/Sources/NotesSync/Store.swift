@@ -69,7 +69,7 @@ private let resyncKey: StaticString = "resync"
 /// device's text would be: it costs no text but a conflict copy, a plain one where the save was of a text that was locked
 /// since.
 let sentKept = 100
-/// The last revision an app write took: kept apart from the rows, so a removed row's revision is never taken again.
+/// The last revision a write took: kept apart from the rows, so a removed row's revision is never taken again.
 private let revisionKey: StaticString = "revision"
 
 private let schema: [SQL] = [
@@ -147,19 +147,17 @@ public final class LocalStore: Sendable {
     return store
   }
 
-  /// Makes the schema in a file that holds nothing; one of another form is refused before anything is written to it.
-  private static func prepare(_ database: SQLiteDatabase, at path: URL) async throws {
-    let (version, holdsNothing): (Int, Bool) = try await database.read { tx in
-      (
-        try tx.value("PRAGMA user_version") ?? 0,
-        try tx.value("SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)") ?? false
-      )
-    }
-    if version == fileVersion { return }
-    guard version == 0, holdsNothing else {
-      throw LocalStoreError.otherForm(file: path, version: version)
-    }
+  /// Makes the schema in a file that holds nothing; one of another form is refused before anything is written to it. The
+  /// look and the making are one write, so that nothing another opening of the file makes comes between.
+  static func prepare(_ database: SQLiteDatabase, at path: URL) async throws {
     try await database.write { tx in
+      let version: Int = try tx.value("PRAGMA user_version") ?? 0
+      if version == fileVersion { return }
+      let holdsNothing: Bool =
+        try tx.value("SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)") ?? false
+      guard version == 0, holdsNothing else {
+        throw LocalStoreError.otherForm(file: path, version: version)
+      }
       for statement in schema { try tx.execute(statement) }
       try setSyncValue(revisionKey, to: "0", in: tx)
       try tx.execute("PRAGMA user_version = \(literal: fileVersion)")
@@ -205,8 +203,7 @@ public final class LocalStore: Sendable {
     try await database.write { tx in
       try insert(
         tx, id: id, body: .living(.text(text)), editedAt: now, base: .none, waiting: .edited,
-        sent: [],
-        typedCopy: nil, revision: nextRevision(tx))
+        sent: [], typedCopy: nil)
     }
   }
 
@@ -216,10 +213,12 @@ public final class LocalStore: Sendable {
   /// now, one that a pull wrote and the editor did not show, both stay, as two edits that meet at a push do: the note
   /// takes the text, on the versions the row stands on, and what the row held becomes a conflict copy, its first line dated
   /// in `timeZone`. What was typed into a plain note does not take another device's lock off it: the text goes into a copy
-  /// of its own then, one for all that is typed over that lock. A row that is gone or deleted is there again with the text
-  /// where `bringsBack`, which another device's delete and a discard of the empty note ask for, and the person's own delete
-  /// does not. An edit that left no text brings no note back, and is copied nowhere from a note locked elsewhere; over
-  /// another content than the editor showed it is an edit as any other, and that content becomes a copy.
+  /// of its own then, one for all that is typed over that lock; and so does what was typed into an open locked note,
+  /// sealed under its key, where the row holds a lock of a form this build does not know by now. A row that is gone or
+  /// deleted is there again with the text where `bringsBack`, which another device's delete and a discard of the empty
+  /// note ask for, and the person's own delete does not. An edit that left no text brings no note back, and is copied
+  /// nowhere from a note locked elsewhere; over another content than the editor showed it is an edit as any other, and
+  /// that content becomes a copy.
   public func writeEdit(
     id: String, _ typed: TypedText, typedOver: Content, bringsBack: Bool, now: Int,
     timeZone: TimeZone
@@ -227,11 +226,13 @@ public final class LocalStore: Sendable {
     let answer = try await database.write { tx -> EditAnswer in
       let row = try readNote(id, in: tx)
       let living: Content? = if case .living(let content) = row?.body { content } else { nil }
-      if case .plain(let text) = typed, case .locked = living, let row {
-        guard !text.isEmpty else { return .notWritten(.locked) }
+      if case .locked(let lock) = living, let row, let locked = row.note,
+        typed.isPlain || !lock.isOfAKnownForm
+      {
+        guard !typed.text.isEmpty else { return .notWritten(.locked) }
         return .keptInCopy(
-          id: try keepTyped(
-            tx, text, over: typedOver, inTheCopyOf: row, timeZone: timeZone))
+          id: try keepTyped(tx, typed, over: typedOver, inTheCopyOf: row, timeZone: timeZone),
+          beside: locked)
       }
       if living == nil, typed.text.isEmpty || !bringsBack {
         return .notWritten(row == nil ? .gone : .deleted)
@@ -248,7 +249,7 @@ public final class LocalStore: Sendable {
         // On no version: its push meets the deleted row on the server and moves the note onto that one's versions
         try insert(
           tx, id: id, body: .living(content), editedAt: now, base: .none, waiting: .edited,
-          sent: [], typedCopy: nil, revision: nextRevision(tx))
+          sent: [], typedCopy: nil)
       }
       guard let written = try readNote(id, in: tx)?.note else {
         stopTheProgram("the row of note \(id: id) is gone in the write that wrote it")
@@ -257,16 +258,16 @@ public final class LocalStore: Sendable {
       guard living != typedOver, living != .text(typed.text) else {
         return .written(written, under: key, replacedIn: nil)
       }
-      let copyID = try insertConflictCopy(
+      let copy = try insertConflictCopy(
         tx, of: living, metIn: content, editedAt: row.updatedAt, timeZone: timeZone)
-      return .written(written, under: key, replacedIn: copyID)
+      return .written(written, under: key, replacedIn: copy.id)
     }
     switch answer {
     case .written(_, _, replacedIn: let copyID?):
       storeLog.log(
         "note \(id: id) was typed over a content its row no longer held: conflict copy \(id: copyID) holds what the row did"
       )
-    case .keptInCopy(let copyID):
+    case .keptInCopy(let copyID, beside: _):
       storeLog.log(
         "note \(id: id) was locked elsewhere before what was typed into it was written: conflict copy \(id: copyID) holds the typed text"
       )
@@ -281,7 +282,7 @@ public final class LocalStore: Sendable {
   }
 
   /// Seals a living plain note's text into a locked blob, or, where another device locked the note, the copy that holds
-  /// what was typed into it here. The text can be read in the store's files until `clearRemovedTexts`.
+  /// what was typed into it here, while nobody wrote that one since. The text can be read in the store's files until `clearRemovedTexts`.
   ///
   /// The `seal` runs inside the write, with the writer held until it returns: it must not touch the store.
   public func sealPlainNote(id: String, now: Int, seal: @Sendable (String) throws -> LockedNote)
@@ -301,7 +302,7 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// The note `id` where it is locked and a copy of what was typed into it here stands plain: what a `sealPlainNote` that
+  /// The note `id` where it is locked and the copy of what was typed into it here stands plain, as it was written here: what a `sealPlainNote` that
   /// did not land leaves over another device's lock.
   public func noteLockedBesideItsPlainTyping(id: String) async throws -> Note? {
     try await database.read { tx in
@@ -368,20 +369,20 @@ public final class LocalStore: Sendable {
       if let living = try readNote(deleted.id, in: tx)?.note {
         if living.content == deleted.content {
           if let copy = deleted.typedCopy {
-            try tx.execute("UPDATE notes SET typed_copy = \(copy) WHERE id = \(deleted.id)")
+            try tx.execute("UPDATE notes SET typed_copy = \(copy.column) WHERE id = \(deleted.id)")
           }
           return .isThereAlready
         }
         return .keptInCopy(
           id: try insertConflictCopy(
             tx, of: deleted.content, metIn: living.content, editedAt: deleted.updatedAt,
-            timeZone: timeZone))
+            timeZone: timeZone
+          ).id)
       }
       try tx.execute("DELETE FROM notes WHERE id = \(deleted.id)")
       try insert(
         tx, id: deleted.id, body: .living(deleted.content), editedAt: deleted.updatedAt,
-        base: deleted.base, waiting: .edited, sent: deleted.sent, typedCopy: deleted.typedCopy,
-        revision: nextRevision(tx))
+        base: deleted.base, waiting: .edited, sent: deleted.sent, typedCopy: deleted.typedCopy)
       return .broughtBack
     }
     if case .keptInCopy(let copyID) = answer {
@@ -431,7 +432,7 @@ public final class LocalStore: Sendable {
     }
   }
 
-  /// Nil before the first page landed, where neither the point nor its epoch has a row.
+  /// Nil before the first page landed, where none of the three rows is there.
   func pullPoint() async throws -> PullPoint? {
     try await database.read { tx in
       var state: [String: String] = [:]
@@ -439,7 +440,9 @@ public final class LocalStore: Sendable {
         let key: String = try row["key"]
         state[key] = try row["value"]
       }
-      if state[resumeKey.description] == nil, state[epochKey.description] == nil { return nil }
+      if [resumeKey, epochKey, resyncKey].allSatisfy({ state[$0.description] == nil }) {
+        return nil
+      }
       // A damaged row can hold any text, so the length of it alone is shown
       func read<Value>(
         _ key: StaticString, _ wanted: LogLine, as value: (String) -> Value?
@@ -508,7 +511,7 @@ private func readNote(_ row: SQLiteRow) throws -> StoredNote {
     updatedAt: try row["edited_at"],
     base: try readBase(row, of: id), waiting: try readWaiting(row),
     sent: try readSent(row, of: id),
-    typedCopy: try row["typed_copy"],
+    typedCopy: (try row["typed_copy"] as String?).map(TypedCopy.init(column:)),
     revision: try row["revision"])
 }
 
@@ -532,7 +535,7 @@ private func readSent(_ row: SQLiteRow, of id: String) throws -> [SentHash] {
 
 /// Of a living note's row.
 private func readContent(_ row: SQLiteRow) throws -> Content {
-  if let blob: Data = try row["blob"] { return .locked(try LockedNote(bytes: blob)) }
+  if let blob: Data = try row["blob"] { return .locked(LockedNote(bytes: blob)) }
   return .text(try row["text"])
 }
 
@@ -584,7 +587,7 @@ private func delete(_ tx: SQLiteWriteTx, _ note: StoredNote, now: Int) throws {
   }
 }
 
-/// The revision the next app write takes: one past every revision taken before, removed rows' included.
+/// The revision the next write of a content takes: one past every revision taken before, removed rows' included.
 private func nextRevision(_ tx: SQLiteWriteTx) throws -> Int {
   let last: Int? = try tx.value(
     "SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = \(revisionKey.description)")
@@ -598,20 +601,24 @@ private func setSent(_ hashes: [SentHash], of id: String, in tx: SQLiteWriteTx) 
   try tx.execute("UPDATE notes SET sent = \(list) WHERE id = \(id)")
 }
 
-/// Every new note is written here (a restore brings back an id this wrote), so a note's id is lowercase.
+/// Every new note is written here (a restore brings back an id this wrote), so a note's id is lowercase; answers the
+/// revision it took.
+@discardableResult
 private func insert(
   _ tx: SQLiteWriteTx, id: String, body: StoredNote.Body, editedAt: Int, base: SavedVersions,
-  waiting: Waiting, sent: [SentHash], typedCopy: String?, revision: Int
-) throws {
+  waiting: Waiting, sent: [SentHash], typedCopy: TypedCopy?
+) throws -> Int {
   guard id == id.lowercased() else { throw NoteIDNotLowercase(id: id) }
   let columns = body.columns
   let sentList = String(decoding: try JSONEncoder().encode(sent), as: UTF8.self)
+  let revision = try nextRevision(tx)
   try tx.execute(
     """
     INSERT INTO notes (id, text, blob, deleted, edited_at, base, waiting, sent, typed_copy, revision)
       VALUES (\(id), \(sql: columns.text), \(sql: columns.blob), \(sql: columns.deleted), \(editedAt),
-              \(base.json), \(waiting.rawValue), \(sentList), \(typedCopy), \(revision))
+              \(base.json), \(waiting.rawValue), \(sentList), \(typedCopy?.column), \(revision))
     """)
+  return revision
 }
 
 /// Applies one sync write; false when an app write made meanwhile kept it from landing.
@@ -623,7 +630,7 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
   case .insert(let id, let content, let base, let editedAt):
     try insert(
       tx, id: id, body: .living(content), editedAt: editedAt, base: base, waiting: .no, sent: [],
-      typedCopy: nil, revision: StoredNote.syncInsertRevision)
+      typedCopy: nil)
     return true
   case .change(let readBefore, let decided, let copyToInsert):
     (read, edit, copy) = (readBefore, decided, copyToInsert)
@@ -659,35 +666,50 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
     landed = try set("base = \(versions.json), waiting = \(waiting.rawValue)")
   case .take(let content, let versions, let editedAt):
     let columns = StoredNote.Body.living(content).columns
-    // What was typed here before another device's lock is in the copy made beside it. A lock that follows one leaves the
-    // record, and a text ends it
+    // A lock leaves the record of the copy that holds what was typed here, and a text ends it
     let typedCopy: SQL =
       switch content {
       case .text: "NULL"
-      case .locked: "COALESCE(\(copy?.id), typed_copy)"
+      case .locked: "typed_copy"
       }
     landed = try set(
       """
       text = \(sql: columns.text), blob = \(sql: columns.blob), deleted = \(sql: columns.deleted),
-        edited_at = \(editedAt), base = \(versions.json), waiting = 'no', typed_copy = \(sql: typedCopy)
+        edited_at = \(editedAt), base = \(versions.json), waiting = 'no', typed_copy = \(sql: typedCopy),
+        revision = \(nextRevision(tx))
       """)
   case .remove:
     landed = try remove()
   }
   guard landed else { return false }
   if let copy {
-    try insert(
+    let revision = try insert(
       tx, id: copy.id, body: .living(copy.content), editedAt: copy.editedAt, base: .none,
-      waiting: .edited, sent: [], typedCopy: nil, revision: StoredNote.syncInsertRevision)
+      waiting: .edited, sent: [], typedCopy: nil)
+    // What was typed here before the lock that the note took is in this one
+    if case .take(.locked, _, _) = edit {
+      try record(TypedCopy(id: copy.id, revision: revision), of: read.id, in: tx)
+    }
   }
   return true
 }
 
-/// The copy that holds what was typed into the locked note of `row`, where it is not locked itself.
-private func plainTypedCopy(of row: StoredNote, in tx: SQLiteReadTx) throws -> Note? {
-  guard let copy = try row.typedCopy.flatMap({ try readNote($0, in: tx) })?.note, !copy.isLocked
+private func record(_ copy: TypedCopy, of locked: String, in tx: SQLiteWriteTx) throws {
+  try tx.execute("UPDATE notes SET typed_copy = \(copy.column) WHERE id = \(locked)")
+}
+
+/// The copy that holds what was typed into the locked note of `row`, while it is as this device wrote it: one that the
+/// person or a sync wrote since is the person's, and neither typed on in nor locked by a press on another note.
+private func typedCopy(of row: StoredNote, in tx: SQLiteReadTx) throws -> Note? {
+  guard let named = row.typedCopy, let copy = try readNote(named.id, in: tx),
+    named.isAsWritten(copy)
   else { return nil }
-  return copy
+  return copy.note
+}
+
+/// The same, where it is not locked itself.
+private func plainTypedCopy(of row: StoredNote, in tx: SQLiteReadTx) throws -> Note? {
+  try typedCopy(of: row, in: tx).flatMap { $0.isLocked ? nil : $0 }
 }
 
 private func writeSeal(
@@ -709,45 +731,49 @@ private func writeSeal(
   return .sealed(sealed, text: text, beside: locked)
 }
 
-/// Writes `text`, typed into the plain note that another device's lock now stands in, into the copy that holds what was
-/// typed before it, or into a new one, which the row of the note names from then on; answers the copy's id.
+/// Writes what was typed into the note that another device's lock now stands in into the copy that holds what was typed
+/// before it, or into a new one, which the row of the note names from then on; answers the copy's id.
 ///
-/// A copy that holds anything but what was typed before, `typedOver`, was written since, and stays as it is.
+/// A copy that is not as this device wrote it stays as it is, and so does one whose text is not `typedOver`, what was typed
+/// before.
 private func keepTyped(
-  _ tx: SQLiteWriteTx, _ text: String, over typedOver: Content, inTheCopyOf locked: StoredNote,
+  _ tx: SQLiteWriteTx, _ typed: TypedText, over typedOver: Content, inTheCopyOf locked: StoredNote,
   timeZone: TimeZone
 ) throws -> String {
   guard let lock = locked.note?.content else {
     stopTheProgram("the deleted note \(id: locked.id) was given as a locked one")
   }
-  if let copy = try plainTypedCopy(of: locked, in: tx), case .text(let copied) = copy.content,
-    case .text(let held) = typedOver,
-    let rewritten = SyncDecisions.conflictCopyText(copied, holding: held, takes: text)
+  if let copy = try typedCopy(of: locked, in: tx),
+    let rewritten = try typed.goingOn(in: copy.content, over: typedOver)
   {
+    let columns = StoredNote.Body.living(rewritten).columns
+    let revision = try nextRevision(tx)
     try tx.execute(
       """
-      UPDATE notes SET text = \(rewritten), waiting = 'edited', revision = \(nextRevision(tx))
-        WHERE id = \(copy.id)
+      UPDATE notes SET text = \(sql: columns.text), blob = \(sql: columns.blob), waiting = 'edited',
+        revision = \(revision) WHERE id = \(copy.id)
       """)
+    try record(TypedCopy(id: copy.id, revision: revision), of: locked.id, in: tx)
     return copy.id
   }
-  let copyID = try insertConflictCopy(
-    tx, of: .text(text), metIn: lock, editedAt: locked.updatedAt, timeZone: timeZone)
-  try tx.execute("UPDATE notes SET typed_copy = \(copyID) WHERE id = \(locked.id)")
-  return copyID
+  let copy = try insertConflictCopy(
+    tx, of: typed.sealed(over: lock).content, metIn: lock, editedAt: locked.updatedAt,
+    timeZone: timeZone)
+  try record(copy, of: locked.id, in: tx)
+  return copy.id
 }
 
-/// A new note, to go up, for a content that another one keeps out of its note; answers its id.
+/// A new note, to go up, for a content that another one keeps out of its note; answers it as it was written.
 private func insertConflictCopy(
   _ tx: SQLiteWriteTx, of copied: Content, metIn note: Content, editedAt: Int, timeZone: TimeZone
-) throws -> String {
+) throws -> TypedCopy {
   let id = UUID().uuidString.lowercased()
   let content = SyncDecisions.conflictCopy(
     of: copied, metIn: note, editedAt: editedAt, timeZone: timeZone)
-  try insert(
+  let revision = try insert(
     tx, id: id, body: .living(content), editedAt: editedAt, base: .none, waiting: .edited, sent: [],
-    typedCopy: nil, revision: nextRevision(tx))
-  return id
+    typedCopy: nil)
+  return TypedCopy(id: id, revision: revision)
 }
 
 private func recordSeen(_ ids: [String], in tx: SQLiteWriteTx) throws {
@@ -814,6 +840,36 @@ public enum TypedText: Sendable, NotShown {
     }
   }
 
+  var isPlain: Bool {
+    if case .plain = self { true } else { false }
+  }
+
+  /// The conflict copy that holds `copy` with this typed on in it; nil where what it holds is not `typedOver`.
+  func goingOn(in copy: Content, over typedOver: Content) throws -> Content? {
+    switch (self, copy) {
+    case (.plain(let text), .text(let copied)):
+      guard case .text(let held) = typedOver else { return nil }
+      return SyncDecisions.conflictCopyText(copied, holding: held, takes: text).map(Content.text)
+    case (.openLocked(let text, let key, _), .locked(let copied)):
+      switch typedOver {
+      case .locked(let held):
+        // A push or a pull made the copy, of the blob that was open
+        guard held.asConflictCopy() == copied else { return nil }
+      case .text(let held):
+        do {
+          guard try NotesCrypto.text(of: copied, under: key).isSameText(as: held) else {
+            return nil
+          }
+        } catch NotesCrypto.Error.authenticationFailed {
+          return nil
+        }
+      }
+      return .locked(try NotesCrypto.sealLockedNote(text, key: key).asConflictCopy())
+    case (.plain, .locked), (.openLocked, .text):
+      return nil
+    }
+  }
+
   /// What a note that holds `row` by now is to hold instead.
   func sealed(over row: Content?) throws -> (content: Content, key: LockedNoteKey?) {
     guard case .openLocked(let text, let key, let open) = self else { return (.text(text), nil) }
@@ -826,8 +882,9 @@ public enum EditAnswer: Equatable, Sendable {
   /// The note holds the typed text, sealed under the key where it was typed into an open locked note, and the new note
   /// named, if any, what its row held.
   case written(Note, under: LockedNoteKey?, replacedIn: String?)
-  /// The note is locked and stays as it is; a note of its own holds the typed text.
-  case keptInCopy(id: String)
+  /// The note is locked and stays as it is, `beside` the note of its own that holds the typed text, sealed where it was typed
+  /// into an open locked note.
+  case keptInCopy(id: String, beside: Note)
   /// The note was gone or deleted and is there again, with the typed text.
   case broughtBack(Note, under: LockedNoteKey?)
   /// Nothing holds the typed text.

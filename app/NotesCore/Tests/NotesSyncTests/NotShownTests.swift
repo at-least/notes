@@ -12,8 +12,8 @@ import Testing
   private static let key = LockedNoteKey(
     form: .note, symmetricKey: SymmetricKey(data: NeverShown.bytes), header: NeverShown.bytes)
 
-  private func locked() throws -> LockedNote {
-    try LockedNote(bytes: Data([0x03]) + NeverShown.bytes)
+  private func locked() -> LockedNote {
+    LockedNote(bytes: Data([0x03]) + NeverShown.bytes)
   }
 
   private func note(_ content: Content) -> Note {
@@ -42,8 +42,8 @@ import Testing
   }
 
   @Test func aLockedNoteShowsNothing() throws {
-    #expect(NeverShown.shown(of: try locked()) == [])
-    #expect(NeverShown.shown(of: OpenLock(blob: try locked(), key: Self.key)) == [])
+    #expect(NeverShown.shown(of: locked()) == [])
+    #expect(NeverShown.shown(of: OpenLock(blob: locked(), key: Self.key)) == [])
   }
 
   @Test func theRecordShowsNothing() {
@@ -71,7 +71,7 @@ import Testing
 
   @Test(arguments: [true, false])
   func aNotesContentShowsNothing(isLocked: Bool) throws {
-    let content: Content = isLocked ? .locked(try locked()) : .text(NeverShown.text)
+    let content: Content = isLocked ? .locked(locked()) : .text(NeverShown.text)
     #expect(NeverShown.shown(of: content) == [])
     #expect(NeverShown.shown(of: note(content)) == [])
     #expect(

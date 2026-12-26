@@ -52,7 +52,7 @@ struct LostAnswerAcceptanceTests {
       break
     }
     await fake.setLoseResponseAfterApply(true)
-    #expect(await phone.sync.syncNow() != .failed("a lost answer is no refusal"))
+    #expect(await phone.sync.syncNow() == .idle, "a lost answer was said to the person")
     await fake.setLoseResponseAfterApply(false)
     await fake.setEditDuringPut(nil)
     try await failed.rethrow()

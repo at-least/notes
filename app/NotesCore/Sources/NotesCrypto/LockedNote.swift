@@ -15,16 +15,13 @@ public struct LockedNote: Sendable, Equatable, NotShown {
 
   /// For the store's column.
   public let bytes: Data
-  let form: Form
+  /// Nil for a form that this build does not know, a newer one's: the note is kept as it came, byte for byte, and what
+  /// would open it, seal it anew or write into its bytes refuses it or leaves it.
+  private let form: Form?
 
-  /// Reads the store's column back, or the inside of a blob from the server. The rest is read as the note is opened, where a
-  /// form this build does not know refuses the password.
-  public init(bytes: Data) throws {
-    guard let form = bytes.first.flatMap(Form.init) else {
-      throw NotesCrypto.Error.unsupportedBlobFormat(
-        found: "\(formatByteOf: bytes)", reads: "0x03 or 0x04")
-    }
-    (self.bytes, self.form) = (bytes, form)
+  /// Reads the store's column back, or the inside of a blob from the server. What they hold is read as the note is opened.
+  public init(bytes: Data) {
+    (self.bytes, form) = (bytes, bytes.first.flatMap(Form.init))
   }
 
   fileprivate init(_ key: LockedNoteKey, box: Data) {
@@ -33,13 +30,27 @@ public struct LockedNote: Sendable, Equatable, NotShown {
 
   public var isConflictCopy: Bool { form == .conflictCopy }
 
-  /// The salt, the iteration count and the wrapped key: an edit and a conflict copy keep it, a lock under another password
-  /// has another.
-  public var wrap: Data { Data(bytes.dropFirst().prefix(NotesCrypto.lockedHeaderLength)) }
+  /// Whether this build knows the form, so that a password can open the note.
+  public var isOfAKnownForm: Bool { form != nil }
 
-  /// The same lock for a new note: it opens with the password this one was locked with.
+  func knownForm() throws(NotesCrypto.Error) -> Form {
+    guard let form else {
+      throw .unsupportedBlobFormat(
+        found: "\(formatByteOf: bytes)", reads: "0x03 or 0x04")
+    }
+    return form
+  }
+
+  /// The salt, the iteration count and the wrapped key: an edit and a conflict copy keep it, a lock under another password
+  /// has another. Where the form is not known, nothing says which bytes those are, and it is all of them.
+  public var wrap: Data {
+    isOfAKnownForm ? Data(bytes.dropFirst().prefix(NotesCrypto.lockedHeaderLength)) : bytes
+  }
+
+  /// The same lock for a new note: it opens with the password this one was locked with. One of a form that is not known has
+  /// the same bytes there, as its format byte says how the others are read.
   public func asConflictCopy() -> LockedNote {
-    LockedNote(form: .conflictCopy, rest: bytes.dropFirst())
+    isOfAKnownForm ? LockedNote(form: .conflictCopy, rest: bytes.dropFirst()) : self
   }
 
   private init(form: Form, rest: Data) {
@@ -54,6 +65,9 @@ public struct LockedNoteKey: Sendable, Equatable, NotShown {
   let symmetricKey: SymmetricKey
   /// The salt, the iteration count and the wrapped key.
   let header: Data
+
+  /// The one that each note sealed under this key has (`LockedNote.wrap`).
+  public var wrap: Data { header }
 }
 
 extension NotesCrypto {
@@ -77,7 +91,8 @@ extension NotesCrypto {
   public static func makeLockedNoteKey(password: Password, toReseal locked: LockedNote) throws
     -> LockedNoteKey
   {
-    try makeLockedNoteKey(password: password, form: locked.form, iterations: pbkdf2Iterations)
+    try makeLockedNoteKey(
+      password: password, form: locked.knownForm(), iterations: pbkdf2Iterations)
   }
 
   static func makeLockedNoteKey(password: Password, form: LockedNote.Form, iterations: Int) throws
@@ -98,6 +113,7 @@ extension NotesCrypto {
   public static func unlockLockedNote(_ locked: LockedNote, password: Password) throws -> (
     text: String, key: LockedNoteKey
   ) {
+    let form = try locked.knownForm()
     let (header, box) = try parts(of: locked)
     let iterationsStart = saltLength
     let wrapStart = iterationsStart + lockedIterationsLength
@@ -108,7 +124,15 @@ extension NotesCrypto {
         iterations: bigEndianUInt32Value(header.subdata(in: iterationsStart..<wrapStart)),
         aad: lockedKeyAAD))
     let text = String(decoding: try open(box, key: noteKey, aad: lockedTextAAD), as: UTF8.self)
-    return (text, LockedNoteKey(form: locked.form, symmetricKey: noteKey, header: header))
+    return (text, LockedNoteKey(form: form, symmetricKey: noteKey, header: header))
+  }
+
+  /// The text of `locked` where it is sealed under `key`; it throws `authenticationFailed` where it is not.
+  public static func text(of locked: LockedNote, under key: LockedNoteKey) throws -> String {
+    _ = try locked.knownForm()
+    let box = try parts(of: locked).box
+    return String(
+      decoding: try open(box, key: key.symmetricKey, aad: lockedTextAAD), as: UTF8.self)
   }
 
   private static func parts(of locked: LockedNote) throws -> (header: Data, box: Data) {
@@ -131,13 +155,18 @@ extension NotesCrypto {
     Data([lockedBlobFormatVersion]) + (try seal(locked.bytes, key: key, aad: lockedBlobAAD(id)))
   }
 
+  /// Of whatever form the note is that the envelope holds. One that holds no byte has no note in it.
   public static func decryptLockedNote(_ blob: Data, id: String, key: SymmetricKey) throws
     -> LockedNote
   {
     guard isLockedNote(blob) else {
       throw Error.unsupportedBlobFormat(found: "\(formatByteOf: blob)", reads: "0x02")
     }
-    return try LockedNote(bytes: try open(blob.dropFirst(), key: key, aad: lockedBlobAAD(id)))
+    let inside = try open(blob.dropFirst(), key: key, aad: lockedBlobAAD(id))
+    guard !inside.isEmpty else {
+      throw Error.unsupportedBlobFormat(found: "\(formatByteOf: inside)", reads: "a locked note")
+    }
+    return LockedNote(bytes: inside)
   }
 
   /// Whether a blob of the server's is a locked note's.

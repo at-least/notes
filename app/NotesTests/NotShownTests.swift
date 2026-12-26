@@ -12,8 +12,8 @@ import Testing
 struct NotShownTests {
   private static let password = Password(NeverShown.text)
 
-  private func locked() throws -> LockedNote {
-    try LockedNote(bytes: Data([0x03]) + NeverShown.bytes)
+  private func locked() -> LockedNote {
+    LockedNote(bytes: Data([0x03]) + NeverShown.bytes)
   }
 
   @Test
@@ -42,7 +42,7 @@ struct NotShownTests {
   @Test
   func whatTheEditorHoldsShowsNothing() throws {
     let key = try NotesCrypto.makeLockedNoteKey(password: Self.password)
-    let lock = OpenLock(blob: try locked(), key: key)
+    let lock = OpenLock(blob: locked(), key: key)
     #expect(
       NeverShown.shown(of: OpenCopy(lock: lock, text: NeverShown.text, run: EditRun(over: lock)))
         == [])
@@ -73,7 +73,7 @@ struct NotShownTests {
     #expect(NeverShown.shown(of: ContentDigest(.text(NeverShown.text)), or: [hex]) == [])
     #expect(NeverShown.shown(of: Shown(.text(NeverShown.text)), or: [hex]) == [])
     #expect(
-      NeverShown.shown(of: Shown(.locked(try locked()), reading: NeverShown.text), or: [hex]) == [])
+      NeverShown.shown(of: Shown(.locked(locked()), reading: NeverShown.text), or: [hex]) == [])
   }
 
   @Test

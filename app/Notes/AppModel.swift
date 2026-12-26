@@ -36,7 +36,7 @@ enum Message: Equatable, Sendable {
   case changedElsewhere
   case lockedWithAnotherPassword
   case changeNotFinished
-  case changedLeftNotes(updatedAt: [Int], now: Int, locale: Locale, calendar: Calendar)
+  case changedLeftNotes(LeftNotes, now: Int, locale: Locale, calendar: Calendar)
   /// Sync says the same sentence (SyncMessages.keychainUnreadable).
   case unlockKeychainUnreadable
   case unlockNoteUnreadable
@@ -111,8 +111,8 @@ enum Message: Equatable, Sendable {
       return
         "Notes changed the password on the server, but couldn't update the locked notes on this device. "
         + "They still open with your old password. Notes will keep trying."
-    case .changedLeftNotes(updatedAt: let times, let now, let locale, let calendar):
-      return Self.changedLeftNotes(times, now: now, locale: locale, calendar: calendar)
+    case .changedLeftNotes(let left, let now, let locale, let calendar):
+      return Self.changedLeftNotes(left, now: now, locale: locale, calendar: calendar)
     case .unlockKeychainUnreadable:
       return "Notes can't read its key in the Keychain. Unlock the device. Notes will try again."
     case .unlockNoteUnreadable:
@@ -181,22 +181,39 @@ enum Message: Equatable, Sendable {
     self == .wrongPassword || self == .lockedWithAnotherPassword
   }
 
-  private static func changedLeftNotes(_ times: [Int], now: Int, locale: Locale, calendar: Calendar)
-    -> String
-  {
-    let sorted = times.sorted()
-    let listed = sorted.map {
-      Note.relativeDate(of: $0, now: now, locale: locale, calendar: calendar)
+  private static func changedLeftNotes(
+    _ left: LeftNotes, now: Int, locale: Locale, calendar: Calendar
+  ) -> String {
+    func dates(_ times: [Int]) -> String {
+      times.sorted().map {
+        Note.relativeDate(of: $0, now: now, locale: locale, calendar: calendar)
+      }.joined(separator: ", ")
     }
-    if sorted.count == 1 {
-      return
-        "Notes changed the password. One locked note still has the password it was locked with: the one "
-        + "last edited \(listed[0]). To move it to the new password, open it with that password."
+    var sentences = ["Notes changed the password."]
+    let (known, later) = (dates(left.ofAKnownForm), dates(left.ofALaterForm))
+    switch left.ofAKnownForm.count {
+    case 0: break
+    case 1:
+      sentences.append(
+        "One locked note still has the password it was locked with: the one last edited \(known). "
+          + "To move it to the new password, open it with that password.")
+    case let count:
+      sentences.append(
+        "\(count) locked notes still have the password they were locked with: the ones last edited \(known). "
+          + "To move them to the new password, open each with that password.")
     }
-    return
-      "Notes changed the password. \(sorted.count) locked notes still have the password they were locked "
-      + "with: the ones last edited \(listed.joined(separator: ", ")). To move them to the new password, open "
-      + "each with that password."
+    switch left.ofALaterForm.count {
+    case 0: break
+    case 1:
+      sentences.append(
+        "One locked note was locked by a newer version of Notes and still has the password it was locked with: "
+          + "the one last edited \(later). Update Notes on this device to open it.")
+    case let count:
+      sentences.append(
+        "\(count) locked notes were locked by a newer version of Notes and still have the password they were "
+          + "locked with: the ones last edited \(later). Update Notes on this device to open them.")
+    }
+    return sentences.joined(separator: " ")
   }
 }
 
@@ -296,6 +313,16 @@ enum ServerSwitch: Equatable {
     case .serversPassword: .serversPassword(form)
     }
   }
+}
+
+/// The locked notes that a password change left on the password they were locked with, by their edit times.
+struct LeftNotes: Equatable {
+  /// A password opens these, and moves them.
+  var ofAKnownForm: [Int] = []
+  /// No password opens these before the app is a newer one.
+  var ofALaterForm: [Int] = []
+
+  var isEmpty: Bool { ofAKnownForm.isEmpty && ofALaterForm.isEmpty }
 }
 
 /// A locked note that is open in the session.
@@ -400,8 +427,9 @@ final class EditRun {
   /// write of this device's left. An edit the store refused is not in it, so the next one is written over what stood
   /// before.
   private(set) var held: Content
-  /// The key that the text of an open locked note is sealed under. A run that began in a plain note has one once the editor
-  /// shows a refused edit of it over the note that another device locked and the session opened.
+  /// The key that the text of an open locked note is sealed under, which a run once given one never loses: from the open
+  /// copy that it began in, or from one that it goes on over, as the editor shows a refused edit of a plain note over the
+  /// note that another device locked and the session opened.
   private(set) var key: LockedNoteKey?
   /// The edits whose write has not ended.
   private(set) var waiting = 0
@@ -415,9 +443,8 @@ final class EditRun {
     key = lock.key
   }
 
-  var isOfALockedNote: Bool {
-    if case .locked = held { true } else { false }
-  }
+  /// Whatever the store holds of it by now: what was typed on in a conflict copy is held as its text (`held`).
+  var isOfALockedNote: Bool { key != nil }
 
   func begin() {
     waiting += 1
@@ -619,7 +646,7 @@ enum AttentionLine: Equatable, NotShown {
   case sync(String, needsAction: Bool)
   case storeFailure(Message)
   case changeNotFinished
-  case leftNotes(updatedAt: [Int])
+  case leftNotes(LeftNotes)
   /// A password change finished whose form was gone by then, and left no note to name.
   case passwordChanged
   case undoOffer
@@ -627,7 +654,7 @@ enum AttentionLine: Equatable, NotShown {
   /// The first line that stands, in this order, or nil when none does.
   init?(
     isChangedBeforeDelete: Bool, unseenChangeEnd: UnseenChangeEnd?, status: SyncStatus,
-    listFailure: Message?, changeNotFinished: Bool, leftNotesUpdatedAt: [Int],
+    listFailure: Message?, changeNotFinished: Bool, leftNotes: LeftNotes,
     isUndoOffered: Bool
   ) {
     // The answer to the last press, which a sync's sentence that stands for days would leave unsaid
@@ -661,8 +688,8 @@ enum AttentionLine: Equatable, NotShown {
       self = .storeFailure(listFailure)
     } else if changeNotFinished {
       self = .changeNotFinished
-    } else if !leftNotesUpdatedAt.isEmpty {
-      self = .leftNotes(updatedAt: leftNotesUpdatedAt)
+    } else if !leftNotes.isEmpty {
+      self = .leftNotes(leftNotes)
     } else if unseenChangeEnd == .finished {
       self = .passwordChanged
     } else if isUndoOffered {
@@ -903,6 +930,22 @@ struct Session: NotShown {
     typing[id]?.isRefused = false
   }
 
+  /// The store took an edit into the conflict copy `copyID` beside `locked`, the note that it was typed into. What was typed
+  /// into an open locked note ends that note's open copy, which holds the text from before: shown again, it would be typed
+  /// on, over the text in the conflict copy. An edit that waits goes on in its run.
+  @MainActor
+  mutating func takeEdit(
+    of id: String, intoTheCopy copyID: String, beside locked: Note, intoLock: Bool, in run: EditRun
+  ) {
+    takeEdit(of: id, in: run)
+    // Opened before this edit, it shows the text without it
+    if openCopies[copyID] != nil { closeCopy(copyID) }
+    guard intoLock else { return }
+    showWritten([locked])
+    closeCopy(id)
+    if password == nil { showAnotherDevicesLock(of: id) }
+  }
+
   /// Leaving a note drops the typing of a refused edit, once no edit of it waits. One the store took stays until the
   /// list is read: the row listed still holds the text from before it.
   @MainActor
@@ -1075,7 +1118,16 @@ struct Session: NotShown {
   mutating func takeList(_ rows: [Note]) {
     let ids = Set(rows.map(\.id))
     notes = rows
-    typing = typing.filter { $0.value.isRefused || $0.value.run.waiting > 0 }
+    let ended = typing.filter { !$0.value.isRefused && $0.value.run.waiting == 0 }
+    for (id, typed) in ended {
+      typing[id] = nil
+      // The editor shows the copy's own text again, which a run that ended in a conflict copy was not typed over
+      if let copy = openCopies[id], copy.run === typed.run,
+        typed.run.held != .locked(copy.lock.blob)
+      {
+        openCopies[id]?.run = EditRun(over: copy.lock)
+      }
+    }
     deletedHere.subtract(ids)
     if let left = changedBeforeDelete, !ids.contains(left) { changedBeforeDelete = nil }
     if !notDiscarded.isEmpty {
@@ -1417,8 +1469,8 @@ final class AppModel {
       of: note.content, updatedAt: note.updatedAt, now: now(), locale: locale, calendar: calendar)
   }
 
-  func leftNotesMessage(updatedAt times: [Int]) -> Message {
-    .changedLeftNotes(updatedAt: times, now: now(), locale: locale, calendar: calendar)
+  func message(of left: LeftNotes) -> Message {
+    .changedLeftNotes(left, now: now(), locale: locale, calendar: calendar)
   }
 
   func isOpen(_ id: String) -> Bool {
@@ -1498,13 +1550,22 @@ final class AppModel {
         session.storeRefusals, isUndoRefused: session.undoOffer?.isRefused == true,
         isNoteOpen: session.selected != nil),
       changeNotFinished: session.keptCommit != nil,
-      leftNotesUpdatedAt: leftNotesStillInList(session.notes),
+      leftNotes: leftNotesStillInList(session.notes),
       isUndoOffered: session.undoOffer != nil)
   }
 
-  private func leftNotesStillInList(_ notes: [Note]) -> [Int] {
-    guard !leftWraps.isEmpty else { return [] }
-    return notes.filter { $0.blob.map { leftWraps.contains($0.wrap) } == true }.map(\.updatedAt)
+  private func leftNotesStillInList(_ notes: [Note]) -> LeftNotes {
+    var left = LeftNotes()
+    guard !leftWraps.isEmpty else { return left }
+    for note in notes {
+      guard let blob = note.blob, leftWraps.contains(blob.wrap) else { continue }
+      if blob.isOfAKnownForm {
+        left.ofAKnownForm.append(note.updatedAt)
+      } else {
+        left.ofALaterForm.append(note.updatedAt)
+      }
+    }
+    return left
   }
 
   private func isSealedHere(_ id: String) -> Bool {
@@ -2221,16 +2282,31 @@ final class AppModel {
   /// A locked note that is there again holds what was locked before it went: a change that moved the notes meanwhile did
   /// not find it.
   private func lookAtTheNoteThatIsBack(_ id: String, _ generation: UInt) {
+    look(at: id, "it was not there as the change moved the notes", generation)
+  }
+
+  /// The note `id` holds what an edit sealed under `key`. A change moves the key of an open copy with the blob of its note
+  /// alone: where a sync had put a newer build's lock in the row by then, what is typed on is sealed under the password from
+  /// before. Most edits keep the wrap that the list has of the note, and are not looked at.
+  private func lookAtWhatAnEditSealed(
+    _ id: String, under key: LockedNoteKey, _ generation: UInt
+  ) {
+    guard session?.notes.first(where: { $0.id == id })?.blob?.wrap != key.wrap else { return }
+    look(at: id, "it was sealed under a key that the change did not move", generation)
+  }
+
+  /// Names the note where it does not open under the session's password, once no change runs.
+  private func look(at id: String, _ why: LogLine, _ generation: UInt) {
     guard haveNotesMoved else { return }
     beside {
       await self.waitForTheChange()
       guard generation == self.routeGeneration, let password = self.session?.password else {
         storeLog.error(
-          "note \(id: id) is back, and the session's password is gone that would tell whether a change left it"
+          "the session's password is gone that would tell whether a change left note \(id: id): \(why)"
         )
         return
       }
-      await self.nameIfLeft(id, under: password, "it was not there as the change moved the notes")
+      await self.nameIfLeft(id, under: password, why)
     }
   }
 
@@ -2529,7 +2605,16 @@ final class AppModel {
       return
     }
     var isWritten = true
-    if case .broughtBack = answer { lookAtTheNoteThatIsBack(id, generation) }
+    switch answer {
+    case .broughtBack:
+      lookAtTheNoteThatIsBack(id, generation)
+    case .written(_, under: let key?, _):
+      lookAtWhatAnEditSealed(id, under: key, generation)
+    case .keptInCopy(id: let copy, beside: _):
+      if intoLock, let key = run.key { lookAtWhatAnEditSealed(copy, under: key, generation) }
+    case .written(_, under: nil, _), .notWritten:
+      break
+    }
     switch answer {
     case .written(let row, let key, _), .broughtBack(let row, let key):
       let replaced: Content? =
@@ -2540,9 +2625,11 @@ final class AppModel {
         session.takeEdit(of: id, in: run)
         if let key { session.takeLockedEdit(row, text, over: replaced, under: key, in: run) }
       }
-    case .keptInCopy(id: let copy):
+    case .keptInCopy(id: let copy, beside: let locked):
       run.end(storing: .text(text))
-      land(generation) { $0.takeEdit(of: id, in: run) }
+      land(generation) {
+        $0.takeEdit(of: id, intoTheCopy: copy, beside: locked, intoLock: intoLock, in: run)
+      }
       await moveDeletes(ofTypedCopy: copy, generation)
     case .notWritten(let reason):
       let found: LogLine = reason == .locked ? "locked" : "deleted"

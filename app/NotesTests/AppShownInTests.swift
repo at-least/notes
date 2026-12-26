@@ -29,7 +29,7 @@ extension Notes_iOS.AttentionLine: Testing.CustomTestStringConvertible {
       "sync(\(sentence.debugDescription), needsAction: \(needsAction))"
     case .storeFailure(let message): "storeFailure(\(message))"
     case .changeNotFinished: "changeNotFinished"
-    case .leftNotes(let times): "leftNotes(updatedAt: \(times))"
+    case .leftNotes(let left): "leftNotes(\(left))"
     case .passwordChanged: "passwordChanged"
     case .undoOffer: "undoOffer"
     }

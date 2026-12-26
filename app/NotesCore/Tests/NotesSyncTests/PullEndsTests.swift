@@ -140,17 +140,26 @@ func aDamagedResumePointIsAnErrorThatNamesItsRowAndTheLengthOfWhatItHeld(
   ) { try await store.pullPoint() }
 }
 
-@Test(.temporaryFolder, arguments: ["resume", "epoch", "resync"])
-func aResumePointThatLacksOneOfItsRowsIsAnErrorThatNamesIt(row: StaticString) async throws {
+/// `row` is the first of the missing ones, in the order they are read.
+@Test(
+  .temporaryFolder,
+  arguments: [
+    ("resume", ["resume"]), ("epoch", ["epoch"]), ("resync", ["resync"]),
+    ("resume", ["resume", "epoch"]), ("resume", ["resume", "resync"]),
+    ("epoch", ["epoch", "resync"]),
+  ] as [(StaticString, [String])])
+func aResumePointThatLacksAnyOfItsRowsIsAnErrorThatNamesOne(row: StaticString, missing: [String])
+  async throws
+{
   let path = try tempStoreURL("lacking")
   let store = try await openStore(at: path)
   #expect(try await store.pullPoint() == nil)
   try await store.writePullPage(naming: [], resume: 3, epoch: "e1", walk: nil) { _ in [] }
-  try await withState(path, "DELETE FROM sync_state WHERE key = \(row.description)")
+  try await withState(path, "DELETE FROM sync_state WHERE key IN (\(missing))")
 
   let error = await #expect(throws: LocalStoreError.self) { try await store.pullPoint() }
   guard case .damagedPullPoint("\(row)", found: "nothing", _) = error else {
-    Issue.record("the point that lacks \(row) ended as \(String(describing: error))")
+    Issue.record("the point that lacks \(missing) ended as \(String(describing: error))")
     return
   }
 }
