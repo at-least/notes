@@ -1,11 +1,12 @@
 public import CryptoKit
 public import Foundation
+public import NotesLog
 
 /// A locked note as a device keeps it: a format byte, a salt, the iteration count, the note's own key wrapped under the
 /// password, and the text sealed under that key. On the wire it is sealed once more (`encryptLockedNote`).
 ///
 /// No blob on the wire begins with either format byte.
-public struct LockedNote: Sendable, Equatable {
+public struct LockedNote: Sendable, Equatable, NotShown {
   enum Form: UInt8 {
     case note = 0x03
     /// What another device locked, kept beside the note it was met in.
@@ -59,7 +60,7 @@ public struct LockedNote: Sendable, Equatable {
 
 /// The key a locked note's text is sealed under, with the wrap that gives it back to who has the password: an edit is
 /// sealed under it with no derivation.
-public struct LockedNoteKey: Sendable, Equatable {
+public struct LockedNoteKey: Sendable, Equatable, NotShown {
   let form: LockedNote.Form
   let symmetricKey: SymmetricKey
   /// The salt, the iteration count and the wrapped key.
@@ -79,19 +80,19 @@ extension NotesCrypto {
   private static let lockedTextAAD = Data("notes/v1/locked/text".utf8)
 
   /// The key of a note that is locked now.
-  public static func makeLockedNoteKey(password: String) throws -> LockedNoteKey {
+  public static func makeLockedNoteKey(password: Password) throws -> LockedNoteKey {
     try makeLockedNoteKey(password: password, form: .note, iterations: pbkdf2Iterations)
   }
 
   /// The key that `locked` is sealed anew under for another password: a conflict copy stays one.
-  public static func makeLockedNoteKey(password: String, toReseal locked: LockedNote) throws
+  public static func makeLockedNoteKey(password: Password, toReseal locked: LockedNote) throws
     -> LockedNoteKey
   {
     try makeLockedNoteKey(
       password: password, form: locked.knownForm(), iterations: pbkdf2Iterations)
   }
 
-  static func makeLockedNoteKey(password: String, form: LockedNote.Form, iterations: Int) throws
+  static func makeLockedNoteKey(password: Password, form: LockedNote.Form, iterations: Int) throws
     -> LockedNoteKey
   {
     let salt = freshSalt()
@@ -106,7 +107,7 @@ extension NotesCrypto {
     LockedNote(key, box: try seal(Data(text.utf8), key: key.symmetricKey, aad: lockedTextAAD))
   }
 
-  public static func unlockLockedNote(_ locked: LockedNote, password: String) throws -> (
+  public static func unlockLockedNote(_ locked: LockedNote, password: Password) throws -> (
     text: String, key: LockedNoteKey
   ) {
     let form = try locked.knownForm()

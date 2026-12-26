@@ -1,8 +1,9 @@
 public import CryptoKit
 public import Foundation
+import NotesLog
 
 /// The stored keyring's JSON: every key is spelled in CodingKeys, so a renamed property leaves the stored names alone.
-struct KeyringBlob: Codable {
+struct KeyringBlob: Codable, NotShown {
   let format: Int
   let keyID: String
   let kdf: String
@@ -23,12 +24,12 @@ struct KeyringBlob: Codable {
 extension NotesCrypto {
   fileprivate static let keyringFormatVersion = 1
 
-  public static func makeKeyring(masterKey: SymmetricKey, password: String) throws -> Data {
+  public static func makeKeyring(masterKey: SymmetricKey, password: Password) throws -> Data {
     try makeKeyring(masterKey: masterKey, password: password, iterations: pbkdf2Iterations)
   }
 
   static func makeKeyring(
-    masterKey: SymmetricKey, password: String, iterations: Int
+    masterKey: SymmetricKey, password: Password, iterations: Int
   ) throws -> Data {
     let salt = freshSalt()
     return try KeyringBlob(
@@ -43,7 +44,7 @@ extension NotesCrypto {
     ).encoded()
   }
 
-  public static func unwrapKeyring(_ keyringBlob: Data, password: String) throws -> SymmetricKey {
+  public static func unwrapKeyring(_ keyringBlob: Data, password: Password) throws -> SymmetricKey {
     let keyring = try KeyringBlob(decoded: keyringBlob)
     return SymmetricKey(
       data: try open(
@@ -52,7 +53,7 @@ extension NotesCrypto {
   }
 
   public static func changePassword(
-    ofKeyring keyringBlob: Data, currentPassword: String, newPassword: String
+    ofKeyring keyringBlob: Data, currentPassword: Password, newPassword: Password
   ) throws -> Data {
     let masterKey = try unwrapKeyring(keyringBlob, password: currentPassword)
     return try makeKeyring(masterKey: masterKey, password: newPassword)

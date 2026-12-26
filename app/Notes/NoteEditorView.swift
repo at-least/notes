@@ -1,3 +1,4 @@
+import NotesLog
 import NotesSync
 import SwiftUI
 
@@ -308,8 +309,8 @@ private struct MarkdownPreview: View {
 
     private static func textView(of scrollView: NSScrollView) -> FocusTextView {
       guard let textView = scrollView.documentView as? FocusTextView else {
-        fatalError(
-          "FocusTextView.scrollableTextView() made a \(String(describing: scrollView.documentView)), not a FocusTextView"
+        stopTheProgram(
+          "FocusTextView.scrollableTextView() made a \(typeOf: scrollView.documentView), not a FocusTextView"
         )
       }
       return textView

@@ -29,11 +29,14 @@ let ofNeither = [
   "NotesCore/Tests/NotesSyncTestSupport/CheapDerivations.swift",
   "NotesCore/Tests/NotesSyncTestSupport/Device.swift",
   "NotesCore/Tests/NotesSyncTestSupport/FakeNotesAPI.swift",
-  "NotesCore/Tests/NotesSyncTestSupport/Helpers.swift", "NotesCore/Tests/NotesSyncTests",
-  "NotesTests/AppModelTests.swift", "NotesTests/DebugLaunchTests.swift",
+  "NotesCore/Tests/NotesSyncTestSupport/Helpers.swift",
+  "NotesCore/Tests/NotesSyncTestSupport/ShownInTests.swift", "NotesCore/Tests/NotesSyncTests",
+  "NotesTests/AppModelTests.swift", "NotesTests/AppShownInTests.swift",
+  "NotesTests/DebugLaunchTests.swift",
   "NotesTests/DecisionsTests.swift", "NotesTests/FirstFocusTests.swift",
   "NotesTests/MarkdownTests.swift", "NotesTests/MasterKeychainTests.swift",
-  "NotesTests/ServerAddressTests.swift", "NotesTests/SystemLog.swift",
+  "NotesTests/NotShownTests.swift", "NotesTests/ServerAddressTests.swift",
+  "NotesTests/SystemLog.swift",
   "NotesTests/UITestHooksTests.swift", "UITests", "project.yml", "server-host.sh",
 ]
 

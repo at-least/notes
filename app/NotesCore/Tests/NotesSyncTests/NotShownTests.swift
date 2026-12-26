@@ -1,0 +1,104 @@
+import CryptoKit
+import Foundation
+import NotesAPI
+import NotesSyncTestSupport
+import Testing
+
+@testable import NotesCrypto
+@testable import NotesSync
+
+/// What holds a password, a key or a text shows nothing of it, however it is put into words.
+@Suite struct NotShownTests {
+  private static let key = LockedNoteKey(
+    form: .note, symmetricKey: SymmetricKey(data: NeverShown.bytes), header: NeverShown.bytes)
+
+  private func locked() -> LockedNote {
+    LockedNote(bytes: Data([0x03]) + NeverShown.bytes)
+  }
+
+  private func note(_ content: Content) -> Note {
+    Note(id: "a", content: content, updatedAt: 1, isWaiting: false)
+  }
+
+  /// Without it a spelling that nothing ever shows would hold every test here.
+  @Test func whatIsLookedForIsWhatAValueWithoutTheProtectionShows() {
+    #expect(NeverShown.shown(of: NeverShown.text).count == everyShowing(of: "").count)
+    let bytes = everyShowing(of: NeverShown.bytes)
+    #expect(bytes.contains { $0.contains("235") })
+  }
+
+  @Test func aPasswordShowsNothing() {
+    #expect(NeverShown.shown(of: Password(NeverShown.text)) == [])
+    #expect("\(Password(NeverShown.text))" == "Password, not shown")
+  }
+
+  @Test func aLockedNotesKeyShowsNothing() {
+    #expect(NeverShown.shown(of: Self.key) == [])
+  }
+
+  /// CryptoKit's own type, which the session and the sync hold the master key in.
+  @Test func theMasterKeyShowsNothing() {
+    #expect(NeverShown.shown(of: SymmetricKey(data: NeverShown.bytes)) == [])
+  }
+
+  @Test func aLockedNoteShowsNothing() throws {
+    #expect(NeverShown.shown(of: locked()) == [])
+    #expect(NeverShown.shown(of: OpenLock(blob: locked(), key: Self.key)) == [])
+  }
+
+  @Test func theRecordShowsNothing() {
+    #expect(
+      NeverShown.shown(
+        of: KeyringBlob(
+          format: 1, keyID: NeverShown.text, kdf: NeverShown.text, iterations: 1,
+          salt: NeverShown.bytes,
+          sealed: NeverShown.bytes)) == [])
+    #expect(NeverShown.shown(of: KeyringResponse(version: 1, blob: NeverShown.bytes)) == [])
+  }
+
+  @Test(arguments: [true, false])
+  func aNotesContentShowsNothing(isLocked: Bool) throws {
+    let content: Content = isLocked ? .locked(locked()) : .text(NeverShown.text)
+    #expect(NeverShown.shown(of: content) == [])
+    #expect(NeverShown.shown(of: note(content)) == [])
+    #expect(
+      NeverShown.shown(
+        of: StoredNote(
+          id: "a", body: .living(content), updatedAt: 1, base: .none, waiting: .edited,
+          sent: [], typedCopy: nil, revision: 1)) == [])
+    let deleted = DeletedNote(
+      id: "a", content: content, updatedAt: 1, base: .none, sent: [], typedCopy: nil)
+    #expect(NeverShown.shown(of: deleted) == [])
+    #expect(NeverShown.shown(of: DeleteAnswer.deleted(deleted)) == [])
+    #expect(NeverShown.shown(of: DeleteAnswer.changed(note(content))) == [])
+    #expect(
+      NeverShown.shown(of: EditAnswer.written(note(content), under: Self.key, replacedIn: nil))
+        == [])
+    #expect(
+      NeverShown.shown(
+        of: ConflictCopy(id: "a", content: content, editedAt: 1, met: .none)) == [])
+  }
+
+  @Test func theRecordOfACopyShowsNoDigestOfItsText() {
+    let copy = TypedCopy(id: "a", holding: .text(NeverShown.text))
+    let digest = String(copy.column.dropFirst(2))
+    #expect(NeverShown.shown(of: copy, or: [digest]) == [])
+  }
+
+  @Test func whatIsTypedAndWhatASealSealedShowNothing() throws {
+    #expect(NeverShown.shown(of: TypedText.plain(NeverShown.text)) == [])
+    #expect(
+      NeverShown.shown(of: TypedText.openLocked(NeverShown.text, under: Self.key, open: nil)) == [])
+    #expect(
+      NeverShown.shown(
+        of: PlainNoteSeal.sealed(note(.text(NeverShown.text)), text: NeverShown.text, beside: nil))
+        == [])
+  }
+
+  @Test func aLineOfMarkdownAndARefusedNotesTitleShowNothing() {
+    #expect(NeverShown.shown(of: InlineMarkdown.parse(line: "# \(NeverShown.text)")) == [])
+    #expect(NeverShown.shown(of: RefusedNote.titled(NeverShown.text)) == [])
+    #expect(NeverShown.shown(of: SyncStatus.failed("Couldn’t sync “\(NeverShown.text)”.")) == [])
+    #expect(NeverShown.shown(of: SyncStatus.retrying("Couldn’t sync “\(NeverShown.text)”.")) == [])
+  }
+}

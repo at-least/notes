@@ -72,7 +72,7 @@ public enum WireForm: Sendable {
     (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte) || isDigit(byte)
   }
 
-  private static func isLowercaseHex(_ byte: UInt8) -> Bool {
+  static func isLowercaseHex(_ byte: UInt8) -> Bool {
     (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte) || isDigit(byte)
   }
 

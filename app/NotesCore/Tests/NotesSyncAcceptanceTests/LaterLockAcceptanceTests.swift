@@ -12,7 +12,7 @@ import Testing
 struct LaterLockAcceptanceTests {
   private let key = NotesCrypto.makeMasterKey()
   private let fake = FakeNotesAPI()
-  private let password = "lock password 12"
+  private let password: Password = "lock password 12"
   private let later = LockedNote(bytes: Data([0x05] + (0..<200).map { UInt8($0) }))
 
   private func device() async throws -> Device {

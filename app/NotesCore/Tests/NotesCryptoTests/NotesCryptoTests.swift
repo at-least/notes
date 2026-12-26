@@ -5,7 +5,7 @@ import Testing
 @testable import NotesCrypto
 
 private let noteID = "0b79ec50-1111-4fbd-8654-4566a6b1a111"
-private let password = "p 12345678"
+private let password: Password = "p 12345678"
 
 private func bytes(_ key: SymmetricKey) -> Data {
   NotesCrypto.bytes(of: key)
@@ -442,16 +442,19 @@ private let samePasswords: [(made: String, typed: String)] =
 @Test(arguments: samePasswords)
 func aKeyringOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, typed: String) throws {
   let masterKey = NotesCrypto.makeMasterKey()
-  let keyring = try NotesCrypto.makeKeyring(masterKey: masterKey, password: made, iterations: 100)
-  #expect(bytes(try NotesCrypto.unwrapKeyring(keyring, password: typed)) == bytes(masterKey))
+  let keyring = try NotesCrypto.makeKeyring(
+    masterKey: masterKey, password: Password(made), iterations: 100)
+  #expect(
+    bytes(try NotesCrypto.unwrapKeyring(keyring, password: Password(typed))) == bytes(masterKey))
 }
 
 @Test(arguments: samePasswords)
 func aLockedNoteOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, typed: String) throws
 {
-  let key = try NotesCrypto.makeLockedNoteKey(password: made, form: .note, iterations: 100)
+  let key = try NotesCrypto.makeLockedNoteKey(
+    password: Password(made), form: .note, iterations: 100)
   let note = try NotesCrypto.sealLockedNote("secret", key: key)
-  #expect(try NotesCrypto.unlockLockedNote(note, password: typed).text == "secret")
+  #expect(try NotesCrypto.unlockLockedNote(note, password: Password(typed)).text == "secret")
 }
 
 /// The answers were reckoned outside this code, by Python's `hashlib.pbkdf2_hmac` over the UTF-8 of the password in
@@ -466,7 +469,7 @@ func aLockedNoteOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, ty
   ] {
     for password in passwords {
       let key = try NotesCrypto.deriveKey(
-        password: password, salt: Data(0..<16), iterations: 1000)
+        password: Password(password), salt: Data(0..<16), iterations: 1000)
       #expect(bytes(key).hexEncoded == answer, "\(password.unicodeScalars.map(\.value))")
     }
   }
@@ -474,7 +477,9 @@ func aLockedNoteOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, ty
 
 @Test func nothingButTheFormOfAPasswordIsChangedForItsKey() throws {
   func key(_ password: String) throws -> Data {
-    bytes(try NotesCrypto.deriveKey(password: password, salt: Data(0..<16), iterations: 1))
+    bytes(
+      try NotesCrypto.deriveKey(
+        password: Password(password), salt: Data(0..<16), iterations: 1))
   }
   // A space at either end, a capital, a ligature and a full-width letter, which other forms than C would take away
   for (one, other) in [
@@ -484,7 +489,7 @@ func aLockedNoteOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, ty
   }
 }
 
-/// The app compares passwords as Strings, so two that `==` takes for one have to give one key, and two of one key to be one
+/// The app compares passwords by `==`, so two that it takes for one have to give one key, and two of one key to be one
 /// for it.
 @Test func whatSwiftTakesForOnePasswordGivesOneKeysBytes() {
   var unlike: [String] = []
@@ -493,8 +498,9 @@ func aLockedNoteOpensUnderItsPasswordHoweverItsAccentsWereTyped(made: String, ty
     let whole = String(scalar)
     let inParts = whole.decomposedStringWithCanonicalMapping
     guard !whole.utf8.elementsEqual(inParts.utf8) else { continue }
-    let isOneKey = NotesCrypto.bytes(ofPassword: whole) == NotesCrypto.bytes(ofPassword: inParts)
-    if whole != inParts || !isOneKey {
+    let (one, other) = (Password(whole), Password(inParts))
+    let isOneKey = NotesCrypto.bytes(ofPassword: one) == NotesCrypto.bytes(ofPassword: other)
+    if one != other || !isOneKey {
       unlike.append(String(number, radix: 16))
     }
   }

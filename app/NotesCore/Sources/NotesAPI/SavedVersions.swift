@@ -1,4 +1,5 @@
 import Foundation
+import NotesLog
 
 /// What a content was made from (PLAN.md, "Server contract", Versions).
 ///
@@ -70,7 +71,7 @@ public struct SavedVersions: Codable, Equatable, Sendable {
     do {
       return String(decoding: try encoder.encode(self), as: UTF8.self)
     } catch {
-      fatalError("the versions \(numbers) did not encode as JSON: \(error)")
+      stopTheProgram("versions of \(numbers.count) epochs did not encode as JSON: \(error)")
     }
   }
 

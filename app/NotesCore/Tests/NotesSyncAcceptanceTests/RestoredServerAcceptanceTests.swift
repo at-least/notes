@@ -12,7 +12,7 @@ import Testing
 struct RestoredServerAcceptanceTests {
   private let key = NotesCrypto.makeMasterKey()
   private let fake = FakeNotesAPI()
-  private let password = "lock password 12"
+  private let password: Password = "lock password 12"
 
   /// Which device syncs first once the server is back.
   enum First: CaseIterable {

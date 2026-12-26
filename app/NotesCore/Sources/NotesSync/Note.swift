@@ -2,9 +2,10 @@ import CryptoKit
 public import Foundation
 import NotesAPI
 public import NotesCrypto
+public import NotesLog
 
 /// What a note that is there holds. Two contents are the same where their bytes are.
-public enum Content: Equatable, Sendable {
+public enum Content: Equatable, Sendable, NotShown {
   case text(String)
   case locked(LockedNote)
 
@@ -151,7 +152,9 @@ public struct DeletedNote: Equatable, Sendable {
 }
 
 /// The conflict copy that a locked note's row names, and what this device last wrote into it.
-struct TypedCopy: Equatable, Sendable {
+///
+/// Not shown, as a digest tells whether a text that somebody guesses is the one.
+struct TypedCopy: Equatable, Sendable, NotShown {
   let id: String
   /// The digest of that content, the line that heads it included. Nil in a row of a build that kept the id alone, where
   /// nothing says what was written last: that copy stays as it is.
@@ -220,7 +223,7 @@ struct SentHash: Equatable, Hashable, Codable, Sendable {
 /// One line of Markdown as the app reads it: inline syntax (AttributedString's inline parser) and a `#`–`###` heading
 /// marker; lists and fences stay literal.
 public enum InlineMarkdown: Sendable {
-  public struct Parsed: Sendable {
+  public struct Parsed: Sendable, NotShown {
     public var styled: AttributedString
     /// The heading's level, its count of `#` markers, 1 to 3; 0 for a line that is no heading.
     public var headingLevel: Int

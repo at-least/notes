@@ -1,10 +1,10 @@
 public import Foundation
 import NotesAPI
 public import NotesCrypto
+public import NotesLog
 import OneSQLite
-import os
 
-private let storeLog = Logger(subsystem: "com.newlix.notesapp", category: "store")
+private let storeLog = Log(.store)
 
 /// A note id with a capital: the server takes lowercase ids alone, and the id in a blob's authenticated data must be
 /// the one on the wire.
@@ -23,7 +23,7 @@ enum LocalStoreError: Error, Equatable, CustomStringConvertible, LocalizedError 
   /// A page's write was decided on a note that its own transaction does not find: on none, or one of another revision or base.
   case pageWriteFoundNoNote(id: String)
   /// `why` says what the column held.
-  case damagedBase(id: String, why: String)
+  case damagedBase(id: String, why: LogLine)
   /// The rows of `sync_state` that say where the pull stands are written together, and one of them is not as it was written.
   case damagedPullPoint(row: String, found: String, wanted: String)
 
@@ -160,7 +160,7 @@ public final class LocalStore: Sendable {
       try await database.emptyWriteAheadLog()
     } catch {
       storeLog.error(
-        "the text of a note locked or deleted may still be read in the store's files, until the next lock, sync or launch clears them: \(String(describing: error), privacy: .public)"
+        "the text of a note locked or deleted may still be read in the store's files, until the next lock, sync or launch clears them: \(error)"
       )
     }
   }
@@ -239,7 +239,7 @@ public final class LocalStore: Sendable {
           sent: [], typedCopy: nil, revision: nextRevision(tx))
       }
       guard let written = try readNote(id, in: tx)?.note else {
-        fatalError("the row of note \(id) is gone in the write that wrote it")
+        stopTheProgram("the row of note \(id: id) is gone in the write that wrote it")
       }
       guard let row, let living else { return .broughtBack(written, under: key) }
       guard living != typedOver, living != .text(typed.text) else {
@@ -252,15 +252,15 @@ public final class LocalStore: Sendable {
     switch answer {
     case .written(_, _, replacedIn: let copyID?):
       storeLog.log(
-        "note \(id, privacy: .public) was typed over a content its row no longer held: conflict copy \(copyID, privacy: .public) holds what the row did"
+        "note \(id: id) was typed over a content its row no longer held: conflict copy \(id: copyID) holds what the row did"
       )
     case .keptInCopy(let copyID):
       storeLog.log(
-        "note \(id, privacy: .public) was locked elsewhere before what was typed into it was written: conflict copy \(copyID, privacy: .public) holds the typed text"
+        "note \(id: id) was locked elsewhere before what was typed into it was written: conflict copy \(id: copyID) holds the typed text"
       )
     case .broughtBack:
       storeLog.log(
-        "note \(id, privacy: .public) was deleted elsewhere, or discarded here as empty, before what was typed into it was written: the note is back with the typed text"
+        "note \(id: id) was deleted elsewhere, or discarded here as empty, before what was typed into it was written: the note is back with the typed text"
       )
     case .written(_, _, replacedIn: nil), .notWritten:
       break
@@ -375,7 +375,7 @@ public final class LocalStore: Sendable {
     }
     if case .keptInCopy(let copyID) = answer {
       storeLog.log(
-        "note \(deleted.id, privacy: .public) was there again before its delete was undone: conflict copy \(copyID, privacy: .public) holds what the delete took"
+        "note \(id: deleted.id) was there again before its delete was undone: conflict copy \(id: copyID) holds what the delete took"
       )
     }
     return answer
@@ -406,7 +406,7 @@ public final class LocalStore: Sendable {
       let hash = SentHash(of: blob)
       try setSent(Array((note.sent + [hash]).suffix(sentKept)), of: id, in: tx)
       guard let remembering = try readNote(id, in: tx) else {
-        fatalError("the row of note \(id) is gone in the write that wrote it")
+        stopTheProgram("the row of note \(id: id) is gone in the write that wrote it")
       }
       return (remembering, content, hash)
     }
@@ -508,7 +508,7 @@ private func readBase(_ row: SQLiteRow, of id: String) throws -> SavedVersions {
   do {
     return try SavedVersions(json: base)
   } catch {
-    throw LocalStoreError.damagedBase(id: id, why: String(describing: error))
+    throw LocalStoreError.damagedBase(id: id, why: "\(error)")
   }
 }
 
@@ -521,7 +521,9 @@ private func readContent(_ row: SQLiteRow) throws -> Content {
 private func readWaiting(_ row: SQLiteRow) throws -> Waiting {
   let name: String = try row["waiting"]
   guard let waiting = Waiting(rawValue: name) else {
-    fatalError("the table's CHECK let \"\(name)\" into the column waiting")
+    stopTheProgram(
+      "the table's CHECK let a text of \(name.utf8.count) bytes that names no such state into the column waiting"
+    )
   }
   return waiting
 }
@@ -677,7 +679,7 @@ private func writeSeal(
   seal: (String) throws -> LockedNote
 ) throws -> PlainNoteSeal {
   guard case .text(let text) = note.content else {
-    fatalError("the locked note \(note.id) was given to the seal of a plain one")
+    stopTheProgram("the locked note \(id: note.id) was given to the seal of a plain one")
   }
   let blob = try seal(text)
   try tx.execute(
@@ -686,7 +688,7 @@ private func writeSeal(
       edited_at = \(now) WHERE id = \(note.id)
     """)
   guard let sealed = try readNote(note.id, in: tx)?.note else {
-    fatalError("the row of note \(note.id) is gone in the write that sealed it")
+    stopTheProgram("the row of note \(id: note.id) is gone in the write that sealed it")
   }
   return .sealed(sealed, text: text, beside: locked)
 }
@@ -701,7 +703,7 @@ private func keepTyped(
   timeZone: TimeZone
 ) throws -> String {
   guard let lock = locked.note?.content else {
-    fatalError("the deleted note \(locked.id) was given as a locked one")
+    stopTheProgram("the deleted note \(id: locked.id) was given as a locked one")
   }
   func name(_ copy: String, holding content: Content) throws {
     let named = TypedCopy(id: copy, holding: content).column
@@ -792,7 +794,7 @@ public struct OpenLock: Equatable, Sendable {
 }
 
 /// The text an edit left, and what it was typed into.
-public enum TypedText: Sendable {
+public enum TypedText: Sendable, NotShown {
   case plain(String)
   /// Sealed under the key of `open`, the open copy as it is by now, where the row holds the blob it was opened from; else
   /// under the key of the note that it was typed into.
@@ -877,7 +879,7 @@ public enum UndoAnswer: Equatable, Sendable {
   case isThereAlready
 }
 
-public enum PlainNoteSeal: Equatable, Sendable {
+public enum PlainNoteSeal: Equatable, Sendable, NotShown {
   /// The row that the seal left: the note's, or, where another device had locked the note, whose row is `beside`, the row of
   /// the copy that holds what was typed into it here; `text` is what it sealed.
   case sealed(Note, text: String, beside: Note?)

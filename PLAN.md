@@ -139,9 +139,10 @@ app/
                         the app's entry nor the system's Keychain calls (SystemKeychain.swift)
   NotesMacTests/        unit tests of what the Mac's code alone does, run by `swift test` with no window on the screen
   UITests/              XCUITests, one source set shared by both platforms
-  NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
-                        target); no UI, and one dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests
-                        (entry points only), NotesSyncTests, NotesCryptoTests, and NotesSyncTestSupport,
+  NotesCore/            Swift package: NotesLog (what a log's line takes, and what no log shows of a value),
+                        NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one target); no UI, and one
+                        dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests (entry points only),
+                        NotesSyncTests, NotesCryptoTests, and NotesSyncTestSupport,
                         which holds the fake server (FakeNotesAPI). What either fake answers with is one value,
                         ServerStandIn, compiled into the test support and into both apps' Debug builds
 ```
@@ -1309,7 +1310,7 @@ What is kept, and the query that reads it:
   failure's cause is its own line before it, in the same journal; that of a row which cannot be read names the note's id
   and the column, as one such row makes every page it is on a 500, for every device. Such a row was written by hand, and
   a text of it is no UTF-8 or `versions` has another form: the database refuses a value of another type than its
-  column's. The line may quote a name or a number of `versions`. No body, blob or key.
+  column's. The line may quote a name or a number of `versions`.
   `ssh boss journalctl -u notes --since -7d`
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
@@ -1342,18 +1343,46 @@ What is kept, and the query that reads it:
 - Deploys: `scripts/deploy.sh` appends a row to `~/.local/state/notes/deploys.tsv` on boss however it ends, but by a
   SIGKILL. The first lines of `scripts/deploy.sh` say the columns, among them the step it had reached and whether the new
   file was in place by then. `ssh boss cat .local/state/notes/deploys.tsv`
+- What a line may hold: no line of a log, no print and no message of a stop is to hold a password, a key, a note's text
+  or title, or a blob.
+  - In the app and NotesCore a line, and what the program says as it stops itself, is a `LogLine`
+    (`app/NotesCore/Sources/NotesLog/LogLine.swift`), which `Log` and `stopTheProgram` take. It takes the program's own
+    words and the values that its overloads of `appendInterpolation` name, and no `String` and no `Data` by itself: so
+    the types keep such a secret out where a value is written into a line. What they do not keep is what the words say
+    that a line takes whole: those of an overload that is given a text (`id:`, `epoch:`), and those of an error whose
+    type is an `ErrorForTheLog`. That these hold no secret is kept by whoever writes or changes the overload or the
+    error, with the comment beside it or beside the conformance. Any other error is in a line by its type, domain and
+    code alone.
+  - In the app's shipped code a type of its own or of NotesCore's that holds a password or a note's text or title
+    itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
+    type's name and nothing that it holds. The views and the editor are not: they hold what is typed and shown as a
+    `String`, and a password is a `Password`, which is `NotShown`, from where it leaves the field it was typed into. A
+    type that holds a key is `NotShown`, or holds it as CryptoKit's `SymmetricKey`, which shows nothing of the key
+    (`NotShownTests`). The fake server of the Debug builds holds a test's texts in a type that is not `NotShown`. Nor
+    is every type that holds a blob (`NoteContent`, `PutNoteBody` and `PutKeyringBody` are not): what keeps a blob out
+    of a line is `LogLine` alone.
+  - Two checks of `one-gate.json` read those sources. `the-log-takes-log-lines-alone` refuses the ways to a log, a
+    print or a stop that its pattern names, and sees no other: not `syslog`, a write to a `FileHandle` made of a
+    descriptor, an `NSException`, or `print` handed on as a function, nor what Swift itself says as it stops the app.
+    `what-a-log-line-takes-is-listed` refuses a new overload, and a new `ErrorForTheLog`, outside the files it names.
+  - The server is sent notes and keys sealed alone, and no password. Of a request's body its lines hold the names, the
+    numbers and the epochs that a refusal names, and, where a body is refused for more than ASCII, the place of the one
+    byte or `\u` escape that was found, and the byte's value (`refusalOfMoreThanASCII`). Its check,
+    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error; it does
+    not see a value written into a line by itself, as `\(put)`.
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync run (its
   end with the cause: which keyring a server without this device's notes has, the API error with its HTTP status, an
   answer that the contract rules out with the versions or the points that show it, a server started since the run read
   its keyring, `serverStartedAgain`, an undecryptable row's id and versions; its time in ms; notes pushed and rows
   pulled), a note the server refused, a conflict copy a sync wrote.
   `session`: each failure of setup, unlock, the keyring read and check, a password change and a lock, a put of the
-  keyring that wrote nothing as the server was started since its read, an open that did not open, a lost session.
+  keyring that wrote nothing as the server was started since its read, an open that did not open, by the
+  name of its end alone, a lost session.
   `store`: each store refusal with the store's error (a value a row holds is left out), a conflict copy an edit wrote or
   a note it brought back (Editing), an edit that was not written, with why, a Lock press that found its note locked by
   another device and the copy it locked, if any, or that it did not lock the copy (the failures of a lock themselves go
   to `session`), and each call that did not take the removed texts out of the store's files, with what held them.
-  `keychain`: a failed read or write with its OSStatus. No password, key, note text, title or blob.
+  `keychain`: a failed read or write with its OSStatus.
   `log show --last 1d --predicate 'subsystem == "com.newlix.notesapp"'` (on iOS, from a sysdiagnose or Console with the
   device connected).
 

@@ -1,7 +1,7 @@
 public import CryptoKit
 public import Foundation
 public import NotesAPI
-import os
+import NotesLog
 
 public actor Sync {
   private let store: LocalStore
@@ -12,7 +12,7 @@ public actor Sync {
   private let now: @Sendable () -> Int
   private var running: Task<SyncStatus, Never>?
   private var needsRerun = false
-  private let logger = Logger(subsystem: "com.newlix.notesapp", category: "sync")
+  private let log = Log(.sync)
 
   public init(
     store: LocalStore, api: any NotesAPI, locale: Locale, calendar: Calendar,
@@ -93,13 +93,13 @@ public actor Sync {
     } catch let stop as SyncEnd {
       end = stop
     } catch let error as NotesAPIError {
-      record.failure = String(describing: error)
+      record.failure = "\(error)"
       end = SyncEnd(error)
     } catch let answer as RuledOutAnswer {
-      record.failure = String(describing: answer)
+      record.failure = "\(answer)"
       end = .serverProblem
     } catch {
-      record.failure = String(describing: error)
+      record.failure = "\(error)"
       end = .cantSync
     }
     record.end = end
@@ -108,7 +108,7 @@ public actor Sync {
       end: end, refusals: record.refusals, now: now(), locale: locale, calendar: calendar)
     if end != nil { record.leavesSomethingWaiting = false }
     for line in record.lines {
-      logger.log("\(line, privacy: .public)")
+      log.log(line)
     }
     // Whatever ended the run: a page it wrote before may have put a lock over a text, and the call after a lock may
     // have failed
@@ -158,8 +158,8 @@ public actor Sync {
           let refused = record.refusals.refusing(
             error, Refusals.Refused(note))
         else { throw error }
-        logger.log(
-          "note \(note.id, privacy: .public) refused by the server: \(String(describing: error), privacy: .public)"
+        log.log(
+          "note \(id: note.id) refused by the server: \(error)"
         )
         record.refusals = refused
         // The server took nothing of this put
@@ -214,7 +214,7 @@ struct SyncRun {
   var status = SyncStatus.idle
   var end: SyncEnd?
   /// The error behind `end`, when one was thrown other than a sync end.
-  var failure: String?
+  var failure: LogLine?
   var milliseconds = 0
   /// Answers the run wrote: an answer an app write beat is not counted.
   var pushed = 0
@@ -234,12 +234,12 @@ struct SyncRun {
     }
   }
 
-  var lines: [String] {
-    let copyLines = copies.map {
-      "note \($0.noteID) met server versions \($0.met.json): conflict copy \($0.copyID) written"
+  var lines: [LogLine] {
+    let copyLines = copies.map { copy -> LogLine in
+      "note \(id: copy.noteID) met server versions \(copy.met): conflict copy \(id: copy.copyID) written"
     }
-    let ended = end.map { String(describing: $0) } ?? "ok"
-    let cause = failure.map { " on \($0)" } ?? ""
+    let ended: LogLine = end.map { "\($0)" } ?? "ok"
+    let cause: LogLine = failure.map { " on \($0)" } ?? ""
     return copyLines + [
       "sync ended \(ended)\(cause) after \(milliseconds) ms, \(pushed) pushed, \(pulled) pulled"
     ]

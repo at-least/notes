@@ -117,7 +117,7 @@ struct AppModelTests {
   }
 
   private func launched(
-    password: String = "pw", now: @escaping @Sendable () -> Int = millisecondsSince1970
+    password: Password = "pw", now: @escaping @Sendable () -> Int = millisecondsSince1970
   ) async throws -> AppModel {
     let model = try await openModel(keychain: keychain, now: now)
     await model.start()
@@ -214,7 +214,7 @@ struct AppModelTests {
 
   /// True when the change ended by closing its form.
   @discardableResult
-  private func change(_ model: AppModel, current: String, new: String) async -> Bool {
+  private func change(_ model: AppModel, current: Password, new: Password) async -> Bool {
     model.openChangeForm()
     await model.changePassword(current: current, new: new)
     return model.changeForm?.isShown == false
@@ -2497,7 +2497,7 @@ struct AppModelTests {
 
   /// A change that ends with its form gone, as the Mac's window can be closed while it runs. It is held at its first read
   /// of the keyring until then.
-  private func changeUnseen(_ model: AppModel, current: String, new: String) async throws {
+  private func changeUnseen(_ model: AppModel, current: Password, new: Password) async throws {
     await line.holdNextKeyringRead()
     model.openChangeForm()
     let attempt = Task { await model.changePassword(current: current, new: new) }
@@ -2979,7 +2979,7 @@ struct AppModelTests {
     (false, "secret, phone", "pw", false), (false, "secret", "pw2", false),
   ])
   func aDeleteOfALockedNoteSealedAnewElsewhereLooksAtTheTextThatWasShown(
-    isOpen: Bool, text: String, password: String, isDeleted: Bool
+    isOpen: Bool, text: String, password: Password, isDeleted: Bool
   ) async throws {
     defer { keychain.delete() }
     let model = try await launched()
@@ -4347,7 +4347,7 @@ struct AppModelTests {
   }
 
   /// Puts another device's text into the store's row of the locked note `id`, as a pull does.
-  private func replaceTheRow(of id: String, with text: String, under password: String = "pw")
+  private func replaceTheRow(of id: String, with text: String, under password: Password = "pw")
     async throws -> LockedNote
   {
     let held = try #require(try await stored(id)?.blob)
@@ -6039,7 +6039,7 @@ struct AppModelTests {
     model.select(id)
     await model.settled()
 
-    func endSession(to password: String) async throws {
+    func endSession(to password: Password) async throws {
       try await api.replaceKeyring(
         with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: password))
       keychain.delete()
@@ -6330,7 +6330,7 @@ struct AppModelTests {
   }
 
   /// Another account's keyring opens under this device's password too: no password tells the two databases apart.
-  private func open(_ database: StrangeDatabase, password: String = "pw") async throws {
+  private func open(_ database: StrangeDatabase, password: Password = "pw") async throws {
     try await api.empty()
     if database == .anotherAccounts {
       try await api.replaceKeyring(
@@ -8300,7 +8300,7 @@ struct AppModelTests {
   /// The change gives the session its new password and asks for its commit behind the open's turn, so the row stands still at
   /// that turn and moves right after it.
   @Test(arguments: [nil, "pw", "pw2"])
-  func anOpenWhoseTurnComesBetweenAChangesPasswordAndItsCommitOpensTheNote(typed: String?)
+  func anOpenWhoseTurnComesBetweenAChangesPasswordAndItsCommitOpensTheNote(typed: Password?)
     async throws
   {
     defer { keychain.delete() }
@@ -8460,6 +8460,42 @@ struct AppModelTests {
     try await waitUntil("the press's end") { model.lockPress?.isWorking != true }
     #expect(model.lockSheet == LockSheet(noteID: id, failure: .changedElsewhere))
     await attempt.value
+  }
+
+  /// The note is under an earlier password. The line that says how the open ended is waited for in its category, and what
+  /// was typed is looked for in every one.
+  @Test(arguments: [true, false])
+  func theEndOfAnOpenIsLoggedWithoutWhatWasTyped(theRecordTakesIt: Bool) async throws {
+    defer { keychain.delete() }
+    let accounts = UUID().uuidString
+    _ = try await launched(password: Password(accounts))
+    let id = UUID().uuidString.lowercased()
+    try await otherStore().createNote(id: id, text: "sealed before", now: 1)
+    let earlier = try NotesCrypto.sealLockedNote(
+      "sealed before", key: NotesCrypto.makeLockedNoteKey(password: "an earlier password"))
+    try #require(
+      try await otherStore().sealPlainNote(id: id, now: 1) { _ in earlier }.isSealed)
+    let model = try await relaunched()
+    model.select(id)
+    await model.settled()
+    try #require(model.detail == .prompt(LockedLine()))
+
+    let logs = ["session", "store", "sync", "keychain"].map { SystemLog(of: $0) }
+    let typed = theRecordTakesIt ? accounts : UUID().uuidString
+    await model.openLockedNote(id: id, password: Password(typed))
+    try #require(
+      model.detail
+        == .prompt(
+          LockedLine(failure: theRecordTakesIt ? .lockedWithAnotherPassword : .wrongPassword)))
+    try #require(model.hasVerifiedPassword == theRecordTakesIt)
+    let ended = try await logs[0].lines(with: "the end of the open") {
+      $0.hasPrefix("the open of note \(id) ended ")
+    }
+    var lines = ended
+    for log in logs { lines += try await log.linesSoFar() }
+    #expect(!lines.contains { $0.contains(typed) }, "a line of the log holds what was typed")
+    let end = theRecordTakesIt ? "refused" : "wrongPassword"
+    #expect(ended.contains("the open of note \(id) ended \(end)"))
   }
 
   /// The note's own password opens it and the session's does not: either way the record is asked about the session's.
@@ -9784,7 +9820,7 @@ struct AppModelTests {
     return model.changeForm?.isShown == false
   }
 
-  private func endSession(of model: AppModel, unlockedBy password: String) async throws {
+  private func endSession(of model: AppModel, unlockedBy password: Password) async throws {
     try await api.replaceKeyring(
       with: NotesCrypto.makeKeyring(masterKey: NotesCrypto.makeMasterKey(), password: password))
     keychain.delete()

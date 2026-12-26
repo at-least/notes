@@ -1,4 +1,5 @@
 import AppKit
+import NotesCrypto
 import NotesSync
 import SwiftUI
 import Testing

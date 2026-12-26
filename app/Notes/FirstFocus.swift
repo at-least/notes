@@ -1,3 +1,4 @@
+import NotesLog
 import SwiftUI
 
 extension View {
@@ -43,7 +44,7 @@ extension View {
 
       @available(*, unavailable)
       required init?(coder: NSCoder) {
-        fatalError("init(coder:) was called on ArrivalProbe.Probe, which is made in code alone")
+        stopTheProgram("init(coder:) was called on ArrivalProbe.Probe, which is made in code alone")
       }
 
       override func loadView() {

@@ -1,7 +1,9 @@
 import Foundation
 import NotesAPI
+public import NotesLog
 
-public enum SyncStatus: Equatable, Sendable {
+/// Not shown, as the sentence of a refused note quotes its title.
+public enum SyncStatus: Equatable, Sendable, NotShown {
   case idle
   /// The device holds no key.
   case needsUnlock
@@ -30,7 +32,7 @@ enum SyncEnd: Error, Equatable {
   case serverWithoutTheNotes(OtherServer)
   case keychainUnreadable
   /// `why` is for the log: what was found of the keyring, and what this build reads.
-  case keyringUnusable(why: String)
+  case keyringUnusable(why: LogLine)
   case undecryptable(id: String, versions: SavedVersions, editedAt: Int)
   case otherForm
   case untrustedServer
@@ -56,7 +58,7 @@ enum SyncEnd: Error, Equatable {
 
 /// How a refusal's sentence names its note: a locked note's title is unreadable, so it is named by its edit time, the
 /// time the list gives it.
-enum RefusedNote: Equatable {
+enum RefusedNote: Equatable, NotShown {
   /// How much of a title's line is read, in Unicode scalars: far more than a sentence shows, as the markers in it are not
   /// shown, and far less than the line that a note too large to sync may be.
   static let mostReadOfALine = 10_000

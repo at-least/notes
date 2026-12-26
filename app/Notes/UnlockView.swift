@@ -1,3 +1,4 @@
+import NotesCrypto
 import SwiftUI
 
 struct PasswordPrompt: View {
@@ -72,7 +73,7 @@ struct UnlockView: View {
         isWorking: form.isWorking,
         buttonTitle: "Unlock"
       ) {
-        Task { await model.unlock(with: password) }
+        Task { await model.unlock(with: Password(password)) }
       }
     }
     .navigationTitle("Unlock Notes")

@@ -12,8 +12,8 @@ import Testing
 struct LockedNoteAcceptanceTests {
   private let key = NotesCrypto.makeMasterKey()
   private let fake = FakeNotesAPI()
-  private let password = "lock password 12"
-  private let changed = "changed password 34"
+  private let password: Password = "lock password 12"
+  private let changed: Password = "changed password 34"
 
   private func devices() async throws -> (phone: Device, mac: Device) {
     await fake.setKeyring(try makeKeyringData(key: key))

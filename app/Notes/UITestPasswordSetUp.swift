@@ -1,7 +1,8 @@
 import Foundation
 import NotesAPI
+import NotesCrypto
+import NotesLog
 import NotesSync
-import os
 
 #if DEBUG
   /// The app's first launch, gone through without its screens, so that a UI test begins at the launch after it.
@@ -17,7 +18,7 @@ import os
     /// the app itself left, and its session holds no password.
     @MainActor
     static func run(
-      password: String, storePath: URL, keychain: MasterKeychain, api: any NotesAPI, waits: Waits
+      password: Password, storePath: URL, keychain: MasterKeychain, api: any NotesAPI, waits: Waits
     ) async throws {
       let began = ContinuousClock.now
       let store = try await LocalStore.open(path: storePath)
@@ -38,9 +39,9 @@ import os
       guard case .notes = end else {
         throw Failed(description: "\(failure): the setup ended on \(screen(end))")
       }
-      Logger(subsystem: "com.newlix.notesapp", category: "session")
-        .notice(
-          "a password was set up for the UI test before the launch, in \(String(describing: ContinuousClock.now - began), privacy: .public)"
+      Log(.session)
+        .log(
+          "a password was set up for the UI test before the launch, in \(ContinuousClock.now - began)"
         )
     }
 

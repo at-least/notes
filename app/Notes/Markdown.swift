@@ -1,4 +1,5 @@
 import Foundation
+import NotesLog
 import NotesSync
 import SwiftUI
 
@@ -7,7 +8,7 @@ enum Markdown {
     case heading, bold, italic, code, link, list
   }
 
-  struct Edited: Equatable {
+  struct Edited: Equatable, NotShown {
     let text: String
     let selection: NSRange
     /// The one part of the text before that holds every change, and what stands in its place.
@@ -41,7 +42,7 @@ enum Markdown {
   }
 
   /// One place of a text that a press changes.
-  fileprivate struct Change {
+  fileprivate struct Change: NotShown {
     var range: NSRange
     var text = ""
     /// A closing mark goes in behind the end of the selection and moves none of it.
@@ -257,7 +258,7 @@ enum Markdown {
     return nil
   }
 
-  struct Rendered: Equatable {
+  struct Rendered: Equatable, NotShown {
     let styled: AttributedString
     let isHeading: Bool
   }

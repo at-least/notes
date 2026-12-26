@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import NotesLog
 import NotesSyncTestSupport
 import OneSQLite
 import Synchronization
@@ -11,7 +12,7 @@ import Testing
 
 private let key = NotesCrypto.makeMasterKey()
 private let serverID = "server-id"
-private let lockPassword = "lock password 12"
+private let lockPassword: Password = "lock password 12"
 
 private func sealed(_ text: String, id: String = serverID, under key: SymmetricKey = key) throws
   -> Data
@@ -450,23 +451,20 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 
 @Test func anUnreadableKeyringIsUnusableAndSaysNothingOfTheServersNotes() throws {
   let fields = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
+  let noObject = NotesCrypto.Error.unsupportedBlobFormat(
+    found: "a keyring that is no JSON object", reads: fields)
   #expect(
     SyncDecisions.keyringCheck(blob: Data([1, 2, 3]), key: key)
-      == .keyringUnusable(
-        why: String(
-          describing: NotesCrypto.Error.unsupportedBlobFormat(
-            found: "a keyring that is no JSON object", reads: fields))))
+      == .keyringUnusable(why: "\(noObject)"))
   var otherFormat = try #require(
     JSONSerialization.jsonObject(with: try makeKeyringData(key: key)) as? [String: Any],
     "the keyring fixture is a JSON object")
   otherFormat["format"] = 2
+  let another = NotesCrypto.Error.unsupportedBlobFormat(found: "a keyring of format 2", reads: "1")
   #expect(
     SyncDecisions.keyringCheck(
       blob: try JSONSerialization.data(withJSONObject: otherFormat), key: key)
-      == .keyringUnusable(
-        why: String(
-          describing: NotesCrypto.Error.unsupportedBlobFormat(
-            found: "a keyring of format 2", reads: "1"))))
+      == .keyringUnusable(why: "\(another)"))
 }
 
 @Test func theConflictCopysLineDatesTheServersEditToTheMinuteInTheZoneGiven() throws {
@@ -1145,7 +1143,7 @@ func aCopyWhoseHeadingLineThePersonChangedIsTheirsAndTypingGoesOnInAnother(their
   async throws
 {
   let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("second-lock"))
-  func locked(on version: Int, from password: String) async throws {
+  func locked(on version: Int, from password: Password) async throws {
     let blob = try makeLockedNote("locked elsewhere", password: password).blob
     let read = try #require(try await store.storedNote(id: pulled.id))
     try await page(
@@ -2315,7 +2313,7 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
       calendar: Calendar(identifier: .gregorian), now: { testNow }, masterKey: { key })
     let run = await sync.run(after: Refusals())
     #expect(run.end == .serverProblem)
-    #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line) after ") == true)
+    #expect(run.lines.last?.text.hasPrefix("sync ended serverProblem on \(line) after ") == true)
   }
 }
 
@@ -2339,7 +2337,7 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
   #expect(run.end == .serverProblem)
   let line =
     "a row on versions \(try v(1).json) that met note \(id), which waits on base \(try v(1).json): that base covers the row, and a row that meets a waiting note is to be one its base does not cover, as the server takes a put on a base that does; look at the server's answer to the put of this note (409), or, where none was refused, at what decided a page's row for a waiting note (SyncDecisions.pullWrites)"
-  #expect(run.lines.last?.hasPrefix("sync ended serverProblem on \(line) after ") == true)
+  #expect(run.lines.last?.text.hasPrefix("sync ended serverProblem on \(line) after ") == true)
   #expect(run.copies == [])
   #expect(try await store.notes().map(\.text) == ["mine, typed on"])
   let note = try #require(try await store.storedNote(id: id))

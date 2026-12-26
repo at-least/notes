@@ -1,11 +1,11 @@
 import CryptoKit
 import Foundation
 import NotesCrypto
+import NotesLog
 import NotesSync
 import Security
-import os
 
-private let keychainLog = Logger(subsystem: "com.newlix.notesapp", category: "keychain")
+private let keychainLog = Log(.keychain)
 
 /// What a Keychain read found.
 ///
@@ -51,13 +51,13 @@ actor MasterKeychain {
     switch status {
     case errSecSuccess:
       guard let data = result as? Data else {
-        fatalError("Keychain returned \(String(describing: result)) instead of data")
+        stopTheProgram("the Keychain returned \(typeOf: result) instead of data")
       }
       return .key(SymmetricKey(data: data))
     case errSecItemNotFound:
       return .notFound
     default:
-      keychainLog.error("the Keychain item was not read: status \(status, privacy: .public)")
+      keychainLog.error("the Keychain item was not read: status \(status)")
       return .failed(status)
     }
   }
@@ -77,7 +77,7 @@ actor MasterKeychain {
     }
     guard status == errSecSuccess else {
       keychainLog.error(
-        "the Keychain item was not written, the key is kept in memory: status \(status, privacy: .public)"
+        "the Keychain item was not written, the key is kept in memory: status \(status)"
       )
       keptKey = key
       return

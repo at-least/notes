@@ -1,8 +1,8 @@
 import CryptoKit
 import NotesAPI
+import NotesLog
 import NotesSync
 import SwiftUI
-import os
 
 #if canImport(AppKit)
   import AppKit
@@ -15,7 +15,7 @@ private let serverURL: URL = {
     return try ServerAddress.url(
       host: Bundle.main.object(forInfoDictionaryKey: ServerAddress.infoKey) as? String)
   } catch {
-    fatalError("\(error)")
+    stopTheProgram("\(error)")
   }
 }()
 
@@ -24,7 +24,7 @@ private let storeDirectory: URL = {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
       .first
   else {
-    fatalError("the system names no Application Support folder to keep the notes in")
+    stopTheProgram("the system names no Application Support folder to keep the notes in")
   }
   return support.appendingPathComponent("com.newlix.notesapp", isDirectory: true)
 }()
@@ -93,9 +93,9 @@ struct NotesApp: App {
     #if DEBUG
       guard let parts = Self.parts(for: Self.launch) else {
         // `opening` stays under way: the window keeps its progress indicator, and no later appearance opens
-        Logger(subsystem: "com.newlix.notesapp", category: "store")
-          .notice(
-            "launched as \(String(describing: Self.launch), privacy: .public): no store is opened and no server is asked"
+        Log(.store)
+          .log(
+            "launched as \(Self.launch.nameInTheLog): no store is opened and no server is asked"
           )
         return
       }
@@ -119,10 +119,9 @@ struct NotesApp: App {
               password: password, storePath: storePath, keychain: own.keychain, api: own.api,
               waits: own.waits)
           } catch let failed as UITestPasswordSetUp.Failed {
-            Logger(subsystem: "com.newlix.notesapp", category: "session")
-              .error("\(failed.description, privacy: .public)")
-            try Data(failed.description.utf8).write(
-              to: directory.appendingPathComponent(UITestPasswordSetUp.failureFileName))
+            let why = directory.appendingPathComponent(UITestPasswordSetUp.failureFileName)
+            try Data(failed.description.utf8).write(to: why)
+            Log(.session).error("no password was set up for the UI test: \(path: why) says why")
             opening = .refused
             return
           }
@@ -139,8 +138,8 @@ struct NotesApp: App {
       // The view went away mid-opening (a closed window): the next appearance opens again.
       opening = .untried
     } catch {
-      Logger(subsystem: "com.newlix.notesapp", category: "store")
-        .error("the local store did not open: \(String(describing: error), privacy: .public)")
+      Log(.store)
+        .error("the local store did not open: \(error)")
       opening = .refused
     }
   }
@@ -221,7 +220,7 @@ struct NotesApp: App {
 #if os(iOS)
   @MainActor
   private func askIOSForTime(_ isUp: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
-    let log = Logger(subsystem: "com.newlix.notesapp", category: "store")
+    let log = Log(.store)
     let task = UIApplication.shared.beginBackgroundTask(
       withName: "what is left to write", expirationHandler: isUp)
     guard task != .invalid else {
