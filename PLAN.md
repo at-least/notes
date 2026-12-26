@@ -751,9 +751,15 @@ Nothing of this is said on the screen.
 
 What is typed into an open locked note is stored in no plain note, in whatever order the writes come. Whether an edit
 was typed into a plain note or into an open locked one is known as it is typed, by what the editor was given
-(`EditedNote`): by its turn a sync may have locked the note and the session's password opened it, or closed the copy. A
-refused edit of a plain note is shown on over the lock of this device or another once the note opened, and by then it is
-an open locked note that is typed into.
+(`EditedNote`): by its turn a sync may have locked the note and the session's password opened it, or closed the copy.
+One thing is known only by the edit's turn: a Lock press of this device's that has sealed the plain note since makes it
+an edit of that locked note (`EditRun.isSealedHere`), as the words that an input method still composed are asked for by
+the very landing of the lock (Order). They are sealed under the lock's key, and what else the row holds by then, a text
+the press sealed that the editor did not show or a lock that came from another device after this one's, goes to a locked
+copy by the rule above. Where the press found the note locked by another device already, it sealed no note that these
+words were typed into, and they go into a plain copy as any typed over that lock. A refused edit of a plain note is
+shown on over the lock of this device or another once the note opened, and by then it is an open locked note that is
+typed into.
 
 The editor shows the store's text once the list is read after the last edit (Order, above): a sync that replaces an
 open note's text (another device's edit) is followed by the editor, which shows the new text with the caret at its end;

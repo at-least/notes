@@ -5379,16 +5379,29 @@ struct AppModelTests {
     withExtendedLifetime(editor) {}
   }
 
+  enum RowAtThePress: CaseIterable {
+    case holdsWhatTheRefusedEditWasTypedOver
+    /// The editor went on showing the refused edit over it.
+    case holdsATextOfAnotherDevices
+  }
+
   /// The words are begun once the press has asked for them for its seal, so the landing that takes the editor away asks for
-  /// them. The run that the refused edit left is of the plain note until the lock has landed.
-  @Test
-  func wordsAskedForByTheLandingOfALockAreAnEditOfThePlainNoteTheyWereTypedInto() async throws {
+  /// them, and the editor was given a plain note.
+  @Test(arguments: RowAtThePress.allCases)
+  func wordsAskedForByTheLandingOfALockAreInTheLockedNote(_ row: RowAtThePress) async throws {
     defer { keychain.delete() }
     let model = try await launched()
     let id = try await noted(model, "A")
     try await refuseWrites()
     try await edit("Ab", into: id, of: model)
     try await allowWrites()
+    if row == .holdsATextOfAnotherDevices {
+      try await exec("UPDATE notes SET text = 'B' WHERE id = '\(id)'")
+      await model.syncNow()
+      await model.settled()
+      try #require(model.selectedNote?.text == "B")
+      try #require(model.detail?.text == "Ab")
+    }
     let editor = Composing()
     model.editor = editor
     var isPlain: Bool?
@@ -5403,9 +5416,44 @@ struct AppModelTests {
     }
     try await waitUntil("the press's end") { model.lockPress == nil }
     await model.settled()
-    #expect(isPlain == true, "the words were typed into the locked note")
-    #expect(try await sealedText(id) == "A")
-    #expect(copiedTexts(model) == ["Ab 注音"])
+    try #require(isPlain == true, "the words were not asked for by the landing")
+    #expect(try await sealedText(id) == "Ab 注音")
+    #expect(copiedTexts(model) == [], "the words are in a plain note")
+    #expect(
+      try await lockedCopyTexts() == (row == .holdsATextOfAnotherDevices ? ["B"] : []))
+    #expect(model.detail == .lockedLook(LockedLine()), "the lock did not stand")
+    #expect(model.noteStoreFailure == nil)
+    withExtendedLifetime(editor) {}
+  }
+
+  /// The words wait behind the read of the list that the lock's landing asks for, and a sync brings another device's lock
+  /// meanwhile.
+  @Test
+  func wordsAskedForByTheLandingOfALockStandInNoPlainNoteThoughAnotherLockCameMeanwhile()
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "A")
+    await model.syncNow()
+    let editor = Composing()
+    model.editor = editor
+    await listReads.close()
+    model.pressLock()
+    editor.words = { [unowned editor] in
+      editor.words = {
+        model.editTyped(id: id, in: model.editedNote, from: "A", to: "A 注音")
+      }
+    }
+    try await waitUntil("the read behind the lock") { await listReads.heldCount == 1 }
+    try #require(model.actsLeft == 2, "no edit waits behind the lock")
+    _ = try await replaceTheRow(of: id, with: "from elsewhere")
+    await listReads.open()
+    try await waitUntil("the press's end") { model.lockPress == nil }
+    await model.settled()
+    #expect(try await sealedText(id) == "A 注音")
+    #expect(copiedTexts(model) == [], "the words are in a plain note")
+    #expect(try await lockedCopyTexts() == ["from elsewhere"])
     withExtendedLifetime(editor) {}
   }
 

@@ -404,6 +404,9 @@ final class EditRun {
   /// The key that the text of an open locked note is sealed under. A run that began in a plain note has one once the editor
   /// shows a refused edit of it over the note that another device locked and the session opened.
   private(set) var key: LockedNoteKey?
+  /// Whether this device's Lock sealed the plain note that the run was typed into: what is typed in it from then on goes
+  /// into that locked note, though the editor was given a plain one.
+  private(set) var isSealedHere = false
   /// The edits whose write has not ended.
   private(set) var waiting = 0
 
@@ -444,9 +447,10 @@ final class EditRun {
   /// This device sealed what the note held, a text or a blob under another password. What was typed over another content
   /// than that is still typed over it, and is sealed under the new password all the same.
   func move(from content: Content, to lock: OpenLock) {
+    if case .text = content { isSealedHere = true }
     if held == content {
       (held, key) = (.locked(lock.blob), lock.key)
-    } else if key != nil {
+    } else if key != nil || isSealedHere {
       key = lock.key
     }
   }
@@ -1229,6 +1233,8 @@ struct Session: NotShown {
     showWritten([row])
     guard let blob = row.blob else { return }
     if case .locked(let old) = replaced { moveSeal(of: row.id, from: old, to: blob) }
+    // The last words of the note that a Lock press closed: it stays closed, whatever else its row held
+    if run.isSealedHere, openCopies[row.id] == nil { sealedHere[row.id] = blob }
     if openCopies[row.id] != nil {
       openCopies[row.id] = OpenCopy(lock: OpenLock(blob: blob, key: key), text: text, run: run)
     }
@@ -2595,6 +2601,8 @@ final class AppModel {
 
   private func saveEdit(id: String, to text: String, intoLock: Bool, in run: EditRun) async {
     let generation = routeGeneration
+    // By the turn and not as it was typed: the landing of a lock asks the editor for the last words itself
+    let intoLock = intoLock || run.isSealedHere
     let answer: EditAnswer
     do {
       defer { endEditToWrite(of: id) }
