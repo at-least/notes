@@ -12,7 +12,7 @@ import Testing
 struct LostAnswerAcceptanceTests {
   private let key = NotesCrypto.makeMasterKey()
   private let fake = FakeNotesAPI()
-  private let password = "lock password 12"
+  private let password: Password = "lock password 12"
 
   private func devices() async throws -> (phone: Device, mac: Device) {
     await fake.setKeyring(try makeKeyringData(key: key))

@@ -348,6 +348,7 @@
             "app/NotesCore/Sources",
             "app/NotesCore/Tests/NotesSyncTestSupport/ServerStandIn.swift",
             "app/NotesTests",
+            "app/NotesCore/Tests/NotesSyncTestSupport/ShownInTests.swift",
             "app/NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"
           ]
         },

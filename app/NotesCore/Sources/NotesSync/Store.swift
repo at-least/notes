@@ -1,6 +1,7 @@
 public import Foundation
 import NotesAPI
 public import NotesCrypto
+public import NotesLog
 import OneSQLite
 import os
 
@@ -780,7 +781,7 @@ public struct OpenLock: Equatable, Sendable {
 }
 
 /// The text an edit left, and what it was typed into.
-public enum TypedText: Sendable {
+public enum TypedText: Sendable, NotShown {
   case plain(String)
   /// Sealed under the key of `open`, the open copy as it is by now, where the row holds the blob it was opened from; else
   /// under the key of the note that it was typed into.
@@ -834,7 +835,7 @@ public enum UndoAnswer: Equatable, Sendable {
   case isThereAlready
 }
 
-public enum PlainNoteSeal: Equatable, Sendable {
+public enum PlainNoteSeal: Equatable, Sendable, NotShown {
   /// The row that the seal left: the note's, or, where another device had locked the note, whose row is `beside`, the row of
   /// the copy that holds what was typed into it here; `text` is what it sealed.
   case sealed(Note, text: String, beside: Note?)

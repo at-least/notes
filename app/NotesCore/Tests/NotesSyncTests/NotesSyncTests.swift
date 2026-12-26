@@ -11,7 +11,7 @@ import Testing
 
 private let key = NotesCrypto.makeMasterKey()
 private let serverID = "server-id"
-private let lockPassword = "lock password 12"
+private let lockPassword: Password = "lock password 12"
 
 private func sealed(_ text: String, id: String = serverID, under key: SymmetricKey = key) throws
   -> Data
@@ -1077,7 +1077,7 @@ extension SQLiteError {
   async throws
 {
   let (store, pulled) = try await storeWithAPulledRow(at: tempStoreURL("second-lock"))
-  func locked(on version: Int, from password: String) async throws {
+  func locked(on version: Int, from password: Password) async throws {
     let blob = try makeLockedNote("locked elsewhere", password: password).blob
     let read = try #require(try await store.storedNote(id: pulled.id))
     try await page(

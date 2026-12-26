@@ -139,8 +139,8 @@ app/
                         the app's entry nor the system's Keychain calls (SystemKeychain.swift)
   NotesMacTests/        unit tests of what the Mac's code alone does, run by `swift test` with no window on the screen
   UITests/              XCUITests, one source set shared by both platforms
-  NotesCore/            Swift package: NotesCrypto, NotesAPI, NotesSync (LocalStore and Sync stay in one
-                        target); no UI, and one dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests
+  NotesCore/            Swift package: NotesLog (what no log shows of a value), NotesCrypto, NotesAPI, NotesSync
+                        (LocalStore and Sync stay in one target); no UI, and one dependency, OneSQLite. Test targets: NotesSyncAcceptanceTests
                         (entry points only), NotesSyncTests, NotesCryptoTests, and NotesSyncTestSupport,
                         which holds the fake server (FakeNotesAPI). What either fake answers with is one value,
                         ServerStandIn, compiled into the test support and into both apps' Debug builds

@@ -1,3 +1,4 @@
+import NotesCrypto
 import SwiftUI
 
 /// A plain VStack, not Form: FormColumn says why.
@@ -38,8 +39,8 @@ struct ChangePasswordForm: View {
   /// The model closes the form when the change finishes: the sheet or the window goes, and these fields with it.
   private func changePassword() {
     guard inputIsValid, !isWorking else { return }
-    let current = currentPassword
-    let new = newPassword
+    let current = Password(currentPassword)
+    let new = Password(newPassword)
     Task { await model.changePassword(current: current, new: new) }
   }
 }

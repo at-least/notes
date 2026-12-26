@@ -1,3 +1,4 @@
+import NotesCrypto
 import SwiftUI
 
 /// The shape of every password form.
@@ -51,7 +52,7 @@ struct SetupView: View {
 
 struct CreatePasswordForm: View {
   let form: FormState
-  let create: (String) -> Void
+  let create: (Password) -> Void
   @State private var password = ""
 
   private var inputIsValid: Bool {
@@ -68,7 +69,7 @@ struct CreatePasswordForm: View {
 
   private func submit() {
     guard inputIsValid, !form.isWorking else { return }
-    create(password)
+    create(Password(password))
   }
 }
 

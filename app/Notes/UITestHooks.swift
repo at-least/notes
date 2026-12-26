@@ -1,4 +1,5 @@
 import Foundation
+import NotesCrypto
 
 #if DEBUG
   struct UITestHooks: Equatable, Sendable {
@@ -11,7 +12,7 @@ import Foundation
     /// for the test that gives the flag, which looks at that end, after the time a slow machine needs to see it stand.
     let undoOffer: Duration
     /// The password `UITestPasswordSetUp` sets up before this launch opens its store; nil sets none up.
-    let passwordToSetUp: String?
+    let passwordToSetUp: Password?
 
     var keychainServiceSuffix: String {
       "." + tempStoreDirectory.lastPathComponent
@@ -25,7 +26,7 @@ import Foundation
       }
       guard let directory = value(of: Self.tempStoreFlag) else { return nil }
       tempStoreDirectory = URL(fileURLWithPath: directory, isDirectory: true)
-      passwordToSetUp = value(of: Self.passwordSetUpFlag)
+      passwordToSetUp = value(of: Self.passwordSetUpFlag).map { Password($0) }
       undoOffer =
         arguments.contains(Self.undoOfferEndsFlag) ? .seconds(20) : .seconds(3_600)
     }

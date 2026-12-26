@@ -68,7 +68,7 @@ private struct HeldAtTheRecord: NotesAPI {
 /// Keychain item in memory.
 @MainActor
 struct NotesOnAMac {
-  static let password = "pw"
+  static let password: Password = "pw"
 
   let model: AppModel
   let api: FakeServerAPI
@@ -141,7 +141,7 @@ struct NotesOnAMac {
   func text(of id: String) async throws -> String? { try await store.note(id: id)?.text }
 
   /// The text in the locked note `id`, as the store has it.
-  func lockedText(of id: String, under password: String = password) async throws -> String {
+  func lockedText(of id: String, under password: Password = password) async throws -> String {
     let blob = try #require(try await store.note(id: id)?.blob, "the note is not locked")
     return try NotesCrypto.unlockLockedNote(blob, password: password).text
   }

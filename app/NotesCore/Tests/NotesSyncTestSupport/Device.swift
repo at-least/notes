@@ -1,7 +1,8 @@
 public import CryptoKit
 import Foundation
-import NotesCrypto
+public import NotesCrypto
 public import NotesSync
+import Testing
 
 /// One of the person's devices: its store and its sync, driven and read by the texts of its notes alone, so that a test
 /// written with it says nothing of versions or blobs.
@@ -40,7 +41,7 @@ public struct Device: Sendable {
     try await store.restore(deleted, timeZone: .gmt)
   }
 
-  public func writeLocked(_ text: String, under password: String, at now: Int) async throws
+  public func writeLocked(_ text: String, under password: Password, at now: Int) async throws
     -> String
   {
     let id = try await write(text, at: now)
@@ -48,7 +49,7 @@ public struct Device: Sendable {
     return id
   }
 
-  public func lock(_ id: String, under password: String, at now: Int) async throws {
+  public func lock(_ id: String, under password: Password, at now: Int) async throws {
     let sealed = try await store.sealPlainNote(id: id, now: now) { text in
       try makeLockedNote(text, password: password).blob
     }
@@ -59,7 +60,7 @@ public struct Device: Sendable {
 
   /// Seals every locked note that opens under `old` again under `new`, from the text this device holds, as a password
   /// change does.
-  public func changePassword(from old: String, to new: String) async throws {
+  public func changePassword(from old: Password, to new: Password) async throws {
     for note in try await store.notes() {
       guard let held = note.blob else { continue }
       let blob = try reseal(held, from: old, to: new)
@@ -72,7 +73,7 @@ public struct Device: Sendable {
     }
   }
 
-  public func editLocked(_ id: String, to text: String, under password: String, at now: Int)
+  public func editLocked(_ id: String, to text: String, under password: Password, at now: Int)
     async throws
   {
     guard let held = try await store.note(id: id)?.blob else {
@@ -86,13 +87,15 @@ public struct Device: Sendable {
   /// Throws where the sync ends on a problem.
   public func syncToIdle() async throws {
     let end = await sync.syncNow()
-    guard end == .idle else { throw DidNot("the sync ended as \(end) and not as idle") }
+    guard end == .idle else {
+      throw DidNot("the sync ended as \(String(describingForTest: end)) and not as idle")
+    }
   }
 
   /// The text of each living note, sorted: a conflict copy's as `copy: ` and the text it holds, without the line that
   /// names and dates it, and a locked note's as `locked: `, or `locked copy: ` where it is a conflict copy, and what it
   /// opens to under `password`.
-  public func texts(lockedUnder password: String? = nil) async throws -> [String] {
+  public func texts(lockedUnder password: Password? = nil) async throws -> [String] {
     try await store.notes().map { note in
       if let text = note.text {
         guard text.hasPrefix("Conflicted copy of "), let end = text.range(of: "\n\n") else {

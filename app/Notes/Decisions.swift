@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import NotesLog
 import NotesSync
 
 /// What the app decides from values alone: nothing is read, nothing is written.
@@ -10,7 +11,7 @@ enum Decisions {
     case relock
     case sheet
     /// The password as the press read it: the session can drop it before the seal's turn (`sealsUnder`).
-    case sealWithVerified(String)
+    case sealWithVerified(Password)
   }
 
   static func takesLockPress(canLock: Bool, seal: Seal?) -> Bool {
@@ -22,7 +23,7 @@ enum Decisions {
     }
   }
 
-  static func lockRoute(noteIsOpen: Bool, verifiedPassword: String?) -> LockRoute {
+  static func lockRoute(noteIsOpen: Bool, verifiedPassword: Password?) -> LockRoute {
     if noteIsOpen {
       return .relock
     }
@@ -134,7 +135,7 @@ enum Decisions {
 
   /// Only a keyring that refuses the typed password too calls it incorrect: one it could not check may be the
   /// account's, and its field keeps the typing.
-  static func typedOpenRefusal(keyring: KeyringCheck, typed: String) -> OpenEnd {
+  static func typedOpenRefusal(keyring: KeyringCheck, typed: Password) -> OpenEnd {
     switch keyring {
     case .opens:
       return .refused(adopting: typed)
@@ -258,7 +259,7 @@ enum Decisions {
   /// A note is locked under the session's password alone. Since the press, a password change can have given the session
   /// another one, and a check of the record or a change another device beat can have dropped the one the press began
   /// with. A typed one becomes the session's where it holds none.
-  static func sealsUnder(_ password: KeyPassword, held: String?) -> Bool {
+  static func sealsUnder(_ password: KeyPassword, held: Password?) -> Bool {
     switch password {
     case .session(let pressed): held == pressed
     case .typed(let typed): held == nil || held == typed
@@ -452,7 +453,7 @@ enum Decisions {
     noteIsLocked ? "lock.open" : "lock"
   }
 
-  struct RowLines: Equatable {
+  struct RowLines: Equatable, NotShown {
     let title: String
     let isLocked: Bool
     let date: String
@@ -508,10 +509,10 @@ enum Decisions {
 }
 
 enum KeyPassword: Equatable {
-  case typed(String)
-  case session(String)
+  case typed(Password)
+  case session(Password)
 
-  var text: String {
+  var value: Password {
     switch self {
     case .typed(let password), .session(let password):
       return password

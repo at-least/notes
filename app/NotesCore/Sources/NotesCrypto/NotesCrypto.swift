@@ -62,11 +62,12 @@ public enum NotesCrypto: Sendable {
   ///
   /// The accents are parted first: a letter that Foundation parts and does not put together again (three of Unicode 16, on
   /// macOS 27.3) would else have one key whole and another in its parts.
-  static func bytes(ofPassword password: String) -> Data {
-    Data(password.decomposedStringWithCanonicalMapping.precomposedStringWithCanonicalMapping.utf8)
+  static func bytes(ofPassword password: Password) -> Data {
+    Data(
+      password.text.decomposedStringWithCanonicalMapping.precomposedStringWithCanonicalMapping.utf8)
   }
 
-  static func deriveKey(password: String, salt: Data, iterations: Int) throws -> SymmetricKey {
+  static func deriveKey(password: Password, salt: Data, iterations: Int) throws -> SymmetricKey {
     guard (1...mostIterationsRead).contains(iterations), let rounds = UInt32(exactly: iterations)
     else {
       throw Error.unsupportedBlobFormat(
@@ -117,14 +118,14 @@ public enum NotesCrypto: Sendable {
   }
 
   static func seal(
-    _ secret: Data, password: String, salt: Data, iterations: Int, aad: Data
+    _ secret: Data, password: Password, salt: Data, iterations: Int, aad: Data
   ) throws -> Data {
     let wrappingKey = try deriveKey(password: password, salt: salt, iterations: iterations)
     return try seal(secret, key: wrappingKey, aad: aad)
   }
 
   static func open(
-    _ sealed: Data, password: String, salt: Data, iterations: Int, aad: Data
+    _ sealed: Data, password: Password, salt: Data, iterations: Int, aad: Data
   ) throws -> Data {
     let wrappingKey = try deriveKey(password: password, salt: salt, iterations: iterations)
     return try open(sealed, key: wrappingKey, aad: aad)

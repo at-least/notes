@@ -16,11 +16,11 @@ public func makeKeyringData(key: SymmetricKey) throws -> Data {
 }
 
 /// 100 iterations keep the suite off the default 600,000-round PBKDF2, about 70 ms a call on the mini (2026-12-10).
-public func makeKeyringData(key: SymmetricKey, password: String) throws -> Data {
+public func makeKeyringData(key: SymmetricKey, password: Password) throws -> Data {
   try cheapKeyring(masterKey: key, password: password)
 }
 
-public func makeLockedNote(_ text: String, password: String) throws -> (
+public func makeLockedNote(_ text: String, password: Password) throws -> (
   blob: LockedNote, key: LockedNoteKey
 ) {
   let key = try cheapLockedNoteKey(password: password)
@@ -28,7 +28,9 @@ public func makeLockedNote(_ text: String, password: String) throws -> (
 }
 
 /// The text of `locked` sealed anew under another password, as a password change does.
-public func reseal(_ locked: LockedNote, from old: String, to new: String) throws -> LockedNote {
+public func reseal(_ locked: LockedNote, from old: Password, to new: Password) throws
+  -> LockedNote
+{
   try NotesCrypto.sealLockedNote(
     NotesCrypto.unlockLockedNote(locked, password: old).text,
     key: cheapLockedNoteKey(password: new, toReseal: locked))

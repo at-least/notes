@@ -13,7 +13,7 @@ struct ExchangedServerAcceptanceTests {
   private let key = NotesCrypto.makeMasterKey()
   private let otherKey = NotesCrypto.makeMasterKey()
   private let fake = FakeNotesAPI()
-  private let password = "lock password 12"
+  private let password: Password = "lock password 12"
 
   /// Between which two requests of the sync it happens.
   enum Moment: CaseIterable {
