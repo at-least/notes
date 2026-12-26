@@ -15,6 +15,8 @@ struct LaterLockAcceptanceTests {
   private let password: Password = "lock password 12"
   private let later = LockedNote(bytes: Data([0x05] + (0..<200).map { UInt8($0) }))
 
+  private let anotherLater = LockedNote(bytes: Data([0x05] + (0..<200).map { UInt8(255 - $0) }))
+
   private func device() async throws -> Device {
     await fake.setKeyring(try makeKeyringData(key: key))
     return try await Device(fake: fake, key: key)
@@ -158,5 +160,73 @@ struct LaterLockAcceptanceTests {
       throw DidNot("the sync took a lock of no bytes")
     }
     #expect(sentence.contains("couldn't be decrypted"))
+  }
+
+  enum WaitingHere: CaseIterable {
+    case afterAnUndoneDelete
+    case asTheServerLostIt
+  }
+
+  enum MetOnTheServer: CaseIterable {
+    case aText, aLockOfAKnownForm, anotherLockOfALaterForm
+  }
+
+  /// A known content that it meets goes into a copy and it goes back on the server, as any lock that waits here. Of two that
+  /// this build cannot read the server's stands.
+  @Test(arguments: WaitingHere.allCases, MetOnTheServer.allCases)
+  func oneThatWaitsHereAndMeetsAnotherContentLosesNeither(
+    _ waiting: WaitingHere, met: MetOnTheServer
+  ) async throws {
+    let device = try await device()
+    let copy = await fake.copy()
+    let id = testID()
+    try await fake.saveElsewhere(id: id, lock: later, key: key)
+    try await device.syncToIdle()
+    switch waiting {
+    case .afterAnUndoneDelete: try await device.undo(try await device.delete(id, at: 5))
+    case .asTheServerLostIt:
+      await fake.restore(copy)
+      // Its walk finds the note lost, and nothing goes up before the other device's save
+      await fake.beforePut(1) { [fake, key] in await self.save(met, over: id, on: fake, key: key) }
+    }
+    if waiting == .afterAnUndoneDelete { await save(met, over: id, on: fake, key: key) }
+    try await device.syncToIdle()
+    try await device.syncToIdle()
+
+    let others = try await device.store.notes().filter { $0.id != id }
+    let other = try #require(others.first, "one of the two is gone")
+    #expect(others.count == 1)
+    let stands = met == .anotherLockOfALaterForm ? anotherLater : later
+    #expect(try await device.store.note(id: id)?.blob == stands)
+    #expect(try await fake.lock(id: id, key: key) == stands)
+    switch met {
+    case .aText: #expect(other.text?.hasSuffix("\n\ntheirs") == true)
+    case .aLockOfAKnownForm:
+      let blob = try #require(other.blob)
+      #expect(blob.isConflictCopy)
+      #expect(try NotesCrypto.unlockLockedNote(blob, password: password).text == "theirs")
+    case .anotherLockOfALaterForm: #expect(other.blob == later)
+    }
+    #expect(await fake.row(id: other.id) != nil, "the copy did not go up")
+    #expect(try await device.store.notes().allSatisfy { !$0.isWaiting })
+  }
+
+  private func save(
+    _ met: MetOnTheServer, over id: String, on fake: FakeNotesAPI, key: SymmetricKey
+  ) async {
+    do {
+      switch met {
+      case .aText:
+        await fake.saveElsewhere(
+          id: id, blob: try NotesCrypto.encryptNote("theirs", id: id, key: key))
+      case .aLockOfAKnownForm:
+        try await fake.saveElsewhere(
+          id: id, lock: try makeLockedNote("theirs", password: password).blob, key: key)
+      case .anotherLockOfALaterForm:
+        try await fake.saveElsewhere(id: id, lock: anotherLater, key: key)
+      }
+    } catch {
+      Issue.record("the other device's save was not made: \(error)")
+    }
   }
 }
