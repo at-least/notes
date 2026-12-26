@@ -12,9 +12,9 @@
         },
         {
           "check": "server-acceptance-over-http",
-          "why": "Support.swift, the harness, makes the store the server serves",
+          "why": "Support.swift, the harness, makes the store the server serves. withStore(onANewDatabaseAt: stands in a test too: it gives a new store to a server that the test starts by itself, for how that start or its stop ends, and the test asks the store nothing",
           "refuse-lines": {
-            "pattern": "@testable|Store\\(path:|store\\.(putNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneSQLite",
+            "pattern": "@testable|\\bwithStore\\((?!onANewDatabaseAt:)|store\\.(putNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneSQLite",
             "among": ["server/Tests/AcceptanceTests"],
             "except": ["server/Tests/AcceptanceTests/Support.swift"]
           },
