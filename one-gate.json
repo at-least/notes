@@ -69,12 +69,12 @@
         },
         {
           "check": "acts-in-order",
-          "why": "a Task of a view's own reaches the store in no set order, and a delete asked for by itself loses the words the editor still composes (PLAN.md, Order)",
+          "why": "an act that a view starts by itself reaches the store in no set order (PLAN.md, Order). openNewNote is the one act that the model leaves to its caller to give to act: an edit and a delete go through editTyped and pressDelete, which do so themselves",
           "refuse-lines": {
-            "pattern": "Task \\{ await model\\.openNewNote\\(|model\\.delete\\(",
+            "pattern": "^(?!.*\\bmodel\\.act \\{.*\\bopenNewNote\\().*\\bmodel\\.openNewNote\\(",
             "among": ["app/Notes"]
           },
-          "fix": "a view starts a Task for an act: write model.act { await model.… }, model.editTyped for an edit, or model.pressDelete for a delete"
+          "fix": "a new note is opened outside the model's order of acts: write, on one line, model.act { await model.openNewNote() }"
         },
         {
           "check": "launch-arguments-at-entry",
