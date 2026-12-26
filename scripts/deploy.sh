@@ -3,7 +3,8 @@
 #
 # Runs on boss: installs the release binary that the gate built and tested on the worker for HEAD's commit, restarts the
 # unit, and asks the server whether it is that commit's. It builds nothing: scripts/fetch-release.sh brings the file, and
-# refuses where there is none to bring.
+# refuses where there is none to bring. It ends no server that alone may have the last saves: where the files of the one that
+# runs are not at their paths any more, or that cannot be seen, it stops before it installs anything.
 #
 # However it ends, but by a SIGKILL, it leaves a row in deploys.tsv: the time in UTC, the commit or "unknown", the step it
 # had reached, its exit status, and whether the commit's file was in place by then: "in place", "not in place", or "not
@@ -12,6 +13,8 @@ set -eu
 
 installed="$HOME/.local/bin/notes"
 records="$HOME/.local/state/notes/deploys.tsv"
+# The path that the program opens (Words.swift), which a test compares
+database=/srv/db/notes/notes.db
 began=$(date +%s)
 step=none
 revision=""
@@ -84,6 +87,35 @@ folder=$(mktemp -d)
 begin take "the file that the gate built and tested on $1 for $revision"
 file="$folder/notes"
 scripts/fetch-release.sh "$1" "$folder"
+
+# SQLite keeps the last saves in the -wal, and a file that was deleted or moved under the server is gone, or left out, with its
+# end. A file is told by the numbers of its disk and its own: /proc names a moved one by its new path
+not_to_be_ended() {
+  echo "deploy: $1. Nothing was installed, and the server was left as it is. It alone may have the last saves: do not stop, restart or end it, and move nothing, before the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database are taken" >&2
+  exit 1
+}
+
+begin look "whether the server that runs has the files of $database open still"
+server=$(systemctl show --property MainPID --value notes) ||
+  not_to_be_ended "whether the unit notes runs a server cannot be told, as systemctl show failed"
+case $server in
+  0) echo "deploy: the unit notes runs no server, so there is none to look at" ;;
+  '' | *[!0-9]*) not_to_be_ended "whether the unit notes runs a server cannot be told, as systemctl show gave \"$server\" for its process" ;;
+  *)
+    # A connection of the server's can close between the list and the look: stat then says so of that one, and gives the rest
+    open=$(stat -L -c '%d:%i' "/proc/$server/fd/"*) || :
+    [ -n "$open" ] || not_to_be_ended "which files the server, process $server, has open cannot be seen"
+    for path in "$database" "$database-wal" "$database-shm"; do
+      there=$(stat -L -c '%d:%i' "$path") ||
+        not_to_be_ended "$path cannot be looked at, or is not there, as stat says above, and the server, process $server, is to have it open"
+      printf '%s\n' "$open" | grep -qxF "$there" ||
+        not_to_be_ended "the file at $path is not one that the server, process $server, has open"
+    done
+    bytes=$(stat -L -c '%s' "$database") || not_to_be_ended "the size of $database cannot be told"
+    [ "$bytes" != 0 ] || not_to_be_ended "the file at $database is empty"
+    echo "deploy: the server, process $server, has the three files at their paths open, the database of $bytes bytes"
+    ;;
+esac
 
 begin install "$installed"
 # Under another name first: a rename puts it in place whole or not at all. Where it comes to none, the end takes it away

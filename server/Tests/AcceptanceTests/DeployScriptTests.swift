@@ -1,5 +1,6 @@
 import Deployment
 import Foundation
+import NotesStore
 import ServerTestSupport
 import Testing
 
@@ -107,11 +108,14 @@ extension ServerAcceptance {
           step: "install", status: 1, place: "not in place", says: "Input/output error"),
         DeployEnd(
           testDescription: "the restart fails",
-          standIns: ["systemctl": "echo 'Unit notes.service not found.' >&2; exit 5"],
+          standIns: [
+            "systemctl":
+              "[ \"$1\" = show ] && echo 0 || { echo 'Unit notes.service not found.' >&2; exit 5; }"
+          ],
           step: "restart", status: 5, place: "in place", says: "Unit notes.service not found."),
         DeployEnd(
           testDescription: "a signal comes in the restart",
-          standIns: ["systemctl": "kill -TERM $PPID"],
+          standIns: ["systemctl": "[ \"$1\" = show ] && echo 0 || kill -TERM $PPID"],
           step: "restart", status: 143, place: "in place",
           says: "deploy: failed at the step restart with status 143 "),
         DeployEnd(
@@ -141,7 +145,8 @@ extension ServerAcceptance {
       let steps = lines.compactMap { $0.firstMatch(of: #/^deploy: ([a-z]+): /#)?.1 }
       #expect(steps.last == end.step[...], "\(said)")
       #expect(
-        Array(["prepare", "take", "install", "restart", "health", "commit"].prefix(steps.count))
+        Array(
+          ["prepare", "take", "look", "install", "restart", "health", "commit"].prefix(steps.count))
           == steps, "\(said)")
       #expect(said.contains(end.says.replacing("COMMIT", with: commit)), "\(said)")
       #expect(!said.contains(" was asked for "), "\(said)")
@@ -155,6 +160,97 @@ extension ServerAcceptance {
         deploy.row == [
           end.isCommitKnown ? commit : "unknown", end.step, "\(end.status)", end.place,
         ])
+    }
+
+    /// What a deploy meets where the unit runs a server, and what it says of it. What is not `isAllWell` ends it before it installs
+    /// anything, and the server runs on.
+    enum MetByADeploy: CaseIterable {
+      case allIsWell, fileMoved, fileDeleted, fileReplaced, fileEmptied, logDeleted, logReplaced
+      case sharedMemoryDeleted, systemctlFails, noNumber, aProcessThatCannotBeSeen
+
+      var lost: LostUnderTheServer? {
+        switch self {
+        case .fileMoved: .fileMoved
+        case .fileDeleted: .fileDeleted
+        case .fileReplaced: .fileReplaced
+        case .fileEmptied: .fileEmptied
+        case .logDeleted: .logDeleted
+        case .logReplaced: .logReplaced
+        case .sharedMemoryDeleted: .sharedMemoryDeleted
+        case .allIsWell, .systemctlFails, .noNumber, .aProcessThatCannotBeSeen: nil
+        }
+      }
+
+      func says(of path: String) -> String {
+        switch self {
+        case .allIsWell: "has the three files at their paths open, the database of "
+        case .fileMoved, .fileDeleted: "deploy: \(path) cannot be looked at, or is not there, "
+        case .fileReplaced: "deploy: the file at \(path) is not one that the server, process "
+        case .fileEmptied: "deploy: the file at \(path) is empty"
+        case .logDeleted: "deploy: \(path)-wal cannot be looked at, or is not there, "
+        case .logReplaced: "deploy: the file at \(path)-wal is not one that the server, process "
+        case .sharedMemoryDeleted: "deploy: \(path)-shm cannot be looked at, or is not there, "
+        case .systemctlFails: "cannot be told, as systemctl show failed"
+        case .noNumber: "cannot be told, as systemctl show gave \"\" for its process"
+        case .aProcessThatCannotBeSeen: " has open cannot be seen"
+        }
+      }
+
+      /// What stands in for `systemctl show`, where the server's process is `process`.
+      func shown(_ process: Int32) -> String {
+        switch self {
+        case .systemctlFails: "echo 'Failed to connect to bus' >&2; exit 1"
+        case .noNumber: "echo"
+        // Past the most that Linux gives a process, 2^22
+        case .aProcessThatCannotBeSeen: "echo 4194305"
+        default: "echo \(process)"
+        }
+      }
+    }
+
+    /// A restart ends the server, and with it all that is in a file which is not at its path any more. The server is a real one,
+    /// whose files are looked at as the system has them; that of `stat` has the deployed database's path be this one's.
+    @Test(arguments: MetByADeploy.allCases)
+    func aDeployEndsNoServerThatAloneMayHaveTheLastSaves(met: MetByADeploy) async throws {
+      let deployed = try #require(Words([])).database
+      try await withTemporaryFolder { folder in
+        let path = folder.appendingPathComponent("notes.db").path
+        try await makeNewDatabase(at: path, log: silentLog)
+        var process: Int32 = 0
+        try await ServerProgram.run(database: path, started: { process = $0 }) { program in
+          _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
+          try met.lost?.happens(toTheDatabaseAt: path)
+          let deploy = try await deployOfStandIns(
+            [self.path(ofScript: "deploy.sh"), worker],
+            standIns: [
+              "systemctl": "[ \"$1\" = restart ] || { \(met.shown(process)); }",
+              "stat": """
+              for word in "$@"; do
+                shift
+                case $word in \(deployed)*) word="\(path)${word#\(deployed)}" ;; esac
+                set -- "$@" "$word"
+              done
+              exec /usr/bin/stat "$@"
+              """,
+            ])
+          let said = deploy.ended.output
+          #expect(said.contains(met.says(of: deployed)), "\(said)")
+          #expect(!said.contains(" was asked for "), "\(said)")
+          guard met != .allIsWell else {
+            #expect(deploy.ended.status == 0, "\(said)")
+            #expect(deploy.installed == "new")
+            return
+          }
+          #expect(
+            said.contains(
+              "do not stop, restart or end it, and move nothing, before the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database are taken"
+            ), "\(said)")
+          #expect(deploy.ended.status == 1, "\(said)")
+          #expect(deploy.row == [commit, "look", "1", "not in place"])
+          #expect(deploy.installed == "old")
+          #expect(deploy.programs == ["notes"])
+        }
+      }
     }
 
     /// As where the connection it was started over is lost, or its output is piped into a program that has read enough. The
@@ -322,7 +418,8 @@ extension ServerAcceptance {
       switch program {
       case "git": return [["rev-parse", "HEAD"], ["status", "--porcelain"]]
       case "sudo": return [["systemctl", "restart", "notes"]]
-      case "systemctl": return [["restart", "notes"]]
+      case "systemctl":
+        return [["restart", "notes"], ["show", "--property", "MainPID", "--value", "notes"]]
       case "curl":
         let port = try #require(Words([])).port
         return [
@@ -363,7 +460,7 @@ extension ServerAcceptance {
         "case \"$(printf '<%s>\\n' \"$@\")\" in \(patterns.joined(separator: "|"))) ;; *) echo \"\(program) was asked for $*\" >&2; exit 64 ;; esac"
       guard program == "systemctl" else { return ofWords }
       return ofWords
-        + "\n[ -n \"${STARTED_BY_SUDO-}\" ] || { echo 'systemctl was asked for with no sudo' >&2; exit 64; }"
+        + "\n[ \"$1\" = show ] || [ -n \"${STARTED_BY_SUDO-}\" ] || { echo 'systemctl was asked for with no sudo' >&2; exit 64; }"
     }
 
     /// How a deploy with stand-ins ended, and what it left.
@@ -420,7 +517,9 @@ extension ServerAcceptance {
           "rsync": "cp \"${2#*:}\" \"$3\"",
           "ssh": "echo \"ssh was asked for $*\" >&2; exit 64",
           "sudo": "STARTED_BY_SUDO=yes exec \"$@\"",
-          "systemctl": ":",
+          // The unit runs no server, so there is no process whose files are looked at
+          "systemctl": "[ \"$1\" != show ] || echo 0",
+          "stat": "echo \"stat was asked for $*\" >&2; exit 64",
           "curl": "echo ok",
           "journalctl": "echo 'epoch 9f listening on 127.0.0.1:8790, built from \(commit)'",
           "sleep": ":",

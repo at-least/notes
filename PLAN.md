@@ -1262,7 +1262,10 @@ and a change whose tree is recorded is merged on that record.
    7. Gate: from the mini, `curl -fsS https://notes.example.com/healthz`, with the real host in its place, prints `ok`, and
       `systemctl is-active notes` on boss prints `active`.
 
-   A later deploy is steps 4 and 6 alone. A start whose database is refused says why and ends (Schema). Its line is read
+   A later deploy is steps 4 and 6 alone. `scripts/deploy.sh` ends no server that alone may have the last saves: before it
+   installs anything it looks whether the three files at the database's path are the ones that the server's process has open,
+   and whether the database has bytes, and where one is not, or it cannot tell, it changes nothing and says which steps come
+   first. A start whose database is refused says why and ends (Schema). Its line is read
    whole, and the steps it links to are taken in their order before anything is started again, ended or moved;
    `make-new-database` is no way out of that: it is run only where no database of notes was ever at the path, or where the
    steps linked, taken to their end, say to make a new, empty one.
