@@ -291,8 +291,8 @@ public final class Store: Sendable {
     """
     CREATE TABLE keyring (
       id      INTEGER PRIMARY KEY CHECK (id = 1),
-      version INTEGER NOT NULL,
-      blob    BLOB NOT NULL
+      version INTEGER NOT NULL CHECK (version >= 1),
+      blob    BLOB NOT NULL CHECK (length(blob) > 0)
     ) STRICT
     """,
     "PRAGMA user_version = \(literal: form)",

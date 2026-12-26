@@ -247,8 +247,8 @@ CREATE TABLE revisions (                -- append-only; write-only in v1, read b
 ) STRICT;
 CREATE TABLE keyring (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
-  version    INTEGER NOT NULL,
-  blob       BLOB NOT NULL
+  version    INTEGER NOT NULL CHECK (version >= 1),
+  blob       BLOB NOT NULL CHECK (length(blob) > 0)
 ) STRICT;
 ```
 
