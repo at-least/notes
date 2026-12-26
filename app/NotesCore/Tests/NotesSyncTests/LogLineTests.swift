@@ -61,6 +61,40 @@ import Testing
     #expect(NeverShown.shown(of: line) == [])
   }
 
+  /// An error of this app's, whose payload is a text from elsewhere.
+  private struct Found: ErrorForTheLog {
+    let found: String
+    var lineInTheLog: LogLine { "found \(lengthOf: found)" }
+  }
+
+  @Test func anErrorForTheLogIsInALineByTheLineThatItGives() {
+    let found = Found(found: NeverShown.text)
+    #expect(NeverShown.shown(of: found) != [])
+    #expect(("it failed: \(found)" as LogLine).text == "it failed: found a text of 8 bytes")
+  }
+
+  /// Each of this app's errors that carries a text, by what a line quotes of a text of no known form.
+  @Test func anErrorOfThisAppsQuotesNoTextOfAnotherFormThanItIsToHave() throws {
+    let text = NeverShown.text
+    let errors: [any Error] = [
+      NoteIDNotLowercase(id: text), LocalStoreError.pageWriteFoundNoNote(id: text),
+      LocalStoreError.damagedColumn(.sent, id: text, length: 1),
+      SyncEnd.undecryptable(id: text, versions: .none, editedAt: 1),
+      RuledOutAnswer.rowOfAnotherNote(asked: text, named: text),
+      RuledOutAnswer.pageNamingANoteTwice(note: text),
+      RuledOutAnswer.rowCoveredByTheBaseOfAWaitingNote(note: text, base: .none, row: .none),
+    ]
+    for error in errors {
+      #expect(NeverShown.shown(of: error) != [])
+      #expect(NeverShown.shown(of: "\(error)" as LogLine) == [])
+    }
+  }
+
+  @Test func theRefusalOfAnIDInCapitalsShowsIt() {
+    let id = Self.id.uppercased()
+    #expect(("\(NoteIDNotLowercase(id: id))" as LogLine).text.contains(id))
+  }
+
   /// `EncodingError` quotes the value that it could not write, `DecodingError` what it read.
   @Test func anErrorOfTheCodersIsInALineWithoutItsWords() throws {
     let unwritten = #expect(throws: EncodingError.self) {
@@ -88,6 +122,60 @@ import Testing
     #expect(line.text.contains("INSERT INTO one"), "\(line)")
     #expect(NeverShown.shown(of: line) == [])
     await database.close()
+  }
+
+  /// The read's error has the value itself in its payload.
+  @Test(.temporaryFolder) func aFailedReadOfAColumnIsInALineWithItsNameAndNoValue() async throws {
+    let database = try SQLiteDatabase(path: tempStoreURL("columns").path, file: .madeIfMissing)
+    try await database.write { tx in
+      try tx.execute("CREATE TABLE one (text TEXT, blob BLOB)")
+      try tx.execute("INSERT INTO one VALUES (\(NeverShown.text), \(NeverShown.bytes))")
+    }
+    let ofTheText = await #expect(throws: SQLiteError.self) {
+      try await database.read { tx in
+        let _: Int? = try tx.row("SELECT text, blob FROM one")?["text"]
+      }
+    }
+    let ofTheBlob = await #expect(throws: SQLiteError.self) {
+      try await database.read { tx in
+        let _: String? = try tx.row("SELECT text, blob FROM one")?["blob"]
+      }
+    }
+    await database.close()
+    for (error, column) in [(ofTheText, "text"), (ofTheBlob, "blob")] {
+      let error = try #require(error)
+      guard case .mismatch(_, _, _, let found) = error else {
+        Issue.record("the read of the column \(column) ended as \(error)")
+        continue
+      }
+      #expect(NeverShown.shown(of: found) != [])
+      let line: LogLine = "\(error)"
+      #expect(line.text.contains("column `\(column)`"), "\(line)")
+      #expect(NeverShown.shown(of: line) == [])
+    }
+  }
+
+  /// Whether a line may quote the texts of the case, which are SQL, names of the schema, paths and SQLite's own words. A
+  /// case that a later version of the package adds does not compile here, and is looked at then.
+  private func isLookedAt(_ error: SQLiteError) -> Bool {
+    switch error {
+    case .busy, .constraint, .failed, .noStatement, .severalStatements, .transactionControl,
+      .connectionSetting, .nulInSQL, .notANumber, .handParameter, .valueNotAParameter,
+      .valueOrdersNothing, .wrongCall, .writeInRead, .severalRows, .notOneColumn, .nothingInserted,
+      .notAnInsert, .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .mismatch,
+      .dateOutOfRange, .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations,
+      .noFile, .fileExists, .cannotOpen:
+      true
+    }
+  }
+
+  @Test func everyErrorOfTheDatabaseIsInALineWithNoValueOfARow() {
+    // Of all the cases this one alone has a value that a row held
+    for value in [SQLiteValue.text(NeverShown.text), .blob(NeverShown.bytes)] {
+      let error = SQLiteError.mismatch(column: "a", sql: "SELECT a", wanted: "Int", found: value)
+      #expect(isLookedAt(error))
+      #expect(NeverShown.shown(of: "\(error)" as LogLine) == [])
+    }
   }
 
   @Test func aValueWhoseTypeAloneIsAskedForIsNotInTheLine() {

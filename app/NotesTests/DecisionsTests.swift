@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import NotesLog
 import NotesSync
 import Security
 import Testing
@@ -294,12 +295,15 @@ struct DecisionsTests {
         == .init(password: .keep, locked: LockedState(failure: sentence, isRelocked: true)))
   }
 
-  @Test func anOpenThatOpenedDropsTheLockedStateAndOneThatFoundNoRowLeavesItAsItStood() {
+  @Test
+  func anOpenThatOpenedDropsTheLockedStateAndOneThatFoundNoRowOrThisDevicesLockLeavesItAsItStood() {
     let standing = LockedState(failure: nil, asksForPassword: true)
     #expect(
       Decisions.openOutcome(.opened, standing: standing) == .init(password: .keep, locked: nil))
-    #expect(
-      Decisions.openOutcome(.gone, standing: standing) == .init(password: .keep, locked: standing))
+    for end in [OpenEnd.gone, .lockedHere] {
+      #expect(
+        Decisions.openOutcome(end, standing: standing) == .init(password: .keep, locked: standing))
+    }
   }
 
   @Test
@@ -343,6 +347,21 @@ struct DecisionsTests {
     check: Decisions.KeyringCheck, end: OpenEnd
   ) {
     #expect(Decisions.typedOpenRefusal(keyring: check, typed: "typed") == end)
+  }
+
+  /// The line that says how an open ended has nothing else that tells one cause from another.
+  @Test func eachEndOfARefusedOpenHasANameOfItsOwnInTheLog() {
+    let checks: [Decisions.KeyringCheck] = [
+      .opens, .refuses, .unusable, .unreachable, .otherForm, .unknown,
+    ]
+    let names = checks.map {
+      Decisions.typedOpenRefusal(keyring: $0, typed: "typed").nameInTheLog.description
+    }
+    #expect(Set(names).count == checks.count, "\(names)")
+    let unnamed = OpenEnd.unconfirmed(.tryAgain).nameInTheLog.description
+    #expect(!names.contains(unnamed), "\(names)")
+    #expect(!names.contains("unconfirmed"), "\(names)")
+    #expect(unnamed.contains("no name in the log"))
   }
 
   @Test func aChangeEndsOnAReadOfTheRecordThatFailed() {
@@ -473,7 +492,7 @@ struct DecisionsTests {
       .lockedElsewhereFirst, .couldNotChangePassword,
       .couldNotSetUp, .keyringUnusable, .unlockNoteUnreadable, .changeNotFinished,
       .unlockKeychainUnreadable, .unlockPasswordPrompt, .couldNotUnlock,
-      .changedLeftNotes(updatedAt: [1], now: 2, locale: english, calendar: utc),
+      .changedLeftNotes(LeftNotes(ofAKnownForm: [1]), now: 2, locale: english, calendar: utc),
     ] {
       #expect(!kept.clearsTypedPassword)
     }
@@ -492,11 +511,15 @@ struct DecisionsTests {
   @Test func theLeftNotesSentenceNamesOneRowByTheDateItsRowShows() {
     let edited = 1_700_000_000_000
     #expect(
-      Message.changedLeftNotes(updatedAt: [edited], now: now, locale: english, calendar: utc).text
+      Message.changedLeftNotes(
+        LeftNotes(ofAKnownForm: [edited]), now: now, locale: english, calendar: utc
+      ).text
         == "Notes changed the password. One locked note still has the password it was locked with: the one last "
         + "edited 2 months ago. To move it to the new password, open it with that password.")
     #expect(
-      Message.changedLeftNotes(updatedAt: [edited], now: now, locale: german, calendar: utc).text
+      Message.changedLeftNotes(
+        LeftNotes(ofAKnownForm: [edited]), now: now, locale: german, calendar: utc
+      ).text
         == "Notes changed the password. One locked note still has the password it was locked with: the one last "
         + "edited vor 2 Monaten. To move it to the new password, open it with that password.")
   }
@@ -505,11 +528,41 @@ struct DecisionsTests {
     let older = 1_700_000_000_000
     let newer = older + 86_400_000 * 40
     #expect(
-      Message.changedLeftNotes(updatedAt: [newer, older], now: now, locale: english, calendar: utc)
-        .text
+      Message.changedLeftNotes(
+        LeftNotes(ofAKnownForm: [newer, older]), now: now, locale: english, calendar: utc
+      )
+      .text
         == "Notes changed the password. 2 locked notes still have the password they were locked with: the ones "
         + "last edited 2 months ago, 2 weeks ago. To move them to the new password, open each with that "
         + "password.")
+  }
+
+  private static let older = 1_700_000_000_000
+  private static let newer = older + 86_400_000 * 40
+
+  @Test(arguments: [
+    (
+      LeftNotes(ofALaterForm: [older]),
+      "Notes changed the password. One locked note was locked by a newer version of Notes and still has the password it was locked with: the one last edited 2 months ago. Update Notes on this device to open it."
+    ),
+    (
+      LeftNotes(ofALaterForm: [newer, older]),
+      "Notes changed the password. 2 locked notes were locked by a newer version of Notes and still have the password they were locked with: the ones last edited 2 months ago, 2 weeks ago. Update Notes on this device to open them."
+    ),
+    (
+      LeftNotes(ofAKnownForm: [newer], ofALaterForm: [older]),
+      "Notes changed the password. One locked note still has the password it was locked with: the one last edited 2 weeks ago. To move it to the new password, open it with that password. One locked note was locked by a newer version of Notes and still has the password it was locked with: the one last edited 2 months ago. Update Notes on this device to open it."
+    ),
+    (
+      LeftNotes(ofAKnownForm: [newer, older], ofALaterForm: [newer, older]),
+      "Notes changed the password. 2 locked notes still have the password they were locked with: the ones last edited 2 months ago, 2 weeks ago. To move them to the new password, open each with that password. 2 locked notes were locked by a newer version of Notes and still have the password they were locked with: the ones last edited 2 months ago, 2 weeks ago. Update Notes on this device to open them."
+    ),
+  ])
+  func theLeftNotesSentenceTellsThoseThatOnlyANewerNotesOpensByThemselves(
+    left: LeftNotes, sentence: String
+  ) {
+    #expect(
+      Message.changedLeftNotes(left, now: now, locale: english, calendar: utc).text == sentence)
   }
 
   @Test(arguments: [
@@ -536,8 +589,8 @@ struct DecisionsTests {
     (false, nil, .failed("stopped"), nil, true, [7], false, .sync("stopped", needsAction: true)),
     (false, nil, .retrying("later"), nil, false, [7], false, .sync("later", needsAction: false)),
     (false, nil, .idle, nil, true, [7], true, .changeNotFinished),
-    (false, nil, .idle, nil, false, [7], true, .leftNotes(updatedAt: [7])),
-    (false, nil, .idle, nil, false, [7], false, .leftNotes(updatedAt: [7])),
+    (false, nil, .idle, nil, false, [7], true, .leftNotes(LeftNotes(ofAKnownForm: [7]))),
+    (false, nil, .idle, nil, false, [7], false, .leftNotes(LeftNotes(ofAKnownForm: [7]))),
     (false, nil, .idle, nil, false, [], true, .undoOffer),
     (true, nil, .failed("stopped"), .couldNotDelete, true, [7], true, .changedBeforeDelete),
     (true, .failed(.noConnection), .idle, nil, false, [], false, .changedBeforeDelete),
@@ -558,7 +611,7 @@ struct DecisionsTests {
       .sync("later", needsAction: false)
     ),
     (false, .finished, .idle, nil, true, [], false, .changeNotFinished),
-    (false, .finished, .idle, nil, false, [7], false, .leftNotes(updatedAt: [7])),
+    (false, .finished, .idle, nil, false, [7], false, .leftNotes(LeftNotes(ofAKnownForm: [7]))),
     (false, .finished, .idle, nil, false, [], true, .passwordChanged),
   ])
   func
@@ -574,7 +627,7 @@ struct DecisionsTests {
         isChangedBeforeDelete: changed, unseenChangeEnd: unseen, status: status,
         listFailure: refusal,
         changeNotFinished: keptCommit,
-        leftNotesUpdatedAt: left,
+        leftNotes: LeftNotes(ofAKnownForm: left),
         isUndoOffered: offered) == expected)
   }
 
@@ -586,7 +639,8 @@ struct DecisionsTests {
     #expect(AttentionLine.changeFailed(.wrongPassword).isError)
     #expect(!AttentionLine.passwordChanged.isError)
     #expect(AttentionLine.storeFailure(.couldNotRead).isError)
-    #expect(AttentionLine.leftNotes(updatedAt: [7]).isError)
+    #expect(AttentionLine.leftNotes(LeftNotes(ofAKnownForm: [7])).isError)
+    #expect(AttentionLine.leftNotes(LeftNotes(ofALaterForm: [7])).isError)
     #expect(!AttentionLine.sync("later", needsAction: false).isError)
     #expect(
       !AttentionLine.changeNotFinished.isError, "a kept commit lands with no action of the user's")

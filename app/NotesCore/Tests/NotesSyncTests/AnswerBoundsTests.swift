@@ -1,4 +1,5 @@
 import Foundation
+import NotesLog
 import NotesSyncTestSupport
 import OneSQLite
 import Testing
@@ -12,18 +13,21 @@ func aBodyOverTheMostIsRefusedAsItComesAndItsReadingIsStopped() async throws {
   let most = URLSessionNotesAPI.mostBytesOfAnAnswer
   let piece = Data(repeating: UInt8(ascii: " "), count: 1 << 16)
   let server = try LocalServer(pieces: Array(repeating: piece, count: 3 * most / piece.count))
+  defer { await server.end() }
   let api = URLSessionNotesAPI(baseURL: try await server.start())
 
   let error = await #expect(throws: NotesAPIError.self) { try await api.changes(since: 0) }
 
   guard case .refusedAnswer(.tooLarge(let bound, let came)) = error else {
-    Issue.record("the answer ended as \(String(describing: error))")
+    Issue.record(
+      "changes(since: 0) ended as \(String(describing: error)), and was to end as a refused answer that is too large"
+    )
     return
   }
   #expect(bound == most)
   #expect(came > most)
   #expect(came < 2 * most, "the reading went on to \(came) bytes")
-  let sent = try #require(await server.sent())
+  let sent = try await server.sent()
   #expect(!sent.isWhole, "the connection stood until the whole body was sent")
 }
 
@@ -32,13 +36,14 @@ func aBodyOverTheMostIsRefusedAsItComesAndItsReadingIsStopped() async throws {
 func anAnswerThatTricklesInEndsWithTheWholeRequestsTime() async throws {
   let answer = Data(#"{"epoch":"e1","notes":[],"next":0,"more":false}"#.utf8)
   let server = try LocalServer(pieces: answer.map { Data([$0]) }, pause: .milliseconds(100))
+  defer { await server.end() }
   let session = URLSession(
     configuration: URLSessionNotesAPI.configuration(longestIdle: 20, longestRequest: 1))
   let api = URLSessionNotesAPI(baseURL: try await server.start(), session: session)
 
   await #expect(throws: NotesAPIError.network) { try await api.changes(since: 0) }
 
-  let sent = try #require(await server.sent())
+  let sent = try await server.sent()
   #expect(!sent.isWhole)
   #expect(
     sent.bytes > 1, "nothing trickled in, so the test showed another bound than the request's")
@@ -50,6 +55,7 @@ func anAnswerThatTricklesInEndsWithTheWholeRequestsTime() async throws {
 func aLargePutOnASlowLineIsNotTakenForAHungConnection() async throws {
   let server = try LocalServer(
     pieces: [Data(#"{"versions":{"e1":1}}"#.utf8)], taking: 1 << 20)
+  defer { await server.end() }
   let session = URLSession(
     configuration: URLSessionNotesAPI.configuration(longestIdle: 1, longestRequest: 60))
   let api = URLSessionNotesAPI(baseURL: try await server.start(), session: session)
@@ -74,40 +80,67 @@ func aCallCancelledWhileItsAnswerComesIsNoAnswer() async throws {
   let answer = Data(#"{"epoch":"e1","notes":[],"next":0,"more":false}"#.utf8)
   let server = try LocalServer(
     pieces: [answer] + Array(repeating: Data(" ".utf8), count: 300), pause: .milliseconds(100))
-  let api = URLSessionNotesAPI(baseURL: try await server.start())
+  defer { await server.end() }
+  let session = URLSession(
+    configuration: URLSessionNotesAPI.configuration(longestIdle: 20, longestRequest: 60))
+  let api = URLSessionNotesAPI(baseURL: try await server.start(), session: session)
   let call = Task { try await api.changes(since: 0) }
-  try await Task.sleep(for: .milliseconds(500))
+  try await server.untilAPieceIsSent()
+  // What the server sent is on its way until the session has it
+  while await session.allTasks.map(\.countOfBytesReceived).max() ?? 0 < answer.count {
+    await Task.yield()
+  }
   call.cancel()
   await #expect(throws: NotesAPIError.cancelled) { try await call.value }
-  let sent = try #require(await server.sent())
+  let sent = try await server.sent()
+  #expect(sent.bytes >= answer.count)
   #expect(!sent.isWhole)
 }
 
 @Test func aRefusedAnswerSaysInTheLogWhatWasFoundAndWhatIsWanted() {
   let tooLarge = NotesAPIError.refusedAnswer(.tooLarge(most: 10, came: 12))
   #expect(
-    String(describing: tooLarge)
+    ("\(tooLarge)" as LogLine).text
       == "refusedAnswer(the body of an answer is to have at most 10 bytes, and 12 had come when its reading was stopped)"
   )
   let field = NotesAPIError.refusedAnswer(
-    .field("notes[0].id", held: String(repeating: "x", count: 41), wanted: "a note's id"))
+    .field(
+      "notes[0].id", found: "\(textOfTheServer: String(repeating: "x", count: 41))",
+      wanted: "a note's id"))
   #expect(
-    String(describing: field)
+    ("\(field)" as LogLine).text
       == "refusedAnswer(the field notes[0].id held \"\(String(repeating: "x", count: 40))\" and more, and is to hold a note's id)"
   )
 }
 
-/// The same check as an answer's reads the column, and its own words would name an answer's field.
-@Test(.temporaryFolder) func aDamagedBaseIsAnErrorThatNamesItsNoteAndWhatItHeld() async throws {
-  let path = try tempStoreURL("damaged-base")
+/// The errors of the decoder and of an answer's check name neither, and may quote what they read.
+@Test(
+  .temporaryFolder,
+  arguments: [
+    (SyncColumn.base, "base", #"{"E1":1}"#), (.base, "base", #"{"e1":"tortoise"}"#),
+    (.base, "base", "tortoise"), (.base, "base", ""),
+    (.sent, "sent", #"{"a":1}"#), (.sent, "sent", "tortoise"), (.sent, "sent", "[1]"),
+    (.sent, "sent", ""),
+  ])
+func aDamagedColumnIsAnErrorThatNamesItsNoteAndTheLengthOfWhatItHeld(
+  column: SyncColumn, name: String, held: String
+) async throws {
+  let path = try tempStoreURL("damaged-column")
   let store = try await openStore(at: path)
   let id = testID()
   try await store.createNote(id: id, text: "typed", now: 1)
   try await withFile(path, file: .mustExist) { db in
-    try await db.write { tx in try tx.execute("UPDATE notes SET base = '{\"E1\":1}'") }
+    try await db.write { tx in
+      try tx.execute("UPDATE notes SET \(identifier: name) = \(held)")
+    }
   }
-  let error = await #expect(throws: LocalStoreError.self) { try await store.storedNote(id: id) }
-  let said = String(describing: try #require(error))
-  #expect(said.contains("in the column base of note \(id)"))
-  #expect(said.contains("held \"E1\""))
+  let error = try #require(
+    await #expect(throws: (any Error).self) { try await store.storedNote(id: id) })
+  let line: LogLine = "\(error)"
+  #expect(
+    line.text.contains(
+      "in the column \(name) of note \(id): it holds a text of \(held.utf8.count) bytes, "),
+    "\(line)")
+  #expect(NeverShown.shown(of: line) == [])
+  #expect(error as? LocalStoreError == .damagedColumn(column, id: id, length: held.utf8.count))
 }

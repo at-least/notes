@@ -141,7 +141,7 @@ private let day = 86_400_000
 }
 
 /// A refused note whose id is its title.
-private func refused(_ title: String) -> Refusals.Refused {
+private func refused(_ title: String) -> Refusals.Living {
   .init(id: title, name: .titled(title))
 }
 
@@ -160,7 +160,6 @@ private func statusCases() throws -> [(end: SyncEnd?, refusals: Refusals, status
   let big = Refusals(tooLarge: refused("Big"))
   let bad = Refusals(rejected: refused("Bad"))
   let both = Refusals(tooLarge: refused("Big"), rejected: refused("Bad"))
-  let gone = Refusals.Refused(id: "Gone", name: nil)
   let undecryptable = SyncStatus.failed(
     "A note last edited yesterday couldn't be decrypted. Notes can't sync until it is repaired. What you write stays on this device."
   )
@@ -170,10 +169,10 @@ private func statusCases() throws -> [(end: SyncEnd?, refusals: Refusals, status
     (nil, big, tooLarge),
     (nil, bad, rejected),
     (nil, both, tooLarge),
-    (nil, Refusals(tooLarge: refused("Big"), deleted: gone), tooLarge),
-    (nil, Refusals(rejected: refused("Bad"), deleted: gone), rejected),
-    (nil, Refusals(deleted: gone), .failed("A deleted note couldn't sync.")),
-    (.offline, Refusals(deleted: gone), .failed("A deleted note couldn't sync.")),
+    (nil, Refusals(tooLarge: refused("Big"), deletedID: "Gone"), tooLarge),
+    (nil, Refusals(rejected: refused("Bad"), deletedID: "Gone"), rejected),
+    (nil, Refusals(deletedID: "Gone"), .failed("A deleted note couldn't sync.")),
+    (.offline, Refusals(deletedID: "Gone"), .failed("A deleted note couldn't sync.")),
     (.offline, big, tooLarge),
     (.offline, bad, rejected),
     (.noKeyOnDevice, Refusals(), .needsUnlock),
@@ -338,11 +337,11 @@ func anAPIErrorEndsTheSyncByItsKind(error: NotesAPIError, end: SyncEnd) {
   let (big, bad, later) = (refused("Big"), refused("Bad"), refused("Later"))
   let both = Refusals(tooLarge: big, rejected: bad)
 
-  #expect(Refusals().refusing(.tooLarge, big) == Refusals(tooLarge: big))
-  #expect(Refusals().refusing(.badRequest, bad) == Refusals(rejected: bad))
-  #expect(both.refusing(.tooLarge, later) == both)
-  #expect(both.refusing(.badRequest, later) == both)
-  #expect(Refusals(rejected: bad).refusing(.tooLarge, big) == both)
+  #expect(Refusals().refusing(.tooLarge, .living(big)) == Refusals(tooLarge: big))
+  #expect(Refusals().refusing(.badRequest, .living(bad)) == Refusals(rejected: bad))
+  #expect(both.refusing(.tooLarge, .living(later)) == both)
+  #expect(both.refusing(.badRequest, .living(later)) == both)
+  #expect(Refusals(rejected: bad).refusing(.tooLarge, .living(big)) == both)
 }
 
 /// The delete's sentence is still there once the server took the text: a later run says of the two what stands then.
@@ -351,22 +350,24 @@ func aRefusedDeleteIsKeptBesideARefusedTextWhicheverWasFirst(
   ofTheDelete: NotesAPIError, ofTheText: NotesAPIError
 ) throws {
   let (text, later) = (refused("Text"), refused("Later"))
-  let deleted = Refusals.Refused(id: "Deleted", name: RefusedNote(try makeNote(body: .deleted)))
-  let laterDeleted = Refusals.Refused(id: "Later deleted", name: nil)
+  let deleted = Refusals.Refused(try makeNote(id: "Deleted", body: .deleted))
+  try #require(deleted == .deleted(id: "Deleted"))
   let wanted =
     ofTheText == .tooLarge
-    ? Refusals(tooLarge: text, deleted: deleted) : Refusals(rejected: text, deleted: deleted)
+    ? Refusals(tooLarge: text, deletedID: deleted.id)
+    : Refusals(rejected: text, deletedID: deleted.id)
 
   let deleteFirst = try #require(
-    Refusals().refusing(ofTheDelete, deleted)?.refusing(ofTheText, text))
-  let textFirst = try #require(Refusals().refusing(ofTheText, text)?.refusing(ofTheDelete, deleted))
+    Refusals().refusing(ofTheDelete, deleted)?.refusing(ofTheText, .living(text)))
+  let textFirst = try #require(
+    Refusals().refusing(ofTheText, .living(text))?.refusing(ofTheDelete, deleted))
   for both in [deleteFirst, textFirst] {
     #expect(both == wanted)
-    #expect(both.refusing(ofTheText, later) == wanted)
-    #expect(both.refusing(ofTheDelete, laterDeleted) == wanted)
+    #expect(both.refusing(ofTheText, .living(later)) == wanted)
+    #expect(both.refusing(ofTheDelete, .deleted(id: "Later deleted")) == wanted)
     var accepted = both
     accepted.forget(text.id)
-    #expect(accepted == Refusals(deleted: deleted))
+    #expect(accepted == Refusals(deletedID: deleted.id))
     accepted.keep(only: [text.id])
     #expect(accepted == Refusals())
   }
@@ -375,11 +376,12 @@ func aRefusedDeleteIsKeptBesideARefusedTextWhicheverWasFirst(
 /// A sync puts a note again in each of its runs.
 @Test func aRefusalIsOfTheLastAnswerToItsNoteAndEndsOnceTheNoteWaitsNoMore() {
   let (big, bad) = (refused("Big"), refused("Bad"))
-  let shortened = Refusals.Refused(id: big.id, name: .titled("Shorter"))
+  let shortened = Refusals.Living(id: big.id, name: .titled("Shorter"))
   let both = Refusals(tooLarge: big, rejected: bad)
 
-  #expect(both.refusing(.tooLarge, shortened) == Refusals(tooLarge: shortened, rejected: bad))
-  #expect(Refusals(tooLarge: big).refusing(.badRequest, big) == Refusals(rejected: big))
+  #expect(
+    both.refusing(.tooLarge, .living(shortened)) == Refusals(tooLarge: shortened, rejected: bad))
+  #expect(Refusals(tooLarge: big).refusing(.badRequest, .living(big)) == Refusals(rejected: big))
   var refusals = both
   refusals.forget("Another")
   #expect(refusals == both)
@@ -390,22 +392,45 @@ func aRefusedDeleteIsKeptBesideARefusedTextWhicheverWasFirst(
   #expect(refusals == Refusals(rejected: bad))
 }
 
+/// The note was never uploaded, so its delete leaves no row to put.
+@Test(.temporaryFolder) func aRefusedNoteThatIsGoneBeforeItsNextPutIsNamedByNoSentence()
+  async throws
+{
+  let fake = FakeNotesAPI()
+  await fake.setKeyring(try makeKeyringData(key: key))
+  let (store, sync) = try await makeClient(fake: fake, key: key)
+  let id = testID()
+  try await store.createNote(id: id, text: "Big", now: 2)
+  await fake.setPutError(id: id, error: .tooLarge)
+  let first = await sync.run(after: Refusals())
+  try #require(first.refusals == Refusals(tooLarge: .init(id: id, name: .titled("Big"))))
+
+  // Put first, and the note is among the waiting ones by then
+  try await store.createNote(id: testID(), text: "before it", now: 1)
+  await fake.beforePut(1) { _ = try? await deleteNote(store, id, now: 3) }
+  let second = await sync.run(after: first.refusals)
+  try #require(try await store.storedNote(id: id) == nil, "the note is there still")
+  #expect(second.refusals == Refusals())
+  #expect(second.status == .idle, "the sentence names a note that is not there")
+}
+
 @Test(arguments: [
   NotesAPIError.network, .serverError(500), .badResponse, .cancelled,
   .refusedAnswer(.tooLarge(most: 1, came: 2)), .untrustedServer(code: -1202),
 ])
 func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
   #expect(
-    Refusals(tooLarge: refused("Big"), rejected: refused("Bad")).refusing(error, refused("Third"))
-      == nil)
+    Refusals(tooLarge: refused("Big"), rejected: refused("Bad")).refusing(
+      error, .living(refused("Third"))) == nil)
 }
 
 @Test func aRefusedNoteIsNamedByItsTitleAndALockedOneByItsEditTime() throws {
   let locked = try makeNote(
     body: .living(.locked(try makeLockedNote("secret", password: lockPassword).blob)))
   #expect(
-    try RefusedNote(makeNote(body: .living(.text("# Trip **plan**")))) == .titled("Trip plan"))
-  #expect(RefusedNote(locked) == .locked(editedAt: locked.updatedAt))
+    try RefusedNote(#require(makeNote(body: .living(.text("# Trip **plan**"))).note))
+      == .titled("Trip plan"))
+  #expect(try RefusedNote(#require(locked.note)) == .locked(editedAt: locked.updatedAt))
   let now = locked.updatedAt + 2 * day
   #expect(
     SyncMessages.tooLarge(
@@ -425,7 +450,7 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
 }
 
 @Test func anUnreadableKeyringIsUnusableAndSaysNothingOfTheServersNotes() throws {
-  let fields = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
+  let fields: LogLine = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
   let noObject = NotesCrypto.Error.unsupportedBlobFormat(
     found: "a keyring that is no JSON object", reads: fields)
   #expect(
@@ -491,7 +516,7 @@ func anErrorThatIsNoNotesOwnRefusalEndsTheSync(error: NotesAPIError) {
   #expect(title("e\u{301}\u{302}", 2) == .titled("e\u{301}", lineGoesOn: true))
   let mostRead = RefusedNote.mostReadOfALine
   let line = "**\(String(repeating: "x", count: mostRead - 4))**"
-  let read = RefusedNote(try makeNote(body: .living(.text(line + "x"))))
+  let read = RefusedNote(try #require(makeNote(body: .living(.text(line + "x"))).note))
   let isReadToTheBound =
     read == .titled(String(line.dropFirst(2).dropLast(2)), lineGoesOn: true)
   #expect(isReadToTheBound)
@@ -898,7 +923,6 @@ private actor EditsArrivingAPI: NotesAPI {
   #expect(try note.base == v(0))
   #expect(note.isWaiting)
   #expect(note.updatedAt == 5)
-  #expect(note.revision != StoredNote.syncInsertRevision)
 }
 
 @Test(.temporaryFolder) func aTextWriteMovesTheEditTime() async throws {
@@ -948,7 +972,7 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   #expect(try copy.base == v(0))
   #expect(copy.isWaiting)
   #expect(
-    Set([copy.revision, note.revision, StoredNote.syncInsertRevision]).count == 3,
+    Set([copy.revision, note.revision, pulled.revision]).count == 3,
     "an app write took a revision that is not its own: a sync's answer could land over it")
 }
 
@@ -1056,8 +1080,7 @@ extension SQLiteError {
   #expect(try rewritten.base == v(1))
   #expect(rewritten.isWaiting)
   #expect(
-    Set([rewritten.revision, row.revision, locked.revision, StoredNote.syncInsertRevision]).count
-      == 4,
+    Set([rewritten.revision, row.revision, locked.revision]).count == 3,
     "an app write took a revision that is not its own: a sync's answer could land over it")
 
   try await editNote(store, first, to: "the user's own", now: 10)
@@ -1067,7 +1090,99 @@ extension SQLiteError {
   let after = try #require(try await store.storedNote(id: id))
   #expect(after.note == locked.note, "the edits touched the locked row")
   #expect(after.revision == locked.revision)
-  #expect(after.typedCopy == third)
+  #expect(after.typedCopy?.id == third)
+}
+
+/// A copy to which the person gave another name, or whose name they took away, is theirs, whatever stands under its line. So
+/// is one of a row whose build kept no word of what it wrote.
+@Test(
+  .temporaryFolder,
+  arguments: [
+    "My own name\n\ntyped", "Conflicted copy of “my own name”, 2023-11-14 22:13\n\ntyped", nil,
+  ])
+func aCopyWhoseHeadingLineThePersonChangedIsTheirsAndTypingGoesOnInAnother(theirs: String?)
+  async throws
+{
+  let path = try tempStoreURL("renamed-copy")
+  let store = try await openStore(at: path)
+  let id = testID()
+  try await store.createNote(id: id, text: "secret", now: 1)
+  try await lockNote(
+    store, id, blob: makeLockedNote("secret", password: lockPassword).blob, now: 1_700_000_000_000)
+  func typed(_ text: String, over held: String) async throws -> String {
+    let answer = try await store.writeEdit(
+      id: id, .plain(text), typedOver: .text(held), bringsBack: true, now: 9, timeZone: .gmt)
+    return try #require(answer.copy, "the edit over the lock ended \(answer)")
+  }
+  let first = try await typed("typed", over: "secret")
+  if let theirs {
+    try await editNote(store, first, to: theirs, now: 10)
+  } else {
+    try await withFile(path, file: .mustExist) { db in
+      try await db.write { tx in
+        try tx.execute("UPDATE notes SET typed_copy = \(first) WHERE id = \(id)")
+      }
+    }
+  }
+  let left = try #require(try await store.note(id: first)?.text)
+
+  let second = try await typed("typed on", over: "typed")
+  #expect(second != first)
+  #expect(try await store.note(id: first)?.text == left, "the typing went on in the person's copy")
+  let heading = "Conflicted copy of “typed on”, 2023-11-14 22:13\n\n"
+  #expect(try await store.note(id: second)?.text == heading + "typed on")
+  try #require(try await store.noteLockedBesideItsPlainTyping(id: id) != nil)
+  #expect(try await typed("typed on, and on", over: "typed on") == second)
+  #expect(try await store.note(id: second)?.text == heading + "typed on, and on")
+  #expect(try await store.storedNote(id: id)?.typedCopy?.id == second)
+}
+
+enum WhoWroteTheCopy: CaseIterable {
+  case thePersonHere, aSync
+}
+
+/// The copy has another heading line by the time the lock sheet's password is typed. What the person made of it is theirs
+/// here as where typing goes on, and no press on another note locks it.
+@Test(.temporaryFolder, arguments: WhoWroteTheCopy.allCases)
+func aLockPressLeavesACopyThatIsNoLongerAsThisDeviceWroteItAndTypingGoesOnInAnother(
+  _ who: WhoWroteTheCopy
+) async throws {
+  let store = try await openStore(at: tempStoreURL("sheet-over-a-renamed-copy"))
+  let id = testID()
+  try await store.createNote(id: id, text: "secret", now: 1)
+  try await lockNote(
+    store, id, blob: makeLockedNote("secret", password: lockPassword).blob, now: 1_700_000_000_000)
+  func typed(_ text: String, over held: String) async throws -> String {
+    let answer = try await store.writeEdit(
+      id: id, .plain(text), typedOver: .text(held), bringsBack: true, now: 9, timeZone: .gmt)
+    return try #require(answer.copy, "the edit over the lock ended \(answer)")
+  }
+  func press() async throws -> PlainNoteSeal {
+    try await store.sealPlainNote(id: id, now: 10) { text in
+      try makeLockedNote(text, password: lockPassword).blob
+    }
+  }
+  let theirs = "My own name\n\ntyped"
+  let first = try await typed("typed", over: "secret")
+  switch who {
+  case .thePersonHere: try await editNote(store, first, to: theirs, now: 10)
+  case .aSync:
+    let pushed = try #require(try await store.storedNote(id: first))
+    try #require(try await answer(store, pushed, .accepted(on: v(1))))
+    let read = try #require(try await store.storedNote(id: first))
+    try await page(
+      store, .change(read: read, .take(.text(theirs), on: v(2), editedAt: 10), copy: nil))
+  }
+
+  #expect(try await store.noteLockedBesideItsPlainTyping(id: id) == nil)
+  #expect(try await press() == .nothingToSeal(locked: try await store.note(id: id)))
+  #expect(try await store.note(id: first)?.text == theirs, "the press locked the person's note")
+
+  let second = try await typed("typed on", over: "typed")
+  #expect(second != first)
+  #expect(try await press().isSealed)
+  #expect(try await store.note(id: second)?.isLocked == true)
+  #expect(try await store.note(id: first)?.text == theirs)
 }
 
 /// The text typed here is in the copy whoever locks the note next, and a text there ends the matter.
@@ -1091,7 +1206,7 @@ extension SQLiteError {
   let copy = try await typed("typed", over: "pulled")
 
   try await locked(on: 5, from: "another password 12")
-  #expect(try await store.storedNote(id: pulled.id)?.typedCopy == copy)
+  #expect(try await store.storedNote(id: pulled.id)?.typedCopy?.id == copy)
   let sealed = try await store.sealPlainNote(id: pulled.id, now: 10) { text in
     try makeLockedNote(text, password: lockPassword).blob
   }
@@ -1559,7 +1674,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) asy
   #expect(try note.base == v(4))
   #expect(!note.isWaiting)
   #expect(note.updatedAt == 9)
-  #expect(note.revision == tombstone.revision)
+  #expect(note.revision > tombstone.revision)
 }
 
 @Test(.temporaryFolder)
@@ -1715,7 +1830,9 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   try await store.writePullPage(writes: writes, resume: resume, epoch: "epoch", walk: nil)
 }
 
-@Test(.temporaryFolder) func syncWritesKeepTheRevisionAndEveryAppWriteMovesIt() async throws {
+@Test(.temporaryFolder) func everyWriteOfAContentTakesARevisionOfItsOwnAndNoOtherWriteMovesIt()
+  async throws
+{
   let store = try await openStore(at: tempStoreURL("revisions"))
   let id = testID()
   try await store.createNote(id: id, text: "v1", now: 1)
@@ -1728,16 +1845,28 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
     store,
     .change(read: edited, .take(.text("server"), on: v(5), editedAt: 3), copy: nil))
   let pulled = try #require(try await store.storedNote(id: id))
-  #expect(pulled.revision == edited.revision, "a pulled row")
   #expect(try await answer(store, pulled, .accepted(on: v(5))))
-  #expect(try await store.storedNote(id: id)?.revision == edited.revision, "an accepted upload")
+  #expect(try await store.storedNote(id: id)?.revision == pulled.revision, "an accepted upload")
   try await page(
     store, .change(read: pulled, .keep(on: v(6), as: .edited), copy: nil), resume: 2)
   #expect(
-    try await store.storedNote(id: id)?.revision == edited.revision,
+    try await store.storedNote(id: id)?.revision == pulled.revision,
     "the note was put on both versions")
 
-  var taken = [("a create", created.revision), ("a text write", edited.revision)]
+  var taken = [
+    ("a create", created.revision), ("a text write", edited.revision),
+    ("a pulled content", pulled.revision),
+  ]
+  let (insertedID, copyID) = (testID(), testID())
+  try await page(
+    store, .insert(id: insertedID, .text("came"), base: try v(7), editedAt: 3), resume: 3)
+  let inserted = try #require(try await store.storedNote(id: insertedID))
+  taken.append(("a pulled note", inserted.revision))
+  let copied = ConflictCopy(id: copyID, content: .text("copied"), editedAt: 3, met: try v(8))
+  try await page(
+    store, .change(read: inserted, .keep(on: v(8), as: .edited), copy: copied), resume: 4)
+  taken.append(
+    ("a sync's conflict copy", try #require(try await store.storedNote(id: copyID)).revision))
   let (blob, key) = try makeLockedNote("sealed", password: lockPassword)
   try await lockNote(store, id, blob: blob, now: 4)
   let locked = try #require(try await store.storedNote(id: id))
@@ -1750,7 +1879,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   try await store.restore(deleted, timeZone: .gmt)
   taken.append(("a restore", try #require(try await store.storedNote(id: id)).revision))
   #expect(
-    Set(taken.map(\.1)).count == taken.count, "each app write took a revision of its own: \(taken)")
+    Set(taken.map(\.1)).count == taken.count, "each write took a revision of its own: \(taken)")
 }
 
 @Test(.temporaryFolder) func aRevisionIsNeverTakenAgainAfterItsRowIsRemoved() async throws {
@@ -1794,7 +1923,7 @@ func aPagesWriteThatDoesNotFindItsNoteIsAnErrorThatNamesItAndNothingOfThePageLan
       try await page(store, .insert(id: other, .text("server"), base: v(1), editedAt: 2), stale)
     }
     #expect(refusal == .pageWriteFoundNoNote(id: id))
-    #expect("\(refusal)".contains("note \(id) "))
+    #expect(refusal.lineInTheLog.text.contains("note \(id) "))
     #expect(try await store.pullPoint() == nil, "\(edit)")
     #expect(try await store.notes().map(\.id) == [id], "\(edit)")
     #expect(try await store.writePushAnswer(stale) == false, "\(edit)")
@@ -2072,6 +2201,43 @@ private func fileUserVersion(_ url: URL) async throws -> Int {
   #expect(try await fileUserVersion(path) == 2)
 }
 
+/// Two openings have a writer each. Both have looked at the empty file, where a look is all they take of it, before either
+/// makes a table: the file's write lock is held until each has asked for its write.
+@Test(.temporaryFolder) func twoOpeningsOfOneNewFileMakeItsTablesOnce() async throws {
+  let path = try tempStoreURL("opened-twice")
+  let folder = try TemporaryFolder.ofThisTest()
+  let holding = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
+  let (isHeld, held) = AsyncStream.makeStream(of: Void.self)
+  let release = DispatchSemaphore(value: 0)
+  let holder = Task {
+    try await holding.write { _ in
+      held.finish()
+      release.wait()
+    }
+  }
+  for await _ in isHeld {}
+  var openings: [(database: SQLiteDatabase, task: Task<Void, any Error>)] = []
+  for _ in 1...2 {
+    let database = try SQLiteDatabase(path: path.path, file: .mustExist)
+    folder.atTheTestsEnd { await database.close() }
+    openings.append(
+      (database, Task.immediate { try await LocalStore.prepare(database, at: path) }))
+  }
+  folder.atTheTestsEnd { await holding.close() }
+  // Reads of one database run in the order they were asked for, so a read of an opening's has ended before this one
+  var reads: [Result<Int?, any Error>] = []
+  for (database, _) in openings {
+    reads.append(
+      await Result { try await database.read { tx in try tx.value("SELECT 1") as Int? } })
+  }
+  release.signal()
+  try await holder.value
+  for read in reads { _ = try read.get() }
+  for (_, task) in openings { try await task.value }
+  #expect(try await fileUserVersion(path) == 2)
+  #expect(try await openStore(at: path).notes() == [])
+}
+
 @Test(.temporaryFolder) func theSchemaRefusesARowOfTwoContentsOrOfNoneAndAnUnknownWait()
   async throws
 {
@@ -2125,7 +2291,8 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
   #expect(
     !FileManager.default.fileExists(atPath: url.path + "-wal"), "the refused file was left open")
   #expect(
-    "\(refusal)".contains("\(url.path) is of form \(form)"), "the open threw \(refusal)")
+    refusal.lineInTheLog.text.contains("\(url.path) is of form \(form)"),
+    "the open threw \(refusal)")
   #expect(try Data(contentsOf: url) == before)
 }
 

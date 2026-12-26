@@ -13,7 +13,7 @@ import SwiftUI
 private let serverURL: URL = {
   do {
     return try ServerAddress.url(
-      host: Bundle.main.object(forInfoDictionaryKey: ServerAddress.infoKey) as? String)
+      host: Bundle.main.object(forInfoDictionaryKey: ServerAddress.infoKey.description) as? String)
   } catch {
     stopTheProgram("\(error)")
   }
@@ -119,9 +119,7 @@ struct NotesApp: App {
               password: password, storePath: storePath, keychain: own.keychain, api: own.api,
               waits: own.waits)
           } catch let failed as UITestPasswordSetUp.Failed {
-            let why = directory.appendingPathComponent(UITestPasswordSetUp.failureFileName)
-            try Data(failed.description.utf8).write(to: why)
-            Log(.session).error("no password was set up for the UI test: \(path: why) says why")
+            UITestPasswordSetUp.say(failed, in: directory)
             opening = .refused
             return
           }

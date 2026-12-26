@@ -20,10 +20,22 @@ import Testing
     #expect(hasBegun.withLock { $0 })
   }
 
+  /// No place is free, as where each test that holds one waits for its second.
   @Test(.temporaryFolder) func aSecondFolderForOneTestIsRefusedAndNotWaitedFor() async throws {
     let test = try #require(Test.current)
-    await #expect(throws: TwoTemporaryFolders.self) {
-      try await TemporaryFolderTrait().provideScope(for: test, testCase: nil) {}
+    let places = Places(1)
+    await places.take()
+    let hasEnded = Mutex(false)
+    await withTaskGroup { group in
+      group.addTask {
+        await #expect(throws: TwoTemporaryFolders.self) {
+          try await TemporaryFolderTrait(places: places).provideScope(for: test, testCase: nil) {}
+        }
+        hasEnded.withLock { $0 = true }
+      }
+      while await places.waitingCount == 0, !hasEnded.withLock({ $0 }) { await Task.yield() }
+      #expect(hasEnded.withLock { $0 }, "the second folder waited for a place")
+      await places.giveBack()
     }
   }
 }
