@@ -784,7 +784,8 @@ enum OpenEnd: Equatable {
     case .unconfirmed(.noConnection): "unconfirmed: the server is out of reach"
     case .unconfirmed(.otherForm): "unconfirmed: the server is of another form"
     case .unconfirmed(.keyringUnusable): "unconfirmed: the record is unusable"
-    case .unconfirmed: "unconfirmed"
+    case .unconfirmed(.couldNotUnlock): "unconfirmed: the record was not checked, for another cause"
+    case .unconfirmed: "unconfirmed, by a message that has no name in the log"
     }
   }
 }
