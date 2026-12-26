@@ -1916,7 +1916,7 @@ final class AppModel {
     }
     let kept = KeptCommit(current: current, new: new, notes: rewrapped)
     // The server may have opened another database while the notes were sealed anew
-    guard let epoch = await epochToPutAChange(updated, over: keyring, kept, generation),
+    guard let epoch = await epochForThePutOrEndTheChange(updated, over: keyring, kept, generation),
       generation == routeGeneration
     else { return }
     isChangeUnanswered = true
@@ -1934,7 +1934,7 @@ final class AppModel {
   ///
   /// A put that was refused is asked about here too. The refusal answers one transmission, and the system may have sent
   /// the put before by itself: `updated` standing there is this change, taken.
-  private func epochToPutAChange(
+  private func epochForThePutOrEndTheChange(
     _ updated: Data, over keyring: KeyringResponse, _ kept: KeptCommit, _ generation: UInt
   ) async -> String? {
     switch await readSessionRecord() {
@@ -1978,7 +1978,8 @@ final class AppModel {
       case .otherEpoch:
         logAStartBeforeAPut(of: epoch)
       }
-      guard let next = await epochToPutAChange(updated, over: keyring, kept, generation) else {
+      guard let next = await epochForThePutOrEndTheChange(updated, over: keyring, kept, generation)
+      else {
         return
       }
       epoch = next
@@ -3064,7 +3065,7 @@ final class AppModel {
     from blob: LockedNote, with password: KeyPassword, given: KeyPassword, held: Password?,
     _ generation: UInt
   ) async -> OpenTurn {
-    if let turn = await turnFromElsewhere(id, than: blob, generation) { return turn }
+    if let turn = await landTheTurnFromElsewhere(id, than: blob, generation) { return turn }
     switch opened {
     case .success(let (text, key)):
       // Open under the password from before a change, the note is moved or named by the change's own commit or settle
@@ -3092,7 +3093,7 @@ final class AppModel {
   private func landRefusal(
     _ end: OpenEnd, of id: String, from blob: LockedNote, held: Password?, _ generation: UInt
   ) async -> OpenTurn {
-    if let turn = await turnFromElsewhere(id, than: blob, generation) { return turn }
+    if let turn = await landTheTurnFromElsewhere(id, than: blob, generation) { return turn }
     if holdsAnotherPassword(than: held) { return .moved(to: blob) }
     landOpen(end, of: id, generation)
     return .ended
@@ -3111,8 +3112,8 @@ final class AppModel {
   }
 
   /// What a try of an open finds at its turn that is not its own: the session gone, or the row gone, unreadable or on
-  /// another blob than `blob`. Nil where the row is as it was read.
-  private func turnFromElsewhere(
+  /// another blob than `blob`. An end of the open's is landed here. Nil where the row is as it was read.
+  private func landTheTurnFromElsewhere(
     _ id: String, than blob: LockedNote, _ generation: UInt
   ) async -> OpenTurn? {
     guard generation == routeGeneration else { return .ended }
