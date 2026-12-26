@@ -131,13 +131,13 @@
         },
         {
           "check": "the-log-takes-log-lines-alone",
-          "why": "a line of the log is public as it is written, and so is what the system keeps of a stop: LogLine takes no String, so no password, key or text of a note comes into one (PLAN.md, Records). What Swift itself says as it stops the app is not seen",
+          "why": "a line of the log is public as it is written, and so is what the system keeps of a stop: LogLine takes no String, so no password, key or text of a note comes into one (PLAN.md, Records). Swift's own Dictionary(uniqueKeysWithValues:) names the key in its stop. What else Swift or a framework says by itself as it stops the app is not seen, nor is a descriptor that a variable holds",
           "refuse-lines": {
-            "pattern": "\\bLogger\\b|\\bOSLog|\\bos_log|\\bNSLog|import os\\b|privacy:|\\b(print|debugPrint|dump|fputs|puts|fatalError|precondition|preconditionFailure|assert|assertionFailure)\\(|\\b(describing|reflecting):|\\btry!|\\bstandard(Error|Output)\\b|\\bstd(err|out)\\b",
+            "pattern": "\\bLogger\\b|\\bOSLog|\\bos_log|\\bNSLog|import os\\b|privacy:|\\b(print|debugPrint|dump|fputs|puts|fatalError|precondition|preconditionFailure|assert|assertionFailure)\\(|\\b(print|debugPrint|dump|fputs)(\\s*([,)\\]};]|$)|\\s+as\\b)|([=(:?\\[{]\\s*|\\bSwift\\.|\\breturn )(print|debugPrint|dump|fputs)\\b|\\bv?syslog\\b|\\bv(f|d)?printf\\b|\\bperror\\b|\\bwrite\\([12]\\b|\\bSTD(OUT|ERR)_FILENO\\b|\\bfileDescriptor:|\\bNSException\\b|\\bOSSignpost|\\bos_signpost|\\bCFShow|\\buniqueKeysWithValues\\b|\\b(describing|reflecting):|\\btry!|\\bstandard(Error|Output)\\b|\\bstd(err|out)\\b",
             "among": ["app/Notes", "app/NotesCore/Sources"],
             "except": ["app/NotesCore/Sources/NotesLog/Log.swift"]
           },
-          "fix": "the line can show a password, a key or a note's text: log by Log(.<category>).error(\"…\") and stop by stopTheProgram(\"…\"), whose words take a number, \\(id: …), \\(error) and what else app/NotesCore/Sources/NotesLog/LogLine.swift names, and for a value's kind \\(typeOf: …); a case is given a nameInTheLog, a StaticString"
+          "fix": "the line can show a password, a key or a note's text: log by Log(.<category>).error(\"…\") and stop by stopTheProgram(\"…\"), whose words take a number, \\(id: …), \\(error) and what else app/NotesCore/Sources/NotesLog/LogLine.swift names, and for a value's kind \\(typeOf: …); a case is given a nameInTheLog, a StaticString; in the place of Dictionary(uniqueKeysWithValues:) write Dictionary(…) { one, _ in stopTheProgram(\"… \\(id: one.id)\") }, which stops at two equal keys as well"
         },
         {
           "check": "what-a-log-line-takes-is-listed",

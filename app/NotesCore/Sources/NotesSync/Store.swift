@@ -561,7 +561,9 @@ private func readNotes(_ ids: [String], in tx: SQLiteReadTx) throws -> [String: 
   guard !ids.isEmpty else { return [:] }
   let found = try tx.rows("SELECT \(sql: noteColumns) FROM notes WHERE id IN (\(ids))").map(
     readNote)
-  return Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
+  return Dictionary(found.map { ($0.id, $0) }) { note, _ in
+    stopTheProgram("two rows of the table notes are of note \(id: note.id), its primary key")
+  }
 }
 
 private func readLockedIDs(_ tx: SQLiteReadTx) throws -> [String] {

@@ -1349,8 +1349,11 @@ What is kept, and the query that reads it:
     one that is not. In the Debug builds the fake server's state is, and `ServerStandIn`, which has the rows in it, is
     not.
   - Two checks of `one-gate.json` read those sources. `the-log-takes-log-lines-alone` refuses the ways to a log, a
-    print or a stop that its pattern names, and sees no other: not `syslog`, a write to a `FileHandle` made of a
-    descriptor, an `NSException`, or `print` handed on as a function, nor what Swift itself says as it stops the app.
+    print or a stop that its pattern names: the system's logs, signposts and `syslog`, what writes to the standard
+    output or error, by a descriptor's number too, `print` and `dump`, handed on as a function too, the stops, an
+    `NSException` that the source makes, and `Dictionary(uniqueKeysWithValues:)`, whose stop names the key. It sees no
+    other: not a write to a descriptor that a variable holds, nor what Swift or a framework says by itself as it stops
+    the app.
     `what-a-log-line-takes-is-listed` refuses a new overload outside the files it names.
   - The server is sent notes and keys sealed alone, and no password. Of a request's body its lines hold the names, the
     numbers and the epochs that a refusal names, and, where a body is refused for more than ASCII, the place of the one
