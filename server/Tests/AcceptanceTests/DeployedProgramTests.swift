@@ -276,13 +276,17 @@ extension ServerAcceptance {
     }
   }
 
-  @Test func theUnitOfThePlanIsNotStartedAgainAfterTheStatusOfARefusedDatabase() throws {
+  @Test func neitherTheUnitOfThePlanNorADeployStartsAgainAfterTheStatusOfARefusedDatabase() throws {
     let plan = try String(
       contentsOf: repository.appendingPathComponent("PLAN.md"), encoding: .utf8)
     let said = plan.matches(of: /RestartPreventExitStatus=(\d+)/).map { Int32($0.1) }
     #expect(!said.isEmpty)
     #expect(said.allSatisfy { $0 == statusOfARefusedDatabase }, "\(said)")
     #expect(plan.contains("`Restart=on-failure`"))
+    let deploy = try String(
+      contentsOf: repository.appendingPathComponent("scripts/deploy.sh"), encoding: .utf8)
+    #expect(
+      deploy.matches(of: /\nrefused=(.*)/).map { String($0.1) } == ["\(statusOfARefusedDatabase)"])
   }
 
   @Test(

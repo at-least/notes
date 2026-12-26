@@ -127,7 +127,7 @@ scripts/build-release.sh
                         the release binary that is deployed, as the gate builds it to test it
 scripts/fetch-release.sh
                         run on boss: bring that very file from the worker whose gate built and tested it
-scripts/deploy.sh       run on boss: install it as ~/.local/bin/notes, restart notes.service, and record how it ended
+scripts/deploy.sh       run on boss: install it as ~/.local/bin/notes, stop and start notes.service, record how it ended
 app/
   project.yml           xcodegen; one app target per platform (Notes on macOS, Notes_iOS on iOS), a
                         UI-test bundle per platform and the iOS unit-test bundle (NotesTests_iOS)
@@ -1239,8 +1239,8 @@ and a change whose tree is recorded is merged on that record.
       how the server ends where the database was refused, or was damaged or lost its files under it
       (`statusOfARefusedDatabase`, EndStatus.swift, by which a test holds the number here): the next start would open what
       is at the path by then, which can be another file, and what is written into that can cost rows that could still be
-      saved. A person takes the steps of its line first. It keeps systemd alone from it: `systemctl start` and
-      `systemctl restart`, and the next start of the machine, start the server all the same. The unit
+      saved. A person takes the steps of its line first. It keeps systemd alone from it, and `scripts/deploy.sh` keeps
+      itself: `systemctl start` and `systemctl restart`, and the next start of the machine, start the server all the same. The unit
       is enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
       - `systemctl is-enabled notes` prints `enabled`;
       - `systemctl is-active notes` prints `inactive`. Where it prints anything else, as `failed`, or `activating` between
@@ -1266,9 +1266,13 @@ and a change whose tree is recorded is merged on that record.
 
    A later deploy is steps 4 and 6 alone. `scripts/deploy.sh` ends no server that alone may have the last saves: before it
    installs anything it looks whether the three files at the database's path are the ones that the server's process has open,
-   and whether the database has bytes, and where one is not, or it cannot tell, it changes nothing and says which steps come
-   first. A start whose database is refused says why and ends (Schema). Its line is read
-   whole, and the steps it links to are taken in their order before anything is started again, ended or moved;
+   and whether the database has bytes, and asks the server's `/healthz`, once. Where one is not, or the answer is no 200, or it
+   cannot tell, it changes nothing and says which steps come first. Where no server runs and the last one ended with the status
+   90, it changes nothing either, until the steps of that server's last line are taken and `sudo systemctl reset-failed notes`
+   is run after them. It stops the server and starts the new one as two steps: where the old one ends with 90, as a file was
+   lost since the look, the new one is installed and not started, and the last line says so. A server that was ended by a
+   SIGKILL, as at the end of the steps below, holds no deploy back. A start whose database is refused says why and ends
+   (Schema). Its line is read whole, and the steps it links to are taken in their order before anything is started again, ended or moved;
    `make-new-database` is no way out of that: it is run only where no database of notes was ever at the path, or where the
    steps linked, taken to their end, say to make a new, empty one.
 
@@ -1276,9 +1280,9 @@ and a change whose tree is recorded is merged on that record.
    (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. The build names no
    processor, so it is for any x86-64 one: a worker's is Intel's, boss's is AMD's. `scripts/fetch-release.sh` has
    `one-gate shipped` give the file on the worker, brings it to boss and compares its sha256 on both. `scripts/deploy.sh`
-   takes it by that script, installs it as `~/.local/bin/notes`, restarts `notes.service`, and fails where the server does
-   not answer or its `listening` line names another commit. Since 2026-12-14 nothing is installed (the owner had it
-   removed).
+   takes it by that script, installs it as `~/.local/bin/notes`, stops `notes.service` and starts it, and fails
+   where the server does not answer with a 200 or its `listening` line names another commit. Since 2026-12-14 nothing is
+   installed (the owner had it removed).
 
    **A database that goes back**, a restore from the NAS's snapshots once there are some again, is put in place by hand.
    Whoever does it can read the snapshot on the NAS and write into `/srv/db/notes` on boss; how the files get from the one
