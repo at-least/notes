@@ -613,14 +613,10 @@ struct Stub {
     byHost.withLock { $0[host] }
   }
 
-  /// The answers for a request, which is then among those its test finds.
-  static func answers(to request: URLRequest) -> Answers? {
-    guard let host = request.url?.host() else { return nil }
+  /// Has `request` be among those that the test of `host` finds. A host that no test has given an answer keeps none.
+  static func record(_ request: URLRequest, sentTo host: String) {
     let sent = request.readingItsBodyStream()
-    return byHost.withLock {
-      $0[host]?.requests.append(sent)
-      return $0[host]
-    }
+    byHost.withLock { $0[host]?.requests.append(sent) }
   }
 
   var requests: [URLRequest] { Self.answers(forHost: host)?.requests ?? [] }
@@ -670,9 +666,9 @@ final class StubURLProtocol: URLProtocol {
 
   override func startLoading() {
     // `Stub.api()` gives no client before its test gave an answer
-    guard let url = request.url, let answers = Stub.answers(to: request) else {
-      return fail(DidNot("no stub has the host of \(request)"))
-    }
+    guard let url = request.url, let host = url.host(), let answers = Stub.answers(forHost: host)
+    else { return fail(DidNot("no stub has the host of \(request)")) }
+    Stub.record(request, sentTo: host)
     if let failure = answers.failure { return fail(failure) }
     if let raw = answers.rawResponse { return finish(raw, answers.rawBody) }
     guard let (status, body) = answers.answer,
