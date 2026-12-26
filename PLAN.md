@@ -916,15 +916,16 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
   new note." A delete has no text to shorten or to copy, and nobody finds its note in the list: both say "A deleted note
   couldn't sync.", and only where no note with a text or a lock was refused, before it or after it, as their sentences
   tell the person a way out and this one does not.
-- Network error (`connectionLostCodes` in URLSessionNotesAPI.swift: the device is offline, or the connection broke, while
-  it was being secured too): end the sync silent; nothing is lost, the next trigger retries — unless the server already refused
-  a note in this sync: the too-large or rejected message is shown even when the pull, or a later run of the sync, then
-  goes offline, since that note will not sync until the user acts. What a run was refused stands in the runs after it,
-  until the note's next put is answered otherwise or the note waits no more. 5xx or a bad response: end it with "Notes couldn't sync. The
-  server had a problem. Notes will try again.". A 404: "A server of another form" (Flows). A certificate not to trust
-  (`untrustedServerCodes`, beside the others): "Notes couldn't sync. The server's identity couldn't be verified. Notes will
-  try again." (red), as nobody is offline then and it ends only once somebody sees to it. A server that breaks every
-  connection as it is being secured shows no certificate, cannot be told from a line that breaks, and is silent.
+- Network error (`connectionLostCodes` in URLSessionNotesAPI.swift: the device is offline, or the connection broke,
+  while it was being secured too): end the sync silent; nothing is lost, the next trigger retries — unless the server
+  already refused a note in this sync: the too-large or rejected message is shown even when the pull, or a later run of
+  the sync, then goes offline, since that note will not sync until the user acts. What a run was refused stands in the
+  runs after it, until the note's next put is answered otherwise, or the note waits no more or is gone. 5xx or a bad
+  response: end it with "Notes couldn't sync. The server had a problem. Notes will try again.". A 404: "A server of
+  another form" (Flows). A certificate not to trust (`untrustedServerCodes`, beside the others): "Notes couldn't sync.
+  The server's identity couldn't be verified. Notes will try again." (red), as nobody is offline then and it ends only
+  once somebody sees to it. A server that breaks every connection as it is being secured shows no certificate, cannot be
+  told from a line that breaks, and is silent.
 - Anything else that ends a sync — the store failing on this device, a 400 or 413 outside a note's own upload — ends
   it with "Notes couldn't sync. Notes will try again." (secondary: the next sync tries the same again). The key reader
   throws the Keychain's failure alone (a typed throw), which ends it with its own sentence above.
