@@ -1083,7 +1083,8 @@ device and a note waiting to sync show nothing; they resolve on their own.
   point on iPhone, the list's toolbar (a key glyph, "Change Password"; a gear promises a list of settings): the open
   note's toolbar keeps New Note and the note's own buttons. It is a sheet on iOS, a window of its own on macOS (titled
   "Change Password"), opened by the app menu's "Change Password…" (⌘,) in place of the stock "Settings…" (a Settings
-  scene keeps that item beside a replacement); the sheet's title is inline in its bar, since the form's own button says
+  scene keeps that item beside a replacement), off while no store is open, as the window it opens is then empty; the
+  sheet's title is inline in its bar, since the form's own button says
   "Change Password"; both close on a change that finishes, and both go with the notes screen when its session ends. The
   macOS window holds the form only while the notes screen stands; opened on another screen it says why there is no form:
   "Notes has no password yet. Create one in the Notes window." on setup, "Notes can't reach the server. Connect to your

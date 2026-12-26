@@ -4,11 +4,14 @@
   let changePasswordWindowID = "change-password"
 
   struct ChangePasswordMenuItem: View {
+    let model: AppModel?
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
       Button("Change Password…") { openWindow(id: changePasswordWindowID) }
         .keyboardShortcut(",")
+        // With no model the window it opens is empty
+        .disabled(model == nil)
     }
   }
 

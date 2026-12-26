@@ -165,7 +165,7 @@ struct NotesApp: App {
             DeleteNoteMenuItem(model: model)
           }
           CommandGroup(replacing: .appSettings) {
-            ChangePasswordMenuItem()
+            ChangePasswordMenuItem(model: model)
           }
         }
       // A Window, not Settings: macOS 27.2 keeps the stock "Settings…" item beside a replacement of its group

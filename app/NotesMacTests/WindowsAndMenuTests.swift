@@ -27,6 +27,27 @@ struct WindowsAndMenuTests {
     #expect(!isOffered(true), "no note is selected")
   }
 
+  /// What the item's button is to its style: SwiftUI makes no button of AppKit's and no accessibility of one outside a
+  /// menu of an app that runs.
+  private func isEnabled(_ item: some View) async throws -> Bool {
+    let window = windowNeverShown()
+    var seen: [Bool] = []
+    window.contentView = NSHostingView(rootView: item.buttonStyle(EnabledSeen { seen.append($0) }))
+    try await waitUntil("the item's button") {
+      window.contentView?.layoutSubtreeIfNeeded()
+      return !seen.isEmpty
+    }
+    return seen.last == true
+  }
+
+  /// With no model, while the store opens or did not open, the window that the item opens is empty.
+  @Test
+  func changePasswordIsOffWhileNoStoreIsOpen() async throws {
+    #expect(try await !isEnabled(ChangePasswordMenuItem(model: nil)))
+    let notes = try await NotesOnAMac()
+    #expect(try await isEnabled(ChangePasswordMenuItem(model: notes.model)))
+  }
+
   private func stands(_ model: AppModel) -> Bool {
     Decisions.changePasswordWindowStands(
       Decisions.changePasswordPane(model.route), form: model.changeForm)
@@ -89,5 +110,23 @@ struct WindowsAndMenuTests {
     await change.value
     #expect(try await notes.lockedText(of: id, under: "pw2") == "secret")
     #expect(notes.model.attentionLine == .passwordChanged)
+  }
+}
+
+private struct EnabledSeen: PrimitiveButtonStyle {
+  let see: @MainActor (Bool) -> Void
+
+  init(_ see: @escaping @MainActor (Bool) -> Void) { self.see = see }
+
+  func makeBody(configuration: Configuration) -> some View { Look(see: see) }
+
+  private struct Look: View {
+    let see: @MainActor (Bool) -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+      see(isEnabled)
+      return Color.clear
+    }
   }
 }
