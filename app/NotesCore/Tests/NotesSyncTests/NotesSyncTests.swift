@@ -923,7 +923,6 @@ private actor EditsArrivingAPI: NotesAPI {
   #expect(try note.base == v(0))
   #expect(note.isWaiting)
   #expect(note.updatedAt == 5)
-  #expect(note.revision != StoredNote.syncInsertRevision)
 }
 
 @Test(.temporaryFolder) func aTextWriteMovesTheEditTime() async throws {
@@ -973,7 +972,7 @@ private func storeWithAPulledRow(at path: URL) async throws -> (
   #expect(try copy.base == v(0))
   #expect(copy.isWaiting)
   #expect(
-    Set([copy.revision, note.revision, StoredNote.syncInsertRevision]).count == 3,
+    Set([copy.revision, note.revision, pulled.revision]).count == 3,
     "an app write took a revision that is not its own: a sync's answer could land over it")
 }
 
@@ -1081,8 +1080,7 @@ extension SQLiteError {
   #expect(try rewritten.base == v(1))
   #expect(rewritten.isWaiting)
   #expect(
-    Set([rewritten.revision, row.revision, locked.revision, StoredNote.syncInsertRevision]).count
-      == 4,
+    Set([rewritten.revision, row.revision, locked.revision]).count == 3,
     "an app write took a revision that is not its own: a sync's answer could land over it")
 
   try await editNote(store, first, to: "the user's own", now: 10)
@@ -1133,9 +1131,58 @@ func aCopyWhoseHeadingLineThePersonChangedIsTheirsAndTypingGoesOnInAnother(their
   #expect(try await store.note(id: first)?.text == left, "the typing went on in the person's copy")
   let heading = "Conflicted copy of “typed on”, 2023-11-14 22:13\n\n"
   #expect(try await store.note(id: second)?.text == heading + "typed on")
+  try #require(try await store.noteLockedBesideItsPlainTyping(id: id) != nil)
   #expect(try await typed("typed on, and on", over: "typed on") == second)
   #expect(try await store.note(id: second)?.text == heading + "typed on, and on")
   #expect(try await store.storedNote(id: id)?.typedCopy?.id == second)
+}
+
+enum WhoWroteTheCopy: CaseIterable {
+  case thePersonHere, aSync
+}
+
+/// The copy has another heading line by the time the lock sheet's password is typed. What the person made of it is theirs
+/// here as where typing goes on, and no press on another note locks it.
+@Test(.temporaryFolder, arguments: WhoWroteTheCopy.allCases)
+func aLockPressLeavesACopyThatIsNoLongerAsThisDeviceWroteItAndTypingGoesOnInAnother(
+  _ who: WhoWroteTheCopy
+) async throws {
+  let store = try await openStore(at: tempStoreURL("sheet-over-a-renamed-copy"))
+  let id = testID()
+  try await store.createNote(id: id, text: "secret", now: 1)
+  try await lockNote(
+    store, id, blob: makeLockedNote("secret", password: lockPassword).blob, now: 1_700_000_000_000)
+  func typed(_ text: String, over held: String) async throws -> String {
+    let answer = try await store.writeEdit(
+      id: id, .plain(text), typedOver: .text(held), bringsBack: true, now: 9, timeZone: .gmt)
+    return try #require(answer.copy, "the edit over the lock ended \(answer)")
+  }
+  func press() async throws -> PlainNoteSeal {
+    try await store.sealPlainNote(id: id, now: 10) { text in
+      try makeLockedNote(text, password: lockPassword).blob
+    }
+  }
+  let theirs = "My own name\n\ntyped"
+  let first = try await typed("typed", over: "secret")
+  switch who {
+  case .thePersonHere: try await editNote(store, first, to: theirs, now: 10)
+  case .aSync:
+    let pushed = try #require(try await store.storedNote(id: first))
+    try #require(try await answer(store, pushed, .accepted(on: v(1))))
+    let read = try #require(try await store.storedNote(id: first))
+    try await page(
+      store, .change(read: read, .take(.text(theirs), on: v(2), editedAt: 10), copy: nil))
+  }
+
+  #expect(try await store.noteLockedBesideItsPlainTyping(id: id) == nil)
+  #expect(try await press() == .nothingToSeal(locked: try await store.note(id: id)))
+  #expect(try await store.note(id: first)?.text == theirs, "the press locked the person's note")
+
+  let second = try await typed("typed on", over: "typed")
+  #expect(second != first)
+  #expect(try await press().isSealed)
+  #expect(try await store.note(id: second)?.isLocked == true)
+  #expect(try await store.note(id: first)?.text == theirs)
 }
 
 /// The text typed here is in the copy whoever locks the note next, and a text there ends the matter.
@@ -1627,7 +1674,7 @@ private func uploadedNote(_ store: LocalStore, _ text: String, now: Int = 1) asy
   #expect(try note.base == v(4))
   #expect(!note.isWaiting)
   #expect(note.updatedAt == 9)
-  #expect(note.revision == tombstone.revision)
+  #expect(note.revision > tombstone.revision)
 }
 
 @Test(.temporaryFolder)
@@ -1783,7 +1830,9 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   try await store.writePullPage(writes: writes, resume: resume, epoch: "epoch", walk: nil)
 }
 
-@Test(.temporaryFolder) func syncWritesKeepTheRevisionAndEveryAppWriteMovesIt() async throws {
+@Test(.temporaryFolder) func everyWriteOfAContentTakesARevisionOfItsOwnAndNoOtherWriteMovesIt()
+  async throws
+{
   let store = try await openStore(at: tempStoreURL("revisions"))
   let id = testID()
   try await store.createNote(id: id, text: "v1", now: 1)
@@ -1796,16 +1845,28 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
     store,
     .change(read: edited, .take(.text("server"), on: v(5), editedAt: 3), copy: nil))
   let pulled = try #require(try await store.storedNote(id: id))
-  #expect(pulled.revision == edited.revision, "a pulled row")
   #expect(try await answer(store, pulled, .accepted(on: v(5))))
-  #expect(try await store.storedNote(id: id)?.revision == edited.revision, "an accepted upload")
+  #expect(try await store.storedNote(id: id)?.revision == pulled.revision, "an accepted upload")
   try await page(
     store, .change(read: pulled, .keep(on: v(6), as: .edited), copy: nil), resume: 2)
   #expect(
-    try await store.storedNote(id: id)?.revision == edited.revision,
+    try await store.storedNote(id: id)?.revision == pulled.revision,
     "the note was put on both versions")
 
-  var taken = [("a create", created.revision), ("a text write", edited.revision)]
+  var taken = [
+    ("a create", created.revision), ("a text write", edited.revision),
+    ("a pulled content", pulled.revision),
+  ]
+  let (insertedID, copyID) = (testID(), testID())
+  try await page(
+    store, .insert(id: insertedID, .text("came"), base: try v(7), editedAt: 3), resume: 3)
+  let inserted = try #require(try await store.storedNote(id: insertedID))
+  taken.append(("a pulled note", inserted.revision))
+  let copied = ConflictCopy(id: copyID, content: .text("copied"), editedAt: 3, met: try v(8))
+  try await page(
+    store, .change(read: inserted, .keep(on: v(8), as: .edited), copy: copied), resume: 4)
+  taken.append(
+    ("a sync's conflict copy", try #require(try await store.storedNote(id: copyID)).revision))
   let (blob, key) = try makeLockedNote("sealed", password: lockPassword)
   try await lockNote(store, id, blob: blob, now: 4)
   let locked = try #require(try await store.storedNote(id: id))
@@ -1818,7 +1879,7 @@ private func page(_ store: LocalStore, _ writes: NoteWrite..., resume: Int = 1) 
   try await store.restore(deleted, timeZone: .gmt)
   taken.append(("a restore", try #require(try await store.storedNote(id: id)).revision))
   #expect(
-    Set(taken.map(\.1)).count == taken.count, "each app write took a revision of its own: \(taken)")
+    Set(taken.map(\.1)).count == taken.count, "each write took a revision of its own: \(taken)")
 }
 
 @Test(.temporaryFolder) func aRevisionIsNeverTakenAgainAfterItsRowIsRemoved() async throws {

@@ -79,12 +79,6 @@ import Testing
         of: ConflictCopy(id: "a", content: content, editedAt: 1, met: .none)) == [])
   }
 
-  @Test func theRecordOfACopyShowsNoDigestOfItsText() {
-    let copy = TypedCopy(id: "a", holding: .text(NeverShown.text))
-    let digest = String(copy.column.dropFirst(2))
-    #expect(NeverShown.shown(of: copy, or: [digest]) == [])
-  }
-
   @Test func whatIsTypedAndWhatASealSealedShowNothing() throws {
     #expect(NeverShown.shown(of: TypedText.plain(NeverShown.text)) == [])
     #expect(

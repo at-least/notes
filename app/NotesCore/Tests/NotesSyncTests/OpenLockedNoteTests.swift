@@ -169,7 +169,7 @@ import Testing
       try await opened.store.writePushAnswer(
         .change(read: read, .take(.locked(later), on: Self.base, editedAt: 7), copy: copy)))
 
-    #expect(try await opened.type("typed", current: opened.open) == .keptInCopy(id: copy.id))
+    #expect(try await opened.type("typed", current: opened.open).copy == copy.id)
     #expect(try text(try await opened.store.note(id: copy.id)?.blob, "pw") == "typed")
     #expect(try await opened.copies().count == 1)
   }

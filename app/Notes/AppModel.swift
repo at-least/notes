@@ -2537,7 +2537,7 @@ final class AppModel {
         session.takeEdit(of: id, in: run)
         if let key { session.takeLockedEdit(row, text, over: replaced, under: key, in: run) }
       }
-    case .keptInCopy(id: let copy):
+    case .keptInCopy(id: let copy, beside: _):
       run.end(storing: .text(text))
       land(generation) { $0.takeEdit(of: id, in: run) }
       await moveDeletes(ofTypedCopy: copy, generation)

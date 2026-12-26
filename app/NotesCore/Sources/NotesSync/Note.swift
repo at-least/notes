@@ -127,6 +127,7 @@ struct StoredNote: Equatable, Sendable {
   /// The conflict copy that holds what was typed into this note here before another device's lock, which it holds, was
   /// taken over it.
   let typedCopy: TypedCopy?
+  /// The number of the last write of what the note holds, the app's or a sync's: no two writes of the file have the same.
   let revision: Int
 
   /// The note, where it is there.
@@ -134,11 +135,6 @@ struct StoredNote: Equatable, Sendable {
     guard case .living(let content) = body else { return nil }
     return Note(id: id, content: content, updatedAt: updatedAt, isWaiting: waiting != .no)
   }
-
-  /// The revision of a row the sync inserts (a pulled note, a conflict copy). The app's
-  /// writes take 1 and up from the store's counter, never a value used before, so a sync's guard read before an
-  /// app write never matches the row that write left.
-  static let syncInsertRevision = 0
 }
 
 /// A note as the delete that took it found it, which `LocalStore.restore` alone takes.
@@ -151,35 +147,28 @@ public struct DeletedNote: Equatable, Sendable {
   let typedCopy: TypedCopy?
 }
 
-/// The conflict copy that a locked note's row names, and what this device last wrote into it.
-///
-/// Not shown, as a digest tells whether a text that somebody guesses is the one.
-struct TypedCopy: Equatable, Sendable, NotShown {
+/// The conflict copy that a locked note's row names, as this device last wrote it.
+struct TypedCopy: Equatable, Sendable {
   let id: String
-  /// The digest of that content, the line that heads it included. Nil in a row of a build that kept the id alone, where
-  /// nothing says what was written last: that copy stays as it is.
-  private let written: String?
+  /// The copy's revision after that write, which says nothing of what the copy holds. Nil in a row of a build that kept the
+  /// id alone, where nothing says what was written last: that copy is the person's.
+  let revision: Int?
 
-  init(id: String, holding content: Content) {
-    (self.id, written) = (id, Self.digest(of: content))
+  init(id: String, revision: Int) {
+    (self.id, self.revision) = (id, revision)
   }
 
-  /// Whether nobody wrote the copy since, where it holds `content`.
-  func isAsWritten(_ content: Content) -> Bool { written == Self.digest(of: content) }
+  /// Whether nobody wrote `copy` since, the person or a sync: each write of a content takes a revision of its own.
+  func isAsWritten(_ copy: StoredNote) -> Bool { copy.id == id && copy.revision == revision }
 
-  /// The row's column: the id, a space and the digest.
-  var column: String { written.map { "\(id) \($0)" } ?? id }
+  /// The row's column: the id, a space and the revision.
+  var column: String { revision.map { "\(id) \($0)" } ?? id }
 
   init(column: String) {
     let parts = column.split(separator: " ", maxSplits: 1)
-    (id, written) = (parts.first.map(String.init) ?? "", parts.dropFirst().first.map(String.init))
-  }
-
-  private static func digest(of content: Content) -> String {
-    switch content {
-    case .text(let text): sha256(Data(text.utf8))
-    case .locked(let locked): sha256(locked.bytes)
-    }
+    (id, revision) = (
+      parts.first.map(String.init) ?? "", parts.dropFirst().first.flatMap { Int($0) }
+    )
   }
 }
 

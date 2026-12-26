@@ -138,9 +138,13 @@ public func openStore(at path: URL) async throws -> LocalStore {
 /// The files of the store at `path` that hold `text` ("" is the store's own, "-wal" its log), read as they stand: a
 /// store still open has not emptied its log.
 public func storeFiles(at path: URL, holding text: String) throws -> [String] {
+  try storeFiles(at: path, holding: Data(text.utf8))
+}
+
+public func storeFiles(at path: URL, holding bytes: Data) throws -> [String] {
   try ["", "-wal", "-shm"].filter { suffix in
     let file = URL(fileURLWithPath: path.path + suffix)
     guard FileManager.default.fileExists(atPath: file.path) else { return false }
-    return try Data(contentsOf: file).range(of: Data(text.utf8)) != nil
+    return try Data(contentsOf: file).range(of: bytes) != nil
   }
 }
