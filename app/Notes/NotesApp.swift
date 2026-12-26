@@ -119,9 +119,7 @@ struct NotesApp: App {
               password: password, storePath: storePath, keychain: own.keychain, api: own.api,
               waits: own.waits)
           } catch let failed as UITestPasswordSetUp.Failed {
-            let why = directory.appendingPathComponent(UITestPasswordSetUp.failureFileName)
-            try Data(failed.description.utf8).write(to: why)
-            Log(.session).error("no password was set up for the UI test: \(path: why) says why")
+            UITestPasswordSetUp.say(failed, in: directory)
             opening = .refused
             return
           }
