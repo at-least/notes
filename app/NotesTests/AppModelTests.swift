@@ -9877,7 +9877,7 @@ struct AppModelTests {
     (Message.couldNotLock, "Notes couldn't lock the note. Try again."),
     (
       Message.lockedElsewhereFirst,
-      "Another device locked this note first. What you typed here is in a conflicted copy that isn't locked."
+      "Another device locked this note first. What you typed here is in a conflicted copy that isn't locked. To lock it, open the copy and press Lock."
     ),
     (Message.couldNotUnlock, "Notes couldn't unlock the note. Try again."),
     (

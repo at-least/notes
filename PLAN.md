@@ -1073,11 +1073,11 @@ device and a note waiting to sync show nothing; they resolve on their own.
   another device locks the copy of what was typed into it here, where one stands plain (Editing), closes its sheet and
   says nothing: a refused edit's own sentence stands on under the note. Where it cannot lock that copy, a press under
   the session's password says "Another device locked this note first. What you typed here is in a conflicted copy that
-  isn't locked.". Two refusals keep their own answer there: a server without the notes (Flows), and a record that
-  refuses the session's password, which opens the lock sheet. The sheet stands with the failure's own sentence, and its
-  next try locks the copy; its Cancel after a failed try leaves the sentence of the copy under the note. A failed
-  press's sentence stands under its note until the selection leaves the note, the session ends or Lock is pressed again,
-  on this note or another.
+  isn't locked. To lock it, open the copy and press Lock.". Two refusals keep their own answer there: a server without
+  the notes (Flows), and a record that refuses the session's password, which opens the lock sheet. The sheet stands with
+  the failure's own sentence, and its next try locks the copy; its Cancel after a failed try leaves the sentence of the
+  copy under the note. A failed press's sentence stands under its note until the selection leaves the note, the session
+  ends or Lock is pressed again, on this note or another.
 - The typed unlock has two sentences: a wrong password, a moved or tampered blob and a failed KDF say "That password is
   incorrect. Try again." and clear the field; a blob in a format this reader does not know says "This note was locked by
   a newer version of Notes. Update Notes on this device to open it." and keeps the typing. Opening is local crypto: no

@@ -93,7 +93,8 @@ enum Message: Equatable, Sendable {
       return "Notes couldn't lock the note. Try again."
     case .lockedElsewhereFirst:
       return "Another device locked this note first. "
-        + "What you typed here is in a conflicted copy that isn't locked."
+        + "What you typed here is in a conflicted copy that isn't locked. "
+        + "To lock it, open the copy and press Lock."
     case .couldNotUnlock:
       return "Notes couldn't unlock the note. Try again."
     case .noConnectionToLock:
