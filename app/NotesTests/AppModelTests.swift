@@ -3644,6 +3644,7 @@ struct AppModelTests {
     case refusedNewNote
     case typing
     case anotherNote
+    case left
     case anotherDelete
     case gone
   }
@@ -3670,6 +3671,7 @@ struct AppModelTests {
       #expect(model.attentionLine == .storeFailure(.couldNotCreate))
     case .typing: try await edit("A, phone, typed on", into: id, of: model)
     case .anotherNote: model.select(other)
+    case .left: model.select(nil)
     case .anotherDelete: model.pressDelete(try #require(model.notes.first { $0.id == other }))
     case .gone:
       try await deleteInTheStore(id)

@@ -975,29 +975,29 @@ offered: it would duplicate the automatic triggers and has no gesture on macOS.
 
 **Status**: no constant status display. One line at the bottom of the note list, one row whatever it says. Its words are
 the first of these that stands: the sentence of a note that a delete left (Editing; red, the answer to the last press,
-until the next delete, Undo or New Note is pressed, the note is typed into or gone, or another one is selected; its note
-stays in the list whatever the search says, and an open note has the sentence under it only as its own), that a password
-change failed whose form was closed by then, "The password change didn't finish." and why (red; until the next delete,
-Undo or New Note is pressed, another note is selected or the form is opened again; that the locked notes here wait to be
-moved, only until they are; on a server without this device's notes it stands behind that one's sentence in the same
-row, with its button, and has no why of its own where that is it), a sync failure's message (red where the user must act
-or the sync stopped, secondary where the next sync heals it), that of a server without this device's notes among them,
-red, with "Use This Server…" at the row's trailing edge (Flows), the store's refusal of a create, delete or undo, or of
-a read while no note is open (red; `Decisions.refusalSaidFirst` says which of several is said: a refused restore's
-sentence stands where "Note deleted." stood, ahead of any other, with the button and as long as it: until the next Undo
-or delete; then the newest of a create's and a delete's; a read's last), a kept commit's sentence (Crypto, Change
-Password; secondary: it lands with no action of the user's), the sentence naming the locked notes a password change left
-on the old password (red; it names each locked note in the list whose blob has the wrap of a left one: what is typed
-into it, a conflict copy of it and an undone delete keep the wrap, and a move to another password, here or on another
-device, makes another; so a delete, an undo and a pull change it with no action of their own; a change that fails leaves
-it, a relaunch and the move to another server end it, and it yields to every line above), "Notes changed the password."
-where the form of a change that left none was closed by then (secondary, and as long as the failed one's), and — for the
-five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo button sits at the row's
-trailing edge whatever the words: a sync message that stays up never takes a delete's five seconds back with it. On
-iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with the search field. On a
-compact width, where the open note covers the list, the same row stands under the open note while that shows no lock
-failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline device and a note
-waiting to sync show nothing; they resolve on their own.
+until the next delete, Undo or New Note is pressed, the note is typed into, left or gone, or another one is selected;
+its note stays in the list whatever the search says, and an open note has the sentence under it only as its own), that a
+password change failed whose form was closed by then, "The password change didn't finish." and why (red; until the next
+delete, Undo or New Note is pressed, another note is selected or the form is opened again; that the locked notes here
+wait to be moved, only until they are; on a server without this device's notes it stands behind that one's sentence in
+the same row, with its button, and has no why of its own where that is it), a sync failure's message (red where the user
+must act or the sync stopped, secondary where the next sync heals it), that of a server without this device's notes
+among them, red, with "Use This Server…" at the row's trailing edge (Flows), the store's refusal of a create, delete or
+undo, or of a read while no note is open (red; `Decisions.refusalSaidFirst` says which of several is said: a refused
+restore's sentence stands where "Note deleted." stood, ahead of any other, with the button and as long as it: until the
+next Undo or delete; then the newest of a create's and a delete's; a read's last), a kept commit's sentence (Crypto,
+Change Password; secondary: it lands with no action of the user's), the sentence naming the locked notes a password
+change left on the old password (red; it names each locked note in the list whose blob has the wrap of a left one: what
+is typed into it, a conflict copy of it and an undone delete keep the wrap, and a move to another password, here or on
+another device, makes another; so a delete, an undo and a pull change it with no action of their own; a change that
+fails leaves it, a relaunch and the move to another server end it, and it yields to every line above), "Notes changed
+the password." where the form of a change that left none was closed by then (secondary, and as long as the failed
+one's), and — for the five seconds after a delete — "Note deleted." (secondary). While an undo offer stands, the Undo
+button sits at the row's trailing edge whatever the words: a sync message that stays up never takes a delete's five
+seconds back with it. On iPhone its target is 44 pt high and 44 pt wide, and the list's row lines up left and right with
+the search field. On a compact width, where the open note covers the list, the same row stands under the open note while
+that shows no lock failure and no store refusal; a regular width has the list's row alone. A healthy sync, an offline
+device and a note waiting to sync show nothing; they resolve on their own.
 
 ## App (app/Notes)
 
