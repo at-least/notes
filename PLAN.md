@@ -554,7 +554,8 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     for, and the note opens by itself.
   - Once a change has moved the notes, a locked note that is there again (an Undo, a key typed as another device's delete
     of it arrived) is looked at when no change runs, by one derivation, and named by the same sentence where it does not
-    open under the session's password: it was not there as the notes were moved.
+    open under the session's password: it was not there as the notes were moved. The end of a session waits for that
+    look. Where the session holds no password by then, the note is not named, and the log says so.
   - A locked note that opens under a typed password while the session holds its own, verified one is moved at that
     open, once one keyring read confirms the session's password is still the account's (one KDF; another device may
     have changed it since): sealed under the session's password (one KDF) and written with a compare-and-swap on the
@@ -672,13 +673,14 @@ leaves the screen, and can end it then: an app that leaves with any of this unde
 has sent nothing yet, holds time of iOS's (`beginBackgroundTask`) until it is done, and where iOS takes the time first,
 the log has the same line. How much there is Apple does not say. The end of a session asks and waits the same way, with
 no bound, but for no Lock press that is not an act yet, which seals nothing. It waits for a password change, which would
-else leave notes on the old password with no word of it. An edit's text is shown the moment it is typed (`editTyped`),
-on an open copy as on a plain note and over a refused edit's text: the detail shows it until a read of the list lands
-with no edit of the note left waiting, whatever the row holds by then; a refused edit's stands until the store takes
-one, over a copy closed and opened again too. A read of the list lands only when no later one was issued in the session,
-the store's reads running side by side. The notes screen is entered only once its list is read and its empty notes
-discarded, so no frame shows it empty or without a selection. The close of the copies whose row a sync changed is an
-act, behind the edits typed by then.
+else leave notes on the old password with no word of it, and for the looks at locked notes that are back (Change
+Password), which a quit leaves. An edit's text is shown the moment it is typed (`editTyped`), on an open copy as on a
+plain note and over a refused edit's text: the detail shows it until a read of the list lands with no edit of the note
+left waiting, whatever the row holds by then; a refused edit's stands until the store takes one, over a copy closed and
+opened again too. A read of the list lands only when no later one was issued in the session, the store's reads running
+side by side. The notes screen is entered only once its list is read and its empty notes discarded, so no frame shows it
+empty or without a selection. The close of the copies whose row a sync changed is an act, behind the edits typed by
+then.
 
 ```sql
 CREATE TABLE notes (

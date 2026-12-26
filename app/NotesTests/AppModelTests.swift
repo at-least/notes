@@ -9034,6 +9034,92 @@ struct AppModelTests {
     }
   }
 
+  /// The record refused the session's password since a change moved the notes, so nothing tells of a locked note that is
+  /// back whether the change left it. Of a plain one there is nothing to tell.
+  @Test(arguments: [false, true])
+  func aNoteThatIsBackWithNoPasswordInTheSessionHasItsLineInTheLogWhereItIsLocked(isLocked: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let left = try await leftByAChange(model)
+    let plain = try await noted(model, "plain")
+    let masterKey = try #require(try await keychain.masterKey())
+    try await api.replaceKeyring(
+      with: NotesCrypto.makeKeyring(masterKey: masterKey, password: "theirs 12"))
+    model.pressLock()
+    try await waitUntil("the press's end") { model.lockSheet?.failure == .changedElsewhere }
+    model.lockSheetDismissed()
+    await model.settled()
+    try #require(!model.hasVerifiedPassword)
+
+    let id = isLocked ? left.id : plain
+    await delete(try #require(model.notes.first { $0.id == id }), of: model)
+    let log = SystemLog(of: "store")
+    model.undoDelete()
+    await model.settled()
+    try await waitUntil("the end of a look at the note") { model.besideTheActsLeft == 0 }
+    try #require(try await stored(id) != nil)
+    let lines = try await log.linesSoFar().filter { $0.contains("note \(id) is back") }
+    #expect(
+      lines
+        == (isLocked
+          ? [
+            "note \(id) is back, and the session holds no password that would tell whether a change left it"
+          ] : []))
+  }
+
+  /// The key is gone right after the Undo of a locked note that a change did not find: once the change has ended, and
+  /// between its last look for locked notes and its end, for which both the look at the note and the session's end wait.
+  @Test(arguments: [false, true])
+  func aLockedNoteBroughtBackAsTheKeyGoesIsNamedInTheNextSession(asTheChangeEnds: Bool)
+    async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await noted(model, "secret")
+    try await locked(model, id: id)
+    let row = try #require(try await stored(id))
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the change at its PUT") { await line.heldPutCount > 0 }
+    await delete(row, of: model)
+    try #require(model.selectedNoteID == nil)
+    if asTheChangeEnds { await listReads.close() }
+    await line.releaseHeldPut()
+    if asTheChangeEnds {
+      try await waitUntil("the read behind the commit") { await listReads.heldCount == 1 }
+      await listReads.letTheHeldGoOn()
+      try await waitUntil("the read behind the settle") { await listReads.heldCount == 1 }
+      await listReads.letTheNextOnesPass()
+    } else {
+      #expect(await attempt.value)
+    }
+
+    model.undoDelete()
+    if asTheChangeEnds {
+      try await waitUntil("the end of the Undo's act") { model.actsLeft == 0 }
+      try #require(model.besideTheActsLeft == 1, "the look at the note did not wait for the change")
+    }
+    keychain.delete()
+    var isEnding = false
+    let editor = Composing { isEnding = true }
+    model.editor = editor
+    let sync = Task { await model.syncNow() }
+    try await waitUntil("the session's end begun") { isEnding }
+    await listReads.open()
+    #expect(await attempt.value)
+    await sync.value
+    withExtendedLifetime(editor) {}
+    try #require(screen(model) == "unlock", "the session did not end")
+    try await waitUntil("the end of the look at the note") { model.besideTheActsLeft == 0 }
+
+    await model.unlock(with: "pw2")
+    try #require(screen(model) == "ready")
+    try #require(try await stored(id)?.blob == row.blob)
+    #expect(model.attentionLine == .leftNotes(updatedAt: [row.updatedAt]))
+  }
+
   /// The key typed before the commit leaves the settle a note, whose write has its turn after the Undo's.
   @Test
   func anUndoOfALockedNoteWhileAChangeSettlesTheNotesMovesItToo() async throws {

@@ -570,6 +570,7 @@ struct Selected {
 
 struct UndoOffer: Equatable {
   let note: DeletedNote
+  let isOfALockedNote: Bool
   let clearedSelection: Bool
   /// Its Undo was refused: the sentence that says to try again stands with it.
   var isRefused = false
@@ -1287,6 +1288,8 @@ final class AppModel {
   @ObservationIgnored private var isChangeUnanswered = false
   /// A password change from its press to its end: no view reads it.
   @ObservationIgnored private var changeAttempt: ChangeAttempt?
+  /// The looks at locked notes that are there again, until each has named its note or not: no view reads it.
+  @ObservationIgnored private var looksAtNotesThatAreBack: [UUID: Task<Void, Never>] = [:]
   /// While the app holds time of iOS's to write in, out of sight.
   @ObservationIgnored private var givesTimeBack: (@MainActor () -> Void)?
 
@@ -2231,18 +2234,20 @@ final class AppModel {
   }
 
   /// A locked note that is there again holds what was locked before it went: a change that moved the notes meanwhile did
-  /// not find it.
-  private func lookAtTheNoteThatIsBack(_ id: String, _ generation: UInt) {
+  /// not find it. The session's end waits for the look, which needs the password that the change gave the session.
+  private func lookAtTheLockedNoteThatIsBack(_ id: String) {
     guard haveNotesMoved else { return }
-    beside {
+    let look = UUID()
+    looksAtNotesThatAreBack[look] = beside {
       await self.waitForTheChange()
-      guard generation == self.routeGeneration, let password = self.session?.password else {
+      if let password = self.session?.password {
+        await self.nameIfLeft(id, under: password, "it was not there as the change moved the notes")
+      } else {
         storeLog.error(
-          "note \(id: id) is back, and the session's password is gone that would tell whether a change left it"
+          "note \(id: id) is back, and the session holds no password that would tell whether a change left it"
         )
-        return
       }
-      await self.nameIfLeft(id, under: password, "it was not there as the change moved the notes")
+      self.looksAtNotesThatAreBack[look] = nil
     }
   }
 
@@ -2373,9 +2378,10 @@ final class AppModel {
 
   /// Runs `work` beside the acts, a look at a note or at the record, an open or a sync: it can wait for a derivation, for the
   /// server, or for a password change that has acts of its own to run.
-  private func beside(_ work: @escaping @MainActor () async -> Void) {
+  @discardableResult
+  private func beside(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
     besideTheActsLeft += 1
-    Task {
+    return Task {
       await work()
       besideTheActsLeft -= 1
     }
@@ -2541,7 +2547,7 @@ final class AppModel {
       return
     }
     var isWritten = true
-    if case .broughtBack = answer { lookAtTheNoteThatIsBack(id, generation) }
+    if case .broughtBack(let row, _) = answer, row.isLocked { lookAtTheLockedNoteThatIsBack(id) }
     switch answer {
     case .written(let row, let key, _), .broughtBack(let row, let key):
       let replaced: Content? =
@@ -3333,7 +3339,10 @@ final class AppModel {
       deleted = note
     }
     let clearedSelection = selectedNoteID == row.id
-    let offer = UndoOffer(note: deleted, clearedSelection: clearedSelection)
+    // The store deleted the content that `shown` is the digest of, and no other
+    let isLocked = if case .locked = shown { true } else { false }
+    let offer = UndoOffer(
+      note: deleted, isOfALockedNote: isLocked, clearedSelection: clearedSelection)
     land(generation) { $0.undoOffer = offer }
     endUndoOffer(offer, after: waits.undoOffer, generation)
     land(generation) { $0.closeCopy(row.id) }
@@ -3376,13 +3385,14 @@ final class AppModel {
       // makes another, the sentence beside it says to try again. An offer that stands by now is of a delete whose turn
       // came before the Undo's, which the person pressed last
       let refused = UndoOffer(
-        note: offer.note, clearedSelection: offer.clearedSelection, isRefused: true)
+        note: offer.note, isOfALockedNote: offer.isOfALockedNote,
+        clearedSelection: offer.clearedSelection, isRefused: true)
       land(generation) { $0.undoOffer = refused }
       storeLog.error("the store refused an undo: \(error)")
       return
     }
     let id = if case .keptInCopy(let copy) = answer { copy } else { offer.note.id }
-    lookAtTheNoteThatIsBack(id, generation)
+    if offer.isOfALockedNote { lookAtTheLockedNoteThatIsBack(id) }
     await readList(generation)
     await setUpDetail(generation)
     guard generation == routeGeneration else { return }
@@ -3496,9 +3506,10 @@ final class AppModel {
   private func loseSession(_ generation: UInt) async {
     sessionLog.log("the session ends once its acts did: the Keychain holds no key any more")
     editor?.finishComposing()
-    while hasActsLeft || isMovingNotes {
+    while hasActsLeft || isMovingNotes || !looksAtNotesThatAreBack.isEmpty {
       await waitForTheChange()
       await settled()
+      await looksAtNotesThatAreBack.values.first?.value
       // Words begun while this waited
       editor?.finishComposing()
     }
