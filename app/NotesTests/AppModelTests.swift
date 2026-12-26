@@ -7969,10 +7969,11 @@ struct AppModelTests {
     await line.set(.everyPathAnswers404)
     let model = try await openModel(keychain: keychain)
     await model.start()
-    guard case .noConnection(_, says: .otherForm) = model.route else {
-      Issue.record("the launch ended on \(screen(model))")
-      return
-    }
+    let sentence: Message? = if case .noConnection(_, let says) = model.route { says } else { nil }
+    try #require(
+      sentence == .otherForm,
+      "the launch ended on \(screen(model)), which says \(sentence?.text ?? "no sentence of a server")"
+    )
     #expect(await keychain.read() == .notFound)
 
     await line.set(.none)
@@ -7988,10 +7989,12 @@ struct AppModelTests {
   func aServerOfAnotherFormIsSaidByEveryFormAndTakesNoKeyAndNoNote() async throws {
     defer { keychain.delete() }
     let model = try await launched()
+    let lockedBefore = try await noted(model, "locked before")
+    try await locked(model, id: lockedBefore)
     let id = try await noted(model, "typed before")
     await model.syncNow()
     let key = await keychain.read()
-    let before = try await stored(id)
+    let before = try await storedRows()
     await line.set(.everyPathAnswers404)
 
     await model.syncNow()
@@ -8000,7 +8003,7 @@ struct AppModelTests {
         == .failed(
           "Notes couldn't sync. The server and this app are of different versions. Update the older one."
         ))
-    #expect(try await stored(id) == before)
+    #expect(try await storedRows() == before)
 
     model.openChangeForm()
     await model.changePassword(current: "pw", new: "pw2")
@@ -8010,9 +8013,41 @@ struct AppModelTests {
     try await waitUntil("the refused press's sentence") { model.lockPress?.failure != nil }
     #expect(model.lockPress?.failure == .otherForm)
 
-    #expect(try await stored(id) == before, "a request the server did not know changed the note")
+    let next = try await relaunched()
+    next.select(id)
+    await next.settled()
+    next.pressLock()
+    await next.submitLockSheet(noteID: id, password: "pw")
+    #expect(next.lockSheet == LockSheet(noteID: id, failure: .otherForm))
+    next.lockSheetDismissed()
+    next.select(lockedBefore)
+    await next.settled()
+    await next.openLockedNote(id: lockedBefore, password: "typo")
+    #expect(next.detail == .prompt(LockedLine(failure: .otherForm)))
+
+    #expect(try await storedRows() == before, "a request the server did not know changed a note")
     #expect(await keychain.read() == key)
     #expect(screen(model) == "ready")
+  }
+
+  @Test(arguments: StrangeDatabase.allCases)
+  private func aServerOfAnotherFormIsSaidByEachFormOfUseThisServerAndTakesNoKey(
+    database: StrangeDatabase
+  ) async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let key = await keychain.read()
+    try await open(database)
+    await model.syncNow()
+    model.askToUseThisServer()
+    model.continueToUseThisServer(database.server)
+    await line.set(.everyPathAnswers404)
+
+    await model.useThisServer(password: "pw")
+    let form = FormState(failure: .otherForm)
+    #expect(
+      model.serverSwitch == (database == .emptied ? .newPassword(form) : .serversPassword(form)))
+    #expect(await keychain.read() == key)
   }
 
   @Test
