@@ -34,8 +34,9 @@ extension ServerAcceptance {
   }
 
   /// Two writes wait for the writer that another connection holds, and the clients of both are gone before the hold ends. The
-  /// one that is first at the server's own writer has begun and keeps it busy, and the other waits behind it: a write is only
-  /// ever cancelled before it begins. Which is which nothing here says, so neither is counted on.
+  /// one that is first at the server's own writer waits for the lock, and the other waits behind it. Neither has begun, so
+  /// OneSQLite would drop either whose caller is cancelled. Both are made as Hummingbird cancels no request whose client went
+  /// away. Which is which nothing here says, so neither is counted on.
   @Test func aWriteIsNotCancelledByItsRequest() async throws {
     let puts = PutsReached()
     try await withOneEventLoop { loop in

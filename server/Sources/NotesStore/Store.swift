@@ -80,7 +80,7 @@ public enum StoreError: Error, Equatable {
   /// A database is there with nothing in its schema and no stamp.
   case nothingInDatabase(path: String, madeBy: String)
   /// OneSQLite's `fileExists` for the path a new database was to be made at.
-  case notNew(SQLiteError)
+  case notNew(SQLiteError, path: String)
   /// The file's schema holds something and the file has no stamp (its `PRAGMA user_version` is 0): a database from before
   /// this server.
   case schemaWithoutStamp(path: String, madeBy: String)
@@ -97,28 +97,31 @@ extension StoreError: CustomStringConvertible {
     case .noNextNumber: "no number is left for the note's next save"
     case .noDatabase(let refusal, let command):
       "\(refusal). Of this server `\(command)` is what makes one, and nothing else is: run it only where whoever the notes "
-        + "belong to says that no database of notes was ever at this path, once the disk that the path belongs on is seen to "
-        + "be mounted" + Self.onceTheEmptyFileIsAway(refusal)
+        + "belong to says that no database of notes was ever at this path, or where the steps linked, taken to their end, say "
+        + "to make a new, empty database, and in both cases only once the disk that the path belongs on is seen to be mounted"
+        + Self.onceTheEmptyFileIsAway(refusal)
     case .nothingInDatabase(let path, let command):
       "\(path) is a database with nothing in it, as a making that was stopped leaves one. Where no database of notes was "
-        + "ever at this path, and `lsof` names no program that has the file open, move it into a new folder, with its -wal, "
+        + "ever at this path, and \(Self.noProgramHasOpen(path)), move it into a new folder, with its -wal, "
         + "which is to have no bytes, its -shm and its -journal, where they are there, and then `\(command)` makes one. "
-        + Self.whereOneWas(steps: Self.aWrongFile)
-    case .notNew(let refusal):
-      "\(refusal). It was not changed. Where it is the database of notes, start the server, which opens it. Where no "
-        + "database of notes was ever at this path, as where a making was stopped, and `lsof` names no program that has it "
-        + "open, move it into a new folder, with its -wal, which is to have no bytes, its -shm and its -journal, where they "
+        + Self.whereOneWas(steps: Self.aWrongFile, whatMakesOne: "`\(command)`")
+    case .notNew(let refusal, let path):
+      "\(refusal). It was not changed. Where it is the database of notes, start the server, which opens it, unless it runs "
+        + "already, and do nothing else. Where no database of notes was ever at this path, as where a making was stopped, and \(Self.noProgramHasOpen(path)), "
+        + "move it into a new folder, with its -wal, which is to have no bytes, its -shm and its -journal, where they "
         + "are there, and run this again. "
         + Self.whereOneWas(
-          steps: "\(Self.anEmptyFile) for an empty file, or of \(Self.aWrongFile) for any other,")
+          steps: "\(Self.anEmptyFile) for an empty file, or of \(Self.aWrongFile) for any other,",
+          whatMakesOne: "this command, run again,")
     case .schemaWithoutStamp(let path, let command):
       "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. This "
         + "server does not read it, and no table and no row in it was changed. Where no database of this server was ever at "
-        + "this path, first stop the service, as a start between two moves mixes this file with the new one, then move the "
+        + "this path, first stop the service, as a start between two moves mixes this file with the new one. An earlier "
+        + "server under another unit can have the file open still: where \(Self.noProgramHasOpen(path)), then move the "
         + "file into a new folder, with its -wal, which is to have no bytes, its -shm and its -journal, where they "
         + "are there, each under the name it has, and only then "
         + "make a new, empty database with `\(command)` and start the service. "
-        + Self.whereOneWas(steps: Self.aWrongFile)
+        + Self.whereOneWas(steps: Self.aWrongFile, whatMakesOne: "`\(command)`")
     case .formNotRead(let stamp, let path):
       stamp > Store.form
         ? "\(path) is of form \(stamp) (its PRAGMA user_version), later than form \(Store.form), the last this server "
@@ -136,16 +139,27 @@ extension StoreError: CustomStringConvertible {
 
   /// What is safe where the rows of a lost database may still be had. OneSQLite says it of a file that it refuses, and not of
   /// one that it opens and this server refuses.
-  private static func whereOneWas(steps: String) -> String {
-    "Where one was, where the -wal has bytes, or where you do not know, a program may have its rows still, and a wrong step "
-      + "loses them: move nothing, make no database, end no program that may have it open, and go by the steps of \(steps) in their order"
+  private static func whereOneWas(steps: String, whatMakesOne: String) -> String {
+    "In every other case, as where one was, where a program has the file open, where the -wal has bytes, or where you do not "
+      + "know, a program may have its rows still, and a wrong step loses them: until the steps of \(steps) say so, move nothing, make no database and "
+      + "end no program that may have it open. Take them in their order, and where they, taken to their end, say to make a "
+      + "new, empty database, \(whatMakesOne) makes it"
   }
 
   private static func onceTheEmptyFileIsAway(_ refusal: SQLiteError) -> String {
-    guard case .emptyFile = refusal else { return "" }
+    guard case .emptyFile(let path, _) = refusal else { return "" }
     return
-      ", and once the empty file was moved into a new folder, which is done only where `lsof` names no program that "
-      + "has it open"
+      ", and once the empty file was moved into a new folder, which is done only where \(noProgramHasOpen(path))"
+  }
+
+  /// The condition under which the file at `path` may be moved away, with the command that tells, as a shell takes it.
+  private static func noProgramHasOpen(_ path: String) -> String {
+    let word =
+      "'" + path.split(separator: "'", omittingEmptySubsequences: false).joined(separator: #"'\''"#)
+      + "'"
+    return
+      "`sudo lsof \(word)` names no program that has it open (it prints nothing then but warnings of other file systems, and "
+      + "ends with the exit status 1; without `sudo` it leaves out the programs of other users and does not say so)"
   }
 }
 
@@ -194,8 +208,8 @@ public func makeNewDatabase(at path: String, log: Logger) async throws {
   do {
     database = try SQLiteDatabase(path: path, file: .mustBeNew)
   } catch let refusal {
-    guard case .fileExists = refusal else { throw refusal }
-    throw StoreError.notNew(refusal)
+    guard case .fileExists(let path) = refusal else { throw refusal }
+    throw StoreError.notNew(refusal, path: path)
   }
   do {
     try await Store.makeTables(in: database, by: Store.newDatabase)

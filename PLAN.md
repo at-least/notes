@@ -259,7 +259,7 @@ server then does not start, and its line in the journal says what to do.
   that lost its log or its `-shm` while it was opened. The line has OneSQLite's words whole, which name the files and the
   section of its README whose steps save the rows, as those of a lost database may be in its log, or in a program that has
   it open still, alone. For no file and an empty one alone the server adds what a new database is made by, and that it is
-  made only where none ever was.
+  made only where none ever was, or where the steps linked, taken to their end, say to make a new, empty one.
 - A database with nothing in it, which OneSQLite opens and the server refuses.
 
   An empty database made in the place of any of these would answer as a healthy server does, and a password set up there
@@ -268,8 +268,8 @@ server then does not start, and its line in the journal says what to do.
 - One of another form. No table and no row in it is changed (OneSQLite puts it in WAL mode as it opens it, and folds its
   `-wal` into it as it closes it, unless another process has the file open or the start is stopped before). With
   anything in its schema and no stamp it is as a database from before this server, which is moved away, with the files
-  beside it, only where no database of this server was ever at the path; with another stamp it is of a form this server
-  does not read.
+  beside it, only where no database of this server was ever at the path and no program has it open, and by the steps that
+  the line links to in every other case; with another stamp it is of a form this server does not read.
 
 A revision is restored through the server and never written into `notes` by hand: a `PUT` of its blob with the row's
 `versions` as `base`, `{}` where the note has no row, `same_as_base` false, which makes it a new version, and the
@@ -1180,13 +1180,10 @@ and a change whose tree is recorded is merged on that record.
       find none.
    2. The folder of the database: `sudo install -d -o newlix /srv/db/notes`.
    3. `notes.service`, a unit (`User = newlix`) that leaves the standard output and the standard error both to the
-      journal and names no file for either, and that has `RestartPreventExitStatus=1` where it has a `Restart=`, is put
-      into dotfiles `debian/boss/services/system/`, and a block for the host of `NOTES_SERVER_HOST` into dotfiles
-      `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that folder; how it is run, and whether Caddy
-      reads its file anew by it, stands in that script and not here. The unit is enabled and not started: the database
-      comes with step 5, and the program it starts with step 6. The server ends with status 1 where its start failed, as
-      where its database was refused, or its run did, and a unit that starts it again by itself could then open what
-      somebody is putting back at the path, or another file than the one refused. It is done once
+      journal and names no file for either, is put into dotfiles `debian/boss/services/system/`, and a block for the
+      host of `NOTES_SERVER_HOST` into dotfiles `debian/boss/Caddyfile`. Dotfiles' `debian/boss/setup.sh` applies that
+      folder; how it is run, and whether Caddy reads its file anew by it, stands in that script and not here. The unit
+      is enabled and not started: the database comes with step 5, and the program it starts with step 6. It is done once
       - `systemctl is-enabled notes` prints `enabled`;
       - `systemctl is-active notes` prints `inactive`. Where it prints anything else, as `failed`, or `activating` between
         two tries of a unit with a `Restart=`, something started it before its time, which did no harm:
@@ -1211,7 +1208,8 @@ and a change whose tree is recorded is merged on that record.
 
    A later deploy is steps 4 and 6 alone. A start whose database is refused says why and ends (Schema). Its line is read
    whole, and the steps it links to are taken in their order before anything is started again, ended or moved;
-   `make-new-database` is no way out of that.
+   `make-new-database` is no way out of that: it is run only where no database of notes was ever at the path, or where the
+   steps linked, taken to their end, say to make a new, empty one.
 
    What is deployed is the very file that the gate tested: the step `release` of `one-gate.json` builds it, a static binary
    (the Swift runtime linked in) stamped with its commit, and `release-tests` runs that file on trial. The build names no
@@ -1227,10 +1225,13 @@ and a change whose tree is recorded is merged on that record.
 
    The steps are for a database that is where it belongs, sound, and to be replaced, as after a deletion by mistake. Where
    its file or its log is gone, moved, emptied or damaged, a server that still runs may be the only place that has the last
-   saves, and answers them with 200 all the while: it is not stopped, and nothing is moved, before the steps of OneSQLite's
-   README for the case are taken (https://github.com/at-least/one-sqlite#a-log-without-its-database, and those that a
-   refused start's line links to). They say when a copy goes back and what of the lost database is kept; steps 2 to 5
-   here say how it is copied and what is done after.
+   saves: it is not stopped, and nothing is moved, before the steps of OneSQLite's README for the case are taken
+   (https://github.com/at-least/one-sqlite#a-log-without-its-database, and those that a refused start's line links to). They
+   say when a copy goes back and what of the lost database is kept; steps 2 to 5 here say how it is copied and what is done
+   after. The server's answers do not tell that all is well, and `/healthz` is `ok` in each of these cases:
+   - The file is gone or moved, or the log is gone or emptied: reads and saves are answered with 200 as before.
+   - The file is emptied: a read or a save that needs a page of the file is a 500. One whose pages are all in the log or in
+     the server's memory still is a 200, so a save can be confirmed while the reads are refused.
    1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal`, `notes.db-shm` and
       `notes.db-journal`, those that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has:
       SQLite finds a `-wal` by its database's name alone, and leaves it out without a word where the names part. The new

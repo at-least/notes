@@ -81,12 +81,20 @@ private func leaveALogAlone(at path: String) async throws {
 
 private let steps = "https://github.com/at-least/one-sqlite#"
 
+/// The condition under which the file at `path` may be moved away: asked as root, as `lsof` leaves out the programs of other
+/// users otherwise, and with what it prints where there is none.
+private func noProgramHasOpen(_ path: String) -> String {
+  "`sudo lsof '\(path)'` names no program that has it open (it prints nothing then but warnings of other file systems, and "
+    + "ends with the exit status 1; without `sudo` it leaves out the programs of other users and does not say so)"
+}
+
 /// Which of what is said beside the command that makes a new database is not in `said`: each condition under which it may be
-/// given, and the steps where a database was there.
+/// given, and the steps where a database was there, whose end can be a new one too.
 private func notSaidBesideTheCommand(_ said: String, steps section: String) -> [String] {
   [
     "`\(newOneByCommand)`", "no database of notes was ever at this path", "you do not know",
     "a wrong step ", steps + section,
+    "taken to their end, say to make a new, empty database",
   ].filter { !said.contains($0) }
 }
 
@@ -125,11 +133,16 @@ func aStartMakesNoDatabaseAsAnEmptyOneWouldHideThatTheNotesAreElsewhere(
     #expect(!said.contains("\n"), "\(said)")
     #expect(notSaidBesideTheCommand(said, steps: section) == [], "\(said)")
     // The command refuses an empty file, so that is moved first
-    #expect(
-      said.contains("`lsof` names no program") == (what.hasPrefix("a ")), "\(said)")
+    #expect(said.contains(noProgramHasOpen(path)) == what.hasPrefix("a "), "\(said)")
+    #expect(said.contains("lsof") == what.hasPrefix("a "), "\(said)")
     #expect(lines.take().isEmpty)
     #expect(try files(in: folder) == before)
   }
+}
+
+@Test func thePathInACommandOfARefusalIsOneWordOfTheShell() {
+  let said = "\(StoreError.nothingInDatabase(path: "/it's here/notes.db", madeBy: newOneByCommand))"
+  #expect(said.contains(#"`sudo lsof '/it'\''s here/notes.db'` names no program"#), "\(said)")
 }
 
 /// The server has nothing to add to what OneSQLite says of these, least of all a way to a new database.
@@ -250,12 +263,26 @@ func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(
       let refusal = await #expect(throws: StoreError.self) {
         try await makeNewDatabase(at: path, log: silentLog)
       }
-      #expect(refusal == .notNew(.fileExists(path: path)))
+      #expect(refusal == .notNew(.fileExists(path: path), path: path))
       said = refusal.map { "\($0)" } ?? ""
       #expect(said.hasPrefix("\(SQLiteError.fileExists(path: path)). "), "\(said)")
       for section in ["an-empty-file-without-a-log", "a-file-that-is-no-database"] {
         #expect(said.contains(steps + section), "\(said)")
       }
+      #expect(said.contains(noProgramHasOpen(path)), "\(said)")
+      // The steps are for a file in the place of the database: taken with a sound one that is served, they move it away
+      let sound = try #require(
+        said.range(
+          of:
+            "Where it is the database of notes, start the server, which opens it, unless it runs already, and do nothing else. "
+        ), "\(said)")
+      let other = try #require(said.range(of: "In every other case, "), "\(said)")
+      #expect(sound.upperBound < other.lowerBound, "\(said)")
+      #expect(
+        said.contains(
+          "taken to their end, say to make a new, empty database, this command, run again, makes it"
+        ),
+        "\(said)")
     }
     #expect(try files(in: folder) == before)
     #expect(!said.contains("\n"), "\(said)")
@@ -318,7 +345,16 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
         "\(path) is not empty and has no form (its PRAGMA user_version is 0), as a database from before this server. "
       ), "\(said)")
     #expect(said.contains("no table and no row in it was changed"), "\(said)")
-    #expect(said.contains("first stop the service"), "\(said)")
+    // An earlier server under another unit can have the file open once this service is stopped
+    let stop = try #require(said.range(of: "first stop the service"), "\(said)")
+    let look = try #require(said.range(of: noProgramHasOpen(path)), "\(said)")
+    let move = try #require(said.range(of: "then move the file into a new folder"), "\(said)")
+    #expect(stop.upperBound < look.lowerBound, "\(said)")
+    #expect(look.upperBound < move.lowerBound, "\(said)")
+    #expect(
+      said.contains(
+        "taken to their end, say to make a new, empty database, `\(newOneByCommand)` makes it"),
+      "\(said)")
     #expect(
       said.contains(
         "with its -wal, which is to have no bytes, its -shm and its -journal, where they are there, each under the name it has"
@@ -334,7 +370,9 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
 /// A start that is refused folds the `-wal` into the file as it closes it, unless another process has the file open or
 /// the start is stopped before: then the last rows are in the `-wal` alone, and go with it. The files are taken here as
 /// they stand while another connection has them open, which is what is left on the disk where that process is killed.
-@Test func aDatabaseMovedAwayAsTheRefusalSaysKeepsTheRowThatIsInItsLogAlone() async throws {
+/// The refusal has nobody move a file whose `-wal` has bytes, but take OneSQLite's steps. This shows what is so where somebody
+/// moves it all the same: no row is lost as long as the `-wal` goes with the file, each under the name it has.
+@Test func aDatabaseMovedTogetherWithItsLogKeepsTheRowThatIsInTheLogAlone() async throws {
   try await withTemporaryFolder { folder in
     let path = folder.appendingPathComponent("open.db").path
     let left = folder.appendingPathComponent("left")
@@ -361,7 +399,7 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
 
     let file = try Data(contentsOf: left.appendingPathComponent("notes.db"))
     try #require(file.range(of: Data(last.utf8)) == nil, "the row was to be in the -wal alone")
-    // As the words say: with no service running, all three moved, and only then a new database
+    // With no program running, all three moved, and only then a new database
     for name in names {
       try FileManager.default.moveItem(
         at: left.appendingPathComponent(name), to: aside.appendingPathComponent(name))
