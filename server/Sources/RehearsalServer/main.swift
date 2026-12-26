@@ -21,7 +21,9 @@ private struct Start {
     database = arguments[0]
     host = arguments.count > 1 ? arguments[1] : "0.0.0.0"
     endsWithItsInput = arguments.count == 3
-    guard !host.hasPrefix("-"), !endsWithItsInput || arguments[2] == "--until-input-ends"
+    // A flag in the place of a path would be the name of a new database
+    guard !database.hasPrefix("-"), !host.hasPrefix("-"),
+      !endsWithItsInput || arguments[2] == "--until-input-ends"
     else { return nil }
   }
 }

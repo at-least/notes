@@ -346,8 +346,20 @@ extension ServerAcceptance {
           "blob must be standard base64, or null for a deleted note"
         ),
         (
+          note, #"{"epoch":"e1","base":{},"same_as_base":false,"deleted":false,"blob":7}"#,
+          "blob must be standard base64, or null for a deleted note"
+        ),
+        (
           "/v1/keyring", #"{"epoch":"e1","base_version":"1","blob":"eA=="}"#,
           "base_version must be an integer >= 0"
+        ),
+        (
+          "/v1/keyring", #"{"epoch":"e1","base_version":0,"blob":"%"}"#,
+          "blob must be standard base64 and not empty"
+        ),
+        (
+          "/v1/keyring", #"{"epoch":"e1","base_version":0,"blob":7}"#,
+          "blob must be standard base64 and not empty"
         ),
       ] {
         let answer = try await s.client.send("PUT", path, body: Data(body.utf8))

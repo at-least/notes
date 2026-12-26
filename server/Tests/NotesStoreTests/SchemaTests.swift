@@ -48,10 +48,36 @@ func aRowThatContradictsItselfIsRefusedByTheDatabase(
   "INSERT INTO keyring VALUES (1, 1, 'a text')",
 ])
 func aValueOfAnotherTypeThanItsColumnsIsRefusedByTheDatabase(insert: String) async throws {
-  guard case .constraint? = try await refusal(of: insert) else {
-    Issue.record("it was taken")
+  let refusal = try await refusal(of: insert)
+  guard case .constraint? = refusal else {
+    Issue.record(
+      "\(insert): \(refusal.map { "\($0)" } ?? "it was taken"), and a refusal by a constraint was wanted"
+    )
     return
   }
+}
+
+@Test(arguments: [
+  ("a version of 0", "0", "x'41'"),
+  ("a version below 0", "-1", "x'41'"),
+  ("an empty blob", "1", "x''"),
+])
+func aKeyringThatNoPutWritesIsRefusedByTheDatabase(what: String, version: String, blob: String)
+  async throws
+{
+  let insert = "INSERT INTO keyring VALUES (1, \(version), \(blob))"
+  let refusal = try await refusal(of: insert)
+  guard case .constraint(let failure)? = refusal else {
+    Issue.record(
+      "\(what), by \(insert): \(refusal.map { "\($0)" } ?? "it was taken"), and a refusal by a CHECK was wanted"
+    )
+    return
+  }
+  #expect(failure.message.hasPrefix("CHECK constraint failed"), "\(what), by \(insert)")
+}
+
+@Test func aKeyringOfTheFirstVersionWithItsBlobIsTaken() async throws {
+  #expect(try await refusal(of: "INSERT INTO keyring VALUES (1, 1, x'41')") == nil)
 }
 
 @Test(arguments: [("0", "x'41'"), ("1", "NULL")])

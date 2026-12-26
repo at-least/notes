@@ -12,9 +12,9 @@
         },
         {
           "check": "server-acceptance-over-http",
-          "why": "Support.swift, the harness, makes the store the server serves",
+          "why": "Support.swift, the harness, makes the store the server serves. withStore(onANewDatabaseAt: stands in a test too: it gives a new store to a server that the test starts by itself, for how that start or its stop ends, and the test asks the store nothing",
           "refuse-lines": {
-            "pattern": "@testable|Store\\(path:|store\\.(putNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneSQLite",
+            "pattern": "@testable|\\bwithStore\\((?!onANewDatabaseAt:)|store\\.(putNote|putKeyring|keyring|changes)\\(|SQLiteDatabase\\(|import OneSQLite",
             "among": ["server/Tests/AcceptanceTests"],
             "except": ["server/Tests/AcceptanceTests/Support.swift"]
           },
@@ -49,7 +49,7 @@
           "check": "server-acceptance-tests-have-a-limit",
           "why": "ServerAcceptance and DeployedProgramTests have the time limit: a test outside them that waits for what does not come holds the gate until the step's own bound. What is indented is not looked at, so an #if around tests is refused where it stands outside them. Not seen are tests in an #if canImport( and in a type whose name does not end in Tests",
           "refuse-lines": {
-            "pattern": "^(@Suite(?!\\(.*\\.timeLimit\\()|#if (?!canImport\\()|(@\\w+ )*(@Test\\b|[\\w ]*\\b(struct|class|enum|actor) \\w+Tests\\b))",
+            "pattern": "^(#if (?!canImport\\()|(@(?!Suite\\b)\\w+(\\(.*\\))? )*(@Suite(?!\\(.*\\.timeLimit\\()|@Test\\b|[\\w ]*\\b(struct|class|enum|actor) \\w+Tests\\b))",
             "among": ["server/Tests/AcceptanceTests"]
           },
           "fix": "the test has no time limit: write it, and an #if around it, inside extension ServerAcceptance { … } (server/Tests/AcceptanceTests/ServerAcceptance.swift)"
@@ -69,12 +69,12 @@
         },
         {
           "check": "acts-in-order",
-          "why": "a Task of a view's own reaches the store in no set order, and a delete asked for by itself loses the words the editor still composes (PLAN.md, Order)",
+          "why": "an act that a view starts by itself reaches the store in no set order (PLAN.md, Order). openNewNote is the one act that the model leaves to its caller to give to act: an edit and a delete go through editTyped and pressDelete, which do so themselves",
           "refuse-lines": {
-            "pattern": "Task \\{ await model\\.openNewNote\\(|model\\.delete\\(",
+            "pattern": "^(?!.*\\bmodel\\.act \\{.*\\bopenNewNote\\().*\\bmodel\\.openNewNote\\(",
             "among": ["app/Notes"]
           },
-          "fix": "a view starts a Task for an act: write model.act { await model.… }, model.editTyped for an edit, or model.pressDelete for a delete"
+          "fix": "a new note is opened outside the model's order of acts: write, on one line, model.act { await model.openNewNote() }"
         },
         {
           "check": "launch-arguments-at-entry",

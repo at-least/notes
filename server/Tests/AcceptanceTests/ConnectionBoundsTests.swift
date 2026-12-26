@@ -108,7 +108,7 @@ extension ServerAcceptance {
             "PUT /v1/notes/\(id) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
           try await client.send(Data(head.utf8) + body)
         }
-        await puts.wait(for: 2)
+        try await puts.wait(for: 2)
         await s.listening.stop()
         let whileHeld = try await lines(of: s) { $0.contains { $0.hasPrefix("PUT ") } }
         #expect(whileHeld.count == 2, "\(whileHeld)")
