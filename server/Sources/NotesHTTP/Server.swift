@@ -115,8 +115,15 @@ private struct ChangesAnswer: Encodable {
   var more: Bool
 }
 
+/// The body of a PUT, which says what its `blob` takes: that of the one is not that of the other.
+private protocol PutBody: Decodable {
+  static var blobWanted: String { get }
+}
+
 /// The body of a note's PUT. Every field is required: a missing one is no create.
-private struct NotePutBody: Decodable {
+private struct NotePutBody: PutBody {
+  static let blobWanted = "standard base64, or null for a deleted note"
+
   /// That of the keyring answer the sender acted on, as in the keyring's own put.
   var epoch: Epoch
   var base: SavedVersions
@@ -140,7 +147,9 @@ private struct NotePutBody: Decodable {
   }
 }
 
-private struct KeyringPutBody: Decodable {
+private struct KeyringPutBody: PutBody {
+  static let blobWanted = "standard base64 and not empty"
+
   var epoch: Epoch
   var baseVersion: Int64
   var blob: Data?
@@ -177,8 +186,8 @@ private func refusalOfMoreThanASCII(in body: ByteBufferView) -> String? {
   return nil
 }
 
-/// Why a PUT's body did not decode, in the names its sender wrote.
-private func refusal(of error: any Error) -> String {
+/// Why a PUT's body did not decode as `type`, in the names its sender wrote.
+private func refusal(of error: any Error, decoding type: any PutBody.Type) -> String {
   switch error {
   case DecodingError.keyNotFound(let key, _):
     return "\(key.stringValue) is required"
@@ -194,7 +203,7 @@ private func refusal(of error: any Error) -> String {
     case let field? where ["same_as_base", "deleted"].contains(field):
       return "\(field) must be true or false"
     case "blob":
-      return "blob must be standard base64, or null for a deleted note"
+      return "blob must be \(type.blobWanted)"
     case "base_version":
       return "base_version must be an integer >= 0"
     default:
@@ -431,7 +440,7 @@ public struct Server: Sendable {
 
   /// The request's body as `type`, or the refusal of one that is over the limit, unreadable, more than ASCII or not of that
   /// form.
-  private func body<Body: Decodable>(of request: Request, as type: Body.Type) async
+  private func body<Body: PutBody>(of request: Request, as type: Body.Type) async
     -> Result<Body, Refused>
   {
     await read(request).flatMap { bytes in
@@ -439,7 +448,7 @@ public struct Server: Sendable {
         return .failure(Refused(reply: .refused(.badRequest, refusal)))
       }
       return Result { try JSONDecoder().decode(type, from: Data(bytes)) }
-        .mapError { Refused(reply: .refused(.badRequest, refusal(of: $0))) }
+        .mapError { Refused(reply: .refused(.badRequest, refusal(of: $0, decoding: type))) }
     }
   }
 
