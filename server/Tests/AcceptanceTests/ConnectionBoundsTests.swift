@@ -201,21 +201,22 @@ extension ServerAcceptance {
     )
   }
 
-  /// Sends `sent` on the one connection there may be, waits until `isThere` holds for the lines logged since, and
-  /// returns the status of the next connection's answer, which comes once the first was closed. The next begins once the
-  /// first was taken, as the system may hand over both at once.
-  private func statusOfTheNext(
+  /// Sends `sent` on the one connection there may be, waits until that was taken and `isThere` holds for the lines logged
+  /// since, and returns the status of the next connection's answer, which comes once the first was closed, with those lines.
+  /// It sends before the server has taken the connection, as a wait between the two may outlast the idle time: the server
+  /// would close the connection with nothing on it. The next begins once the first was taken, as the system may hand over
+  /// both at once.
+  private func answerOfTheNext(
     _ s: Served, after sent: Data, once isThere: ([String]) -> Bool = { _ in true }
-  ) async throws -> Int {
+  ) async throws -> (status: Int, before: [String]) {
     let still = try connection(to: s)
     defer { still.end() }
-    _ = try await lines(of: s) { $0.contains(oneIsTheMost) }
     try await still.send(sent)
-    _ = try await lines(of: s, once: isThere)
+    let before = try await lines(of: s) { $0.contains(oneIsTheMost) && isThere($0) }
     let next = try connection(to: s)
     defer { next.end() }
     try await next.send(healthzRequest)
-    return try await next.readResponse().status
+    return (try await next.readResponse().status, before)
   }
 
   @Test(
@@ -229,12 +230,12 @@ extension ServerAcceptance {
     async throws
   {
     try await withServer(bounds: aSecondIdleAndOneConnection) { s in
-      let status = try await statusOfTheNext(s, after: sent)
-      #expect(status == 200, "\(what)")
+      let next = try await answerOfTheNext(s, after: sent)
+      #expect(next.status == 200, "\(what)")
       if sent == halfAPut {
         // It comes from the connection that was closed, so it may be later than the next one's answer
         _ = try await lines(of: s) {
-          $0.contains {
+          (next.before + $0).contains {
             $0.hasPrefix("PUT /v1/notes/\(noteA) 400 ")
               && $0.hasSuffix(": the body could not be read to its end")
           }
@@ -248,8 +249,8 @@ extension ServerAcceptance {
   @Test func aConnectionWhoseAnswerIsNotTakenIsClosedAfterTheLongestIdleTime() async throws {
     try await withServer(bounds: aSecondIdleAndOneConnection) { s in
       try await placeNotes(s, ofBytes: [moreThanTheBuffers])
-      let status = try await statusOfTheNext(s, after: changes) { answeredChanges($0) == 1 }
-      #expect(status == 200)
+      let next = try await answerOfTheNext(s, after: changes) { answeredChanges($0) == 1 }
+      #expect(next.status == 200)
     }
   }
 
