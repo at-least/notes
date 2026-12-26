@@ -214,7 +214,7 @@ enum Markdown {
   }
 
   /// The link that holds the whole selection, its marks included; a caret at one of its ends is beside it. Brackets inside
-  /// the label and the address are theirs where they come in pairs.
+  /// the label and the address are theirs where they come in pairs, and one of another paragraph is none of the link's.
   private static func link(in text: NSString, around selection: NSRange) -> (
     label: NSRange, address: NSRange
   )? {
@@ -225,8 +225,11 @@ enum Markdown {
     while true {
       let middle = text.range(of: "](", range: search)
       guard middle.location != NSNotFound else { return nil }
-      if let start = partner(of: "]", as: "[", in: text, from: middle.location - 1, by: -1),
-        let end = partner(of: "(", as: ")", in: text, from: middle.upperBound, by: 1),
+      let paragraph = paragraph(of: text, at: middle.location)
+      if let start = partner(
+        of: "]", as: "[", in: text, from: middle.location - 1, by: -1, inside: paragraph),
+        let end = partner(
+          of: "(", as: ")", in: text, from: middle.upperBound, by: 1, inside: paragraph),
         start <= selection.location, selection.upperBound <= end + 1,
         selection.length > 0 || (start < selection.location && selection.location <= end)
       {
@@ -240,13 +243,43 @@ enum Markdown {
     }
   }
 
-  /// The place of the bracket `partner` that closes what `bracket` opened, looked for from `place` on, step by step.
+  /// The lines round `place` up to a blank one. A line with the mark of a list or a heading begins a paragraph, and a
+  /// heading is one line.
+  private static func paragraph(of text: NSString, at place: Int) -> NSRange {
+    let own = line(of: text, at: place)
+    var (start, end) = (own.location, own.upperBound)
+    var first = own
+    while start > 0, !beginsAParagraph(text, line: first) {
+      first = line(of: text, at: start - 1)
+      if isBlank(text, line: first) || lineMarkers(of: text, line: first).heading != nil { break }
+      start = first.location
+    }
+    var last = own
+    while end < text.length, lineMarkers(of: text, line: last).heading == nil {
+      last = line(of: text, at: end + 1)
+      if isBlank(text, line: last) || beginsAParagraph(text, line: last) { break }
+      end = last.upperBound
+    }
+    return NSRange(location: start, length: end - start)
+  }
+
+  private static func beginsAParagraph(_ text: NSString, line: NSRange) -> Bool {
+    let markers = lineMarkers(of: text, line: line)
+    return markers.list != nil || markers.heading != nil
+  }
+
+  private static func isBlank(_ text: NSString, line: NSRange) -> Bool {
+    text.substring(with: line).allSatisfy(\.isWhitespace)
+  }
+
+  /// The place of the bracket `partner` that closes what `bracket` opened, looked for in `range` from `place` on, step by
+  /// step.
   private static func partner(
     of bracket: Unicode.Scalar, as partner: Unicode.Scalar, in text: NSString, from place: Int,
-    by step: Int
+    by step: Int, inside range: NSRange
   ) -> Int? {
     var (place, depth) = (place, 0)
-    while place >= 0, place < text.length {
+    while place >= range.location, place < range.upperBound {
       let character = UInt32(text.character(at: place))
       if character == bracket.value { depth += 1 }
       if character == partner.value {

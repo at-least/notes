@@ -1127,7 +1127,9 @@ waiting to sync show nothing; they resolve on their own.
   is, as it is typed next. List marks every line that the selection touches, Heading the one that it starts on, at the
   line's very start, as it makes a heading nowhere else; each finds its mark behind the other's. A caret beside a link
   is not in it. A link whose address was typed gives both back, the label and the address, as both are the person's
-  words. An undo takes a press back as one step.
+  words. Its brackets and parentheses are of one paragraph, which a blank line ends, as do a heading and the start of a
+  list's row: one that stands in another is not the link's and stays. So a second press takes no link away that was
+  written over several paragraphs, as it is none in Markdown; an undo does. An undo takes a press back as one step.
 - Every password form (setup, unlock, the lock sheet, the locked note's prompt) hangs from the top of its screen
   and the leading edge of a 400 pt column, not centred: a failure line that appears or changes length stands under
   the button and moves nothing above it: not the prompt, the field the typing goes back to or the button. On iPhone

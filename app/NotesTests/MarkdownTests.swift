@@ -273,6 +273,27 @@ struct MarkdownTests {
     #expect(first.pressing(tool).description == twice)
   }
 
+  /// A bracket of another paragraph is no part of the link: it was typed for itself.
+  @Test(arguments: [
+    ("a [ b\n\nx](⟦a.b⟧)", "a [ b\n\nx]([a.b](⟦url⟧))"),
+    ("a [ b\n \t\nx](⟦a.b⟧)", "a [ b\n \t\nx]([a.b](⟦url⟧))"),
+    ("⟦x⟧](a.b\n\nc) d", "[x](⟦url⟧)](a.b\n\nc) d"),
+    ("[⟦x⟧](a.b\n\nc) d", "[[x](⟦url⟧)](a.b\n\nc) d"),
+    // The next line's own mark begins another paragraph, and a heading is one line
+    ("- a [ b\n- x](⟦a.b⟧)", "- a [ b\n- x]([a.b](⟦url⟧))"),
+    ("a [ b\n### x](⟦a.b⟧)", "a [ b\n### x]([a.b](⟦url⟧))"),
+    ("### a [ b\nx](⟦a.b⟧)", "### a [ b\nx]([a.b](⟦url⟧))"),
+    ("[⟦x⟧](a.b\n- c) d", "[[x](⟦url⟧)](a.b\n- c) d"),
+    // A press wrote it over two paragraphs, and it is no link
+    ("[one\n\ntwo](⟦url⟧)", "[one\n\ntwo]([url](⟦url⟧))"),
+    // A line's end alone begins none
+    ("[one\ntwo](⟦a.b⟧)", "one\ntwo ⟦a.b⟧"), ("- [one\n  two](⟦a.b⟧)", "- one\n  two ⟦a.b⟧"),
+    ("a [ b\n\n[⟦x⟧](a.b)", "a [ b\n\n⟦x⟧ a.b"),
+  ])
+  private func aLinksMarksAreOfOneParagraph(before: String, after: String) {
+    #expect(Shown(before).pressing(.link).description == after)
+  }
+
   /// A heading's mark makes one at the line's start alone, so it goes in front of the indentation.
   @Test(arguments: [
     ("  - on‸e", "###   - on‸e", "###   on‸e", "  on‸e"),
