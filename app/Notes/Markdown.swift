@@ -101,14 +101,16 @@ enum Markdown {
   private static func headingChange(in text: NSString, over selection: NSRange) -> Change {
     let line = lines(of: text, touchedBy: selection)[0]
     guard let marker = lineMarkers(of: text, line: line).heading else {
-      return Change(range: NSRange(location: line.location, length: 0), text: headingMarker)
+      return Change(
+        range: NSRange(location: endOfIndentation(of: text, line: line), length: 0),
+        text: headingMarker)
     }
     return Change(
       range: marker, text: text.substring(with: marker) == headingMarker ? "" : headingMarker)
   }
 
-  /// A line can have both, in either order: each button finds its own behind the other's, and behind the indentation of a
-  /// list's line that was made a heading, whose mark stands at the line's start, as it makes no heading elsewhere.
+  /// A line can have both, in either order: each button writes its own behind the indentation, and finds it there and behind
+  /// the other's.
   private static func lineMarkers(of text: NSString, line: NSRange) -> (
     list: NSRange?, heading: NSRange?
   ) {

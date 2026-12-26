@@ -294,23 +294,29 @@ struct MarkdownTests {
     #expect(Shown(before).pressing(.link).description == after)
   }
 
-  /// A heading's mark makes one at the line's start alone, so it goes in front of the indentation.
+  /// Heading and List write behind the indentation, and each finds the other's mark there. So a second press of each, in
+  /// whatever order, gives the line back, and a list's row keeps its depth.
+  @Test(arguments: ["  - on‸e", "\t- ⟦one⟧", "- on‸e", "  on‸e", "\ton‸e", "on‸e"])
+  func headingAndListPressedTwiceInAnyOrderGiveTheLineBack(before: String) {
+    for order in [
+      [Tool.heading, .list, .list, .heading], [.list, .heading, .heading, .list],
+      [.heading, .list, .heading, .list], [.list, .heading, .list, .heading],
+    ] {
+      let after = order.reduce(Shown(before)) { $0.pressing($1) }
+      #expect(after.description == before, "\(order)")
+    }
+  }
+
   @Test(arguments: [
-    ("  - on‸e", "###   - on‸e", "###   on‸e", "  on‸e"),
-    ("\t- ⟦one⟧", "### \t- ⟦one⟧", "### \t⟦one⟧", "\t⟦one⟧"),
-    ("- on‸e", "### - on‸e", "### on‸e", "on‸e"),
-    ("  on‸e", "###   on‸e", "- ###   on‸e", "-   on‸e"),
+    ("  - on‸e", "  ### - on‸e", "  ### on‸e"), ("\t- ⟦one⟧", "\t### - ⟦one⟧", "\t### ⟦one⟧"),
+    ("- on‸e", "### - on‸e", "### on‸e"), ("  on‸e", "  ### on‸e", "  - ### on‸e"),
   ])
-  func onAnIndentedLineHeadingAndListEachFindTheOthersMark(
-    before: String, heading: String, thenList: String, thenHeading: String
+  func onAnIndentedLineHeadingStandsBehindTheIndentationAsListDoes(
+    before: String, heading: String, thenList: String
   ) {
     let first = Shown(before).pressing(.heading)
     #expect(first.description == heading)
-    #expect(Markdown.render(line: first.text).isHeading)
-    #expect(first.pressing(.heading).description == before)
-    let second = first.pressing(.list)
-    #expect(second.description == thenList)
-    #expect(second.pressing(.heading).description == thenHeading)
+    #expect(first.pressing(.list).description == thenList)
   }
 
   @Test func aPlainLineGainsOneHeadingLevel() {

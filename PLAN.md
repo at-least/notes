@@ -1124,8 +1124,9 @@ waiting to sync show nothing; they resolve on their own.
   two stand round the whole. With runs of different lengths right beside the selection it is in doubt where one of them
   is a mark of another span, or where they stand inside one. Where the marks that a press wrote beside typed ones could be
   read as another pair, a second press writes more, as it takes nothing that may have been typed; an undo takes them. What was selected stays selected; after Link over a selection the address
-  is, as it is typed next. List marks every line that the selection touches, Heading the one that it starts on, at the
-  line's very start, as it makes a heading nowhere else; each finds its mark behind the other's. A caret beside a link
+  is, as it is typed next. List marks every line that the selection touches, Heading the one that it starts on, both
+  behind the indentation; each finds its mark behind the other's. The Preview reads a heading at a line's very start alone
+  and shows the mark of an indented one as it is typed. A caret beside a link
   is not in it. A link whose address was typed gives both back, the label and the address, as both are the person's
   words. Its brackets and parentheses are of one paragraph, which a blank line ends, as do a heading and the start of a
   list's row: one that stands in another is not the link's and stays. So a second press takes no link away that was
