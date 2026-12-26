@@ -2201,29 +2201,39 @@ private func fileUserVersion(_ url: URL) async throws -> Int {
   #expect(try await fileUserVersion(path) == 2)
 }
 
-/// Both have looked at the empty file, where a look is all they take of it, before either makes a table.
+/// Two openings have a writer each. Both have looked at the empty file, where a look is all they take of it, before either
+/// makes a table: the file's write lock is held until each has asked for its write.
 @Test(.temporaryFolder) func twoOpeningsOfOneNewFileMakeItsTablesOnce() async throws {
   let path = try tempStoreURL("opened-twice")
-  try await withFile(path, file: .madeIfMissing) { db in
-    let (isHeld, held) = AsyncStream.makeStream(of: Void.self)
-    let release = DispatchSemaphore(value: 0)
-    let holder = Task {
-      try await db.write { _ in
-        held.finish()
-        release.wait()
-      }
+  let folder = try TemporaryFolder.ofThisTest()
+  let holding = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
+  let (isHeld, held) = AsyncStream.makeStream(of: Void.self)
+  let release = DispatchSemaphore(value: 0)
+  let holder = Task {
+    try await holding.write { _ in
+      held.finish()
+      release.wait()
     }
-    for await _ in isHeld {}
-    let openings = (1...2).map { _ in
-      Task.immediate { try await LocalStore.prepare(db, at: path) }
-    }
-    // Reads run in the order they were asked for, so a read of an opening's has begun before this one ends
-    let read = await Result { try await db.read { tx in try tx.value("SELECT 1") as Int? } }
-    release.signal()
-    try await holder.value
-    _ = try read.get()
-    for opening in openings { try await opening.value }
   }
+  for await _ in isHeld {}
+  var openings: [(database: SQLiteDatabase, task: Task<Void, any Error>)] = []
+  for _ in 1...2 {
+    let database = try SQLiteDatabase(path: path.path, file: .mustExist)
+    folder.atTheTestsEnd { await database.close() }
+    openings.append(
+      (database, Task.immediate { try await LocalStore.prepare(database, at: path) }))
+  }
+  folder.atTheTestsEnd { await holding.close() }
+  // Reads of one database run in the order they were asked for, so a read of an opening's has ended before this one
+  var reads: [Result<Int?, any Error>] = []
+  for (database, _) in openings {
+    reads.append(
+      await Result { try await database.read { tx in try tx.value("SELECT 1") as Int? } })
+  }
+  release.signal()
+  try await holder.value
+  for read in reads { _ = try read.get() }
+  for (_, task) in openings { try await task.value }
   #expect(try await fileUserVersion(path) == 2)
   #expect(try await openStore(at: path).notes() == [])
 }
