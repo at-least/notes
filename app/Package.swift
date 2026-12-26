@@ -40,6 +40,7 @@ let ofNeither = [
   "NotesTests/UITestHooksTests.swift", "UITests", "project.yml", "server-host.sh",
 ]
 
+let passwordLiteral = "NotesCore/Tests/NotesSyncTestSupport/PasswordLiteral.swift"
 let serverStandIn = "NotesCore/Tests/NotesSyncTestSupport/ServerStandIn.swift"
 let temporaryFolder = "NotesCore/Tests/NotesSyncTestSupport/TemporaryFolder.swift"
 let waiting = "NotesTests/Waiting.swift"
@@ -57,7 +58,9 @@ let package = Package(
       name: "Notes",
       dependencies: [.product(name: "NotesCore", package: "NotesCore")],
       path: ".",
-      exclude: ofNeither + outOfReach + ["NotesMacTests", temporaryFolder, waiting],
+      exclude: ofNeither + outOfReach + [
+        "NotesMacTests", passwordLiteral, temporaryFolder, waiting,
+      ],
       sources: ["Notes", serverStandIn],
       swiftSettings: strict
     ),
@@ -66,7 +69,7 @@ let package = Package(
       dependencies: ["Notes", .product(name: "NotesCore", package: "NotesCore")],
       path: ".",
       exclude: ofNeither + ["Notes", serverStandIn],
-      sources: ["NotesMacTests", temporaryFolder, waiting],
+      sources: ["NotesMacTests", passwordLiteral, temporaryFolder, waiting],
       swiftSettings: strict
     ),
   ]

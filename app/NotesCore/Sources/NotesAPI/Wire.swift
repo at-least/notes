@@ -1,22 +1,14 @@
 import Foundation
+public import NotesLog
 
-/// An answer of the server's that this app did not take, and why: what its line in the log shows of it.
-public enum RefusedAnswer: Error, Equatable, Sendable, CustomStringConvertible {
+/// An answer of the server's that this app did not take, and why.
+public enum RefusedAnswer: ErrorForTheLog, Equatable, Sendable {
   /// The reading was stopped once more than `most` bytes of the body had come.
   case tooLarge(most: Int, came: Int)
-  /// A field has another form than the contract gives it. `found` is as much of what it held as a log line takes.
-  case field(String, found: String, wanted: String)
+  /// A field has another form than the contract gives it.
+  case field(LogLine, found: LogLine, wanted: LogLine)
 
-  /// How much of a text of the server's is shown, in Unicode scalars: a single character has no greatest length.
-  private static let mostShown = 40
-
-  static func field(_ name: String, held text: String, wanted: String) -> Self {
-    let shown = text.unicodeScalars.prefix(mostShown)
-    let isCut = shown.endIndex < text.endIndex
-    return .field(name, found: "\"\(String(shown))\"\(isCut ? " and more" : "")", wanted: wanted)
-  }
-
-  public var description: String {
+  public var lineInTheLog: LogLine {
     switch self {
     case .tooLarge(let most, let came):
       "the body of an answer is to have at most \(most) bytes, and \(came) had come when its reading was stopped"
@@ -30,25 +22,16 @@ public enum RefusedAnswer: Error, Equatable, Sendable, CustomStringConvertible {
 /// Swift brings a String to one Unicode form for either, which takes the square of the length of a run of accents (PLAN.md,
 /// Assumptions).
 public enum WireForm: Sendable {
-  /// The place of a field in an answer, as `notes[3].id`.
-  static func name(of key: any CodingKey, at path: [any CodingKey]) -> String {
-    (path + [key]).reduce(into: "") { name, key in
-      if let index = key.intValue {
-        name += "[\(index)]"
-      } else {
-        name += (name.isEmpty ? "" : ".") + key.stringValue
-      }
-    }
-  }
-
-  public static let epoch = "an epoch, 1 to 32 characters of a-z and 0-9"
+  public static let epoch: LogLine = "an epoch, 1 to 32 characters of a-z and 0-9"
 
   public static func isEpoch(_ text: String) -> Bool {
     (1...32).contains(text.utf8.count) && text.utf8.allSatisfy(isLowercaseOrDigit)
   }
 
-  static func epoch(_ text: String, in field: String) throws(RefusedAnswer) -> String {
-    guard isEpoch(text) else { throw .field(field, held: text, wanted: epoch) }
+  static func epoch(_ text: String, in field: LogLine) throws(RefusedAnswer) -> String {
+    guard isEpoch(text) else {
+      throw .field(field, found: "\(textOfTheServer: text)", wanted: epoch)
+    }
     return text
   }
 
@@ -61,9 +44,10 @@ public enum WireForm: Sendable {
       }
   }
 
-  static func noteID(_ text: String, in field: String) throws(RefusedAnswer) -> String {
+  static func noteID(_ text: String, in field: LogLine) throws(RefusedAnswer) -> String {
     guard isNoteID(text) else {
-      throw .field(field, held: text, wanted: "a note's id, a lowercase UUID")
+      throw .field(
+        field, found: "\(textOfTheServer: text)", wanted: "a note's id, a lowercase UUID")
     }
     return text
   }

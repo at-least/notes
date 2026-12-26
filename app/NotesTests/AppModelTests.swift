@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import NotesAPI
 import NotesCrypto
+import NotesLog
 import NotesSync
 import OneSQLite
 import Security
@@ -1572,7 +1573,8 @@ struct AppModelTests {
         waits: .standard)
     }
     #expect(
-      failed?.description.contains("came to the notes") == true, "\(String(describing: failed))")
+      failed?.why.description.contains("came to the notes") == true, "\(String(describing: failed))"
+    )
     #expect(
       try await api.keyring().keyring == keyring, "the setup replaced the password that was there")
   }
@@ -1587,9 +1589,9 @@ struct AppModelTests {
         password: "pw", storePath: storePath, keychain: keychain, api: line,
         waits: .standard)
     }
-    let said = failed?.description ?? ""
-    #expect(said.contains("the setup ended on the setup screen"), "\(said)")
-    #expect(!said.contains("gives no reason"), "\(said)")
+    let said = failed?.why.description ?? ""
+    #expect(
+      said.contains("the setup ended on the setup screen (the server is out of reach)"), "\(said)")
   }
 
   @Test

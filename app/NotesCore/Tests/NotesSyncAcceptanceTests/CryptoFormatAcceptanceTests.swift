@@ -4,6 +4,7 @@
 import CryptoKit
 import Foundation
 import NotesCrypto
+import NotesLog
 import NotesSyncTestSupport
 import Testing
 

@@ -948,7 +948,7 @@ not left behind the notes that follow it. Only then the `PUT`, with `base` and, 
 **Pull**: the resume point, the epoch and the resync flag are read once as one value when the pull starts, then carried
 as a value; the pull is their only writer, and writes the three together. A file that has neither point nor epoch had no
 pull yet; one that lacks a row of the three beside another, or holds something else in one than a pull writes, is damaged:
-the pull does not begin, and the error names the row, what it held and how it is mended
+the pull does not begin, and the error names the row, the length of what it held and how it is mended
 (`LocalStoreError.damagedPullPoint`). Where the run's epoch is the stored one, the pull begins at `resume`. Where
 it is another, this is a full resync: the pull begins at 0, and remembers every id it returns (a walk of one page starts
 its id list afresh before it sweeps). `GET /v1/changes?since=…` until `more` is false; a page of another epoch than the
@@ -1361,28 +1361,34 @@ dotfiles.
   - In the app and NotesCore a line, and what the program says as it stops itself, is a `LogLine`
     (`app/NotesCore/Sources/NotesLog/LogLine.swift`), which `Log` and `stopTheProgram` take. It takes the program's own
     words and the values that its overloads of `appendInterpolation` name, and no `String` and no `Data` by itself: so
-    the types keep such a secret out where a value is written into a line. What they do not keep is what the words say
-    that a line takes whole: those of an overload that is given a text (`id:`, `epoch:`), and those of an error whose
-    type is an `ErrorForTheLog`. That these hold no secret is kept by whoever writes or changes the overload or the
-    error, with the comment beside it or beside the conformance. Any other error is in a line by its type, domain and
-    code alone.
-  - In the app's shipped code a type of its own or of NotesCore's that holds a password or a note's text or title
-    itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
+    the types keep such a secret out where a value is written into a line. An error whose type is an `ErrorForTheLog`
+    gives its own line, a `LogLine` as any other (`lineInTheLog`), so a text that it carries does not come into one by
+    itself; any other error is in a line by its type, domain and code alone. What the types do not keep is what an
+    overload shows that is given a text: `id:`, `epoch:` and `kdf:` show one of their form and of any other its length,
+    `lengthOf:` the length alone, `textOfTheServer:` the first characters of a text that the server sent, which is sent
+    no password and nothing unsealed, and OneSQLite's errors are quoted by the package's own words. That these hold no
+    secret is kept by whoever writes, changes or calls the overload, with the comment beside it
+    (`LogLineTests`: of a value that a row held, OneSQLite's words name the kind).
+  - In the app's shipped code a type of its own or of NotesCore's that holds a password, a note's text or title, or a
+    blob itself is `NotShown`, so that a description, a debug description or a `dump` of it, or of what it is in, shows its
     type's name and nothing that it holds. The views and the editor are not: they hold what is typed and shown as a
     `String`, and a password is a `Password`, which is `NotShown`, from where it leaves the field it was typed into. A
     type that holds a key is `NotShown`, or holds it as CryptoKit's `SymmetricKey`, which shows nothing of the key
-    (`NotShownTests`). The fake server of the Debug builds holds a test's texts in a type that is not `NotShown`. Nor
-    is every type that holds a blob (`NoteContent`, `PutNoteBody` and `PutKeyringBody` are not): what keeps a blob out
-    of a line is `LogLine` alone.
+    (`NotShownTests`). That a type which holds one of these is `NotShown` is kept by whoever writes it: nothing refuses
+    one that is not. In the Debug builds the fake server's state is, and `ServerStandIn`, which has the rows in it, is
+    not.
   - Two checks of `one-gate.json` read those sources. `the-log-takes-log-lines-alone` refuses the ways to a log, a
-    print or a stop that its pattern names, and sees no other: not `syslog`, a write to a `FileHandle` made of a
-    descriptor, an `NSException`, or `print` handed on as a function, nor what Swift itself says as it stops the app.
-    `what-a-log-line-takes-is-listed` refuses a new overload, and a new `ErrorForTheLog`, outside the files it names.
+    print or a stop that its pattern names: the system's logs, signposts and `syslog`, what writes to the standard
+    output or error, by a descriptor's number too, `print` and `dump`, handed on as a function too, the stops, an
+    `NSException` that the source makes, and `Dictionary(uniqueKeysWithValues:)`, whose stop names the key. It sees no
+    other: not a write to a descriptor that a variable holds, nor what Swift or a framework says by itself as it stops
+    the app.
+    `what-a-log-line-takes-is-listed` refuses a new overload outside the files it names.
   - The server is sent notes and keys sealed alone, and no password. Of a request's body its lines hold the names, the
     numbers and the epochs that a refusal names, and, where a body is refused for more than ASCII, the place of the one
     byte or `\u` escape that was found, and the byte's value (`refusalOfMoreThanASCII`). Its check,
-    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error; it does
-    not see a value written into a line by itself, as `\(put)`.
+    `the-servers-log-describes-errors-alone`, refuses a print, and a value described whole that is no error nor an
+    error's type; it does not see a value written into a line by itself, as `\(put)`.
 - Device: the app logs to the unified log, subsystem `com.newlix.notesapp`. Category `sync`: one line per sync run (its
   end with the cause: which keyring a server without this device's notes has, the API error with its HTTP status, an
   answer that the contract rules out with the versions or the points that show it, a server started since the run read

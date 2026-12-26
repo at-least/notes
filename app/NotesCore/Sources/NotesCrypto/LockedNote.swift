@@ -22,7 +22,7 @@ public struct LockedNote: Sendable, Equatable, NotShown {
   public init(bytes: Data) throws {
     guard let form = bytes.first.flatMap(Form.init) else {
       throw NotesCrypto.Error.unsupportedBlobFormat(
-        found: NotesCrypto.formatByte(of: bytes), reads: "0x03 or 0x04")
+        found: "\(formatByteOf: bytes)", reads: "0x03 or 0x04")
     }
     (self.bytes, self.form) = (bytes, form)
   }
@@ -135,7 +135,7 @@ extension NotesCrypto {
     -> LockedNote
   {
     guard isLockedNote(blob) else {
-      throw Error.unsupportedBlobFormat(found: formatByte(of: blob), reads: "0x02")
+      throw Error.unsupportedBlobFormat(found: "\(formatByteOf: blob)", reads: "0x02")
     }
     return try LockedNote(bytes: try open(blob.dropFirst(), key: key, aad: lockedBlobAAD(id)))
   }

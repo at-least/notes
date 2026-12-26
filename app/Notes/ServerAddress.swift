@@ -3,16 +3,16 @@ import NotesLog
 
 /// The server's address, made of the host that the build setting `NOTES_SERVER_HOST` puts into the app's Info.plist.
 enum ServerAddress {
-  static let infoKey = "NotesServerHost"
+  static let infoKey: StaticString = "NotesServerHost"
 
-  /// It quotes what the app was built with.
-  struct NoHost: ErrorForTheLog, CustomStringConvertible {
+  struct NoHost: ErrorForTheLog {
     let found: String?
 
-    var description: String {
-      "the app was built without its server: \(ServerAddress.infoKey) in its Info.plist is "
-        + (found.map { "\"\($0)\"" } ?? "missing")
-        + ", and is to be a host alone, which the build setting NOTES_SERVER_HOST gives (app/server-host.sh)"
+    /// Whoever reads it finds the text itself in the Info.plist.
+    var lineInTheLog: LogLine {
+      let held: LogLine = found.map { "\(lengthOf: $0)" } ?? "missing"
+      return
+        "the app was built without its server: \(ServerAddress.infoKey) in its Info.plist is \(held), and is to be a host alone, which the build setting NOTES_SERVER_HOST gives (app/server-host.sh)"
     }
   }
 

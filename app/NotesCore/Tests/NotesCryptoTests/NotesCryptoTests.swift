@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import NotesLog
+import NotesSyncTestSupport
 import Testing
 
 @testable import NotesCrypto
@@ -519,7 +521,7 @@ func aCountOfRoundsFarAboveThisBuildsIsRefusedBeforeTheDerivation(rounds: Int) t
 @Test func aRefusedFormSaysWhatWasFoundAndWhatThisBuildReads() throws {
   let key = NotesCrypto.makeMasterKey()
   let device = try locked().note.bytes
-  func found(_ found: String, _ reads: String, _ work: () throws -> Any) {
+  func found(_ found: LogLine, _ reads: LogLine, _ work: () throws -> Any) {
     #expect(unreadForm(work) == .unsupportedBlobFormat(found: found, reads: reads))
   }
   found("the format byte 0x05", "0x01") {
@@ -533,7 +535,7 @@ func aCountOfRoundsFarAboveThisBuildsIsRefusedBeforeTheDerivation(rounds: Int) t
   found("a locked note of 30 bytes", "81 bytes or more") {
     try NotesCrypto.unlockLockedNote(LockedNote(bytes: device.prefix(30)), password: password)
   }
-  let fields = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
+  let fields: LogLine = "a JSON object of format, keyID, kdf, iterations, salt and sealed"
   found("a keyring that is no JSON object", fields) {
     try NotesCrypto.keyringKeyID(Data("damaged".utf8))
   }
@@ -550,8 +552,15 @@ func aCountOfRoundsFarAboveThisBuildsIsRefusedBeforeTheDerivation(rounds: Int) t
   found("the kdf \"argon2id\"", "\"pbkdf2-sha256\"") {
     try NotesCrypto.keyringKeyID(keyringWith("kdf", setTo: "argon2id"))
   }
-  found("the kdf \"\(String(repeating: "k", count: 40))…\"", "\"pbkdf2-sha256\"") {
-    try NotesCrypto.keyringKeyID(keyringWith("kdf", setTo: String(repeating: "k", count: 41)))
+  let noName: [(kdf: String, said: LogLine)] = [
+    (String(repeating: "k", count: 41), "the kdf a text of 41 bytes that is no KDF's name"),
+    ("Scrypt", "the kdf a text of 6 bytes that is no KDF's name"),
+    ("", "the kdf a text of 0 bytes that is no KDF's name"),
+  ]
+  for (kdf, said) in noName {
+    found(said, "\"pbkdf2-sha256\"") {
+      try NotesCrypto.keyringKeyID(keyringWith("kdf", setTo: kdf))
+    }
   }
 }
 

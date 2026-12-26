@@ -1,4 +1,5 @@
 import Foundation
+import NotesLog
 import Testing
 
 @testable import Notes_iOS
@@ -18,14 +19,18 @@ struct ServerAddressTests {
   ])
   func aPlistWithNoHostIsRefusedInWordsThatNameTheSetting(host: String?) {
     let refusal = #expect(throws: ServerAddress.NoHost.self) { try ServerAddress.url(host: host) }
-    #expect(refusal?.description.contains("NOTES_SERVER_HOST") == true)
+    let line = refusal?.lineInTheLog.description
+    #expect(line?.contains("NOTES_SERVER_HOST") == true)
+    if let host, !host.isEmpty, host != "$(NOTES_SERVER_HOST)" {
+      #expect(line?.contains(" is a text of \(host.utf8.count) bytes, ") == true)
+    }
   }
 
   /// A Debug build, which every test runs in, never names the real server.
   @Test
   func theAppTheseTestsRunInNamesTheExampleHost() {
     #expect(
-      Bundle.main.object(forInfoDictionaryKey: ServerAddress.infoKey) as? String
+      Bundle.main.object(forInfoDictionaryKey: ServerAddress.infoKey.description) as? String
         == "notes.example.com")
   }
 }
