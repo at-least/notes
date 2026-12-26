@@ -3833,16 +3833,22 @@ struct AppModelTests {
     view as? UITextView ?? view.subviews.lazy.compactMap { textView(in: $0) }.first
   }
 
-  /// The editor of `model`'s open note, on the simulator's screen until the test ends.
-  private func editorOnScreen(of model: AppModel) async throws -> UITextView {
+  /// `view` in a window on the simulator's screen until the test ends.
+  private func onScreen(_ view: some View) async throws -> UIWindow {
     let scene = try #require(
       UIApplication.shared.connectedScenes.first as? UIWindowScene, "the test's app has no scene")
     let window = UIWindow(windowScene: scene)
-    window.rootViewController = UIHostingController(rootView: ContentView(model: model))
+    window.rootViewController = UIHostingController(rootView: view)
     window.makeKeyAndVisible()
     try TemporaryFolder.ofThisTest().atTheTestsEnd {
       await MainActor.run { window.isHidden = true }
     }
+    return window
+  }
+
+  /// The editor of `model`'s open note, on the simulator's screen until the test ends.
+  private func editorOnScreen(of model: AppModel) async throws -> UITextView {
+    let window = try await onScreen(ContentView(model: model))
     try await waitUntil("the editor") { textView(in: window) != nil }
     return try #require(textView(in: window))
   }
@@ -7067,6 +7073,45 @@ struct AppModelTests {
     #expect(model.serverSwitch == nil)
     #expect(model.attentionLine == nil)
     #expect(await api.row(id) != nil, "the note did not go up")
+  }
+
+  private func textField(in view: UIView) -> UITextField? {
+    view as? UITextField ?? view.subviews.lazy.compactMap { textField(in: $0) }.first
+  }
+
+  /// The server has a password, has none as the first one is tried, and has one again as the new one is.
+  @Test
+  func eachFormOfUseThisServerComesWithAnEmptyField() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    try await open(.anotherAccounts, password: "theirs")
+    await model.syncNow()
+    model.askToUseThisServer()
+    model.continueToUseThisServer(.anotherKeyring)
+    let window = try await onScreen(UseThisServerSheet(model: model))
+    try await waitUntil("the server's password's field") { textField(in: window) != nil }
+    let first = try #require(textField(in: window))
+    first.insertText("a typo")
+    try #require(first.text == "a typo")
+
+    try await open(.emptied)
+    await model.useThisServer(password: "a typo")
+    try #require(model.serverSwitch == .newPassword(FormState()))
+    try await waitUntil("the new password's field") {
+      textField(in: window).map { $0 !== first } == true
+    }
+    let second = try #require(textField(in: window))
+    #expect(second.text == "")
+    second.insertText("mine")
+
+    try await open(.anotherAccounts, password: "theirs")
+    await model.useThisServer(password: "mine")
+    try #require(model.serverSwitch == .serversPassword(FormState(failure: .wrongPassword)))
+    try await waitUntil("the server's password's field again") {
+      textField(in: window).map { $0 !== second } == true
+    }
+    #expect(
+      textField(in: window)?.text == "", "the field holds what was typed into an earlier form")
   }
 
   /// The new key lives as long as the app does. The next launch has the old one, and the server's password takes it back.

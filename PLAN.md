@@ -575,7 +575,9 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     Notes that are only on your other server won't be."; where it has another's, "You'll enter this server's password,
     and the notes on this device will be added to the notes there. Notes that are only on your other server won't be."
     "Continue" goes to the form that makes a password or to the one that asks for the server's, each a sheet over the
-    notes whose "Cancel" goes back to them. No Lock press begins while the window or a form of it is up.
+    notes whose "Cancel" goes back to them. The first one's button is "Create Password", as at the setup, the second
+    one's "Use This Server". Each comes with an empty field. No Lock press begins while the window or a form of it is
+    up.
   - The form reads what the server has once more as it is submitted. A server that has this device's notes again closes
     it, and no key is replaced; one that got a password meanwhile is asked with the typed one; one that has none by then
     turns the form into the one that makes it. A new password is made as the setup's is, with a read before each put.
