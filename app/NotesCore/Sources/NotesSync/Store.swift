@@ -114,7 +114,7 @@ public final class LocalStore: Sendable {
   /// 1 is the earlier app's, whose files this one never reads.
   fileprivate static let fileVersion = 2
 
-  private let database: SQLiteDatabase
+  let database: SQLiteDatabase
 
   private init(database: SQLiteDatabase) {
     self.database = database

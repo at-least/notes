@@ -219,7 +219,7 @@ public final class Store: Sendable {
   /// each of a page's most rows, so a page of notes whose blobs and versions have more has fewer rows.
   static let mostBytesOfAPage: Int64 = 1 << 20
 
-  private let database: SQLiteDatabase
+  let database: SQLiteDatabase
 
   /// The form of the file this build reads and writes, its `PRAGMA user_version`.
   static let form: Int64 = 1
@@ -252,7 +252,7 @@ public final class Store: Sendable {
   }
 
   /// Returns what the database holds, and refuses one that is not of this build's form.
-  private static func whatItHolds(
+  static func whatItHolds(
     _ database: SQLiteDatabase, path: String, newOneBy command: String
   ) async throws -> (livingNotes: Int64, hasAKeyring: Bool) {
     try await database.read { tx in
