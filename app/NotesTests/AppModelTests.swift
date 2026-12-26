@@ -8126,7 +8126,9 @@ struct AppModelTests {
     let copy = try #require(
       model.notes.first { $0.id != id }, "the undo made no copy of what it brought back")
     #expect(model.selectedNoteID == copy.id, "the undo selected the other device's text")
-    #expect(model.detail?.text == "typed")
+    #expect(model.detail?.text == copy.text)
+    #expect(
+      copiedTexts(model) == ["typed"], "the selected note does not hold what was brought back")
   }
 
   /// An iPad's sheet is wider than the column: there the form hangs from the leading edge, as every password form does.
