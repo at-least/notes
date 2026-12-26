@@ -101,6 +101,36 @@ extension ServerAcceptance {
     }
   }
 
+  /// What the server does today where its database's file is moved away under it: it goes on, and its answers are the moved
+  /// file's and the log's. The save it confirms after that is in the log alone, which stays where it was. The next start says
+  /// so and makes no database, and with the file back beside that log every save is there.
+  @Test func savesAfterTheDatabasesFileWasMovedAwayAreInTheLogThatTheNextStartNames() async throws {
+    try await withTemporaryFolder { folder in
+      let database = folder.appendingPathComponent("notes.db")
+      let moved = folder.appendingPathComponent("moved.db")
+      try await withServer(newDatabase: database.path) { s in
+        _ = try await s.client.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
+        try FileManager.default.moveItem(at: database, to: moved)
+        _ = try await s.client.putNote(id: noteB, base: [:], blob: blobOf("after")).versions()
+        let page = try await s.client.changes(since: 0).decoded(ChangesAnswer.self)
+        #expect(page?.notes.map(\.blob) == [blobOf("before"), blobOf("after")])
+        #expect(try await s.client.send("GET", "/healthz").status == 200)
+      }
+      await #expect {
+        try await withServer(database: database.path) { _ in }
+      } throws: { error in
+        "\(error)".hasPrefix(
+          "no database is at `\(database.path)`: the file is missing or empty, and its log at ")
+      }
+      #expect(!FileManager.default.fileExists(atPath: database.path))
+      try FileManager.default.moveItem(at: moved, to: database)
+      try await withServer(database: database.path) { s in
+        let page = try await s.client.changes(since: 0).decoded(ChangesAnswer.self)
+        #expect(page?.notes.map(\.blob) == [blobOf("before"), blobOf("after")])
+      }
+    }
+  }
+
   /// The last saves of a database that is served are in its `-wal` alone, and a snapshot is taken of such a one.
   @Test func aCopyTakenWhileTheServerRunsHoldsTheSaveThatIsInTheLogAlone() async throws {
     try await withTemporaryFolder { folder in
