@@ -108,4 +108,24 @@ import Testing
     #expect(NeverShown.shown(of: SyncStatus.failed("Couldn’t sync “\(NeverShown.text)”.")) == [])
     #expect(NeverShown.shown(of: SyncStatus.retrying("Couldn’t sync “\(NeverShown.text)”.")) == [])
   }
+
+  /// A failed comparison would else say the same words of both its sides.
+  @Test func whatATestThatFailsSaysOfTwoValuesTellsThemApart() {
+    func areToldApart<Value>(_ one: Value, _ other: Value) -> Bool {
+      String(describingForTest: one) != String(describingForTest: other)
+    }
+    #expect(areToldApart(Password("one"), Password("other")))
+    let (one, other) = (Data([1]), Data([2]))
+    #expect(
+      areToldApart(
+        KeyringResponse(version: 1, blob: one), KeyringResponse(version: 1, blob: other)))
+    #expect(
+      areToldApart(
+        KeyringResponse(version: 1, blob: one), KeyringResponse(version: 2, blob: one)))
+    #expect(areToldApart(NoteContent.live(one), .live(other)))
+    #expect(areToldApart(NoteContent.live(one), .deleted))
+    #expect(areToldApart(RefusedNote.titled("one"), .titled("other")))
+    #expect(areToldApart(RefusedNote.titled("one"), .titled("one", lineGoesOn: true)))
+    #expect(areToldApart(RefusedNote.locked(editedAt: 1), .locked(editedAt: 2)))
+  }
 }

@@ -93,4 +93,26 @@ struct NotShownTests {
       ) == [])
     #expect(NeverShown.shown(of: Markdown.render(line: NeverShown.text)) == [])
   }
+
+  /// A failed comparison would else say the same words of both its sides.
+  @Test
+  func whatATestThatFailsSaysOfTwoValuesTellsThemApart() {
+    func areToldApart<Value>(_ one: Value, _ other: Value) -> Bool {
+      String(describingForTest: one) != String(describingForTest: other)
+    }
+    let (one, other) = (Password("one"), Password("other"))
+    #expect(areToldApart(one, other))
+    #expect(areToldApart(PasswordEdit.set(one), .set(other)))
+    #expect(areToldApart(PasswordEdit.adopt(one), .adopt(other)))
+    #expect(areToldApart(PasswordEdit.stale(one), .stale(other)))
+    #expect(areToldApart(PasswordEdit.set(one), .adopt(one)))
+    #expect(areToldApart(OpenEnd.refused(adopting: one), .refused(adopting: other)))
+    #expect(areToldApart(OpenEnd.refused(adopting: one), .refused(adopting: nil)))
+    #expect(areToldApart(OpenEnd.unconfirmed(.noConnection), .unconfirmed(.otherForm)))
+    func lines(_ title: String, _ preview: String?) -> Decisions.RowLines {
+      .init(title: title, isLocked: false, date: "now", preview: preview)
+    }
+    #expect(areToldApart(lines("one", nil), lines("other", nil)))
+    #expect(areToldApart(lines("one", "a"), lines("one", "b")))
+  }
 }
