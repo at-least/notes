@@ -12,18 +12,21 @@ func aBodyOverTheMostIsRefusedAsItComesAndItsReadingIsStopped() async throws {
   let most = URLSessionNotesAPI.mostBytesOfAnAnswer
   let piece = Data(repeating: UInt8(ascii: " "), count: 1 << 16)
   let server = try LocalServer(pieces: Array(repeating: piece, count: 3 * most / piece.count))
+  defer { await server.end() }
   let api = URLSessionNotesAPI(baseURL: try await server.start())
 
   let error = await #expect(throws: NotesAPIError.self) { try await api.changes(since: 0) }
 
   guard case .refusedAnswer(.tooLarge(let bound, let came)) = error else {
-    Issue.record("the answer ended as \(String(describing: error))")
+    Issue.record(
+      "changes(since: 0) ended as \(String(describing: error)), and was to end as a refused answer that is too large"
+    )
     return
   }
   #expect(bound == most)
   #expect(came > most)
   #expect(came < 2 * most, "the reading went on to \(came) bytes")
-  let sent = try #require(await server.sent())
+  let sent = try await server.sent()
   #expect(!sent.isWhole, "the connection stood until the whole body was sent")
 }
 
@@ -32,13 +35,14 @@ func aBodyOverTheMostIsRefusedAsItComesAndItsReadingIsStopped() async throws {
 func anAnswerThatTricklesInEndsWithTheWholeRequestsTime() async throws {
   let answer = Data(#"{"epoch":"e1","notes":[],"next":0,"more":false}"#.utf8)
   let server = try LocalServer(pieces: answer.map { Data([$0]) }, pause: .milliseconds(100))
+  defer { await server.end() }
   let session = URLSession(
     configuration: URLSessionNotesAPI.configuration(longestIdle: 20, longestRequest: 1))
   let api = URLSessionNotesAPI(baseURL: try await server.start(), session: session)
 
   await #expect(throws: NotesAPIError.network) { try await api.changes(since: 0) }
 
-  let sent = try #require(await server.sent())
+  let sent = try await server.sent()
   #expect(!sent.isWhole)
   #expect(
     sent.bytes > 1, "nothing trickled in, so the test showed another bound than the request's")
@@ -50,6 +54,7 @@ func anAnswerThatTricklesInEndsWithTheWholeRequestsTime() async throws {
 func aLargePutOnASlowLineIsNotTakenForAHungConnection() async throws {
   let server = try LocalServer(
     pieces: [Data(#"{"versions":{"e1":1}}"#.utf8)], taking: 1 << 20)
+  defer { await server.end() }
   let session = URLSession(
     configuration: URLSessionNotesAPI.configuration(longestIdle: 1, longestRequest: 60))
   let api = URLSessionNotesAPI(baseURL: try await server.start(), session: session)
@@ -74,12 +79,20 @@ func aCallCancelledWhileItsAnswerComesIsNoAnswer() async throws {
   let answer = Data(#"{"epoch":"e1","notes":[],"next":0,"more":false}"#.utf8)
   let server = try LocalServer(
     pieces: [answer] + Array(repeating: Data(" ".utf8), count: 300), pause: .milliseconds(100))
-  let api = URLSessionNotesAPI(baseURL: try await server.start())
+  defer { await server.end() }
+  let session = URLSession(
+    configuration: URLSessionNotesAPI.configuration(longestIdle: 20, longestRequest: 60))
+  let api = URLSessionNotesAPI(baseURL: try await server.start(), session: session)
   let call = Task { try await api.changes(since: 0) }
-  try await Task.sleep(for: .milliseconds(500))
+  try await server.untilAPieceIsSent()
+  // What the server sent is on its way until the session has it
+  while await session.allTasks.map(\.countOfBytesReceived).max() ?? 0 < answer.count {
+    await Task.yield()
+  }
   call.cancel()
   await #expect(throws: NotesAPIError.cancelled) { try await call.value }
-  let sent = try #require(await server.sent())
+  let sent = try await server.sent()
+  #expect(sent.bytes >= answer.count)
   #expect(!sent.isWhole)
 }
 
