@@ -12,7 +12,7 @@ struct ChangePasswordForm: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
+    PasswordColumn {
       NewPasswordFields(
         password: $newPassword,
         passwordLabel: "New password",
@@ -27,9 +27,6 @@ struct ChangePasswordForm: View {
       .accessibilityIdentifier("ChangePasswordSubmit")
       ActionStatus(error: model.changeForm?.failure)
     }
-    .padding(24)
-    .frame(maxWidth: 400, alignment: .leading)
-    .frame(maxWidth: .infinity)
   }
 
   private var isWorking: Bool {
@@ -54,6 +51,7 @@ struct ChangePasswordSheet: View {
       ScrollView {
         ChangePasswordForm(model: model)
       }
+      .scrollBounceBehavior(.basedOnSize)
       .navigationTitle("Change Password")
       #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

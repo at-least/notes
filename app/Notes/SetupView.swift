@@ -8,25 +8,31 @@ import SwiftUI
 struct FormColumn<Content: View>: View {
   @ViewBuilder let content: Content
 
-  private var column: some View {
+  var body: some View {
+    #if os(iOS)
+      ScrollView {
+        PasswordColumn { content }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+    #else
+      PasswordColumn { content }
+        .frame(maxHeight: .infinity, alignment: .top)
+    #endif
+  }
+}
+
+/// The column of every password form, at the leading edge of what it stands in. Alone in a window of its content's size,
+/// which `FormColumn` would stretch to any height.
+struct PasswordColumn<Content: View>: View {
+  @ViewBuilder let content: Content
+
+  var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       content
     }
     .padding(24)
     .frame(maxWidth: 400, alignment: .leading)
     .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  var body: some View {
-    #if os(iOS)
-      ScrollView {
-        column
-      }
-      .scrollBounceBehavior(.basedOnSize)
-    #else
-      column
-        .frame(maxHeight: .infinity, alignment: .top)
-    #endif
   }
 }
 

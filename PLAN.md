@@ -1077,7 +1077,8 @@ device and a note waiting to sync show nothing; they resolve on their own.
   five-second Undo offer, which ends as Undo is pressed and stands again where the store refuses it, with no end but the
   next Undo or delete, as its sentence says to try again — a locked note like any other, whether the session holds a
   copy open or not (the delete closes the copy); the Undo brings it back (Editing) and selects it at once when the
-  delete had cleared the selection: a locked one shows its locked state, the prompt or the automatic open, with no wait
+  delete had cleared the selection (where the note holds another text by then, it selects the conflict copy that holds
+  what was brought back): a locked one shows its locked state, the prompt or the automatic open, with no wait
   for a sync; on macOS a delete of the open note selects the note that stands at its place then, but none where the
   search had hidden the deleted one, and leaves a note chosen meanwhile) and a plain-text Markdown editor with a Preview
   toggle that every change of the selection, and New Note, turns back to the editor. An empty list says "No Notes" on
@@ -1096,7 +1097,8 @@ device and a note waiting to sync show nothing; they resolve on their own.
   Note over an empty note already open writes nothing and focuses that note's editor, wherever the focus was. The sync
   status is the attention line at the bottom of the note list (see Status).
 - Every list row is two lines: the title, then the row's relative date (the one the sync's and the left-notes
-  sentences use) followed by the note's second line when it has one. A locked row reads "Locked Note", or "Locked
+  sentences use) followed by the note's second line, the first after the title's that is not blank (spaces alone are blank), when it
+  has one. A locked row reads "Locked Note", or "Locked
   Conflicted Copy" (Crypto), over a `lock.fill` glyph before its date, so both its lines start at a plain row's edge. A
   locked note shows a password prompt in the detail; unlocking opens it for this session
   only, and locking asks for the current account password when the session holds none (the same one the keyring
@@ -1175,7 +1177,9 @@ device and a note waiting to sync show nothing; they resolve on their own.
 - The editor's first line and the Preview's start at one top and left edge, in the same body font: neither view
   keeps an inset of its own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
-  (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal. A list row
+  (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal. The Preview and the
+  Markdown buttons end a line where Swift's `Character.isNewline` does (LF, CR LF as one, CR, VT, FF, NEL, U+2028 and
+  U+2029), so a pasted text's lines are lines whatever ends them. The Preview makes its lines once for each text. A list row
   reads its title and second line the same way, through the same parser (`InlineMarkdown` in NotesSync): no `#`,
   `**`, `*` or backtick markers, a link by its text. The title is `Note.title(of:)`, the first trimmed line read that way
   (one that reads blank stays as written). The conflict copy quotes that name, and sync's messages the beginning of it
@@ -1206,7 +1210,7 @@ device and a note waiting to sync show nothing; they resolve on their own.
   are the person's words. Its brackets and parentheses are of one paragraph, which a blank line ends, as do a heading and
   the start of a list's row: one that stands in another is not the link's and stays. So a second press takes no link away that was
   written over several paragraphs, as it is none in Markdown; an undo does. An undo takes a press back as one step.
-- Every password form (setup, unlock, the lock sheet, the locked note's prompt) hangs from the top of its screen
+- Every password form (setup, unlock, the lock sheet, the locked note's prompt, Change Password) hangs from the top of its screen
   and the leading edge of a 400 pt column, not centred: a failure line that appears or changes length stands under
   the button and moves nothing above it: not the prompt, the field the typing goes back to or the button. On iPhone
   the form scrolls: taller than the room over the keyboard at an accessibility size, it keeps its lines and scrolls to

@@ -3597,8 +3597,9 @@ final class AppModel {
     await readList(generation)
     await setUpDetail(generation)
     guard generation == routeGeneration else { return }
+    // The copy, where another text stands in the note by now: it holds what was brought back
     if selectedNoteID == nil, offer.clearedSelection {
-      select(offer.note.id)
+      select(id)
     }
     scheduleSync(generation)
   }

@@ -46,8 +46,11 @@ struct NoteEditorView: View {
   }
 }
 
-private struct MarkdownPreview: View {
+struct MarkdownPreview: View {
   let text: String
+  var render: @MainActor (String) -> Markdown.Rendered = { Markdown.render(line: $0) }
+  /// Made as each text comes, not as the body reads them, which it does once for each line.
+  @State private var lines: [Markdown.Rendered] = []
 
   var body: some View {
     ScrollView {
@@ -68,11 +71,8 @@ private struct MarkdownPreview: View {
         .padding(16)
       #endif
     }
-  }
-
-  private var lines: [Markdown.Rendered] {
-    text.split(separator: "\n", omittingEmptySubsequences: false).map {
-      Markdown.render(line: String($0))
+    .onChange(of: text, initial: true) {
+      lines = Markdown.lines(of: text).map(render)
     }
   }
 }

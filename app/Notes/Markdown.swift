@@ -143,20 +143,34 @@ enum Markdown {
   /// The lines without their ends. One that a selection only ends before the first character of is not touched.
   private static func lines(of text: NSString, touchedBy selection: NSRange) -> [NSRange] {
     var lines = [line(of: text, at: selection.location)]
-    while let last = lines.last, last.upperBound + 1 < selection.upperBound {
-      lines.append(line(of: text, at: last.upperBound + 1))
+    while let last = lines.last, startOfTheLine(after: last, in: text) < selection.upperBound {
+      lines.append(line(of: text, at: startOfTheLine(after: last, in: text)))
     }
     return lines
   }
 
-  fileprivate static func line(of text: NSString, at place: Int) -> NSRange {
-    let before = text.range(
-      of: "\n", options: .backwards, range: NSRange(location: 0, length: place))
+  /// The line at `place`, without its end. Lines end where `lines(of:)` parts them: at each character of
+  /// `CharacterSet.newlines`, and "\r\n" is one end.
+  static func line(of text: NSString, at place: Int) -> NSRange {
+    // Between the two of a "\r\n" is the line that the pair ends
+    let place = isInsideAPair(text, place) ? place - 1 : place
+    let before = text.rangeOfCharacter(
+      from: .newlines, options: .backwards, range: NSRange(location: 0, length: place))
     let start = before.location == NSNotFound ? 0 : before.upperBound
-    let after = text.range(
-      of: "\n", range: NSRange(location: place, length: text.length - place))
+    let after = text.rangeOfCharacter(
+      from: .newlines, range: NSRange(location: place, length: text.length - place))
     let end = after.location == NSNotFound ? text.length : after.location
     return NSRange(location: start, length: end - start)
+  }
+
+  /// Past the text's end where `line` is the last.
+  private static func startOfTheLine(after line: NSRange, in text: NSString) -> Int {
+    line.upperBound + (isInsideAPair(text, line.upperBound + 1) ? 2 : 1)
+  }
+
+  private static func isInsideAPair(_ text: NSString, _ place: Int) -> Bool {
+    place > 0 && place < text.length && text.character(at: place - 1) == 0x0D
+      && text.character(at: place) == 0x0A
   }
 
   // MARK: The link
@@ -260,7 +274,7 @@ enum Markdown {
     }
     var last = own
     while end < text.length, lineMarkers(of: text, line: last).heading == nil {
-      last = line(of: text, at: end + 1)
+      last = line(of: text, at: startOfTheLine(after: last, in: text))
       if isBlank(text, line: last) || beginsAParagraph(text, line: last) { break }
       end = last.upperBound
     }
@@ -298,6 +312,11 @@ enum Markdown {
   struct Rendered: Equatable, NotShown {
     let styled: AttributedString
     let isHeading: Bool
+  }
+
+  /// The lines the Preview shows, without their ends: `Character.isNewline`'s, whose "\r\n" is one character.
+  static func lines(of text: String) -> [String] {
+    text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
   }
 
   static func render(line: String) -> Rendered {

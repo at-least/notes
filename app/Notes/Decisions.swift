@@ -476,7 +476,10 @@ enum Decisions {
     case .text(let held):
       text = held
     }
-    let lines = text.split(whereSeparator: \.isNewline)
+    // The first is the title's (`Note.title`): blank is what that passes over, spaces alone included
+    let lines = text.split(whereSeparator: \.isNewline).filter {
+      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     let second =
       lines.count > 1
       ? InlineMarkdown.plain(line: lines[1].trimmingCharacters(in: .whitespaces)) : ""
