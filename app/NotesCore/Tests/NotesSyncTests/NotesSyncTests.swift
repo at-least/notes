@@ -1094,7 +1094,50 @@ extension SQLiteError {
   let after = try #require(try await store.storedNote(id: id))
   #expect(after.note == locked.note, "the edits touched the locked row")
   #expect(after.revision == locked.revision)
-  #expect(after.typedCopy == third)
+  #expect(after.typedCopy?.id == third)
+}
+
+/// A copy to which the person gave another name, or whose name they took away, is theirs, whatever stands under its line. So
+/// is one of a row whose build kept no word of what it wrote.
+@Test(
+  .temporaryFolder,
+  arguments: [
+    "My own name\n\ntyped", "Conflicted copy of “my own name”, 2023-11-14 22:13\n\ntyped", nil,
+  ])
+func aCopyWhoseHeadingLineThePersonChangedIsTheirsAndTypingGoesOnInAnother(theirs: String?)
+  async throws
+{
+  let path = try tempStoreURL("renamed-copy")
+  let store = try await openStore(at: path)
+  let id = testID()
+  try await store.createNote(id: id, text: "secret", now: 1)
+  try await lockNote(
+    store, id, blob: makeLockedNote("secret", password: lockPassword).blob, now: 1_700_000_000_000)
+  func typed(_ text: String, over held: String) async throws -> String {
+    let answer = try await store.writeEdit(
+      id: id, .plain(text), typedOver: .text(held), bringsBack: true, now: 9, timeZone: .gmt)
+    return try #require(answer.copy, "the edit over the lock ended \(answer)")
+  }
+  let first = try await typed("typed", over: "secret")
+  if let theirs {
+    try await editNote(store, first, to: theirs, now: 10)
+  } else {
+    try await withFile(path, file: .mustExist) { db in
+      try await db.write { tx in
+        try tx.execute("UPDATE notes SET typed_copy = \(first) WHERE id = \(id)")
+      }
+    }
+  }
+  let left = try #require(try await store.note(id: first)?.text)
+
+  let second = try await typed("typed on", over: "typed")
+  #expect(second != first)
+  #expect(try await store.note(id: first)?.text == left, "the typing went on in the person's copy")
+  let heading = "Conflicted copy of “typed on”, 2023-11-14 22:13\n\n"
+  #expect(try await store.note(id: second)?.text == heading + "typed on")
+  #expect(try await typed("typed on, and on", over: "typed on") == second)
+  #expect(try await store.note(id: second)?.text == heading + "typed on, and on")
+  #expect(try await store.storedNote(id: id)?.typedCopy?.id == second)
 }
 
 /// The text typed here is in the copy whoever locks the note next, and a text there ends the matter.
@@ -1118,7 +1161,7 @@ extension SQLiteError {
   let copy = try await typed("typed", over: "pulled")
 
   try await locked(on: 5, from: "another password 12")
-  #expect(try await store.storedNote(id: pulled.id)?.typedCopy == copy)
+  #expect(try await store.storedNote(id: pulled.id)?.typedCopy?.id == copy)
   let sealed = try await store.sealPlainNote(id: pulled.id, now: 10) { text in
     try makeLockedNote(text, password: lockPassword).blob
   }

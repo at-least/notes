@@ -121,7 +121,7 @@ struct StoredNote: Equatable, Sendable {
   let sent: [SentHash]
   /// The conflict copy that holds what was typed into this note here before another device's lock, which it holds, was
   /// taken over it.
-  let typedCopy: String?
+  let typedCopy: TypedCopy?
   let revision: Int
 
   /// The note, where it is there.
@@ -143,7 +143,45 @@ public struct DeletedNote: Equatable, Sendable {
   let updatedAt: Int
   let base: SavedVersions
   let sent: [SentHash]
-  let typedCopy: String?
+  let typedCopy: TypedCopy?
+}
+
+/// The conflict copy that a locked note's row names, and what this device last wrote into it.
+struct TypedCopy: Equatable, Sendable {
+  let id: String
+  /// The digest of that content, the line that heads it included. Nil in a row of a build that kept the id alone, where
+  /// nothing says what was written last: that copy stays as it is.
+  private let written: String?
+
+  init(id: String, holding content: Content) {
+    (self.id, written) = (id, Self.digest(of: content))
+  }
+
+  /// Whether nobody wrote the copy since, where it holds `content`.
+  func isAsWritten(_ content: Content) -> Bool { written == Self.digest(of: content) }
+
+  /// The row's column: the id, a space and the digest.
+  var column: String { written.map { "\(id) \($0)" } ?? id }
+
+  init(column: String) {
+    let parts = column.split(separator: " ", maxSplits: 1)
+    (id, written) = (parts.first.map(String.init) ?? "", parts.dropFirst().first.map(String.init))
+  }
+
+  private static func digest(of content: Content) -> String {
+    switch content {
+    case .text(let text): sha256(Data(text.utf8))
+    case .locked(let locked): sha256(locked.bytes)
+    }
+  }
+}
+
+/// In hex.
+private func sha256(_ data: Data) -> String {
+  SHA256.hash(data: data).map { byte in
+    let digits = String(byte, radix: 16)
+    return digits.count == 1 ? "0" + digits : digits
+  }.joined()
 }
 
 /// What a note has to send, by the names its column holds.
@@ -162,10 +200,7 @@ struct SentHash: Equatable, Hashable, Codable, Sendable {
   private let hex: String
 
   init(of blob: Data) {
-    hex = SHA256.hash(data: blob).map { byte in
-      let digits = String(byte, radix: 16)
-      return digits.count == 1 ? "0" + digits : digits
-    }.joined()
+    hex = sha256(blob)
   }
 
   init(from decoder: any Decoder) throws {

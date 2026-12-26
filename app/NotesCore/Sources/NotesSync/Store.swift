@@ -244,9 +244,9 @@ public final class LocalStore: Sendable {
       guard living != typedOver, living != .text(typed.text) else {
         return .written(written, under: key, replacedIn: nil)
       }
-      let copyID = try insertConflictCopy(
+      let copy = try insertConflictCopy(
         tx, of: living, metIn: content, editedAt: row.updatedAt, timeZone: timeZone)
-      return .written(written, under: key, replacedIn: copyID)
+      return .written(written, under: key, replacedIn: copy.id)
     }
     switch answer {
     case .written(_, _, replacedIn: let copyID?):
@@ -355,14 +355,15 @@ public final class LocalStore: Sendable {
       if let living = try readNote(deleted.id, in: tx)?.note {
         if living.content == deleted.content {
           if let copy = deleted.typedCopy {
-            try tx.execute("UPDATE notes SET typed_copy = \(copy) WHERE id = \(deleted.id)")
+            try tx.execute("UPDATE notes SET typed_copy = \(copy.column) WHERE id = \(deleted.id)")
           }
           return .isThereAlready
         }
         return .keptInCopy(
           id: try insertConflictCopy(
             tx, of: deleted.content, metIn: living.content, editedAt: deleted.updatedAt,
-            timeZone: timeZone))
+            timeZone: timeZone
+          ).id)
       }
       try tx.execute("DELETE FROM notes WHERE id = \(deleted.id)")
       try insert(
@@ -497,7 +498,7 @@ private func readNote(_ row: SQLiteRow) throws -> StoredNote {
     updatedAt: try row["edited_at"],
     base: try readBase(row, of: id), waiting: try readWaiting(row),
     sent: try JSONDecoder().decode([SentHash].self, from: Data(sent.utf8)),
-    typedCopy: try row["typed_copy"],
+    typedCopy: (try row["typed_copy"] as String?).map(TypedCopy.init(column:)),
     revision: try row["revision"])
 }
 
@@ -577,7 +578,7 @@ private func setSent(_ hashes: [SentHash], of id: String, in tx: SQLiteWriteTx) 
 /// Every new note is written here (a restore brings back an id this wrote), so a note's id is lowercase.
 private func insert(
   _ tx: SQLiteWriteTx, id: String, body: StoredNote.Body, editedAt: Int, base: SavedVersions,
-  waiting: Waiting, sent: [SentHash], typedCopy: String?, revision: Int
+  waiting: Waiting, sent: [SentHash], typedCopy: TypedCopy?, revision: Int
 ) throws {
   guard id == id.lowercased() else { throw NoteIDNotLowercase(id: id) }
   let columns = body.columns
@@ -586,7 +587,7 @@ private func insert(
     """
     INSERT INTO notes (id, text, blob, deleted, edited_at, base, waiting, sent, typed_copy, revision)
       VALUES (\(id), \(sql: columns.text), \(sql: columns.blob), \(sql: columns.deleted), \(editedAt),
-              \(base.json), \(waiting.rawValue), \(sentList), \(typedCopy), \(revision))
+              \(base.json), \(waiting.rawValue), \(sentList), \(typedCopy?.column), \(revision))
     """)
 }
 
@@ -640,7 +641,8 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
     let typedCopy: SQL =
       switch content {
       case .text: "NULL"
-      case .locked: "COALESCE(\(copy?.id), typed_copy)"
+      case .locked:
+        "COALESCE(\(copy.map { TypedCopy(id: $0.id, holding: $0.content).column }), typed_copy)"
       }
     landed = try set(
       """
@@ -661,7 +663,7 @@ private func apply(_ write: NoteWrite, in tx: SQLiteWriteTx) throws -> Bool {
 
 /// The copy that holds what was typed into the locked note of `row`, where it is not locked itself.
 private func plainTypedCopy(of row: StoredNote, in tx: SQLiteReadTx) throws -> Note? {
-  guard let copy = try row.typedCopy.flatMap({ try readNote($0, in: tx) })?.note, !copy.isLocked
+  guard let copy = try row.typedCopy.flatMap({ try readNote($0.id, in: tx) })?.note, !copy.isLocked
   else { return nil }
   return copy
 }
@@ -688,7 +690,8 @@ private func writeSeal(
 /// Writes `text`, typed into the plain note that another device's lock now stands in, into the copy that holds what was
 /// typed before it, or into a new one, which the row of the note names from then on; answers the copy's id.
 ///
-/// A copy that holds anything but what was typed before, `typedOver`, was written since, and stays as it is.
+/// A copy that holds anything but what this device last wrote into it, the line that heads it included, stays as it is,
+/// and so does one whose text is not `typedOver`, what was typed before.
 private func keepTyped(
   _ tx: SQLiteWriteTx, _ text: String, over typedOver: Content, inTheCopyOf locked: StoredNote,
   timeZone: TimeZone
@@ -696,7 +699,12 @@ private func keepTyped(
   guard let lock = locked.note?.content else {
     fatalError("the deleted note \(locked.id) was given as a locked one")
   }
-  if let copy = try plainTypedCopy(of: locked, in: tx), case .text(let copied) = copy.content,
+  func name(_ copy: String, holding content: Content) throws {
+    let named = TypedCopy(id: copy, holding: content).column
+    try tx.execute("UPDATE notes SET typed_copy = \(named) WHERE id = \(locked.id)")
+  }
+  if let copy = try plainTypedCopy(of: locked, in: tx),
+    locked.typedCopy?.isAsWritten(copy.content) == true, case .text(let copied) = copy.content,
     case .text(let held) = typedOver,
     let rewritten = SyncDecisions.conflictCopyText(copied, holding: held, takes: text)
   {
@@ -705,25 +713,26 @@ private func keepTyped(
       UPDATE notes SET text = \(rewritten), waiting = 'edited', revision = \(nextRevision(tx))
         WHERE id = \(copy.id)
       """)
+    try name(copy.id, holding: .text(rewritten))
     return copy.id
   }
-  let copyID = try insertConflictCopy(
+  let copy = try insertConflictCopy(
     tx, of: .text(text), metIn: lock, editedAt: locked.updatedAt, timeZone: timeZone)
-  try tx.execute("UPDATE notes SET typed_copy = \(copyID) WHERE id = \(locked.id)")
-  return copyID
+  try name(copy.id, holding: copy.content)
+  return copy.id
 }
 
-/// A new note, to go up, for a content that another one keeps out of its note; answers its id.
+/// A new note, to go up, for a content that another one keeps out of its note; answers its id and what it holds.
 private func insertConflictCopy(
   _ tx: SQLiteWriteTx, of copied: Content, metIn note: Content, editedAt: Int, timeZone: TimeZone
-) throws -> String {
+) throws -> (id: String, content: Content) {
   let id = UUID().uuidString.lowercased()
   let content = SyncDecisions.conflictCopy(
     of: copied, metIn: note, editedAt: editedAt, timeZone: timeZone)
   try insert(
     tx, id: id, body: .living(content), editedAt: editedAt, base: .none, waiting: .edited, sent: [],
     typedCopy: nil, revision: nextRevision(tx))
-  return id
+  return (id, content)
 }
 
 private func recordSeen(_ ids: [String], in tx: SQLiteWriteTx) throws {

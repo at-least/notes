@@ -275,7 +275,7 @@ enum SyncDecisions {
   private static let underTheLine = "\n\n"
 
   /// The conflict copy `copy` with `text` under its line, which stays as it is; nil where anything but `held` stands under
-  /// it by now. The line is dated in the time zone of the device as it made it, so it is not made again to be compared.
+  /// it. Whether the line is the one that this device wrote is asked of the row that names the copy (`TypedCopy`).
   static func conflictCopyText(_ copy: String, holding held: String, takes text: String) -> String?
   {
     guard let gap = copy.utf8.firstRange(of: underTheLine.utf8),

@@ -686,7 +686,8 @@ CREATE TABLE notes (
   deleted      INTEGER NOT NULL,   -- 1 = tombstone awaiting its delete upload
   waiting      TEXT NOT NULL,      -- what is to go up: 'no', 'edited', 'rewrapped' or 'lost' (below)
   sent         TEXT NOT NULL,      -- JSON list: the SHA-256 of each blob put for this note and not answered
-  typed_copy   TEXT,               -- a locked note's: the id of the copy that holds what was typed into it here (Editing)
+  typed_copy   TEXT,               -- a locked note's: the id of the copy that holds what was typed into it here, and the
+                                   -- digest of what this device last wrote into that one (Editing)
   revision     INTEGER NOT NULL,   -- guard token: each editor write takes the next value of the "revision" counter
   CHECK (typed_copy IS NULL OR blob IS NOT NULL),
   CHECK (waiting IN ('no', 'edited', 'rewrapped', 'lost')),
@@ -718,12 +719,14 @@ an edit does that meets another device's at a push (Push, the table):
 - The row is locked ("text / locked") and the text was typed into a plain note: the row stays as it is, and a new note,
   made and dated the same way, holds the typed text. One spell of typing has one such copy: the locked row names it
   (`typed_copy`), whether the edit made it or the table's row of a push or a pull did, and what is typed on goes into it
-  while what stands under its line is what the edit was typed over. The line stays as it was made, with the title and the
-  time of then, wherever the device is by now. A copy whose text was changed since stays, and a new one is made and named.
-  A Lock press on the note seals the copy that the row names under a key of its own, as its text was meant to be locked,
-  and the note the other device locked stays as it is. A press that locked its note, or found it locked by another
-  device, leaves no editor over its text: it ends in the landing that shows the note locked in the list
-  (`Session.showWritten`), whatever becomes of the read of the list after it, and the note does not open by itself (App).
+  while what stands under its line is what the edit was typed over. The line stays as it was made, with the title and
+  the time of then, wherever the device is by now. A copy that holds anything but what this device last wrote into it,
+  as one whose line was changed too, stays, and a new one is made and named; the row keeps the digest of that writing
+  beside the copy's id (`TypedCopy`), and a row of an earlier build, which has the id alone, gets a new copy. A Lock
+  press on the note seals the copy that the row names under a key of its own, as its text was meant to be locked, and
+  the note the other device locked stays as it is. A press that locked its note, or found it locked by another device,
+  leaves no editor over its text: it ends in the landing that shows the note locked in the list (`Session.showWritten`),
+  whatever becomes of the read of the list after it, and the note does not open by itself (App).
 - The text was typed into an open locked note, and the row holds another content than the edit was typed over: the note
   takes the typed text, sealed, on the base its row stands on, and a new note, dated by the row and waiting, holds what
   the row did: a locked conflict copy (Crypto) of a blob, a conflict copy of a text. The typed text is sealed under the
