@@ -88,12 +88,10 @@ extension ServerAcceptance {
     }
   }
 
-  /// Two saves wait at the stop's longest time, one begun and one behind it, as another connection holds the writer. Which is
-  /// which the log tells while the writer is still held: a save that has not begun is refused at once. Neither client is
-  /// answered.
-  @Test func aSaveThatHasBegunAtTheStopsLongestTimeIsMadeWholeAndTheOneBehindItNotAtAll()
-    async throws
-  {
+  /// Two saves wait at the stop's longest time, the one for the lock that another connection holds and the other behind it.
+  /// Neither has written anything, so both are refused at once, and the stop ends while the lock is still held. Neither client
+  /// is answered, and neither save is made once the lock is free.
+  @Test func savesThatWaitForALockAtTheStopsLongestTimeAreRefusedAndNeverMade() async throws {
     let puts = PutsReached()
     // Longer than a save takes from the clock's reading to the writer, and shorter than the 10 seconds it waits for the lock
     let bounds = ConnectionBounds(longestIdle: .seconds(600), most: 64, longestStop: .seconds(3))
@@ -110,25 +108,18 @@ extension ServerAcceptance {
         }
         try await puts.wait(for: 2)
         await s.listening.stop()
-        let whileHeld = try await lines(of: s) { $0.contains { $0.hasPrefix("PUT ") } }
-        #expect(whileHeld.count == 2, "\(whileHeld)")
-        #expect(whileHeld.first == "write note: CancellationError()")
-        let isARefused = whileHeld.last?.hasPrefix("PUT /v1/notes/\(noteA) 500 ") == true
-        let (refused, begun) = isARefused ? (noteA, noteB) : (noteB, noteA)
-        #expect(whileHeld.last?.hasPrefix("PUT /v1/notes/\(refused) 500 ") == true, "\(whileHeld)")
-
-        endTheHold()
         try await theEnd(of: s.running)
-        let afterwards = s.loggedLines()
-        #expect(afterwards.count == 2, "\(afterwards)")
-        #expect(afterwards.first?.hasPrefix("PUT /v1/notes/\(begun) 200 ") == true, "\(afterwards)")
-        #expect(afterwards.last?.hasPrefix("the run was cancelled ") == true, "\(afterwards)")
-        let rows = try await everyRow(of: s)
-        #expect(rows.count == 2, "\(rows)")
-        for kind in ["note", "revision"] {
-          #expect(rows.contains { $0.hasPrefix("\(kind) '\(begun)'") }, "\(rows)")
+        let logged = s.loggedLines()
+        #expect(logged.count == 5, "\(logged)")
+        #expect(
+          logged.count { $0 == "write note: CancellationError()" } == 2, "\(logged)")
+        for id in [noteA, noteB] {
+          #expect(logged.contains { $0.hasPrefix("PUT /v1/notes/\(id) 500 ") }, "\(logged)")
         }
+        #expect(logged.last?.hasPrefix("the run was cancelled ") == true, "\(logged)")
+        endTheHold()
       }
+      #expect(try await everyRow(of: s) == [])
       for client in clients {
         #expect(try await client.waitForTheClose().isEmpty, "a client was answered")
       }

@@ -564,8 +564,8 @@ public struct ConnectionBounds: Sendable {
   ///   times over while it is decoded.
   /// - 30 seconds: past the 10 for which a write waits for a lock that another process holds, so one such wait does not
   ///   keep a request from its answer. Writes run one at a time and each may wait so long, so several may: a save that
-  ///   has not begun by then is refused, and one that has runs to its end, which the run waits for. With as long again for
-  ///   that and for the store to close it is below the 90 after which systemd kills a service that has not stopped.
+  ///   still waits by then is refused, and one that has the lock runs to its end, which the run waits for. With as long again
+  ///   for that and for the store to close it is below the 90 after which systemd kills a service that has not stopped.
   public static let served = ConnectionBounds(
     longestIdle: .seconds(900), most: 64, longestStop: .seconds(30))
 }

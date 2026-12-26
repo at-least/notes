@@ -173,8 +173,9 @@ note's, over the slowest line that is served. Only where a later request that ca
 no answer cut before a stop. The server has a bounded number of connections at once; one past them is not refused, but
 waits until another is closed. A stop closes a connection on which no answer is owed, cuts an answer that is not taken
 whole yet, and has a longest time of its own for the requests that are still being read or answered, whose connections
-it then closes: a client that was cut asks again. A save that has not begun by then is not made, and one that has runs
-to its end, made whole or not at all; neither client gets an answer. The bounds stand in `ConnectionBounds.served`
+it then closes: a client that was cut asks again. A save that still waits by then, for
+another save or for a lock that another process holds, is not made, and one that has the lock runs to its end, made whole
+or not at all; neither client gets an answer. The bounds stand in `ConnectionBounds.served`
 (Server.swift) with their reasons, and a test holds them to those.
 
 The server listens on `127.0.0.1:8790` (caddy is the only client) and opens `/srv/db/notes/notes.db`, the one
@@ -607,7 +608,7 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
 
 ## Client store and sync (NotesSync: LocalStore, Sync)
 
-SQLite through [OneSQLite](https://github.com/at-least/OneSQLite), the release `Package.swift` names; it carries its own
+SQLite through [OneSQLite](https://github.com/at-least/one-sqlite), the release `Package.swift` names; it carries its own
 SQLite, so no target imports the system's (`SQLite3`). One file, `notes.sqlite` in the folder `com.newlix.notesapp` of
 Application Support: a writer and four readers, each
 on a thread of its own, WAL, foreign keys enforced, every commit synced. Every store call is awaited and runs off the
@@ -1306,8 +1307,8 @@ dotfiles.
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`
 - A stop that took its longest time: `the run was cancelled with requests unanswered`, a warning, and for a body that had
   not come whole its request's own line, a 400. `CancellationError()` after `write note:`, `write keyring:`,
-  `read changes:` or `read keyring:`, with its request's 500, is what had not begun by then: no fault of the store. A save
-  that had begun runs to its end, and its request's line comes after that time with what came of it, mostly a 200, though
+  `read changes:` or `read keyring:`, with its request's 500, is what still waited by then, for another save or for a
+  lock: it was not made, and is no fault of the store. A save that had the lock runs to its end, and its request's line comes after that time with what came of it, mostly a 200, though
   its client never got the answer. `ssh boss "journalctl -u notes -g 'the run was cancelled'"`
 - Starts and stops: a start logs `opened the database at`, with the path, how many living notes it holds and whether it has
   a keyring, then `epoch <epoch> listening on`, by which the rows' `versions` and the line of a refused put tell which start
