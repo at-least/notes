@@ -78,6 +78,7 @@ import Testing
     let text = NeverShown.text
     let errors: [any Error] = [
       NoteIDNotLowercase(id: text), LocalStoreError.pageWriteFoundNoNote(id: text),
+      LocalStoreError.damagedColumn(.sent, id: text, length: 1),
       SyncEnd.undecryptable(id: text, versions: .none, editedAt: 1),
       RuledOutAnswer.rowOfAnotherNote(asked: text, named: text),
       RuledOutAnswer.pageNamingANoteTwice(note: text),

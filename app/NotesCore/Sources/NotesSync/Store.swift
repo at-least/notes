@@ -20,14 +20,21 @@ public struct NoteIDNotLowercase: ErrorForTheLog, Equatable {
   }
 }
 
+/// The columns of a note's row that hold JSON.
+enum SyncColumn: Equatable {
+  case base
+  case sent
+}
+
 enum LocalStoreError: ErrorForTheLog, Equatable {
   /// A file that is not of this build's form, by its number (`PRAGMA user_version`): an earlier app's or a later build's.
   case otherForm(file: URL, version: Int)
   case noRevisionCounter
   /// A page's write was decided on a note that its own transaction does not find: on none, or one of another revision or base.
   case pageWriteFoundNoNote(id: String)
-  /// `why` says what the column held.
-  case damagedBase(id: String, why: LogLine)
+  /// A column of a note's row does not hold what this store writes there: nothing says what a text of `length` bytes that
+  /// came there otherwise is, so nothing of it is kept.
+  case damagedColumn(SyncColumn, id: String, length: Int)
   /// The rows of `sync_state` that say where the pull stands are written together, and one of them is not as it was written.
   case damagedPullPoint(row: LogLine, found: LogLine, wanted: LogLine)
 
@@ -39,8 +46,10 @@ enum LocalStoreError: ErrorForTheLog, Equatable {
       "sync_state holds no \"\(revisionKey)\", which is written as the store file is made"
     case .pageWriteFoundNoNote(let id):
       "the page's write to note \(id: id) found no such row, though it was decided on the note as the same transaction read it: nothing of the page is written; look at what decided it (SyncDecisions.pullWrites)"
-    case .damagedBase(let id, let why):
-      "the table notes of the store file is damaged in the column base of note \(id: id): \(why); what it held cannot be known, so look at what wrote it (LocalStore)"
+    case .damagedColumn(.base, let id, let length):
+      "the table notes of the store file is damaged in the column base of note \(id: id): it holds a text of \(length) bytes, and is to hold a JSON object of epochs, each with a whole number from 1; look at what wrote it (LocalStore)"
+    case .damagedColumn(.sent, let id, let length):
+      "the table notes of the store file is damaged in the column sent of note \(id: id): it holds a text of \(length) bytes, and is to hold a JSON list of texts, the hashes of the blobs that were put; look at what wrote it (LocalStore)"
     case .damagedPullPoint(let row, let found, let wanted):
       "the table sync_state of the store file holds \(found) in its row \(row), and is to hold \(wanted) there: nothing was pulled; DELETE FROM sync_state WHERE key IN ('\(resumeKey)', '\(epochKey)', '\(resyncKey)') has the next sync pull every note again from the beginning, and takes nothing that is on this device"
     }
@@ -493,13 +502,12 @@ public final class LocalStore: Sendable {
 
 private func readNote(_ row: SQLiteRow) throws -> StoredNote {
   let deleted: Int = try row["deleted"]
-  let sent: String = try row["sent"]
   let id: String = try row["id"]
   return StoredNote(
     id: id, body: deleted == 1 ? .deleted : .living(try readContent(row)),
     updatedAt: try row["edited_at"],
     base: try readBase(row, of: id), waiting: try readWaiting(row),
-    sent: try JSONDecoder().decode([SentHash].self, from: Data(sent.utf8)),
+    sent: try readSent(row, of: id),
     typedCopy: try row["typed_copy"],
     revision: try row["revision"])
 }
@@ -509,7 +517,16 @@ private func readBase(_ row: SQLiteRow, of id: String) throws -> SavedVersions {
   do {
     return try SavedVersions(json: base)
   } catch {
-    throw LocalStoreError.damagedBase(id: id, why: "\(error)")
+    throw LocalStoreError.damagedColumn(.base, id: id, length: base.utf8.count)
+  }
+}
+
+private func readSent(_ row: SQLiteRow, of id: String) throws -> [SentHash] {
+  let sent: String = try row["sent"]
+  do {
+    return try JSONDecoder().decode([SentHash].self, from: Data(sent.utf8))
+  } catch {
+    throw LocalStoreError.damagedColumn(.sent, id: id, length: sent.utf8.count)
   }
 }
 
