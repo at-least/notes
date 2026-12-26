@@ -19,7 +19,7 @@ let package = Package(
     .library(name: "NotesCore", targets: ["NotesLog", "NotesCrypto", "NotesAPI", "NotesSync"])
   ],
   dependencies: [
-    .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.16.0")
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.26.1")
   ],
   targets: [
     .target(name: "NotesLog", swiftSettings: library),
@@ -30,7 +30,7 @@ let package = Package(
     .target(
       name: "NotesSync",
       dependencies: [
-        "NotesLog", "NotesCrypto", "NotesAPI", .product(name: "OneSQLite", package: "OneSQLite"),
+        "NotesLog", "NotesCrypto", "NotesAPI", .product(name: "OneSQLite", package: "one-sqlite"),
       ],
       swiftSettings: library
     ),
@@ -52,7 +52,7 @@ let package = Package(
       name: "NotesSyncTests",
       dependencies: [
         "NotesLog", "NotesCrypto", "NotesAPI", "NotesSync", "NotesSyncTestSupport",
-        .product(name: "OneSQLite", package: "OneSQLite"),
+        .product(name: "OneSQLite", package: "one-sqlite"),
       ],
       swiftSettings: strict
     ),
