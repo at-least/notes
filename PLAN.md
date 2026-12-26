@@ -525,15 +525,18 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     notes it has not seen (a conflict copy made meanwhile, a note whose delete was undone), until there is none; it
     reads each row at its turn, and one that moved while its key was derived once more. A note that is open is sealed
     from the text its open copy holds by the turn of the write. One that opens under the new password already (locked
-    since a commit the store refused) is left alone and not named. One that opens under neither, whose row moved again
-    under the settle, or whose write the store refuses, never fails the change: it is left as it is, the log says why,
-    and it is named, by what its row holds by then, by one sentence for all three kinds: "Notes changed the password.
-    One locked note still has the password it was locked with: the one last edited {date}. To move it to the new
-    password, open it with that password." (for several: "{n} locked notes still have the password they were locked
-    with: the ones last edited {d1}, {d2}. To move them to the new password, open each with that password."); each date
-    is the relative one its list row shows. The sentence stands in the attention line (Status), red. A change that
-    leaves notes is finished all the same, and the form closes saying nothing. A finished change, whether it left notes
-    or not, starts the short sync any write starts (Sync, When), so the notes it moved upload with no further trigger.
+    since a commit the store refused, or by another device) is not written and not named. Selected, it loses what an
+    open of it said before, or asked for, and opens by itself; an open of it that is at work then says itself how it
+    ends. The end of what it said is an act, and holds only where the row is still on the blob that was opened: one that
+    moved is taken once more. One that opens under neither, whose row moved again under the settle, or whose write the
+    store refuses, never fails the change: it is left as it is, the log says why, and it is named, by what its row holds
+    by then, by one sentence for all three kinds: "Notes changed the password. One locked note still has the password it
+    was locked with: the one last edited {date}. To move it to the new password, open it with that password." (for
+    several: "{n} locked notes still have the password they were locked with: the ones last edited {d1}, {d2}. To move
+    them to the new password, open each with that password."); each date is the relative one its list row shows. The
+    sentence stands in the attention line (Status), red. A change that leaves notes is finished all the same, and the
+    form closes saying nothing. A finished change, whether it left notes or not, starts the short sync any write starts
+    (Sync, When), so the notes it moved upload with no further trigger.
   - What no wait covers: a quit and the session's end wait for a change that runs, and for no kept commit that the store
     still refuses. That commit goes with the session, as the wraps of the left notes go with the process, so the next
     launch names no note that is on an old password: each asks for the password it was locked with as it is opened. The

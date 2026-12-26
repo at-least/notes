@@ -8219,6 +8219,75 @@ struct AppModelTests {
     try await waitUntil("the note open") { model.isOpen(id) }
   }
 
+  /// The selected note as another device locked it under "pw2", with the prompt that the session's own password brought.
+  private func notePromptedForTheNextPassword(_ model: AppModel) async throws -> String {
+    let id = try await noted(model, "secret")
+    let sealed = try NotesCrypto.sealLockedNote(
+      "secret", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
+    try #require(try await otherStore().sealPlainNote(id: id, now: 1) { _ in sealed }.isSealed)
+    await model.syncNow()
+    try await waitUntil("the prompt, and the end of its look at the record") {
+      model.detail == .prompt(LockedLine(failure: .lockedWithAnotherPassword))
+        && model.besideTheActsLeft == 0
+    }
+    return id
+  }
+
+  /// The typo is tried once the session holds the new password, and its look at the record comes back only as the change,
+  /// which found the note to open under that password already, has ended.
+  @Test
+  func aTypoOnItsWayAsAChangeEndsWhoseNewPasswordOpensTheNoteIsSaidOverItsField() async throws {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await notePromptedForTheNextPassword(model)
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+    await derivations.close()
+    await line.releaseHeldPut()
+    try await waitUntil("the settle's derivation") { await derivations.heldCount == 1 }
+    let open = Task { await model.openLockedNote(id: id, password: "typo") }
+    try await waitUntil("the typo's derivation") { await derivations.heldCount == 2 }
+    await line.holdNextKeyringRead()
+    await derivations.open()
+    try await waitUntil("the refused typo's look at the record") { await line.heldReadCount == 1 }
+    #expect(await attempt.value)
+
+    await line.releaseHeldRead()
+    await open.value
+    #expect(model.detail == .prompt(LockedLine(failure: .wrongPassword)))
+    await model.openLockedNote(id: id, password: "pw2")
+    #expect(model.detail == .copy(text: "secret"))
+  }
+
+  /// The settle has read the row, and derives as the other blob comes into it.
+  @Test
+  func aNoteGivenAnotherLockAsAChangeFindsItOnItsNewPasswordKeepsItsPromptAndIsNamed() async throws
+  {
+    defer { keychain.delete() }
+    let model = try await launched()
+    let id = try await notePromptedForTheNextPassword(model)
+    await model.openLockedNote(id: id, password: "typo")
+    let prompt = Detail.prompt(LockedLine(failure: .wrongPassword))
+    try #require(model.detail == prompt)
+    await line.holdNextKeyringPutAnswer()
+    let attempt = Task { await change(model, current: "pw", new: "pw2") }
+    try await waitUntil("the record's new password") { await line.heldPutCount == 1 }
+    await derivations.close()
+    await line.releaseHeldPut()
+    try await waitUntil("the settle's derivation") { await derivations.heldCount == 1 }
+    let theirs = try await replaceTheRow(
+      of: id, with: "from elsewhere", under: "another password 12")
+    await derivations.open()
+    #expect(await attempt.value)
+    try await waitUntil("the end of an open, where one began") { model.besideTheActsLeft == 0 }
+
+    #expect(model.detail == prompt, "the prompt of the other lock was taken away")
+    let row = try #require(try await stored(id))
+    #expect(row.blob == theirs)
+    #expect(model.attentionLine == .leftNotes(updatedAt: [row.updatedAt]))
+  }
+
   /// The prompt with its sentence stands, so a password that is being typed under it stays.
   @Test
   func aChangeThatLeavesTheSelectedNoteLeavesItsPromptAndWhatItsLastOpenSaid() async throws {

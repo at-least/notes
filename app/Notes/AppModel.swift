@@ -2165,9 +2165,10 @@ final class AppModel {
           }
           guard let current else {
             leftWraps.remove(read.wrap)
-            land(generation) { session in
-              if session.selected?.id == id { session.endTheLastOpensSentence() }
+            let isStillSo = try await actOrThrow {
+              try await self.landOpensAlready(id, on: read, generation)
             }
+            guard isStillSo else { continue }
             await setUpDetail(generation)
             return
           }
@@ -2188,6 +2189,20 @@ final class AppModel {
       why = "\(error)"
     }
     await nameIfLeft(id, under: kept.new, why)
+  }
+
+  /// The end of one settled note that opens under the new password already, on `blob`: nothing is written. False where the
+  /// row holds another blob by then, which may open under neither.
+  private func landOpensAlready(_ id: String, on blob: LockedNote, _ generation: UInt) async throws
+    -> Bool
+  {
+    guard try await lockedBlob(of: id) == blob else { return false }
+    land(generation) { session in
+      // An open at work says itself how it ends, and a typed password that is refused needs the prompt's field again
+      guard session.selected?.id == id, !session.opening.contains(id) else { return }
+      session.endTheLastOpensSentence()
+    }
+    return true
   }
 
   /// Names the locked note `id` where it does not open under `password`, by what its row holds now: the row may have moved
