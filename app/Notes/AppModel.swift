@@ -427,8 +427,9 @@ final class EditRun {
   /// write of this device's left. An edit the store refused is not in it, so the next one is written over what stood
   /// before.
   private(set) var held: Content
-  /// The key that the text of an open locked note is sealed under. A run that began in a plain note has one once the editor
-  /// shows a refused edit of it over the note that another device locked and the session opened.
+  /// The key that the text of an open locked note is sealed under, which a run once given one never loses: from the open
+  /// copy that it began in, or from one that it goes on over, as the editor shows a refused edit of a plain note over the
+  /// note that another device locked and the session opened.
   private(set) var key: LockedNoteKey?
   /// The edits whose write has not ended.
   private(set) var waiting = 0
@@ -442,9 +443,8 @@ final class EditRun {
     key = lock.key
   }
 
-  var isOfALockedNote: Bool {
-    if case .locked = held { true } else { false }
-  }
+  /// Whatever the store holds of it by now: what was typed on in a conflict copy is held as its text (`held`).
+  var isOfALockedNote: Bool { key != nil }
 
   func begin() {
     waiting += 1
@@ -929,6 +929,22 @@ struct Session: NotShown {
     typing[id]?.isRefused = false
   }
 
+  /// The store took an edit into the conflict copy `copyID` beside `locked`, the note that it was typed into. What was typed
+  /// into an open locked note ends that note's open copy, which holds the text from before: shown again, it would be typed
+  /// on, over the text in the conflict copy. An edit that waits goes on in its run.
+  @MainActor
+  mutating func takeEdit(
+    of id: String, intoTheCopy copyID: String, beside locked: Note, intoLock: Bool, in run: EditRun
+  ) {
+    takeEdit(of: id, in: run)
+    // Opened before this edit, it shows the text without it
+    if openCopies[copyID] != nil { closeCopy(copyID) }
+    guard intoLock else { return }
+    showWritten([locked])
+    closeCopy(id)
+    if password == nil { showAnotherDevicesLock(of: id) }
+  }
+
   /// Leaving a note drops the typing of a refused edit, once no edit of it waits. One the store took stays until the
   /// list is read: the row listed still holds the text from before it.
   @MainActor
@@ -1101,7 +1117,16 @@ struct Session: NotShown {
   mutating func takeList(_ rows: [Note]) {
     let ids = Set(rows.map(\.id))
     notes = rows
-    typing = typing.filter { $0.value.isRefused || $0.value.run.waiting > 0 }
+    let ended = typing.filter { !$0.value.isRefused && $0.value.run.waiting == 0 }
+    for (id, typed) in ended {
+      typing[id] = nil
+      // The editor shows the copy's own text again, which a run that ended in a conflict copy was not typed over
+      if let copy = openCopies[id], copy.run === typed.run,
+        typed.run.held != .locked(copy.lock.blob)
+      {
+        openCopies[id]?.run = EditRun(over: copy.lock)
+      }
+    }
     deletedHere.subtract(ids)
     if let left = changedBeforeDelete, !ids.contains(left) { changedBeforeDelete = nil }
     if !notDiscarded.isEmpty {
@@ -2254,16 +2279,31 @@ final class AppModel {
   /// A locked note that is there again holds what was locked before it went: a change that moved the notes meanwhile did
   /// not find it.
   private func lookAtTheNoteThatIsBack(_ id: String, _ generation: UInt) {
+    look(at: id, "it was not there as the change moved the notes", generation)
+  }
+
+  /// The note `id` holds what an edit sealed under `key`. A change moves the key of an open copy with the blob of its note
+  /// alone: where a sync had put a newer build's lock in the row by then, what is typed on is sealed under the password from
+  /// before. Most edits keep the wrap that the list has of the note, and are not looked at.
+  private func lookAtWhatAnEditSealed(
+    _ id: String, under key: LockedNoteKey, _ generation: UInt
+  ) {
+    guard session?.notes.first(where: { $0.id == id })?.blob?.wrap != key.wrap else { return }
+    look(at: id, "it was sealed under a key that the change did not move", generation)
+  }
+
+  /// Names the note where it does not open under the session's password, once no change runs.
+  private func look(at id: String, _ why: LogLine, _ generation: UInt) {
     guard haveNotesMoved else { return }
     beside {
       await self.waitForTheChange()
       guard generation == self.routeGeneration, let password = self.session?.password else {
         storeLog.error(
-          "note \(id: id) is back, and the session's password is gone that would tell whether a change left it"
+          "the session's password is gone that would tell whether a change left note \(id: id): \(why)"
         )
         return
       }
-      await self.nameIfLeft(id, under: password, "it was not there as the change moved the notes")
+      await self.nameIfLeft(id, under: password, why)
     }
   }
 
@@ -2562,7 +2602,16 @@ final class AppModel {
       return
     }
     var isWritten = true
-    if case .broughtBack = answer { lookAtTheNoteThatIsBack(id, generation) }
+    switch answer {
+    case .broughtBack:
+      lookAtTheNoteThatIsBack(id, generation)
+    case .written(_, under: let key?, _):
+      lookAtWhatAnEditSealed(id, under: key, generation)
+    case .keptInCopy(id: let copy, beside: _):
+      if intoLock, let key = run.key { lookAtWhatAnEditSealed(copy, under: key, generation) }
+    case .written(_, under: nil, _), .notWritten:
+      break
+    }
     switch answer {
     case .written(let row, let key, _), .broughtBack(let row, let key):
       let replaced: Content? =
@@ -2573,9 +2622,11 @@ final class AppModel {
         session.takeEdit(of: id, in: run)
         if let key { session.takeLockedEdit(row, text, over: replaced, under: key, in: run) }
       }
-    case .keptInCopy(id: let copy, beside: _):
+    case .keptInCopy(id: let copy, beside: let locked):
       run.end(storing: .text(text))
-      land(generation) { $0.takeEdit(of: id, in: run) }
+      land(generation) {
+        $0.takeEdit(of: id, intoTheCopy: copy, beside: locked, intoLock: intoLock, in: run)
+      }
       await moveDeletes(ofTypedCopy: copy, generation)
     case .notWritten(let reason):
       let found: LogLine = reason == .locked ? "locked" : "deleted"

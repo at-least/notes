@@ -65,6 +65,9 @@ public struct LockedNoteKey: Sendable, Equatable, NotShown {
   let symmetricKey: SymmetricKey
   /// The salt, the iteration count and the wrapped key.
   let header: Data
+
+  /// The one that each note sealed under this key has (`LockedNote.wrap`).
+  public var wrap: Data { header }
 }
 
 extension NotesCrypto {
