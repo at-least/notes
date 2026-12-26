@@ -36,7 +36,7 @@ enum Message: Equatable, Sendable {
   case changedElsewhere
   case lockedWithAnotherPassword
   case changeNotFinished
-  case changedLeftNotes(updatedAt: [Int], now: Int, locale: Locale, calendar: Calendar)
+  case changedLeftNotes(LeftNotes, now: Int, locale: Locale, calendar: Calendar)
   /// Sync says the same sentence (SyncMessages.keychainUnreadable).
   case unlockKeychainUnreadable
   case unlockNoteUnreadable
@@ -111,8 +111,8 @@ enum Message: Equatable, Sendable {
       return
         "Notes changed the password on the server, but couldn't update the locked notes on this device. "
         + "They still open with your old password. Notes will keep trying."
-    case .changedLeftNotes(updatedAt: let times, let now, let locale, let calendar):
-      return Self.changedLeftNotes(times, now: now, locale: locale, calendar: calendar)
+    case .changedLeftNotes(let left, let now, let locale, let calendar):
+      return Self.changedLeftNotes(left, now: now, locale: locale, calendar: calendar)
     case .unlockKeychainUnreadable:
       return "Notes can't read its key in the Keychain. Unlock the device. Notes will try again."
     case .unlockNoteUnreadable:
@@ -181,22 +181,39 @@ enum Message: Equatable, Sendable {
     self == .wrongPassword || self == .lockedWithAnotherPassword
   }
 
-  private static func changedLeftNotes(_ times: [Int], now: Int, locale: Locale, calendar: Calendar)
-    -> String
-  {
-    let sorted = times.sorted()
-    let listed = sorted.map {
-      Note.relativeDate(of: $0, now: now, locale: locale, calendar: calendar)
+  private static func changedLeftNotes(
+    _ left: LeftNotes, now: Int, locale: Locale, calendar: Calendar
+  ) -> String {
+    func dates(_ times: [Int]) -> String {
+      times.sorted().map {
+        Note.relativeDate(of: $0, now: now, locale: locale, calendar: calendar)
+      }.joined(separator: ", ")
     }
-    if sorted.count == 1 {
-      return
-        "Notes changed the password. One locked note still has the password it was locked with: the one "
-        + "last edited \(listed[0]). To move it to the new password, open it with that password."
+    var sentences = ["Notes changed the password."]
+    let (known, later) = (dates(left.ofAKnownForm), dates(left.ofALaterForm))
+    switch left.ofAKnownForm.count {
+    case 0: break
+    case 1:
+      sentences.append(
+        "One locked note still has the password it was locked with: the one last edited \(known). "
+          + "To move it to the new password, open it with that password.")
+    case let count:
+      sentences.append(
+        "\(count) locked notes still have the password they were locked with: the ones last edited \(known). "
+          + "To move them to the new password, open each with that password.")
     }
-    return
-      "Notes changed the password. \(sorted.count) locked notes still have the password they were locked "
-      + "with: the ones last edited \(listed.joined(separator: ", ")). To move them to the new password, open "
-      + "each with that password."
+    switch left.ofALaterForm.count {
+    case 0: break
+    case 1:
+      sentences.append(
+        "One locked note was locked by a newer version of Notes and still has the password it was locked with: "
+          + "the one last edited \(later). Update Notes on this device to open it.")
+    case let count:
+      sentences.append(
+        "\(count) locked notes were locked by a newer version of Notes and still have the password they were "
+          + "locked with: the ones last edited \(later). Update Notes on this device to open them.")
+    }
+    return sentences.joined(separator: " ")
   }
 }
 
@@ -296,6 +313,16 @@ enum ServerSwitch: Equatable {
     case .serversPassword: .serversPassword(form)
     }
   }
+}
+
+/// The locked notes that a password change left on the password they were locked with, by their edit times.
+struct LeftNotes: Equatable {
+  /// A password opens these, and moves them.
+  var ofAKnownForm: [Int] = []
+  /// No password opens these before the app is a newer one.
+  var ofALaterForm: [Int] = []
+
+  var isEmpty: Bool { ofAKnownForm.isEmpty && ofALaterForm.isEmpty }
 }
 
 /// A locked note that is open in the session.
@@ -619,7 +646,7 @@ enum AttentionLine: Equatable, NotShown {
   case sync(String, needsAction: Bool)
   case storeFailure(Message)
   case changeNotFinished
-  case leftNotes(updatedAt: [Int])
+  case leftNotes(LeftNotes)
   /// A password change finished whose form was gone by then, and left no note to name.
   case passwordChanged
   case undoOffer
@@ -627,7 +654,7 @@ enum AttentionLine: Equatable, NotShown {
   /// The first line that stands, in this order, or nil when none does.
   init?(
     isChangedBeforeDelete: Bool, unseenChangeEnd: UnseenChangeEnd?, status: SyncStatus,
-    listFailure: Message?, changeNotFinished: Bool, leftNotesUpdatedAt: [Int],
+    listFailure: Message?, changeNotFinished: Bool, leftNotes: LeftNotes,
     isUndoOffered: Bool
   ) {
     // The answer to the last press, which a sync's sentence that stands for days would leave unsaid
@@ -661,8 +688,8 @@ enum AttentionLine: Equatable, NotShown {
       self = .storeFailure(listFailure)
     } else if changeNotFinished {
       self = .changeNotFinished
-    } else if !leftNotesUpdatedAt.isEmpty {
-      self = .leftNotes(updatedAt: leftNotesUpdatedAt)
+    } else if !leftNotes.isEmpty {
+      self = .leftNotes(leftNotes)
     } else if unseenChangeEnd == .finished {
       self = .passwordChanged
     } else if isUndoOffered {
@@ -1414,8 +1441,8 @@ final class AppModel {
       of: note.content, updatedAt: note.updatedAt, now: now(), locale: locale, calendar: calendar)
   }
 
-  func leftNotesMessage(updatedAt times: [Int]) -> Message {
-    .changedLeftNotes(updatedAt: times, now: now(), locale: locale, calendar: calendar)
+  func message(of left: LeftNotes) -> Message {
+    .changedLeftNotes(left, now: now(), locale: locale, calendar: calendar)
   }
 
   func isOpen(_ id: String) -> Bool {
@@ -1495,13 +1522,22 @@ final class AppModel {
         session.storeRefusals, isUndoRefused: session.undoOffer?.isRefused == true,
         isNoteOpen: session.selected != nil),
       changeNotFinished: session.keptCommit != nil,
-      leftNotesUpdatedAt: leftNotesStillInList(session.notes),
+      leftNotes: leftNotesStillInList(session.notes),
       isUndoOffered: session.undoOffer != nil)
   }
 
-  private func leftNotesStillInList(_ notes: [Note]) -> [Int] {
-    guard !leftWraps.isEmpty else { return [] }
-    return notes.filter { $0.blob.map { leftWraps.contains($0.wrap) } == true }.map(\.updatedAt)
+  private func leftNotesStillInList(_ notes: [Note]) -> LeftNotes {
+    var left = LeftNotes()
+    guard !leftWraps.isEmpty else { return left }
+    for note in notes {
+      guard let blob = note.blob, leftWraps.contains(blob.wrap) else { continue }
+      if blob.isOfAKnownForm {
+        left.ofAKnownForm.append(note.updatedAt)
+      } else {
+        left.ofALaterForm.append(note.updatedAt)
+      }
+    }
+    return left
   }
 
   private func isSealedHere(_ id: String) -> Bool {

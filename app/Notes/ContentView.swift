@@ -286,8 +286,8 @@ private struct AttentionRow: View {
       return failure.text
     case .changeNotFinished:
       return Message.changeNotFinished.text
-    case .leftNotes(updatedAt: let times):
-      return model.leftNotesMessage(updatedAt: times).text
+    case .leftNotes(let left):
+      return model.message(of: left).text
     case .passwordChanged:
       return Message.passwordChanged.text
     case .undoOffer:

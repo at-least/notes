@@ -1065,7 +1065,7 @@ struct AppModelTests {
 
     #expect(await change(model, current: "pw", new: "pw2"))
     #expect(model.changeForm?.failure == nil, "the change ended and the form has something to say")
-    #expect(model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]))
+    #expect(model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [left.updatedAt])))
     guard case .present(let keyring) = try await api.keyring().keyring else {
       throw DidNot("the server holds no keyring")
     }
@@ -1085,7 +1085,7 @@ struct AppModelTests {
     defer { keychain.delete() }
     let model = try await launched()
     let left = try await leftByAChange(model)
-    let named = AttentionLine.leftNotes(updatedAt: [left.updatedAt])
+    let named = AttentionLine.leftNotes(LeftNotes(ofAKnownForm: [left.updatedAt]))
     #expect(model.attentionLine == named)
 
     await line.set(.keyringReadsFail)
@@ -1116,7 +1116,7 @@ struct AppModelTests {
     defer { keychain.delete() }
     let model = try await launched()
     let left = try await leftByAChange(model)
-    let named = AttentionLine.leftNotes(updatedAt: [left.updatedAt])
+    let named = AttentionLine.leftNotes(LeftNotes(ofAKnownForm: [left.updatedAt]))
     #expect(model.attentionLine == named)
 
     await delete(try #require(model.notes.first { $0.id == left.id }), of: model)
@@ -1177,7 +1177,7 @@ struct AppModelTests {
 
     await change(model, current: "pw", new: "pw2")
     await model.syncNow()
-    guard model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]) else {
+    guard model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [left.updatedAt])) else {
       throw DidNot(
         "the change left no row to ask about: \(model.attentionLine.map(String.init(describing:)) ?? "no sentence")"
       )
@@ -1309,7 +1309,7 @@ struct AppModelTests {
     #expect(model.changeForm?.failure == nil, "a note the store kept failed the change")
     let left = try #require(try await stored(arriving))
     #expect(
-      model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]),
+      model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [left.updatedAt])),
       "the note the store kept is not named")
     #expect(
       try await stored(arriving)?.blob == sealedElsewhere, "the refused write changed the row")
@@ -1342,7 +1342,7 @@ struct AppModelTests {
     await attempt.value
     #expect(
       model.changeForm?.failure == nil, "a finished change left a sentence for a form that is gone")
-    #expect(model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]))
+    #expect(model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [left.updatedAt])))
     #expect(try await keyringVersion() == 2, "the form's closing kept the keyring from the server")
   }
 
@@ -2092,7 +2092,7 @@ struct AppModelTests {
 
     #expect(model.rowLines(of: note).date == "vorgestern")
     #expect(
-      model.leftNotesMessage(updatedAt: [note.updatedAt]).text
+      model.message(of: LeftNotes(ofAKnownForm: [note.updatedAt])).text
         == "Notes changed the password. One locked note still has the password it was locked with: the one "
         + "last edited vorgestern. To move it to the new password, open it with that password.")
   }
@@ -8077,12 +8077,29 @@ struct AppModelTests {
     #expect(await change(model, current: "pw", new: "pw2"))
     let left = try #require(try await stored(future))
     #expect(
-      model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]),
+      model.attentionLine
+        == .leftNotes(
+          form == .unknownFormatByte
+            ? LeftNotes(ofALaterForm: [left.updatedAt]) : LeftNotes(ofAKnownForm: [left.updatedAt])),
       "the row this build cannot read is not named")
     #expect(
       try await stored(future)?.blob == unreadable, "the row this build cannot read was written")
     let moved = try #require(try await stored(id)?.blob)
     #expect(try NotesCrypto.unlockLockedNote(moved, password: "pw2").text == "secret")
+
+    // The screen showed its text before that lock, so the first press asks
+    await delete(try #require(model.notes.first { $0.id == future }), of: model)
+    try #require(model.attentionLine == .changedBeforeDelete)
+    await delete(try #require(model.notes.first { $0.id == future }), of: model)
+    #expect(model.attentionLine == .undoOffer, "a note that is gone is named")
+    model.undoDelete()
+    await model.settled()
+    #expect(
+      model.attentionLine
+        == .leftNotes(
+          form == .unknownFormatByte
+            ? LeftNotes(ofALaterForm: [left.updatedAt]) : LeftNotes(ofAKnownForm: [left.updatedAt])),
+      "the note that is back is not named")
   }
 
   @Test
@@ -8529,7 +8546,9 @@ struct AppModelTests {
           ? .copy(text: "sealed elsewhere")
           : .prompt(LockedLine(failure: .lockedWithAnotherPassword))))
     #expect(model.hasVerifiedPassword)
-    #expect(model.attentionLine == (isTyped ? nil : .leftNotes(updatedAt: [left.updatedAt])))
+    #expect(
+      model.attentionLine == (isTyped ? nil : .leftNotes(LeftNotes(ofAKnownForm: [left.updatedAt])))
+    )
   }
 
   /// The new password is typed for the note while the change to it runs, so the note refuses it, and the look at the record
@@ -8726,7 +8745,9 @@ struct AppModelTests {
 
     #expect(await change(model, current: "pw", new: "pw2"))
     #expect(try await stored(arriving)?.blob == moved)
-    #expect(model.attentionLine == .leftNotes(updatedAt: [1]), "the note is left and not named")
+    #expect(
+      model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [1])),
+      "the note is left and not named")
     _ = try await log.lines(with: "the note's name") {
       $0.contains("a change left the locked note \(arriving)")
     }
@@ -8905,13 +8926,14 @@ struct AppModelTests {
     #expect(
       try NotesCrypto.unlockLockedNote(blob, password: isRefused ? "pw" : "pw2").text == "secret 3")
     #expect(
-      model.attentionLine == (isRefused ? .leftNotes(updatedAt: [row.updatedAt]) : nil),
+      model.attentionLine
+        == (isRefused ? .leftNotes(LeftNotes(ofAKnownForm: [row.updatedAt])) : nil),
       "the note is on the old password and nothing says so")
     guard isRefused else { return }
     try await edit("secret 4", into: id, of: model)
     let typedOn = try #require(try await stored(id))
     #expect(
-      model.attentionLine == .leftNotes(updatedAt: [typedOn.updatedAt]),
+      model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [typedOn.updatedAt])),
       "a key under the old password ended the sentence")
   }
 
@@ -8933,7 +8955,7 @@ struct AppModelTests {
     await model.settled()
     #expect(try await stored(id)?.blob == row.blob)
     try await waitUntil("the note's name") {
-      model.attentionLine == .leftNotes(updatedAt: [row.updatedAt])
+      model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [row.updatedAt]))
     }
   }
 
@@ -8994,7 +9016,7 @@ struct AppModelTests {
     await model.settled()
     #expect(try await stored(id)?.blob == row.blob)
     try await waitUntil("the note's name") {
-      model.attentionLine == .leftNotes(updatedAt: [row.updatedAt])
+      model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [row.updatedAt]))
     }
   }
 
@@ -9014,7 +9036,7 @@ struct AppModelTests {
     #expect(await attempt.value)
     try await exec("DROP TRIGGER refuse_rewrap")
     let left = try #require(try await stored(id))
-    try #require(model.attentionLine == .leftNotes(updatedAt: [left.updatedAt]))
+    try #require(model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [left.updatedAt])))
     let theirs = try NotesCrypto.sealLockedNote(
       "from elsewhere", key: NotesCrypto.makeLockedNoteKey(password: "pw2"))
     _ = try await otherStore().rewrapLockedBlobs([
@@ -9025,7 +9047,7 @@ struct AppModelTests {
     let typedOn = try #require(try await stored(id))
     #expect(try await sealedText(id) == "secret 2")
     #expect(try await storedRows().count == 2)
-    #expect(model.attentionLine == .leftNotes(updatedAt: [typedOn.updatedAt]))
+    #expect(model.attentionLine == .leftNotes(LeftNotes(ofAKnownForm: [typedOn.updatedAt])))
   }
 
   @Test

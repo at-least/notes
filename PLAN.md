@@ -534,13 +534,19 @@ password ──PBKDF2──> wrapping key ──AES-GCM──> master key (rando
     from the text its open copy holds by the turn of the write. One that opens under the new password already (locked
     since a commit the store refused) is left alone and not named. One that opens under neither, whose row moved again
     under the settle, or whose write the store refuses, never fails the change: it is left as it is, the log says why,
-    and it is named, by what its row holds by then, by one sentence for all three kinds: "Notes changed the password.
+    and it is named, by what its row holds by then, by one sentence for all three causes: "Notes changed the password.
     One locked note still has the password it was locked with: the one last edited {date}. To move it to the new
     password, open it with that password." (for several: "{n} locked notes still have the password they were locked
-    with: the ones last edited {d1}, {d2}. To move them to the new password, open each with that password."); each date
-    is the relative one its list row shows. The sentence stands in the attention line (Status), red. A change that
-    leaves notes is finished all the same, and the form closes saying nothing. A finished change, whether it left notes
-    or not, starts the short sync any write starts (Sync, When), so the notes it moved upload with no further trigger.
+    with: the ones last edited {d1}, {d2}. To move them to the new password, open each with that password."). A note in
+    a form this build does not know opens with no password here, so it has a sentence of its own: "Notes changed the
+    password. One locked note was locked by a newer version of Notes and still has the password it was locked with: the
+    one last edited {date}. Update Notes on this device to open it." (for several: "{n} locked notes were locked by a
+    newer version of Notes and still have the password they were locked with: the ones last edited {d1}, {d2}. Update
+    Notes on this device to open them."). Where notes of both kinds are left, that sentence stands behind the other,
+    without its first "Notes changed the password." Each date is the relative one its list row shows. The sentence
+    stands in the attention line (Status), red. A change that leaves notes is finished all the same, and the form closes
+    saying nothing. A finished change, whether it left notes or not, starts the short sync any write starts (Sync,
+    When), so the notes it moved upload with no further trigger.
   - What no wait covers: a quit and the session's end wait for a change that runs, and for no kept commit that the store
     still refuses. That commit goes with the session, as the wraps of the left notes go with the process, so the next
     launch names no note that is on an old password: each asks for the password it was locked with as it is opened. The
@@ -998,7 +1004,9 @@ sentence stands where "Note deleted." stood, ahead of any other, with the button
 or delete; then the newest of a create's and a delete's; a read's last), a kept commit's sentence (Crypto, Change
 Password; secondary: it lands with no action of the user's), the sentence naming the locked notes a password change left
 on the old password (red; it names each locked note in the list whose blob has the wrap of a left one: what is typed
-into it, a conflict copy of it and an undone delete keep the wrap, and a move to another password, here or on another
+into it, a conflict copy of it and an undone delete keep the wrap; of a note in a form this build does not know the wrap
+is every byte, which its conflict copy and its undone delete have too, while what is typed into its editor goes into a
+conflict copy that has the wrap of the open copy it was typed into; and a move to another password, here or on another
 device, makes another; so a delete, an undo and a pull change it with no action of their own; a change that fails leaves
 it, a relaunch and the move to another server end it, and it yields to every line above), "Notes changed the password."
 where the form of a change that left none was closed by then (secondary, and as long as the failed one's), and — for the
