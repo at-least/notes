@@ -38,7 +38,7 @@ These are settled; do not reopen them in code or in questions.
 | One PUT whose body had one name of U+0301 and U+0316 in turn took the server 0.3 s with 64 KiB of them, 1.8 s with 128 KiB and more than 12 s with 256 KiB, the square of the length; a name of U+0301 alone, marks in their order, 0.17 s with 4,000 KiB, and one of ASCII 0.02 s | measured 2026-12-24 on Linux, a release build of Swift 6.4.3, before such a body was refused undecoded |
 | A PUT of a body of 4 MiB took the server some 26 ms in a release build, of which 3 ms were the look for bytes that are no ASCII, and 1.3 s in a debug build, nearly all of it that look | measured 2026-12-24 on Linux, Swift 6.4.3 |
 | The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
-| A save of a 2 KB note took the server 1.30 ms at the median of 4,000 with the look at the database's files in it, and 1.22 ms without, 4,000 of each in turns; `GET /healthz` 0.085 ms with the look and 0.065 ms without | measured 2026-12-26 on a worker, ext4, release builds of Swift 6.4.3, one client on one connection, at a load of 33 to 50 on 24 cores |
+| A save of a 2 KB note took the server 1.30 ms at the median of 4,000 with the look at the database's files in it, and 1.22 ms without, 4,000 of each in turns; `GET /healthz` 0.085 ms with the look and 0.065 ms without | measured 2026-12-26 on a worker, ext4, release builds of Swift 6.4.3, one client on one connection, at a load of 33 to 50 on 24 cores. With the look of each second beside it, and each write refused once there was trouble, two such runs gave 1.07 and 0.85 ms for a save, against 1.01 and 0.82 ms without the two, and 0.12 and 0.14 ms for `GET /healthz` with them and without, at a load of 31 to 45 |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 | An app in the iOS simulator may hold 2,560 files open. The app's 402 unit tests, all begun at once with a store each, reached that: a read of the fake server's file failed with "Too many open files" and ended the app with every test in it. A store holds 11 files open | measured 2026-12-24 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 
@@ -289,14 +289,16 @@ keys enforced, every commit synced, and a ten-second wait for a lock another pro
 (Hummingbird cancels no request whose client went away, and a test holds it): it is committed or rolled back whole. A
 commit SQLite refuses answers 500 and is rolled back, so the next write succeeds. The last thing in each write is OneSQLite's
 look at the database's files (`tx.lostFiles()`): where one is not at its path any more, or the database's own is empty, the
-write is rolled back and answers 500, so that a device keeps the note as not sent. What the server does then, and what the
-look does not see, is in Deploy, "A database that goes back".
+write is rolled back and answers 500, so that a device keeps the note as not sent. The server takes the same look each second,
+for as long as it has the database open. Once a look has found a file lost, or a read or a write failed as by a damaged file,
+every write is refused so until the server ends, also where each file is at its path again. What the server does then, and
+what the looks do not see, is in Deploy, "A database that goes back".
 
 ### Endpoints
 
 `GET /healthz` → 200 `ok`, or 500 where the server is not to be ended: one of its database's files is lost by a look at them
-now, another file was in the place of one or the database's own was emptied by a look before, or a read or a write failed as
-by a damaged file. It asks the system about the three files, and reads no row.
+now, or was by one before, or a read or a write failed as by a damaged file. It asks the system about the three files, and
+reads no row.
 
 The paths begin with `/v1`, which names the form of the wire. While no server of a form is installed, that form may
 change under its own path; Deploy says whether one is. While one is, a change gets paths of its own, `/v2/…` after
@@ -1294,21 +1296,41 @@ and a change whose tree is recorded is merged on that record.
      problem, and `/healthz` is a 500. The line of each in the journal says what was lost and links to the steps.
    - Reads go on with 200, from the files that the server has open. Of an emptied file a read is a 500 where it needs a page
      that is neither in the log nor in the server's memory.
-   - The file is moved back to its path: saves go through again. Where another file was in the place, or the file was empty,
-     `/healthz` stays a 500 until the server ends, as another program can have written into it meanwhile.
+   - The file is back at its path, whichever of these it was: saves stay refused and `/healthz` stays a 500 until the server
+     ends. Another program can have opened the path meanwhile, and can write the log, which both have, into its own file: what is
+     saved then would be lost, and `PRAGMA integrity_check` would say `ok`. By the README too what a running program writes after
+     such a return is lost ("A file that was replaced during the open").
+   - A read or a write failed as by a damaged file: every later save is refused in the same way, also one that would not fail
+     itself, and `/healthz` is a 500.
    - Not seen are a log that was emptied, and a file or a log that was cut or written over in its place, as by `cp`: saves are
-     confirmed and `/healthz` is `ok`, until a read or a write fails as by a damaged file. From then on `/healthz` is a 500,
-     but a save that does not fail itself is still confirmed.
+     confirmed and `/healthz` is `ok`, until a read or a write fails as by a damaged file.
+   - Not seen either is a file that was lost and is back within the second between two looks. And a file that is lost between a
+     write's look and its commit is seen by the next look alone: that one save was confirmed, and is in what the server has open.
 
    The last saves are taken out before the server is ended. It has no command that gives them: on Linux the files that it has
-   open are taken out by `/proc`, as the README's steps say, and `GET /v1/changes` and `GET /v1/keyring` give what its readers
-   have, which is all but `revisions` and the notes' own numbers. Where a copy is made by OneSQLite's `writeCopy(to:)` after a
+   open are taken out by `/proc`, as the README's steps say. The README also has a running program give its rows by reads, first
+   those that its writing connection alone has, then each reader's, and the server has no way to do those reads. `GET
+   /v1/changes` and `GET /v1/keyring` are none. They are answered by one of its readers, and lack `revisions` and the notes' own
+   numbers. They give all else only where the file was moved or deleted and no other file was at the path since. Of an emptied
+   file one page that is missing fails the whole answer; of a file that was written over they can give older rows, with no error;
+   and rows that the writing connection alone has are in no answer. Where a copy is made by OneSQLite's `writeCopy(to:)` after a
    file was lost, the rows are read first, as the copy can lack rows without an error. That is so where another file was put at
    the path, and also where the log or the `-shm` file was lost while the database's own file still stood there and another
    program opened it since. What the copy is good for in each case is in that section of the README.
 
+   Those steps end the server by `sudo kill -KILL <pid>`, which is an unclean end, and after one systemd starts the unit again
+   by its `Restart=on-failure`: the new server would open what is at the path by then. So before the first of the steps this is
+   run on boss: `printf '[Service]\nRestart=no\n' | sudo systemctl edit --stdin --drop-in=ended-by-hand.conf notes`, and
+   `systemctl show --property Restart notes` is to print `Restart=no`. It ends nothing and starts nothing. `systemctl stop` is no
+   way to it, as it ends the server at once. Once the steps are taken to their end, this takes it back, before the server is
+   started: `sudo rm /etc/systemd/system/notes.service.d/ended-by-hand.conf && sudo systemctl daemon-reload`, and
+   `systemctl show --property Restart notes` is to print `Restart=on-failure`. Meanwhile no deploy is run, nothing starts the
+   unit by hand, and the machine is not started anew, as each starts the server all the same. These commands were not tried:
+   they are from the manuals of systemd 257, systemd.service(5), where `Restart=` says that with `no` "the service will not be
+   restarted", and systemctl(1), where `edit` says that "after the editing is finished, configuration is reloaded".
+
    A server that is told to end all the same, by `systemctl stop` or as the machine shuts down, looks once more. Where a file is
-   lost, or `/healthz` was a 500 for one of the reasons that stay, it ends without closing its database, with the status 90 and a
+   lost, or `/healthz` was a 500 before, it ends without closing its database, with the status 90 and a
    line `serve:` that says what was lost: what lies at the path stays byte for byte as it was. A file that was deleted is gone
    with that end.
    1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal`, `notes.db-shm` and
@@ -1404,8 +1426,9 @@ dotfiles.
   a text of it is no UTF-8 or `versions` has another form: the database refuses a value of another type than its
   column's. The line may quote a name or a number of `versions`.
   `ssh boss journalctl -u notes --since -7d`
-- Lost files: `write note:`, `write keyring:` or `look at the database's files:`, the last for a `GET /healthz`, with which file
-  is lost and the steps to take before the server is ended.
+- Lost files: `watch the database's files:`, once for each thing that the look of each second finds, and `write note:`,
+  `write keyring:` or `look at the database's files:`, the last for a `GET /healthz`, each time, with which file is lost, or
+  what failed, and the steps to take before the server is ended.
   `ssh boss "journalctl -u notes -g 'do not stop, restart or end it'"`
 - Too many connections: `open connections:` with the number, a warning, each time as many are open as the server serves
   at once. `ssh boss "journalctl -u notes -g 'open connections:'"`

@@ -195,7 +195,7 @@ import Testing
       let backup = try Data(contentsOf: database)
       try await ServerProgram.run(database: database.path) { program async throws in
         _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
-        try overwrite(database, with: Data())
+        try overwrite(database, with: Data("x".utf8))
         #expect(try await program.client.changes(since: 0).status == 500)
         try overwrite(database, with: backup)
         #expect(try await program.client.send("GET", "/healthz").status == 500)

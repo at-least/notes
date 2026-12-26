@@ -1,4 +1,5 @@
 import Foundation
+import Logging
 import NotesStore
 import OneSQLite
 import ServerTestSupport
@@ -55,5 +56,43 @@ func aStoreWhoseFileWasLostIsNotClosedOnceWhatItWasOpenedForReturnsOrThrows(thro
     #expect(said.hasSuffix(". The run itself ended in: Thrown()") == throwing, "\(said)")
     #expect(exitStatus(of: try #require(error)) == 90)
     #expect(try ServerTestSupport.files(in: folder) == left)
+  }
+}
+
+/// Nobody saves and nobody asks while another file is in the place: the store's own look, each second, is all that can meet it.
+/// The line of the log is waited for, and without the look none comes.
+@Test(.timeLimit(.minutes(1)))
+func aFileThatWasReplacedAndPutBackBetweenTwoSavesIsNoticed() async throws {
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let away = folder.appendingPathComponent("away.db").path
+    try await makeNewDatabase(at: path, log: silentLog)
+    let lines = KeptLines()
+    let error = await #expect(throws: StoreError.self) {
+      try await withStore(path: path, newOneBy: newOneByCommand, log: lines.logger(from: .error)) {
+        store in
+        try FileManager.default.moveItem(atPath: path, toPath: away)
+        try FileManager.default.copyItem(atPath: away, toPath: path)
+        var said: [String] = []
+        while said.isEmpty {
+          try await Task.sleep(for: .milliseconds(20))
+          said = lines.take()
+        }
+        #expect(
+          said[0].hasPrefix("watch the database's files: another file is at `\(path)`, "),
+          "\(said)")
+        try FileManager.default.removeItem(atPath: path)
+        try FileManager.default.moveItem(atPath: away, toPath: path)
+        let epoch = Epoch.make()
+        let saved = try? await store.putKeyring(
+          base: 0, blob: Data("k".utf8), actedOn: epoch, epoch: epoch)
+        #expect(saved == nil)
+      }
+    }
+    guard case .leftOpen(.wasLost(let files), runEndedIn: nil)? = error else {
+      Issue.record("it ended in \(String(describing: error))")
+      return
+    }
+    #expect(files.map(\.loss) == [.replaced])
   }
 }

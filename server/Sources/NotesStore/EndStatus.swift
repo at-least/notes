@@ -24,7 +24,7 @@ public func exitStatus(of error: any Error) -> Int32 {
 extension StoreError {
   fileprivate var isOfARefusedDatabase: Bool {
     switch self {
-    case .noDatabase, .nothingInDatabase, .schemaWithoutStamp, .formNotRead, .filesLost,
+    case .noDatabase, .nothingInDatabase, .schemaWithoutStamp, .formNotRead, .notWritten,
       .notToBeEnded, .leftOpen:
       true
     // `notNew` is of the making of a database, and of no start

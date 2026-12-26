@@ -1,12 +1,14 @@
+import Logging
 public import OneSQLite
+import Synchronization
 
 /// Why a program that has a database open is not to be ended before a person has taken the steps, nor to close it where it is
 /// ended all the same: it may be the only one that has the last saves.
 public enum DatabaseTrouble: Error, Equatable, Sendable {
   /// By a look at the files now.
   case lost([SQLiteLostFile])
-  /// By a look before, while the last one found every file at its path again: another file was at a path, or the database's
-  /// own was emptied. Another program can have written into either meanwhile.
+  /// By a look before, while the last one found every file at its path again. Another program can have opened the path
+  /// meanwhile, and OneSQLite's README has what a program writes after such a return be lost.
   case wasLost([SQLiteLostFile])
   /// A read or a write failed as by a damaged file.
   case damaged(SQLiteError)
@@ -32,8 +34,9 @@ extension DatabaseTrouble: CustomStringConvertible {
   }
 }
 
-/// The database that a store serves, and the store's one way to it. Every write ends with the look at its files, so that none is
-/// confirmed into a file that is gone, and every failure that tells of a damaged file is remembered for the database's end.
+/// The database that a store serves, and the store's one way to it. Once a file of it was seen lost, or a read or a write failed
+/// as by a damaged file, no write is confirmed any more until the program's end, whatever a later look finds: what is written
+/// then can be lost without an error.
 struct WatchedDatabase: Sendable {
   private let database: SQLiteDatabase
   private let met = TroubleMet()
@@ -44,34 +47,48 @@ struct WatchedDatabase: Sendable {
   }
 
   func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
-    try await remembering { try await database.read(body) }
+    try await notingDamage { try await database.read(body) }
   }
 
-  /// One transaction, rolled back where `body` throws, and with `StoreError.filesLost` where one of the database's files is lost
-  /// by its end.
+  /// One transaction, rolled back where `body` throws, and with `StoreError.notWritten` where there is trouble by its end.
   func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
-    try await remembering {
+    try await notingDamage {
       try await database.write { tx in
-        let value = try body(tx)
-        let lost = try tx.lostFiles()
-        guard lost.isEmpty else { throw StoreError.filesLost(lost) }
+        if met.first != nil { try refuseWhereThereIsTrouble(tx) }
+        let value: T
+        do {
+          value = try body(tx)
+        } catch {
+          // Before this turn ends: the next write's may begin before the caller of this one goes on
+          noteIfDamage(error)
+          throw error
+        }
+        try refuseWhereThereIsTrouble(tx)
         return value
       }
     }
   }
 
-  private func remembering<T: Sendable>(_ call: () async throws -> T) async throws -> T {
+  private func refuseWhereThereIsTrouble(_ tx: borrowing SQLiteWriteTx) throws {
+    let lost = try tx.lostFiles()
+    if !lost.isEmpty {
+      met.note(.wasLost(lost))
+      throw StoreError.notWritten(.lost(lost))
+    }
+    if let trouble = met.first { throw StoreError.notWritten(trouble) }
+  }
+
+  private func notingDamage<T: Sendable>(_ call: () async throws -> T) async throws -> T {
     do {
       return try await call()
     } catch {
-      switch error {
-      case let error as SQLiteError where error.isOfARefusedDatabase:
-        await met.note(.damaged(error))
-      case StoreError.filesLost(let files): await met.note(lost: files)
-      default: break
-      }
+      noteIfDamage(error)
       throw error
     }
+  }
+
+  private func noteIfDamage(_ error: any Error) {
+    if let error = error as? SQLiteError, error.isOfARefusedDatabase { met.note(.damaged(error)) }
   }
 
   /// Nil where all is well. It asks the system for the three files at their paths, and SQLite for no row, no transaction and no
@@ -79,11 +96,23 @@ struct WatchedDatabase: Sendable {
   func trouble() async -> DatabaseTrouble? {
     // In a task of its own: a caller that was cancelled is to be told what is so all the same, and not that it was cancelled
     switch await Task(operation: { try await database.lostFiles() }).result {
-    case .success(let files) where files.isEmpty: return await met.first
+    case .success(let files) where files.isEmpty: return met.first
     case .success(let files):
-      await met.note(lost: files)
+      met.note(.wasLost(files))
       return .lost(files)
     case .failure(let error): return .notKnown("\(error)")
+    }
+  }
+
+  /// Looks at the files again and again, so that a file which is replaced and put back between two saves is met too, until
+  /// `untilTheNextLook` throws, as a sleep does in a task that is cancelled. What it finds is a line of `log` once, however many
+  /// looks find it.
+  func watch(log: Logger, untilTheNextLook: () async throws -> Void) async {
+    var said: [DatabaseTrouble] = []
+    while (try? await untilTheNextLook()) != nil {
+      guard let trouble = await trouble(), !said.contains(trouble) else { continue }
+      said.append(trouble)
+      log.error("watch the database's files: \(StoreError.notToBeEnded(trouble))")
     }
   }
 
@@ -99,17 +128,14 @@ struct WatchedDatabase: Sendable {
   }
 }
 
-/// The first trouble that does not end by itself, though a later look finds every file at its path. A file that was missing for
-/// a time and is back is none: nothing else was opened in its place.
-private actor TroubleMet {
-  private(set) var first: DatabaseTrouble?
+/// The first trouble that was met, which stays until the program ends.
+private final class TroubleMet: Sendable {
+  // one-owner: synchronous-caller: OneSQLite calls a write's body on the writer's thread and waits for it, and the body asks here in its own turn, where it may await nothing
+  private let kept = Mutex<DatabaseTrouble?>(nil)
+
+  var first: DatabaseTrouble? { kept.withLock { $0 } }
 
   func note(_ trouble: DatabaseTrouble) {
-    if first == nil { first = trouble }
-  }
-
-  func note(lost files: [SQLiteLostFile]) {
-    let lasting = files.filter { $0.loss != .missing }
-    if !lasting.isEmpty { note(.wasLost(lasting)) }
+    kept.withLock { if $0 == nil { $0 = trouble } }
   }
 }

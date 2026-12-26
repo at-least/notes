@@ -86,8 +86,8 @@ public enum StoreError: Error, Equatable {
   case schemaWithoutStamp(path: String, madeBy: String)
   /// The file's `PRAGMA user_version` is another than this build's.
   case formNotRead(stamp: Int64, path: String)
-  /// A write was rolled back, as one of the database's files was lost by its end.
-  case filesLost([SQLiteLostFile])
+  /// A write was rolled back, for a trouble that there was by its end.
+  case notWritten(DatabaseTrouble)
   /// What a look at a served database found.
   case notToBeEnded(DatabaseTrouble)
   /// A run over the database is over, and the database was not closed. `runEndedIn` is the error of the run itself, where it
@@ -135,8 +135,8 @@ extension StoreError: CustomStringConvertible {
           + "reads: no table and no row in it was changed; start the server that wrote it, or a later one"
         : "\(path) has PRAGMA user_version \(stamp), which no server of this repository wrote: no table and no "
           + "row in it was changed; look at what wrote it"
-    case .filesLost(let files):
-      "\(DatabaseTrouble.lost(files)). Nothing was written. \(Self.endNothing)"
+    case .notWritten(let trouble):
+      "\(trouble). Nothing was written. \(Self.endNothing)"
     case .notToBeEnded(let trouble): "\(trouble). \(Self.endNothing)"
     case .leftOpen(let trouble, let failure):
       "\(trouble). This server has ended and did not close its database, so that it changed nothing at the path by its end. "
@@ -207,12 +207,15 @@ private struct NoUTF8: Error, CustomStringConvertible {
 /// and none is made: `makeNewDatabase` does that, and `newOneBy` is the command that has it do so at `path`, for the refusal
 /// to name. One line of `log` says what was opened.
 ///
-/// Where the database's files were lost under it, or it is damaged, it is not closed: this throws `StoreError.leftOpen`, whatever
+/// While `body` runs, the database's files are looked at each second, by one task that has ended before the store is closed.
+/// Where they were lost under it, or it is damaged, it is not closed: this throws `StoreError.leftOpen`, whatever
 /// `body` came to, and the program is to end with `exitStatus(of:)` that.
 nonisolated(nonsending) public func withStore<T: Sendable>(
   path: String, newOneBy command: String, log: Logger, _ body: (Store) async throws -> T
 ) async throws -> T {
   let store = Store(try Store.open(path: path, newOneBy: command))
+  // Not a child of this task: what cancels the run does not end the watch before the store's last write
+  let watch = Task { await store.watchItsFiles(log: log) }
   let ended: Result<T, any Error>
   do {
     let held = try await store.whatItHolds(path: path, newOneBy: command)
@@ -223,6 +226,8 @@ nonisolated(nonsending) public func withStore<T: Sendable>(
   } catch {
     ended = .failure(error)
   }
+  watch.cancel()
+  await watch.value
   let failure: (any Error)? = if case .failure(let error) = ended { error } else { nil }
   try await store.close(after: failure)
   return try ended.get()
@@ -352,6 +357,10 @@ public final class Store: Sendable {
   /// be closed it throws (`WatchedDatabase.close`).
   fileprivate func close(after failure: (any Error)?) async throws {
     try await database.close(after: failure)
+  }
+
+  fileprivate func watchItsFiles(log: Logger) async {
+    await database.watch(log: log) { try await Task.sleep(for: .seconds(1)) }
   }
 
   /// Throws `StoreError.notToBeEnded` where the database's files are lost, or it is damaged: the server is then not to be ended.

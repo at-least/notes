@@ -153,9 +153,11 @@ extension ServerAcceptance {
     }
   }
 
-  /// The last save before the move is in the log alone, beside the empty place. While the file is away nothing is confirmed. With
-  /// it back at its path the server goes on as before, ends as ever, and the next start has every save that was confirmed.
-  @Test func aSaveIsRefusedWhileTheDatabasesFileIsAwayAndGoesThroughOnceItIsBack() async throws {
+  /// Its own file is back, and what is saved from then on can be lost all the same: another program that opened the path meanwhile
+  /// can write the log, which both have, into its own file. So nothing is confirmed any more, by whichever look the loss was
+  /// met, and a person looks first.
+  @Test(arguments: [false, true])
+  func aServerWhoseFileWasAwayTakesNoSaveOnceItIsBack(wasAnotherInItsPlace: Bool) async throws {
     try await withTemporaryFolder { folder in
       let path = folder.appendingPathComponent("notes.db").path
       let away = folder.appendingPathComponent("away.db").path
@@ -164,44 +166,71 @@ extension ServerAcceptance {
         let c = program.client
         _ = try await c.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
         try FileManager.default.moveItem(atPath: path, toPath: away)
+        if wasAnotherInItsPlace {
+          try Data("another".utf8).write(to: URL(fileURLWithPath: path))
+        }
         #expect(try await c.putNote(id: noteB, base: [:], blob: blobOf("away")).status == 500)
+        if wasAnotherInItsPlace { try FileManager.default.removeItem(atPath: path) }
         try FileManager.default.moveItem(atPath: away, toPath: path)
-        #expect(try await c.send("GET", "/healthz").status == 200)
-        _ = try await c.putNote(id: noteB, base: [:], blob: blobOf("back")).versions()
-        let ended = try await program.stop()
-        #expect(ended.status == 0, "\(ended.log)")
-      }
-      #expect(try await blobs(ofTheDatabaseAt: path) == [blobOf("before"), blobOf("back")])
-    }
-  }
-
-  /// Another program can have written the log into the other file while that was there, and a close would write it into this one:
-  /// a person looks first, though the file is back.
-  @Test func aServerThatSawAnotherFileInThePlaceIsNotWellThoughItsOwnIsBackAndTakesSaves()
-    async throws
-  {
-    try await withTemporaryFolder { folder in
-      let path = folder.appendingPathComponent("notes.db").path
-      let away = folder.appendingPathComponent("away.db").path
-      try await makeNewDatabase(at: path, log: silentLog)
-      try await ServerProgram.run(database: path) { program async throws in
-        let c = program.client
-        _ = try await c.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
-        try FileManager.default.moveItem(atPath: path, toPath: away)
-        try Data("another".utf8).write(to: URL(fileURLWithPath: path))
-        #expect(try await c.putNote(id: noteB, base: [:], blob: blobOf("away")).status == 500)
-        try FileManager.default.removeItem(atPath: path)
-        try FileManager.default.moveItem(atPath: away, toPath: path)
-        _ = try await c.putNote(id: noteB, base: [:], blob: blobOf("back")).versions()
+        for text in ["back", "back for long"] {
+          let refused = try await c.putNote(id: noteB, base: [:], blob: blobOf(text))
+          #expect(refused.status == 500, "\(refused.text)")
+        }
         #expect(try await c.send("GET", "/healthz").status == 500)
         let ended = try await program.stop()
         #expect(ended.status == statusOfARefusedDatabase, "\(ended.log)")
-        #expect(
-          ended.lines.last?.contains(" serve: an earlier look at the database's files said: ")
-            == true,
-          "\(ended.log)")
+        let earlier = "an earlier look at the database's files said: "
+        #expect(ended.log.contains(" write note: \(earlier)"), "\(ended.log)")
+        #expect(ended.lines.last?.contains(" serve: \(earlier)") == true, "\(ended.log)")
       }
-      #expect(try await blobs(ofTheDatabaseAt: path) == [blobOf("before"), blobOf("back")])
+      #expect(try await blobs(ofTheDatabaseAt: path) == [blobOf("before")])
+    }
+  }
+
+  /// By what a server meets that the database's file was written over in its place.
+  enum MeetsTheDamage: CaseIterable {
+    case aRead, aWrite, aLook
+
+    /// What stands in the file: a look tells an empty one alone.
+    var bytes: Data { self == .aLook ? Data() : Data("x".utf8) }
+  }
+
+  /// A backup is written over the file in its place, whose pages and those of the log are of two moments: a save that finds each
+  /// page it needs would go through, and the next start may refuse the database as damaged.
+  @Test(arguments: MeetsTheDamage.allCases)
+  func aServerThatMetDamageOnceConfirmsNoWriteAnyMore(by meets: MeetsTheDamage) async throws {
+    try await withTemporaryFolder { folder in
+      let database = folder.appendingPathComponent("notes.db")
+      try await makeNewDatabase(at: database.path, log: silentLog)
+      let backup = try Data(contentsOf: database)
+      try await ServerProgram.run(database: database.path) { program async throws in
+        let c = program.client
+        let versions = try await c.putNote(id: noteA, base: [:], blob: blobOf("before")).versions()
+        try overwrite(database, with: meets.bytes)
+        let met =
+          switch meets {
+          case .aRead: try await c.changes(since: 0)
+          case .aWrite: try await c.putKeyring(base: 0, blob: blobOf("k"))
+          case .aLook: try await c.send("GET", "/healthz")
+          }
+        #expect(met.status == 500, "\(met.text)")
+        try overwrite(database, with: backup)
+        for refused in [
+          try await c.putNote(id: noteB, base: [:], blob: blobOf("after")),
+          try await c.deleteNote(id: noteA, base: versions),
+          try await c.putKeyring(base: 0, blob: blobOf("k")),
+          try await c.send("GET", "/healthz"),
+        ] {
+          #expect(refused.status == 500, "\(refused.text)")
+        }
+        let log = try await program.stop().log
+        let words =
+          meets == .aLook
+          ? "an earlier look at the database's files said: the file at `\(database.path)` was emptied, "
+          : "SQLite failed ("
+        #expect(log.contains(" write note: \(words)"), "\(log)")
+        #expect(log.contains(". Nothing was written. This server alone may have "), "\(log)")
+      }
     }
   }
 
@@ -254,12 +283,7 @@ extension ServerAcceptance {
           #expect(try await c.keyring().keyring() == nil)
         }
         let log = try await program.stop().log
-        // The keyring's put reads a page that is gone with the bytes, so it fails before it comes to the look
-        let looked =
-          lost == .fileEmptied
-          ? ["write note", "look at the database's files"]
-          : ["write note", "write keyring", "look at the database's files"]
-        for operation in looked {
+        for operation in ["write note", "write keyring", "look at the database's files"] {
           let line = try #require(
             log.split(separator: "\n").first {
               $0.contains(" \(operation): \(lost.words(path))")
