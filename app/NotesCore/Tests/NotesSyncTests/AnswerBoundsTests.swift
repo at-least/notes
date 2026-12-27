@@ -127,7 +127,8 @@ func aDamagedColumnIsAnErrorThatNamesItsNoteAndTheLengthOfWhatItHeld(
 ) async throws {
   let path = try tempStoreURL("damaged-column")
   let store = try await openStore(at: path)
-  let id = testID()
+  // Written out: one id in some two hundred made at random holds "235" or "ebeb", which are spellings of what is never shown
+  let id = "7a10c4d8-3f69-4b02-9c1e-5d80f7a641c9"
   try await store.createNote(id: id, text: "typed", now: 1)
   try await withFile(path, file: .mustExist) { db in
     try await db.write { tx in

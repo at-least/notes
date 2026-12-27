@@ -25,6 +25,8 @@ import Testing
     #expect(NeverShown.shown(of: NeverShown.text).count == everyShowing(of: "").count)
     let bytes = everyShowing(of: NeverShown.bytes)
     #expect(bytes.contains { $0.contains("235") })
+    // Swift writes where a private type was loaded, "(unknown context at $1023…)", and those digits can be a spelling too
+    #expect(everyShowing(of: "").allSatisfy { !$0.contains("unknown context") })
   }
 
   @Test func aPasswordShowsNothing() {

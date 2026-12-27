@@ -59,8 +59,9 @@ extension NotesSync.SyncStatus: Testing.CustomTestStringConvertible {
   }
 }
 
-/// An enum of a test's own around a value, as the app's ends and answers are around theirs.
-private enum Holder<Value> {
+/// An enum of a test's own around a value, as the app's ends and answers are around theirs. It is not private: Swift would
+/// write the address that it was loaded at into the showings.
+enum Holder<Value> {
   case holding(Value)
 }
 
