@@ -1078,44 +1078,43 @@ device and a note waiting to sync show nothing; they resolve on their own.
   next Undo or delete, as its sentence says to try again — a locked note like any other, whether the session holds a
   copy open or not (the delete closes the copy); the Undo brings it back (Editing) and selects it at once when the
   delete had cleared the selection (where the note holds another text by then, it selects the conflict copy that holds
-  what was brought back): a locked one shows its locked state, the prompt or the automatic open, with no wait
-  for a sync; on macOS a delete of the open note selects the note that stands at its place then, but none where the
-  search had hidden the deleted one, and leaves a note chosen meanwhile) and a plain-text Markdown editor with a Preview
-  toggle that every change of the selection, and New Note, turns back to the editor. An empty list says "No Notes" on
-  the list's background, not in a row. Change Password is one form that closes when a change finishes, with one entry
-  point on iPhone, the list's toolbar (a key glyph, "Change Password"; a gear promises a list of settings): the open
-  note's toolbar keeps New Note and the note's own buttons. It is a sheet on iOS, a window of its own on macOS (titled
-  "Change Password"), opened by the app menu's "Change Password…" (⌘,) in place of the stock "Settings…" (a Settings
-  scene keeps that item beside a replacement), off while no store is open, as the window it opens is then empty; the
-  sheet's title is inline in its bar, since the form's own button says
-  "Change Password"; both close on a change that finishes, and both go with the notes screen when its session ends. The
-  macOS window holds the form only while the notes screen stands; opened on another screen it says why there is no form:
-  "Notes has no password yet. Create one in the Notes window." on setup, "Notes can't reach the server. Connect to your
-  tailnet to change the password." on the no-connection screen, and "Unlock Notes in its window to change the password."
-  on every other. macOS starts on the newest note and carries New Note and Lock in the File menu (New Note ⌘N, then Lock
-  Note ⌘L); New Note writes a note only inside a session, so the menu's is disabled on the setup and unlock screens. New
-  Note over an empty note already open writes nothing and focuses that note's editor, wherever the focus was. The sync
-  status is the attention line at the bottom of the note list (see Status).
+  what was brought back): a locked one shows its locked state, the prompt or the automatic open, with no wait for a
+  sync; on macOS a delete of the open note selects the note that stands at its place then, but none where the search had
+  hidden the deleted one, and leaves a note chosen meanwhile) and a plain-text Markdown editor with a Preview toggle
+  that every change of the selection, and New Note, turns back to the editor. An empty list says "No Notes" on the
+  list's background, not in a row. Change Password is one form that closes when a change finishes, with one entry point
+  on iPhone, the list's toolbar (a key glyph, "Change Password"; a gear promises a list of settings): the open note's
+  toolbar keeps New Note and the note's own buttons. It is a sheet on iOS, a window of its own on macOS (titled "Change
+  Password"), opened by the app menu's "Change Password…" (⌘,) in place of the stock "Settings…" (a Settings scene keeps
+  that item beside a replacement), off while no store is open, as the window it opens is then empty; the sheet's title
+  is inline in its bar, since the form's own button says "Change Password"; both close on a change that finishes, and
+  both go with the notes screen when its session ends. The macOS window holds the form only while the notes screen
+  stands; opened on another screen it says why there is no form: "Notes has no password yet. Create one in the Notes
+  window." on setup, "Notes can't reach the server. Connect to your tailnet to change the password." on the
+  no-connection screen, and "Unlock Notes in its window to change the password." on every other. macOS starts on the
+  newest note and carries New Note and Lock in the File menu (New Note ⌘N, then Lock Note ⌘L); New Note writes a note
+  only inside a session, so the menu's is disabled on the setup and unlock screens. New Note over an empty note already
+  open writes nothing and focuses that note's editor, wherever the focus was. The sync status is the attention line at
+  the bottom of the note list (see Status).
 - Every list row is two lines: the title, then the row's relative date (the one the sync's and the left-notes
-  sentences use) followed by the note's second line, the first after the title's that is not blank (spaces alone are blank), when it
-  has one. A locked row reads "Locked Note", or "Locked
-  Conflicted Copy" (Crypto), over a `lock.fill` glyph before its date, so both its lines start at a plain row's edge. A
-  locked note shows a password prompt in the detail; unlocking opens it for this session
-  only, and locking asks for the current account password when the session holds none (the same one the keyring
-  verifies), because a typo there would seal the note with no way back. With the session's password, Lock seals
-  straight away — the note reopens under the same password, so the confirm would guard nothing — and the sealed
-  note's detail stays on the locked state (an Unlock press reopens it): the press ending back in the editor would
-  read as nothing happening. That Unlock is a prominent button on iPhone like the forms' submits. Left and selected
-  again in the same session, a note this session sealed stays on that look: nothing opens it by itself, a sync or a
-  finished password change included, while the row is the one this device sealed. A pull that replaces it (another
-  device opened the note and locked it again) ends that: the note is no longer one this session sealed, whatever this
-  device writes to it since, and selected, it opens by itself. The one exception is a note that a Lock press found
-  locked by another device: it has this same look from the press on, whichever password it was locked with, and nothing
-  but its Unlock opens it until it is left. An open the session's password starts on its own (a locked note selected
-  from the list) shows no button while it works; when the store will not give up the row or the blob is in a format this
-  build does not read, its sentence stands with this Unlock under it, which tries the open again; a blob that refuses
-  the password asks for the one it was locked with (below). Each time a note becomes locked while it is selected, its
-  locked state starts fresh, with no sentence from an earlier spell.
+  sentences use) followed by the note's second line, the first after the title's that is not blank (spaces alone are
+  blank), when it has one. A locked row reads "Locked Note", or "Locked Conflicted Copy" (Crypto), over a `lock.fill`
+  glyph before its date, so both its lines start at a plain row's edge. A locked note shows a password prompt in the
+  detail; unlocking opens it for this session only, and locking asks for the current account password when the session
+  holds none (the same one the keyring verifies), because a typo there would seal the note with no way back. With the
+  session's password, Lock seals straight away — the note reopens under the same password, so the confirm would guard
+  nothing — and the sealed note's detail stays on the locked state (an Unlock press reopens it): the press ending back
+  in the editor would read as nothing happening. That Unlock is a prominent button on iPhone like the forms' submits.
+  Left and selected again in the same session, a note this session sealed stays on that look: nothing opens it by
+  itself, a sync or a finished password change included, while the row is the one this device sealed. A pull that
+  replaces it (another device opened the note and locked it again) ends that: the note is no longer one this session
+  sealed, whatever this device writes to it since, and selected, it opens by itself. The one exception is a note that a
+  Lock press found locked by another device: it has this same look from the press on, whichever password it was locked
+  with, and nothing but its Unlock opens it until it is left. An open the session's password starts on its own (a locked
+  note selected from the list) shows no button while it works; when the store will not give up the row or the blob is in
+  a format this build does not read, its sentence stands with this Unlock under it, which tries the open again; a blob
+  that refuses the password asks for the one it was locked with (below). Each time a note becomes locked while it is
+  selected, its locked state starts fresh, with no sentence from an earlier spell.
 - An open locked note's Lock Note button shows the `lock.open` glyph (a press locks it again); a plain note's shows
   `lock`.
 - One Lock press and one Unlock press at a time: the toolbar's Lock Note, the menu's and the locked detail's Unlock
@@ -1179,11 +1178,11 @@ device and a note waiting to sync show nothing; they resolve on their own.
 - v1 edits Markdown as plain text; a Preview toggle renders the editor's text inline
   (AttributedString's inline parser) with `#`–`###` headings styled; lists and fences stay literal. The Preview and the
   Markdown buttons end a line where Swift's `Character.isNewline` does (LF, CR LF as one, CR, VT, FF, NEL, U+2028 and
-  U+2029), so a pasted text's lines are lines whatever ends them. The Preview makes its lines once for each text. A list row
-  reads its title and second line the same way, through the same parser (`InlineMarkdown` in NotesSync): no `#`,
-  `**`, `*` or backtick markers, a link by its text. The title is `Note.title(of:)`, the first trimmed line read that way
-  (one that reads blank stays as written). The conflict copy quotes that name, and sync's messages the beginning of it
-  (`mostShownOfATitle`).
+  U+2029), so a pasted text's lines are lines whatever ends them. The Preview makes its lines once for each text. A list
+  row reads its title and second line the same way, through the same parser (`InlineMarkdown` in NotesSync): no `#`,
+  `**`, `*` or backtick markers, a link by its text. The title is `Note.title(of:)`, the first trimmed line read that
+  way (one that reads blank stays as written). The conflict copy quotes that name, and sync's messages the beginning of
+  it (`mostShownOfATitle`).
 - The Mac's editor is a plain text view, as `scrollableTextView()` makes one and NSTextView's own init does not: a paste
   brings characters alone, in the body font and the colour of the system's text. It differs from the system's text views
   in two things. Its undo history is its own and not the window's, so ⌘Z in the search field changes no note. The other
@@ -1210,16 +1209,16 @@ device and a note waiting to sync show nothing; they resolve on their own.
   are the person's words. Its brackets and parentheses are of one paragraph, which a blank line ends, as do a heading and
   the start of a list's row: one that stands in another is not the link's and stays. So a second press takes no link away that was
   written over several paragraphs, as it is none in Markdown; an undo does. An undo takes a press back as one step.
-- Every password form (setup, unlock, the lock sheet, the locked note's prompt, Change Password) hangs from the top of its screen
-  and the leading edge of a 400 pt column, not centred: a failure line that appears or changes length stands under
-  the button and moves nothing above it: not the prompt, the field the typing goes back to or the button. On iPhone
-  the form scrolls: taller than the room over the keyboard at an accessibility size, it keeps its lines and scrolls to
-  the field instead of squeezing the sentences into fewer lines.
+- Every password form (setup, unlock, the lock sheet, the locked note's prompt, Change Password) hangs from the top of
+  its screen and the leading edge of a 400 pt column, not centred: a failure line that appears or changes length stands
+  under the button and moves nothing above it: not the prompt, the field the typing goes back to or the button. On
+  iPhone the form scrolls: taller than the room over the keyboard at an accessibility size, it keeps its lines and
+  scrolls to the field instead of squeezing the sentences into fewer lines.
   A form's first field takes the keyboard by itself once its screen or sheet has finished coming in, at once when
   nothing slides in: a field focused while its sheet slides in can leave the app standing still (`takesFirstFocus` in
-  `app/Notes/FirstFocus.swift` says how). That order does not end the stall: on 2026-12-22 the app stood so on a simulator
-  of the mini after a locked note was opened, the keyboard's `pushAutocorrections` and SwiftUI's AsyncRenderer each
-  waiting for the other's lock (`testALeftLockedNoteAsksForThePasswordItWasLockedWithAndTheSessionKeepsItsOwn`).
+  `app/Notes/FirstFocus.swift` says how). That order does not end the stall: on 2026-12-22 the app stood so on a
+  simulator of the mini after a locked note was opened, the keyboard's `pushAutocorrections` and SwiftUI's AsyncRenderer
+  each waiting for the other's lock (`testALeftLockedNoteAsksForThePasswordItWasLockedWithAndTheSessionKeepsItsOwn`).
 - On iPhone every password form's submit is the prominent button (setup's "Create Password", unlock, the lock sheet, the
   locked note's prompt, Change Password); macOS keeps the plain buttons. A running submit shows its spinner inside the
   button in place of its label, and the form's red sentence stands under the button, so neither moves the button. The
@@ -1376,12 +1375,12 @@ and a change whose tree is recorded is merged on that record.
    bundle links it, at the release `project.yml` names, the one `Package.swift` names.
    The gate's part `app` (`one-gate.json`), on macOS, builds the app for both platforms and its iOS tests, then runs
    NotesCore's tests, those of `app/NotesMacTests`, a build of both apps in the Release configuration, which is refused
-   when it holds what only a UI test is to reach (its flags, the fake server, the password set up for it), goes
-   through without its server's host, or is the iPhone's with no launch screen (`UILaunchScreen`, without which iOS
-   shows an app in the frame of an older screen; each app has an Info.plist of its own, `app/Info/`), the iOS unit tests and the iOS UI tests, each a step of its own. The Mac's tests
-   are run by `swift test`, in a process that is no app: their windows are made and never shown, and their Keychain item
-   is in memory, as an item of the system's would be in the login keychain of whoever is signed in. The macOS UI tests
-   stay out, for the reason in AGENTS.md.
+   when it holds what only a UI test is to reach (its flags, the fake server, the password set up for it), goes through
+   without its server's host, or is the iPhone's with no launch screen (`UILaunchScreen`, without which iOS shows an app
+   in the frame of an older screen; each app has an Info.plist of its own, `app/Info/`), the iOS unit tests and the iOS
+   UI tests, each a step of its own. The Mac's tests are run by `swift test`, in a process that is no app: their windows
+   are made and never shown, and their Keychain item is in memory, as an item of the system's would be in the login
+   keychain of whoever is signed in. The macOS UI tests stay out, for the reason in AGENTS.md.
 6. **Real devices**. On the iPhone SE (2nd gen): unlock with the password takes under 2 s; if not, report the measured
    time to the user before changing iterations. Airplane mode: create and edit notes, reconnect, they appear on the
    Mac. Record the observed times in the stage's commit message.
