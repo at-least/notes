@@ -1,1 +1,11 @@
 agy gemini-4-neon-high range 483cf18cdcf223079571f4340e6803d9bb964db2..059d0b072907e4de967b89c7bcc70d31f77ba20c 8
+
+agy gemini-4-neon-high read-part-1-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 6
+agy gemini-4-neon-high read-part-2-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 9
+agy gemini-4-neon-high read-part-3-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 7
+agy gemini-4-neon-high read-part-4-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 5
+agy gemini-4-neon-high read-part-5-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 7
+agy gemini-4-neon-high read-part-6-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 8
+agy gemini-4-neon-high read-part-7-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 5
+agy gemini-4-neon-high read-part-8-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 7
+agy gemini-4-neon-high read-part-9-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 6
