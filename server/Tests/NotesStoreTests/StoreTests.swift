@@ -52,10 +52,10 @@ private func readInAWrite(
   let db = try SQLiteDatabase(path: path, file: .mustExist)
   do {
     let value: String = try await db.write(read)
-    await db.close()
+    await closeAndSeeItClosed(db)
     return value
   } catch {
-    await db.close()
+    await closeAndSeeItClosed(db)
     throw error
   }
 }
@@ -76,10 +76,10 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
         return Revision(saveNumber: saveNumber, deleted: deleted, blob: blob, createdAt: createdAt)
       }
     }
-    await db.close()
+    await closeAndSeeItClosed(db)
     return rows
   } catch {
-    await db.close()
+    await closeAndSeeItClosed(db)
     throw error
   }
 }

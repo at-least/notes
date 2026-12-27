@@ -12,9 +12,9 @@ private func write(_ path: String, _ statements: [SQL]) async throws {
   let database = try SQLiteDatabase(path: path, file: .madeIfMissing)
   do {
     try await database.write { tx in for statement in statements { try tx.execute(statement) } }
-    await database.close()
+    await closeAndSeeItClosed(database)
   } catch {
-    await database.close()
+    await closeAndSeeItClosed(database)
     throw error
   }
 }
@@ -26,10 +26,10 @@ private func formAndSize(of path: String) async throws -> (stamp: Int64?, object
     let read: (Int64?, Int64?) = try await database.read { tx in
       (try tx.value("PRAGMA user_version"), try tx.value("SELECT count(*) FROM sqlite_schema"))
     }
-    await database.close()
+    await closeAndSeeItClosed(database)
     return read
   } catch {
-    await database.close()
+    await closeAndSeeItClosed(database)
     throw error
   }
 }
@@ -57,9 +57,9 @@ private func leaveALogAlone(at path: String) async throws {
   do {
     try await open.write { tx in try tx.execute("INSERT INTO others VALUES ('a')") }
     try FileManager.default.copyItem(atPath: other + "-wal", toPath: path + "-wal")
-    await open.close()
+    await closeAndSeeItClosed(open)
   } catch {
-    await open.close()
+    await closeAndSeeItClosed(open)
     throw error
   }
   try FileManager.default.removeItem(atPath: other)
@@ -306,7 +306,7 @@ func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(
       try await Store.makeTables(
         in: database, by: Store.newDatabase + ["INSERT INTO no_such_table VALUES (1)"])
     }
-    await database.close()
+    await closeAndSeeItClosed(database)
     let left = try await formAndSize(of: path)
     #expect(left.stamp == 0)
     #expect(left.objects == 0)
@@ -378,9 +378,9 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
         try FileManager.default.copyItem(
           atPath: path + suffix, toPath: left.appendingPathComponent(name).path)
       }
-      await other.close()
+      await closeAndSeeItClosed(other)
     } catch {
-      await other.close()
+      await closeAndSeeItClosed(other)
       throw error
     }
 
@@ -400,9 +400,9 @@ func aDatabaseFromBeforeThisServerIsRefusedInWords(statements: [String]) async t
     do {
       let rows: [String] = try await moved.read { tx in try tx.values("SELECT id FROM others") }
       #expect(rows == [last])
-      await moved.close()
+      await closeAndSeeItClosed(moved)
     } catch {
-      await moved.close()
+      await closeAndSeeItClosed(moved)
       throw error
     }
   }

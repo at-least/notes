@@ -404,9 +404,9 @@ func statements(onTheDatabaseAt path: String, isNew: Bool = false, _ sql: [Strin
         try tx.execute(SQL(trusted: statement))
       }
     }
-    await db.close()
+    await closeAndSeeItClosed(db)
   } catch {
-    await db.close()
+    await closeAndSeeItClosed(db)
     throw error
   }
 }
@@ -427,9 +427,9 @@ func placeNote(
           VALUES (\(id), \(saveNumber), \(json), 1, \(deleted), \(blob), 1)
         """)
     }
-    await db.close()
+    await closeAndSeeItClosed(db)
   } catch {
-    await db.close()
+    await closeAndSeeItClosed(db)
     throw error
   }
 }
@@ -448,9 +448,9 @@ func placeNotes(_ served: Served, ofBytes sizes: [Int]) async throws {
           """)
       }
     }
-    await db.close()
+    await closeAndSeeItClosed(db)
   } catch {
-    await db.close()
+    await closeAndSeeItClosed(db)
     throw error
   }
 }
@@ -470,10 +470,10 @@ func everyRow(of served: Served) async throws -> [String] {
           ORDER BY 1
         """)
     }
-    await db.close()
+    await closeAndSeeItClosed(db)
     return rows
   } catch {
-    await db.close()
+    await closeAndSeeItClosed(db)
     throw error
   }
 }
@@ -524,10 +524,10 @@ func withTheWriterHeld(
     try await held.value
     try Task.checkCancellation()
   } catch {
-    await holder.close()
+    await closeAndSeeItClosed(holder)
     throw error
   }
-  await holder.close()
+  await closeAndSeeItClosed(holder)
 }
 
 /// The puts of notes that have reached a server given this one's `clock`: it reads its clock once for each, when the

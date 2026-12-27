@@ -39,6 +39,7 @@ These are settled; do not reopen them in code or in questions.
 | A PUT of a body of 4 MiB took the server some 26 ms in a release build, of which 3 ms were the look for bytes that are no ASCII, and 1.3 s in a debug build, nearly all of it that look | measured 2026-12-24 on Linux, Swift 6.4.3 |
 | The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
 | A save of a 2 KB note took the server 1.30 ms at the median of 4,000 with the look at the database's files in it, and 1.22 ms without, 4,000 of each in turns; `GET /healthz` 0.085 ms with the look and 0.065 ms without | measured 2026-12-26 on a worker, ext4, release builds of Swift 6.4.3, one client on one connection, at a load of 33 to 50 on 24 cores. With the look of each second beside it, and each write refused once there was trouble, two such runs gave 1.07 and 0.85 ms for a save, against 1.01 and 0.82 ms without the two, and 0.12 and 0.14 ms for `GET /healthz` with them and without, at a load of 31 to 45 |
+| OneSQLite looks once more as it lets a database go whose close it refused, and may write the log into the file then: in 5 of 30 where a lost file was back by then, in 26 of 30 where the look of the close alone had failed, in 0 of 30 where a call had met damage | measured 2026-12-27 for OneSQLite 0.29.0 on the mini; so the server holds such a database until its process ends (`WatchedDatabase.close`) |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 | An app in the iOS simulator may hold 2,560 files open. The app's 402 unit tests, all begun at once with a store each, reached that: a read of the fake server's file failed with "Too many open files" and ended the app with every test in it. A store holds 11 files open | measured 2026-12-24 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 
@@ -1269,8 +1270,9 @@ and a change whose tree is recorded is merged on that record.
       `[Service]` the unit has `Restart=on-failure`, `RestartSec=5` and `RestartPreventExitStatus=90`. A fault that may pass, as a
       full disk, a lock that is held or an address that is taken, is so tried again until it has passed: without the five
       seconds systemd would give up after five quick failures (its `StartLimitBurst=` in `StartLimitIntervalSec=`). 90 is
-      how the server ends where the database was refused, or was damaged or lost its files under it
-      (`statusOfARefusedDatabase`, EndStatus.swift, by which a test holds the number here): the next start would open what
+      how the server ends where the database was refused, or was damaged or lost its files under it, or where its disk failed
+      as the start read it (`statusOfARefusedDatabase`, EndStatus.swift, by which a test holds the number here; which error of
+      OneSQLite's is which that library says, by `openAgain`): the next start would open what
       is at the path by then, which can be another file, and what is written into that can cost rows that could still be
       saved. A person takes the steps of its line first. It keeps systemd alone from it, and `scripts/deploy.sh` keeps
       itself: `systemctl start` and `systemctl restart`, and the next start of the machine, start the server all the same. The unit
@@ -1336,7 +1338,8 @@ and a change whose tree is recorded is merged on that record.
    - The file is back at its path, whichever of these it was: saves stay refused and `/healthz` stays a 500 until the server
      ends. Another program can have opened the path meanwhile, and can write the log, which both have, into its own file: what is
      saved then would be lost, and `PRAGMA integrity_check` would say `ok`. By the README too what a running program writes after
-     such a return is lost ("A file that was replaced during the open").
+     such a return is lost ("A file that was replaced during the open"). So where the steps find that nothing was lost, as where
+     the folder was shut to the server for a time, the server is ended and started again before it takes a save.
    - A read or a write failed as by a damaged file: every later save is refused in the same way, also one that would not fail
      itself, and `/healthz` is a 500.
    - Not seen are a log that was emptied, and a file or a log that was cut or written over in its place, as by `cp`: saves are
@@ -1355,7 +1358,7 @@ and a change whose tree is recorded is merged on that record.
    the path, and also where the log or the `-shm` file was lost while the database's own file still stood there and another
    program opened it since. What the copy is good for in each case is in that section of the README.
 
-   Those steps end the server by `sudo kill -KILL <pid>`, which is an unclean end, and after one systemd starts the unit again
+   Those steps can end the server by `sudo kill -KILL <pid>`, which is an unclean end, and after one systemd starts the unit again
    by its `Restart=on-failure`: the new server would open what is at the path by then. So before the first of the steps this is
    run on boss: `printf '[Service]\nRestart=no\n' | sudo systemctl edit --stdin --drop-in=ended-by-hand.conf notes`, and
    `systemctl show --property Restart notes` is to print `Restart=no`. It ends nothing and starts nothing. `systemctl stop` is no
@@ -1366,10 +1369,12 @@ and a change whose tree is recorded is merged on that record.
    they are from the manuals of systemd 257, systemd.service(5), where `Restart=` says that with `no` "the service will not be
    restarted", and systemctl(1), where `edit` says that "after the editing is finished, configuration is reloaded".
 
-   A server that is told to end all the same, by `systemctl stop` or as the machine shuts down, looks once more. Where a file is
-   lost, or `/healthz` was a 500 before, it ends without closing its database, with the status 90 and a
-   line `serve:` that says what was lost: what lies at the path stays byte for byte as it was. A file that was deleted is gone
-   with that end.
+   A server that is told to end all the same, by `systemctl stop` or as the machine shuts down, closes its database only where
+   all is well: OneSQLite's close looks once more, and refuses where a file is lost, where a call met a damaged one, or where the
+   system does not say whether one is lost. The server does not ask it again then, as nobody waits for a second look. Nor does it
+   ask at all where a file was lost before and is back, which that look does not tell. In each of these it ends without closing
+   its database, with the status 90 and a line `serve:` that says what was met: what lies at the path stays byte for byte as it
+   was, and the next open reads the log that is beside its file. A file that was deleted is gone with that end.
    1. On boss the service is stopped, `sudo systemctl stop notes`. `notes.db`, `notes.db-wal`, `notes.db-shm` and
       `notes.db-journal`, those that stand in `/srv/db/notes`, are moved into a new folder, each under the name it has:
       SQLite finds a `-wal` by its database's name alone, and leaves it out without a word where the names part. The new

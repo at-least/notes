@@ -140,17 +140,16 @@ extension StoreError: CustomStringConvertible {
     case .notToBeEnded(let trouble): "\(trouble). \(Self.endNothing)"
     case .leftOpen(let trouble, let failure):
       "\(trouble). This server has ended and did not close its database, so that it changed nothing at the path by its end. "
-        + "Start nothing on the database, also not by a restart of the machine, and move nothing, before the steps of "
-        + "\(Self.lostFiles) are taken"
+        + "Start nothing on the database, also not by a restart of the machine, and move nothing, before the steps "
+        + "linked above are taken"
         + (failure.flatMap { $0 == "\(trouble)" ? nil : ". The run itself ended in: \($0)" } ?? "")
     }
   }
 
-  private static let lostFiles =
-    "https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+  /// It stands behind the words of a `DatabaseTrouble`, which have the link.
   private static let endNothing =
-    "This server alone may have the last saves: do not stop, restart or end it, and move nothing, before the steps of "
-    + "\(lostFiles) are taken"
+    "This server alone may have the last saves: do not stop, restart or end it, and move nothing, before the steps "
+    + "linked above are taken"
 
   private static let anEmptyFile =
     "https://github.com/at-least/one-sqlite#an-empty-file-without-a-log"
@@ -234,23 +233,24 @@ nonisolated(nonsending) public func withStore<T: Sendable>(
 }
 
 /// Makes a new, empty database at `path`, where no file is, and closes it; one line of `log` says so. Whatever is there is
-/// refused and left as it is.
+/// refused and left as it is. Where the new file is lost or damaged by the close it throws `StoreError.leftOpen`.
 public func makeNewDatabase(at path: String, log: Logger) async throws {
   let started = ContinuousClock.now
-  let database: SQLiteDatabase
+  let new: SQLiteDatabase
   do {
-    database = try SQLiteDatabase(path: path, file: .mustBeNew)
+    new = try SQLiteDatabase(path: path, file: .mustBeNew)
   } catch let refusal {
     guard case .fileExists(let path) = refusal else { throw refusal }
     throw StoreError.notNew(refusal, path: path)
   }
+  let database = WatchedDatabase(new)
   do {
-    try await Store.makeTables(in: database, by: Store.newDatabase)
+    try await Store.makeTables(in: new, by: Store.newDatabase)
   } catch {
-    await database.close()
+    try await database.close(after: error)
     throw error
   }
-  await database.close()
+  try await database.close(after: nil)
   let took = Int((ContinuousClock.now - started) / .milliseconds(1))
   log.info("made a new, empty database at \(path) in \(took)ms")
 }

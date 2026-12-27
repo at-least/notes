@@ -8,7 +8,7 @@ import Testing
 
 /// The lines of the plans that can be of a table read whole, each with the statements that have it. OneSQLite's README says
 /// which lines those are, under "Ask a statement's plan".
-private func wholeReads(in statements: [StatementWithPlan]) throws -> [String: [String]] {
+private func wholeReads(in statements: [StatementThatRan]) throws -> [String: [String]] {
   var found: [String: [String]] = [:]
   for statement in statements {
     for line in try statement.plan {
@@ -30,7 +30,7 @@ private func wholeReads(in statements: [StatementWithPlan]) throws -> [String: [
     do {
       let store = Store(database)
       let epoch = Epoch.make()
-      let statements = try await statementsWithPlans(runOn: database) {
+      let statements = try await statementsThatRan(on: database) {
         _ = try await store.whatItHolds(path: path, newOneBy: newOneByCommand)
         var base = SavedVersions.none
         for content in [NoteContent.living(Data("x".utf8)), .deleted] {
@@ -61,9 +61,9 @@ private func wholeReads(in statements: [StatementWithPlan]) throws -> [String: [
         read == expected,
         "a statement that reads all of a table is given an index, or is named here with why it is to"
       )
-      await database.close()
+      await closeAndSeeItClosed(database)
     } catch {
-      await database.close()
+      await closeAndSeeItClosed(database)
       throw error
     }
   }

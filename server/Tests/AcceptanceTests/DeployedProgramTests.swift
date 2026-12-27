@@ -105,7 +105,8 @@ import Testing
       switch self {
       case .nothing: "no file is at `\(path)`"
       case .anEmptyFile: "an empty file is at `\(path)`"
-      case .aLogAlone: "no database is at `\(path)`: the file is missing or empty, and its log at "
+      case .aLogAlone:
+        "no database is at `\(path)`: the file is missing or empty, and the log (-wal) "
       case .aDatabaseWithNothingInIt: "\(path) is a database with nothing in it"
       case .aDatabaseWithNoStamp: "\(path) is not empty and has no form"
       case .aLaterForm: "\(path) is of form 2 "

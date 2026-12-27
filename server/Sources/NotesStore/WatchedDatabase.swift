@@ -17,7 +17,7 @@ public enum DatabaseTrouble: Error, Equatable, Sendable {
 }
 
 extension DatabaseTrouble: CustomStringConvertible {
-  /// OneSQLite's words whole, on one line, with no end.
+  /// OneSQLite's words whole, on one line, with no end. They have the link to the steps that are taken first.
   public var description: String {
     switch self {
     case .lost(let files): Self.words(of: files)
@@ -87,8 +87,12 @@ struct WatchedDatabase: Sendable {
     }
   }
 
+  /// It takes every error by which OneSQLite counts the file as damaged, and copies its log into it no more until the close.
+  /// The code 267, of a full-text index, is taken too, though OneSQLite does not count it: this database has no such index.
   private func noteIfDamage(_ error: any Error) {
-    if let error = error as? SQLiteError, error.isOfARefusedDatabase { met.note(.damaged(error)) }
+    if case SQLiteError.failed(let failure) = error, failure.isOfDamagedFiles {
+      met.note(.damaged(.failed(failure)))
+    }
   }
 
   /// Nil where all is well. It asks the system for the three files at their paths, and SQLite for no row, no transaction and no
@@ -117,14 +121,30 @@ struct WatchedDatabase: Sendable {
   }
 
   /// Closes the database once every call has returned. Where there is trouble it does not, and throws `StoreError.leftOpen`: a
-  /// close can write the log into another file, or delete the log at the path. The database then stays open until the process
-  /// ends, whoever lets go of it, as a `SQLiteDatabase` that is let go closes itself.
+  /// close can write the log into another file, or delete the log at the path.
   ///
   /// `failure` is what the run over the database ended in, where it ended in an error.
   func close(after failure: (any Error)?) async throws(StoreError) {
-    guard let trouble = await trouble() else { return await database.close() }
+    guard let trouble = await troubleThatForbidsTheClose() else { return }
+    // OneSQLite closes a database that is let go, after another look at the files: where a lost one is back by then, or that look
+    // goes through where the last one failed, it can write the log into the file. So the database is held until the process ends.
+    // After damage OneSQLite would keep it open by itself, with a line of its own on the standard error, before or behind the
+    // server's last line, which `scripts/deploy.sh` sends its reader to
     _ = unsafe Unmanaged.passRetained(database)
     throw .leftOpen(trouble, runEndedIn: failure.map { "\($0)" })
+  }
+
+  /// Nil where the database is closed.
+  private func troubleThatForbidsTheClose() async -> DatabaseTrouble? {
+    // OneSQLite is not asked to close then: it looks at the files as they are now, and would close where a lost one is back
+    if let before = met.first { return await trouble() ?? before }
+    switch await database.close() {
+    case .closed: return nil
+    case .stillOpen(let files): return .lost(files)
+    // Not asked again: nobody waits here for a second look, and the log that stays beside its file is read by the next open
+    case .stillOpenAsTheLookFailed(let error): return .notKnown("\(error)")
+    case .stillOpenAsAFileIsDamaged(let error): return .damaged(error)
+    }
   }
 }
 

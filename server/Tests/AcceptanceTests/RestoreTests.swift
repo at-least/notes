@@ -291,9 +291,10 @@ extension ServerAcceptance {
             "\(operation): \(log)")
           #expect(line.contains(" do not stop, restart or end it, and move nothing, "), "\(line)")
           #expect(
-            line.hasSuffix(
-              "https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database are taken"
-            ), "\(line)")
+            line.contains(
+              "https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"),
+            "\(line)")
+          #expect(line.hasSuffix(" before the steps linked above are taken"), "\(line)")
           #expect(line.contains(" Nothing was written. ") == operation.hasPrefix("write"))
         }
       }
