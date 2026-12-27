@@ -5,7 +5,7 @@ import UIKit
 
 @testable import Notes_iOS
 
-@Suite
+@Suite(.windows)
 struct MarkdownTests {
   private typealias Tool = Markdown.Tool
 
@@ -108,11 +108,6 @@ struct MarkdownTests {
   }
 
   @Test @MainActor func thePreviewMakesItsLinesOnceForEachText() async throws {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
-      "the app the unit tests run in has no window scene")
-    let window = UIWindow(windowScene: scene)
-    defer { window.isHidden = true }
     var made = 0
     let blank = Markdown.render(line: "")
     let note = (1...1000).map { "line \($0)" }.joined(separator: "\n")
@@ -120,9 +115,8 @@ struct MarkdownTests {
       made += 1
       return blank
     }
-    let host = UIHostingController(rootView: preview)
-    window.rootViewController = host
-    window.makeKeyAndVisible()
+    let window = try await onScreen(preview)
+    let host = try #require(window.rootViewController as? UIHostingController<MarkdownPreview>)
     window.layoutIfNeeded()
     try await waitUntil("the preview's lines") { made >= 1000 }
     host.view.layoutIfNeeded()

@@ -101,6 +101,16 @@
           "fix": "the test runs alone or not at all, or its failure is none: take the trait, the withKnownIssue or the Test.cancel out, and mend what fails (AGENTS.md, Where a new test goes, says what the tests that run beside each other share)"
         },
         {
+          "check": "unit-test-windows-end-with-their-test",
+          "why": "a window that a test shows by itself stays on the screen with its views until something drops it, on whatever thread; TestWindows takes each off before the test's end returns",
+          "refuse-lines": {
+            "pattern": "makeKeyAndVisible|isHidden = false",
+            "among": ["app/NotesTests"],
+            "except": ["app/NotesTests/OnScreen.swift"]
+          },
+          "fix": "the test puts a window on the screen by itself: write @Test(.windows), then try await onScreen(view), with in: where the window needs a frame of its own (app/NotesTests/OnScreen.swift)"
+        },
+        {
           "check": "unit-tests-wait-by-no-clock",
           "why": "the app's unit tests share the main actor, so a second is no second: what is to happen can come after it, and what is not to happen too. Waiting.swift holds the waits, and a look at Date.now by itself measures nothing",
           "refuse-lines": {

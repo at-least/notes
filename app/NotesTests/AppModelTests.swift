@@ -8137,14 +8137,11 @@ struct AppModelTests {
     defer { keychain.delete() }
     let model = try await launched()
     model.openChangeForm()
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
-      "the app the unit tests run in has no window scene")
-    let window = UIWindow(windowScene: scene)
-    window.frame = CGRect(x: 0, y: 0, width: 700, height: 700)
-    defer { window.isHidden = true }
-    window.rootViewController = UIHostingController(rootView: ChangePasswordSheet(model: model))
-    window.makeKeyAndVisible()
+    let window = try await onScreen(ChangePasswordSheet(model: model)) { scene in
+      let window = UIWindow(windowScene: scene)
+      window.frame = CGRect(x: 0, y: 0, width: 700, height: 700)
+      return window
+    }
     var fields: [UITextField] = []
     func find(in view: UIView) {
       if let field = view as? UITextField { fields.append(field) }

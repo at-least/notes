@@ -4,7 +4,7 @@ import UIKit
 
 @testable import Notes_iOS
 
-@Suite @MainActor
+@Suite(.windows) @MainActor
 struct FirstFocusTests {
   /// What the sheet was doing when its form took the focus. A form focused on appear finds the sheet's view still under
   /// the slide's "position" animation (measured on an iPhone 17 Pro simulator of the mini, iOS 27.2, 2026-12-18: 6 ms
@@ -16,13 +16,7 @@ struct FirstFocusTests {
 
   @Test
   func aSheetsFormTakesItsFirstFocusOnlyOnceTheSheetHasSlidIn() async throws {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
-      "the app the unit tests run in has no window scene")
-    let window = UIWindow(windowScene: scene)
-    window.rootViewController = UIViewController()
-    window.makeKeyAndVisible()
-    defer { window.isHidden = true }
+    let window = try await onScreen(Color.clear)
     let atTheFocus = AtTheFocus()
     let sheet = UIHostingController(rootView: AnyView(EmptyView()))
     sheet.rootView = AnyView(
