@@ -29,7 +29,10 @@ import NotesSync
         await model.beginSetup(password: password)
       }
       let end = model.route
-      await store.close()
+      guard await store.close() else {
+        throw Failed(
+          why: "\(failure): the store was not closed, and the log of the category store says why")
+      }
       guard case .setup = first else {
         throw Failed(
           why:

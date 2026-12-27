@@ -13,7 +13,7 @@ private let everyLivingNote = "SEARCH notes USING INDEX notes_list (deleted=?)"
 /// The lines of the plans that can be of a table read whole, each with the statements that have it. OneSQLite's README says
 /// which lines those are, under "Ask a statement's plan", and that a DELETE of all rows has none. The first condition is this
 /// store's own: the index is looked through for `deleted` alone, so it gives every living note.
-private func wholeReads(in statements: [StatementWithPlan]) throws -> [String: [String]] {
+private func wholeReads(in statements: [StatementThatRan]) throws -> [String: [String]] {
   let ofTheCallsOwnList: Set = [
     "SCAN json_each VIRTUAL TABLE INDEX 1:", "SEARCH json_each VIRTUAL TABLE INDEX 1:",
   ]
@@ -118,7 +118,7 @@ private func everythingAStoreDoes(_ store: LocalStore) async throws {
 /// The store holds every note of the person's, so a statement that reads them all takes as long as they are many.
 @Test(.temporaryFolder) func noStatementOfTheStoreReadsAllOfATableButThoseThatAreTo() async throws {
   let store = try await openStore(at: tempStoreURL("plans"))
-  let statements = try await statementsWithPlans(runOn: store.database) {
+  let statements = try await statementsThatRan(on: store.database) {
     try await everythingAStoreDoes(store)
   }
   let read = try wholeReads(in: statements)

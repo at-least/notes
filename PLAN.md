@@ -41,6 +41,7 @@ These are settled; do not reopen them in code or in questions.
 | A save of a 2 KB note took the server 1.30 ms at the median of 4,000 with the look at the database's files in it, and 1.22 ms without, 4,000 of each in turns; `GET /healthz` 0.085 ms with the look and 0.065 ms without | measured 2026-12-26 on a worker, ext4, release builds of Swift 6.4.3, one client on one connection, at a load of 33 to 50 on 24 cores. With the look of each second beside it, and each write refused once there was trouble, two such runs gave 1.07 and 0.85 ms for a save, against 1.01 and 0.82 ms without the two, and 0.12 and 0.14 ms for `GET /healthz` with them and without, at a load of 31 to 45 |
 | OneSQLite looks once more as it lets a database go whose close it refused, and may write the log into the file then: in 5 of 30 where a lost file was back by then, in 26 of 30 where the look of the close alone had failed, in 0 of 30 where a call had met damage | measured 2026-12-27 for OneSQLite 0.29.0 on the mini; so the server holds such a database until its process ends (`WatchedDatabase.close`) |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
+| The app's longest read of its store, the one of all notes, takes some 7 ms with 1,000 notes of 2 KB and 40 ms with 10,000 | measured 2026-12-27 for OneSQLite 0.29.0 on the mini, a debug build; no iPhone was measured |
 | An app in the iOS simulator may hold 2,560 files open. The app's 402 unit tests, all begun at once with a store each, reached that: a read of the fake server's file failed with "Too many open files" and ended the app with every test in it. A store holds 11 files open | measured 2026-12-24 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
 
 ## Architecture
@@ -664,9 +665,12 @@ refuses with `LocalStoreError.otherForm` a file whose stamp (`PRAGMA user_versio
 writes anything; the app opens it when its window first appears, behind a progress indicator, and shows "Can't Open
 Notes" when the opening fails. The stamp is 2: 1 is the earlier app's. Nothing of an earlier app is carried over or
 converted, its files, its Keychain item and its account's records alike. The folder and the Keychain service have names
-that app never used, and this one neither asks for the names of before nor deletes what is under them. The app never
-closes its store; `close()` returns once the file is closed and its `-wal` gone, for a caller that reads the file
-afterwards.
+that app never used, and this one neither asks for the names of before nor deletes what is under them. The app closes
+its store in one case alone, an opening that fails once the file is open; `close()` is for a caller that reads the file
+afterwards too. It answers true once the file is closed and its `-wal` gone. Where a file of the store is lost or damaged,
+or the system does not say whether one is lost, it answers false, with a line in the log, and changes nothing: the
+connection that writes stays open until the app ends. "Can't Open Notes" shows the opening's own error then, and its "Try
+Again" opens the path once more beside that connection: a log whose database is gone is refused and left as it is.
 
 **Removed texts**: SQLite writes zeros over a text that a write replaces or removes, but it writes them into its log:
 the `-wal` file keeps the pages as they were, and the file the text itself, until the log is copied into the file and
@@ -676,11 +680,18 @@ emptied. `clearRemovedTexts` does that, by OneSQLite's `emptyWriteAheadLog()`:
   text goes with it;
 - at every open, for a program that ended between a write and the call after it.
 
-The call waits for a read under way, for ten seconds at most, and the store's writes wait behind it; so do the end of a
-sync and the opening of the store. The app keeps no read open, so only another program that reads the file makes it wait
-long. A call that fails (such a read, a full disk) undoes no write: the note stays locked and is shown so. The
-failure is one line in the log (Records, `store`), and the screen says nothing. Nothing is tried again for it alone:
-each call takes out all that is left, and the sync that follows a lock by 2 s makes the next one.
+The call waits for the reads under way, for ten seconds at most, and then as long again for another program that reads or writes
+the file; the store's writes wait behind it, and so do the end of a sync and the opening of the store. After a lock the note is
+shown locked before the call begins. The app keeps no read open: its longest is the one of all notes (Assumptions), so only
+another program makes the call wait long. A call that fails (such a program, a full disk) undoes no write: the note stays locked
+and is shown so. The failure is one line in the log (Records, `store`), and the screen says nothing. Nothing is tried again for
+it alone: each call takes out all that is left, and the sync that follows a lock by 2 s makes the next one. Where a file of the
+store is lost or damaged no later call of that run of the app can, and the line says that instead.
+
+**The store's files lost under the running app**: the app does not look for it. Where the file is deleted, moved or replaced
+while the app runs, a save is confirmed into a file that no path leads to, and is gone as the app ends, but for what the server
+got by a sync (`aSaveIsConfirmedIntoAFileThatNoPathLeadsTo`). Only the calls that would copy the log see it: a clear and a close
+refuse, by one line in the log.
 
 What it cannot reach: a copy of the files made before (a backup, a snapshot of the file system), and the disk's old
 blocks. A file system and an SSD do not overwrite the blocks they are given back, as those of the emptied log.
@@ -1548,7 +1559,8 @@ dotfiles.
   `store`: each store refusal with the store's error (a value a row holds is left out), a conflict copy an edit wrote or
   a note it brought back (Editing), an edit that was not written, with why, a Lock press that found its note locked by
   another device and the copy it locked, if any, or that it did not lock the copy (the failures of a lock themselves go
-  to `session`), and each call that did not take the removed texts out of the store's files, with what held them.
+  to `session`), and each call that did not take the removed texts out of the store's files, with what held them,
+  and each close of the store that was refused, with why.
   `keychain`: a failed read or write with its OSStatus.
   The system cuts a line that is longer than about a thousand bytes (a line of 1,349 bytes came back with 1,020, measured
   2026-12-26 on macOS 27.3), so the app writes such a line in parts, each of which says which of how many it is

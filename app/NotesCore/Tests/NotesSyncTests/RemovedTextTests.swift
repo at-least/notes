@@ -138,7 +138,7 @@ func aCopyLockedOrDeletedLeavesNoDigestOfItsTextInTheStoresFiles(_ end: EndOfATy
     #expect(try storeFiles(at: url, holding: digest) == [])
   }
   let database = try SQLiteDatabase(path: url.path, file: .mustExist)
-  try TemporaryFolder.ofThisTest().atTheTestsEnd { await database.close() }
+  try TemporaryFolder.ofThisTest().atTheTestsEnd { await closeAndSeeItClosed(database) }
   let named: String? = try await database.read { tx in
     try tx.value("SELECT typed_copy FROM notes WHERE id = \(id)")
   }
@@ -156,7 +156,7 @@ func aTextThatAReadKeptInTheLogIsSaidInTheLogOfTheAppAndTakenOutByTheNextSync() 
   let id = testID()
   try await store.createNote(id: id, text: longText, now: 1)
   let reader = try SQLiteDatabase(path: url.path, file: .mustExist)
-  try TemporaryFolder.ofThisTest().atTheTestsEnd { await reader.close() }
+  try TemporaryFolder.ofThisTest().atTheTestsEnd { await closeAndSeeItClosed(reader) }
   let (reading, isReading) = AsyncStream<Void>.makeStream()
   let mayEnd = DispatchSemaphore(value: 0)
   defer { mayEnd.signal() }

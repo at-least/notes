@@ -13,4 +13,16 @@ extension LogLine.Interpolation {
   fileprivate mutating func appendInterpolation(wordsOf error: SQLiteError) {
     append(words: error.description)
   }
+
+  /// What a close of the store answered, by the package's words whole: those of an error as above, and of a lost file its path and
+  /// what is done about it.
+  mutating func appendInterpolation(_ answer: SQLiteClose) {
+    switch answer {
+    case .closed: append(words: "it was closed")
+    case .stillOpen(let files):
+      append(words: files.map(\.description).joined(separator: "; "))
+    case .stillOpenAsTheLookFailed(let error), .stillOpenAsAFileIsDamaged(let error):
+      appendInterpolation(wordsOf: error)
+    }
+  }
 }

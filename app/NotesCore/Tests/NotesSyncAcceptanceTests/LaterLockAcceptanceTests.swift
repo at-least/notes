@@ -61,7 +61,7 @@ struct LaterLockAcceptanceTests {
     let before = try await openStore(at: path)
     try await before.createNote(id: id, text: "secret", now: 1)
     try await lockNote(before, id, blob: later, now: 2)
-    await before.close()
+    await closeAndSeeItClosed(before)
 
     let store = try await openStore(at: path)
     #expect(try await store.notes().map(\.content) == [.locked(later)])

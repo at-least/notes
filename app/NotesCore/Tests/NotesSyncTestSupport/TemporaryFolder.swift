@@ -127,12 +127,22 @@ public func tempStoreURL(_ name: String) throws -> URL {
     .appendingPathComponent("\(name)-\(UUID().uuidString).sqlite3")
 }
 
-/// Opens the store at `path`, closed once the test ends, before its temporary folder is removed.
+/// Opens the store at `path`, closed once the test ends, before its temporary folder is removed. A store that stays open then
+/// fails the test: one that loses or damages the files gives them up before, by `store.database.closeGivingUpLostFiles()`.
 public func openStore(at path: URL) async throws -> LocalStore {
   let folder = try TemporaryFolder.ofThisTest()
   let store = try await LocalStore.open(path: path)
-  folder.atTheTestsEnd { await store.close() }
+  folder.atTheTestsEnd { await closeAndSeeItClosed(store) }
   return store
+}
+
+/// Closes `store`, and fails the test where it stays open.
+public func closeAndSeeItClosed(
+  _ store: LocalStore, sourceLocation: SourceLocation = #_sourceLocation
+) async {
+  if await store.close() { return }
+  Issue.record(
+    "the store stayed open: the log of the category store says why", sourceLocation: sourceLocation)
 }
 
 /// The files of the store at `path` that hold `text` ("" is the store's own, "-wal" its log), read as they stand: a

@@ -285,15 +285,24 @@ struct AppModelTests {
     return keyring.version
   }
 
+  /// Closes a database that the test opened by itself beside the store, and fails the test where it stays open.
+  private func closeAndSeeItClosed(
+    _ database: SQLiteDatabase, sourceLocation: SourceLocation = #_sourceLocation
+  ) async {
+    let answer = await database.close()
+    guard answer != .closed else { return }
+    Issue.record("the database stayed open: \(answer)", sourceLocation: sourceLocation)
+  }
+
   /// The store's file through a connection of the test's own, closed once `work` returns or throws.
   private func withFile<T>(_ work: (SQLiteDatabase) async throws -> T) async throws -> T {
     let db = try SQLiteDatabase(path: storePath.path, file: .mustExist)
     do {
       let value = try await work(db)
-      await db.close()
+      await closeAndSeeItClosed(db)
       return value
     } catch {
-      await db.close()
+      await closeAndSeeItClosed(db)
       throw error
     }
   }
@@ -2722,7 +2731,7 @@ struct AppModelTests {
     try TemporaryFolder.ofThisTest().atTheTestsEnd {
       end.signal()
       _ = await held.result
-      await holder.close()
+      await closeAndSeeItClosed(holder)
     }
     for await _ in begins { break }
     return { end.signal() }
@@ -2745,7 +2754,7 @@ struct AppModelTests {
     try TemporaryFolder.ofThisTest().atTheTestsEnd {
       end.signal()
       _ = await held.result
-      await reader.close()
+      await closeAndSeeItClosed(reader)
     }
     for await _ in begins { break }
     return {

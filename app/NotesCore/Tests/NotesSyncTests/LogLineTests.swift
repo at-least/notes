@@ -118,7 +118,7 @@ import Testing
         try tx.execute("INSERT INTO one (text) VALUES (\(NeverShown.text))")
       }
     }
-    await database.close()
+    await closeAndSeeItClosed(database)
     let line: LogLine = "\(try #require(refused))"
     #expect(line.text.contains("INSERT INTO one"), "\(line)")
     #expect(NeverShown.shown(of: line) == [])
@@ -141,7 +141,7 @@ import Testing
         let _: String? = try tx.row("SELECT text, blob FROM one")?["blob"]
       }
     }
-    await database.close()
+    await closeAndSeeItClosed(database)
     for (error, column) in [(ofTheText, "text"), (ofTheBlob, "blob")] {
       let error = try #require(error)
       guard case .mismatch(_, _, _, let found) = error else {
@@ -165,7 +165,7 @@ import Testing
       .severalRows, .noRow, .noValue, .notOneColumn, .nothingInserted, .notAnInsert,
       .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .mismatch, .dateOutOfRange,
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
-      .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen, .cannotWriteCopy:
+      .emptyFile, .logWithoutDatabase, .filesAreLost, .fileExists, .cannotOpen, .cannotWriteCopy:
       true
     }
   }

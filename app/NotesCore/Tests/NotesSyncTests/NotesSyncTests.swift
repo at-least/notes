@@ -2164,10 +2164,10 @@ func withFile<T>(_ url: URL, file: SQLiteFile, _ work: (SQLiteDatabase) async th
   let db = try SQLiteDatabase(path: url.path, file: file)
   do {
     let value = try await work(db)
-    await db.close()
+    await closeAndSeeItClosed(db)
     return value
   } catch {
-    await db.close()
+    await closeAndSeeItClosed(db)
     throw error
   }
 }
@@ -2219,11 +2219,11 @@ private func fileUserVersion(_ url: URL) async throws -> Int {
   var openings: [(database: SQLiteDatabase, task: Task<Void, any Error>)] = []
   for _ in 1...2 {
     let database = try SQLiteDatabase(path: path.path, file: .mustExist)
-    folder.atTheTestsEnd { await database.close() }
+    folder.atTheTestsEnd { await closeAndSeeItClosed(database) }
     openings.append(
       (database, Task.immediate { try await LocalStore.prepare(database, at: path) }))
   }
-  folder.atTheTestsEnd { await holding.close() }
+  folder.atTheTestsEnd { await closeAndSeeItClosed(holding) }
   // Reads of one database run in the order they were asked for, so a read of an opening's has ended before this one
   var reads: [Result<Int?, any Error>] = []
   for (database, _) in openings {
@@ -2340,7 +2340,7 @@ func aFileOfAnotherFormIsRefusedByItsNumberAndNotChanged(form: Int) async throws
   try await store.createNote(id: testID(), text: "kept", now: 1)
   #expect(
     FileManager.default.fileExists(atPath: wal.path), "the store wrote no -wal file to begin with")
-  await store.close()
+  await closeAndSeeItClosed(store)
   #expect(
     !FileManager.default.fileExists(atPath: wal.path), "the closed store left its -wal file behind")
   #expect(try await openStore(at: url).notes().map(\.text) == ["kept"])

@@ -133,16 +133,20 @@ public final class LocalStore: Sendable {
 
   /// Opens the store file at `path`, creating it when missing. What a program that ended too soon left in the files is
   /// cleared (`clearRemovedTexts`).
+  ///
+  /// Where it throws the file is closed by then, and the caller may open, move or remove it at once. It is not where a file of
+  /// the store was lost or found damaged meanwhile, which a line of the log says: the connection that writes stays open until the
+  /// app ends then, and another open of the path stands beside it.
   public static func open(path: URL) async throws -> LocalStore {
     let database = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
+    let store = LocalStore(database: database)
     do {
       try await prepare(database, at: path)
     } catch {
-      // Closed before the caller hears of it: the caller may open, move or remove the file at once.
-      await database.close()
+      // The caller has to be told why the store does not open, also where it was not closed, which the log has
+      _ = await store.close()
       throw error
     }
-    let store = LocalStore(database: database)
     await store.clearRemovedTexts()
     return store
   }
@@ -165,21 +169,39 @@ public final class LocalStore: Sendable {
   }
 
   /// Takes every text that a write awaited before this call replaced or removed out of the store's files; writes wait
-  /// meanwhile. A failure is logged and not thrown: those writes stand, and the next call takes out what this one left.
+  /// meanwhile, and it waits for the reads that have begun. A failure is logged and not thrown: those writes stand, and the
+  /// next call takes out what this one left, but where a file of the store is lost or damaged.
   public func clearRemovedTexts() async {
     do {
       try await database.emptyWriteAheadLog()
     } catch {
-      storeLog.error(
-        "the text of a note locked or deleted may still be read in the store's files, until the next lock, sync or launch clears them: \(error)"
-      )
+      storeLog.error(Self.removedTextsAreLeft(by: error))
     }
   }
 
-  /// Returns once the file is no longer open here; a call made after it throws `SQLiteError.closed`. A store never
-  /// closed closes some time after its last reference goes.
-  public func close() async {
-    await database.close()
+  /// The line of the log for a clear that failed by `error`.
+  static func removedTextsAreLeft(by error: any Error) -> LogLine {
+    let until: LogLine =
+      switch error {
+      case SQLiteError.filesAreLost:
+        "and no lock, sync or launch clears them while a file of the store is lost"
+      case SQLiteError.failed(let failure) where failure.isOfDamagedFiles:
+        "and no lock or sync clears them while the app runs, as a file of the store is damaged"
+      default: "until the next lock, sync or launch clears them"
+      }
+    return
+      "the text of a note locked or deleted may still be read in the store's files, \(until): \(error)"
+  }
+
+  /// Returns true once the file is no longer open here; a call made after it throws `SQLiteError.closed`. It returns false, and
+  /// says why in the log, where a file of the store is lost or damaged, or where the system does not say whether one is lost: the
+  /// store is open as before then, and nothing of it was written or deleted. A store never closed closes some time after its last
+  /// reference goes, under the same condition.
+  public func close() async -> Bool {
+    let answer = await database.close()
+    guard answer != .closed else { return true }
+    storeLog.error("the local store was not closed: \(answer)")
+    return false
   }
 
   public func notes() async throws -> [Note] {
