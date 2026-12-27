@@ -9,3 +9,5 @@ agy gemini-4-neon-high read-part-6-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba
 agy gemini-4-neon-high read-part-7-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 5
 agy gemini-4-neon-high read-part-8-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 7
 agy gemini-4-neon-high read-part-9-of-9 ./ 059d0b072907e4de967b89c7bcc70d31f77ba20c 6
+
+agy gemini-4-neon-high baseline 059d0b072907e4de967b89c7bcc70d31f77ba20c
