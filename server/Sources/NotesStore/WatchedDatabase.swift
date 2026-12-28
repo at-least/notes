@@ -92,11 +92,12 @@ struct WatchedDatabase: Sendable {
   }
 
   /// Looks at the files again and again, so that a file which is replaced and put back between two saves is met too, until
-  /// `untilTheNextLook` throws, as a sleep does in a task that is cancelled. What it finds is a line of `log` once, however many
-  /// looks find it.
-  func watch(log: Logger, untilTheNextLook: () async throws -> Void) async {
+  /// `untilTheNextLook` throws. That is a cancellation by its type, so that no other error can end the watch, which would end it
+  /// without a word. What it finds is a line of `log` once, however many looks find it.
+  func watch(log: Logger, untilTheNextLook: () async throws(CancellationError) -> Void) async {
     var said: [DatabaseTrouble] = []
-    while (try? await untilTheNextLook()) != nil {
+    while true {
+      do { try await untilTheNextLook() } catch { return }
       guard let trouble = await trouble(), !said.contains(trouble) else { continue }
       said.append(trouble)
       log.error("watch the database's files: \(StoreError.notToBeEnded(trouble))")

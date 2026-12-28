@@ -360,7 +360,11 @@ public final class Store: Sendable {
   }
 
   fileprivate func watchItsFiles(log: Logger) async {
-    await database.watch(log: log) { try await Task.sleep(for: .seconds(1)) }
+    await database.watch(log: log) { () async throws(CancellationError) in
+      // It throws where the task is cancelled, and by its type any error
+      try? await Task.sleep(for: .seconds(1))
+      if Task.isCancelled { throw CancellationError() }
+    }
   }
 
   /// Throws `StoreError.notToBeEnded` where the database's files are lost, or it is damaged: the server is then not to be ended.

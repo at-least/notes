@@ -129,7 +129,7 @@ func onceACallHasMetADamagedFileNoWriteIsConfirmedAndTheDatabaseStaysOpen(damage
 
     let lines = KeptLines()
     var looks = 0
-    await watched.watch(log: lines.logger(from: .error)) {
+    await watched.watch(log: lines.logger(from: .error)) { () async throws(CancellationError) in
       looks += 1
       if looks == 4 { throw CancellationError() }
     }
@@ -226,7 +226,7 @@ func aWriteThatWaitsBehindTheOneThatMetTheDamageIsRefused(theErrorIsCaught: Bool
     let away = folder.appendingPathComponent("away.db").path
     let lines = KeptLines()
     var looks = 0
-    await watched.watch(log: lines.logger(from: .error)) {
+    await watched.watch(log: lines.logger(from: .error)) { () async throws(CancellationError) in
       looks += 1
       do {
         switch looks {

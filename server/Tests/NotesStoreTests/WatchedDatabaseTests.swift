@@ -172,14 +172,16 @@ func aCancelledCallerIsToldAtTheCloseWhatIsSo(isLost: Bool) async throws {
     let watched = WatchedDatabase(database)
     let lines = KeptLines()
     var looks = 0
-    await watched.watch(log: lines.logger(from: .error)) {
+    await watched.watch(log: lines.logger(from: .error)) { () async throws(CancellationError) in
       looks += 1
-      switch looks {
-      case 3: try FileManager.default.moveItem(atPath: path, toPath: away)
-      case 6: try FileManager.default.moveItem(atPath: away, toPath: path)
-      case 9: throw CancellationError()
-      default: break
-      }
+      do {
+        switch looks {
+        case 3: try FileManager.default.moveItem(atPath: path, toPath: away)
+        case 6: try FileManager.default.moveItem(atPath: away, toPath: path)
+        default: break
+        }
+      } catch { Issue.record(error, "at look \(looks)") }
+      if looks == 9 { throw CancellationError() }
     }
     let said = lines.take()
     let lost = "nothing is at `\(path)` any more, "
