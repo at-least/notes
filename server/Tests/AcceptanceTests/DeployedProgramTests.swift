@@ -297,27 +297,31 @@ extension ServerAcceptance {
       deploy.matches(of: /\nrefused=(.*)/).map { String($0.1) } == ["\(statusOfARefusedDatabase)"])
   }
 
-  /// What stands at the path of the server's database as a command of PLAN.md comes to it, a log beside it each time.
-  enum BesideALog: CaseIterable {
-    case noFile, anEmptyFile, aFileOfOneByte, aFileWithBytes
+  /// What stands at the path of the server's database as a command of PLAN.md comes to it.
+  enum AtTheDatabasesPath: CaseIterable {
+    case noFile, anEmptyFile, aFileOfOneByte, aFileWithBytes, aFileWithBytesThatThisUserMayNotRead
 
     var bytes: Data? {
       switch self {
       case .noFile: nil
       case .anEmptyFile: Data()
       case .aFileOfOneByte: Data("x".utf8)
-      case .aFileWithBytes: Data("SQLite format 3".utf8)
+      case .aFileWithBytes, .aFileWithBytesThatThisUserMayNotRead: Data("SQLite format 3".utf8)
       }
     }
   }
 
   /// sqlite3 deletes the log beside an empty file, by `-readonly` too, and the rows that the log alone has with it; a file of one
   /// byte it takes for an empty one. So each command of PLAN.md that has sqlite3 open something is run here, without its ssh and
-  /// with a stand-in for sqlite3 that says how it was called.
-  @Test(arguments: BesideALog.allCases)
-  func aCommandOfThePlanHasSqlite3OpenTheDatabaseOnlyWhereItsFileHasBytes(what: BesideALog)
-    async throws
-  {
+  /// with a stand-in for sqlite3 that says how it was called. A refusal is for the person at the command, and no row: it is all
+  /// that the standard error has, and the standard output has nothing.
+  @Test(arguments: AtTheDatabasesPath.allCases)
+  func aCommandOfThePlanHasSqlite3OpenTheDatabaseOnlyWhereItsFileHasBytes(
+    what: AtTheDatabasesPath
+  ) async throws {
+    if what == .aFileWithBytesThatThisUserMayNotRead, geteuid() == 0 {
+      try Test.cancel("the tests run as root, who may read every file")
+    }
     let plan = try String(
       contentsOf: repository.appendingPathComponent("PLAN.md"), encoding: .utf8)
     let prose = plan.replacing(/(?s)\n```.*?\n```/, with: "")
@@ -331,22 +335,26 @@ extension ServerAcceptance {
       try await withTemporaryFolder { folder in
         let path = folder.appendingPathComponent("notes.db").path
         try what.bytes?.write(to: URL(fileURLWithPath: path))
-        try Data("a log".utf8).write(to: URL(fileURLWithPath: path + "-wal"))
+        if what == .aFileWithBytesThatThisUserMayNotRead {
+          try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
+        }
         let programs = folder.appendingPathComponent("programs")
         try FileManager.default.createDirectory(at: programs, withIntermediateDirectories: false)
         let standIn = programs.appendingPathComponent("sqlite3").path
         try Data("#!/bin/sh\necho \"called with $1 $2\"\n".utf8).write(
           to: URL(fileURLWithPath: standIn))
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: standIn)
-        let ended = try await ended(
+        let ended = try await endedWithItsErrorsApart(
           ["sh", "-c", command.replacing("/srv/db/notes/notes.db", with: path)],
           environment: ["PATH": "\(programs.path):/usr/bin:/bin"])
         if what == .aFileWithBytes {
-          #expect(ended.status == 0, "\(ended.output)")
+          #expect(ended.status == 0, "\(ended.errors)")
           #expect(ended.output == "called with -readonly \(path)\n")
+          #expect(ended.errors == "")
         } else {
-          #expect(ended.status == 1, "\(ended.output)")
-          #expect(ended.output.hasPrefix("\(path) was not opened: "), "\(ended.output)")
+          #expect(ended.status == 1, "\(ended)")
+          #expect(ended.output == "", "a refusal is on the standard error alone")
+          #expect(ended.errors.hasPrefix("\(path) was not opened: "), "\(ended.errors)")
         }
       }
     }

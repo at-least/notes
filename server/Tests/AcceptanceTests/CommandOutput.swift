@@ -33,16 +33,31 @@ struct CommandEnded: Sendable {
 /// Runs `command`, found by the PATH, with `environment` alone where one is given. It is run by env, which takes a
 /// name and a path alike.
 func ended(_ command: [String], environment: [String: String]? = nil) async throws -> CommandEnded {
-  let own = environment.map { variables in
-    Environment.custom(
-      Dictionary(uniqueKeysWithValues: variables.map { (Environment.Key(stringLiteral: $0), $1) }))
-  }
   let ended = try await Subprocess.run(
-    .name("env"), arguments: Arguments(command), environment: own ?? .inherit,
+    .name("env"), arguments: Arguments(command), environment: variables(environment),
     platformOptions: endedWhenCancelled, output: .string(limit: 1 << 20),
     error: .combinedWithOutput)
   try Task.checkCancellation()
   return CommandEnded(status: ended.terminationStatus.number, output: ended.standardOutput)
+}
+
+/// The same, for a test that asks which of the two a command wrote to.
+func endedWithItsErrorsApart(_ command: [String], environment: [String: String]? = nil)
+  async throws -> (status: Int32, output: String, errors: String)
+{
+  let ended = try await Subprocess.run(
+    .name("env"), arguments: Arguments(command), environment: variables(environment),
+    platformOptions: endedWhenCancelled, output: .string(limit: 1 << 20),
+    error: .string(limit: 1 << 20))
+  try Task.checkCancellation()
+  return (ended.terminationStatus.number, ended.standardOutput, ended.standardError)
+}
+
+/// Those alone where some are given, and the tests' own where none are.
+private func variables(_ given: [String: String]?) -> Environment {
+  guard let given else { return .inherit }
+  return .custom(
+    Dictionary(uniqueKeysWithValues: given.map { (Environment.Key(stringLiteral: $0), $1) }))
 }
 
 /// What `command` wrote, without its last line's end; one that fails is an error.
