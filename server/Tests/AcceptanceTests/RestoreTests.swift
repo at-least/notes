@@ -53,13 +53,18 @@ enum LostUnderTheServer: CaseIterable {
   }
 }
 
-/// Writes `bytes` into `file` in its place, as `cp` does, and the `>` of the shell where they are none.
+/// Writes `bytes` into `file` in its place and cuts it to them, so that no moment finds it empty where they are some. With none
+/// it empties the file, as the `>` of the shell does.
 func overwrite(_ file: URL, with bytes: Data) throws {
   let handle = try FileHandle(forWritingTo: file)
-  try handle.truncate(atOffset: 0)
   try handle.write(contentsOf: bytes)
+  try handle.truncate(atOffset: UInt64(bytes.count))
   try handle.close()
 }
+
+/// Of a database's file, no database. More than one byte: SQLite says of a file of one that it has none, so that a look at the
+/// files tells it as emptied, and a server's own look each second can come before the call that is to meet the damage.
+let noDatabase = Data("no database".utf8)
 
 extension ServerAcceptance {
   /// Two devices, a server, and a database that goes back to a copy: `saved` is what the copy holds, `lost` what a device
@@ -192,7 +197,7 @@ extension ServerAcceptance {
     case aRead, aWrite, aLook
 
     /// What stands in the file: a look tells an empty one alone.
-    var bytes: Data { self == .aLook ? Data() : Data("x".utf8) }
+    var bytes: Data { self == .aLook ? Data() : noDatabase }
   }
 
   /// A backup is written over the file in its place, whose pages and those of the log are of two moments: a save that finds each

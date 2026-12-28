@@ -262,7 +262,7 @@ extension ServerAcceptance {
         switch self {
         case .damageMetBefore:
           let backup = try Data(contentsOf: database)
-          try overwrite(database, with: Data("x".utf8))
+          try overwrite(database, with: noDatabase)
           try #require(try await client.changes(since: 0).status == 500)
           try overwrite(database, with: backup)
         case .anotherFileSeenBefore:

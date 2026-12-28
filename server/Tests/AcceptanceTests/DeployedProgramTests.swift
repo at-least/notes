@@ -192,7 +192,7 @@ import Testing
     }
   }
 
-  /// The file was emptied and then written over in its place, as by `cp`, so no look finds it lost by the end. The read that
+  /// The file was written over in its place, and then written back, so no look finds it lost by the end. The read that
   /// failed meanwhile is what tells.
   @Test func aServerThatMetADamagedFileIsEndedWithoutACloseThoughEveryFileIsAtItsPath()
     async throws
@@ -203,7 +203,7 @@ import Testing
       let backup = try Data(contentsOf: database)
       try await ServerProgram.run(database: database.path) { program async throws in
         _ = try await program.client.putNote(id: noteA, base: [:], blob: blobOf("v1")).versions()
-        try overwrite(database, with: Data("x".utf8))
+        try overwrite(database, with: noDatabase)
         #expect(try await program.client.changes(since: 0).status == 500)
         try overwrite(database, with: backup)
         #expect(try await program.client.send("GET", "/healthz").status == 500)
