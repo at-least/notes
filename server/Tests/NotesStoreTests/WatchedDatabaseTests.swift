@@ -331,13 +331,16 @@ func saidWithTheStepsOtherThanOnce(of trouble: DatabaseTrouble) -> [String] {
     try errorOfACall(call, extendedCode: code, onDatabaseAt: "/d/notes.db")
   }
   let metBefore = try [11, 26, 522].map { (code: Int32) in
-    DatabaseTrouble.damaged(try error(code, .close))
+    DatabaseTrouble.damaged(try error(code, .close), .eachIsAtItsPath)
   }
   // A look fails by a disk error alone
   let notKnown = try [10, 1802].map { (code: Int32) in
     DatabaseTrouble.notKnown("\(try error(code, .lostFiles))")
   }
-  for trouble in [.lost([lost]), .wasLost([lost])] + metBefore + notKnown {
+  let metBesides = try [
+    LookAtTheFiles.lost([lost]), .failed("\(try error(1802, .lostFiles))"),
+  ].map { DatabaseTrouble.damaged(try error(522, .close), $0) }
+  for trouble in [.lost([lost]), .wasLost([lost])] + metBefore + notKnown + metBesides {
     #expect(saidWithTheStepsOtherThanOnce(of: trouble) == [])
   }
 }

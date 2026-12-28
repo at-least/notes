@@ -88,13 +88,13 @@ struct DatabaseToDamage {
 }
 
 /// It takes the note's number out of the index, where `Damage.oldPageOfAnIndex` lacks it.
-private func takeTheNoteOutOfTheIndex(_ tx: borrowing SQLiteWriteTx) throws {
+func takeTheNoteOutOfTheIndex(_ tx: borrowing SQLiteWriteTx) throws {
   try tx.execute("UPDATE notes SET seq = 2 WHERE id = 'a'")
 }
 
 /// The code of SQLite's in `trouble`, nil where it is none of damage.
 func code(ofDamageIn trouble: DatabaseTrouble?) -> Int32? {
-  guard case .damaged(.failed(let failure))? = trouble else { return nil }
+  guard case .damaged(.failed(let failure), _)? = trouble else { return nil }
   return failure.extendedCode
 }
 

@@ -10,10 +10,21 @@ public enum DatabaseTrouble: Error, Equatable, Sendable {
   /// By a look before, while the last one found every file at its path again. Another program can have opened the path
   /// meanwhile, and OneSQLite's README has what a program writes after such a return be lost.
   case wasLost([SQLiteLostFile])
-  /// A call has met a damaged file since the open, one that told its caller nothing of it too (`SQLiteDatabase.damageMet`).
-  case damaged(SQLiteError)
+  /// A call has met a damaged file since the open, one that told its caller nothing of it too (`SQLiteDatabase.damageMet`), and what
+  /// a look at the files found besides. The two are told together, as they ask for different things of a person: after damage a
+  /// copy of the database can cost rows, by OneSQLite's README, where after a loss alone it can save them. A loss that is over is not
+  /// told beside damage.
+  case damaged(SQLiteError, LookAtTheFiles)
   /// The look itself failed, for this reason.
   case notKnown(String)
+}
+
+/// What one look for the database's three files came to.
+public enum LookAtTheFiles: Equatable, Sendable {
+  case eachIsAtItsPath
+  case lost([SQLiteLostFile])
+  /// For this reason, so whether a file is lost is not known.
+  case failed(String)
 }
 
 extension DatabaseTrouble: CustomStringConvertible {
@@ -24,9 +35,17 @@ extension DatabaseTrouble: CustomStringConvertible {
     case .wasLost(let files):
       "an earlier look at the database's files said: \(Self.words(of: files)). By the last look they are at their paths again, "
         + "and another program can have written into them meanwhile"
-    case .damaged(let error): "\(error)"
-    case .notKnown(let reason): "whether the database's files are lost could not be seen: \(reason)"
+    case .damaged(let error, .eachIsAtItsPath): "\(error)"
+    case .damaged(let error, .lost(let files)):
+      "\(error). Besides, by a look at the database's files: \(Self.words(of: files))"
+    case .damaged(let error, .failed(let reason)):
+      "\(error). Besides, \(Self.words(ofALookThatFailed: reason))"
+    case .notKnown(let reason): Self.words(ofALookThatFailed: reason)
     }
+  }
+
+  private static func words(ofALookThatFailed reason: String) -> String {
+    "whether the database's files are lost could not be seen: \(reason)"
   }
 
   private static func words(of files: [SQLiteLostFile]) -> String {
@@ -46,13 +65,21 @@ struct WatchedDatabase: Sendable {
     self.database = database
   }
 
-  /// What is known without a look at the files, nil where that is nothing. Damage comes before a loss that is over: that one was
-  /// told by whatever saw it, and of the damage nothing may have been told yet.
+  /// Whether there is trouble without a look at the files. Once true it stays so.
   ///
   /// OneSQLite notes the damage while SQLite is still in the statement that met it, so before the turn of that write ends and the
   /// next one's begins.
-  private var known: DatabaseTrouble? {
-    database.damageMet.map(DatabaseTrouble.damaged) ?? lossSeen.first.map(DatabaseTrouble.wasLost)
+  private var isTroubleKnown: Bool { database.damageMet != nil || lossSeen.first != nil }
+
+  /// The one place that says what is so, by all that is known and `look`, which was taken just now. Nil where all is well.
+  private func trouble(by look: LookAtTheFiles) -> DatabaseTrouble? {
+    if case .lost(let files) = look { lossSeen.note(files) }
+    if let damage = database.damageMet { return .damaged(damage, look) }
+    return switch look {
+    case .eachIsAtItsPath: lossSeen.first.map(DatabaseTrouble.wasLost)
+    case .lost(let files): .lost(files)
+    case .failed(let reason): .notKnown(reason)
+    }
   }
 
   func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
@@ -68,7 +95,7 @@ struct WatchedDatabase: Sendable {
     if let trouble = await troubleWhereSomeIsKnown() { throw StoreError.notWritten(trouble) }
     do {
       return try await database.write { tx in
-        if known != nil { try refuseWhereThereIsTrouble(tx) }
+        if isTroubleKnown { try refuseWhereThereIsTrouble(tx) }
         let value = try body(tx)
         try refuseWhereThereIsTrouble(tx)
         return value
@@ -80,33 +107,39 @@ struct WatchedDatabase: Sendable {
     }
   }
 
+  /// A look that fails is thrown as the error it is, which refuses the write as well, but where damage is known: that is told then.
   private func refuseWhereThereIsTrouble(_ tx: borrowing SQLiteWriteTx) throws {
-    let lost = try tx.lostFiles()
-    if !lost.isEmpty {
-      lossSeen.note(lost)
-      throw StoreError.notWritten(.lost(lost))
+    let look: LookAtTheFiles
+    do {
+      look = Self.look(thatFound: try tx.lostFiles())
+    } catch {
+      guard database.damageMet != nil else { throw error }
+      look = .failed("\(error)")
     }
-    if let known { throw StoreError.notWritten(known) }
+    if let trouble = trouble(by: look) { throw StoreError.notWritten(trouble) }
   }
 
   /// What is so now, by a look at the files, where trouble is known already: a file that is still lost is told from one that is back.
   /// Nil where none is known, and no look is taken then.
   private func troubleWhereSomeIsKnown() async -> DatabaseTrouble? {
-    guard let known else { return nil }
-    return await trouble() ?? known
+    guard isTroubleKnown else { return nil }
+    return await trouble()
   }
 
   /// Nil where all is well. It asks the system for the three files at their paths, and SQLite for no row, no transaction and no
   /// lock. It waits only where each of the readers is in a read.
-  func trouble() async -> DatabaseTrouble? {
+  func trouble() async -> DatabaseTrouble? { trouble(by: await lookAtTheFiles()) }
+
+  private func lookAtTheFiles() async -> LookAtTheFiles {
     // In a task of its own: a caller that was cancelled is to be told what is so all the same, and not that it was cancelled
     switch await Task(operation: { try await database.lostFiles() }).result {
-    case .success(let files) where files.isEmpty: return known
-    case .success(let files):
-      lossSeen.note(files)
-      return .lost(files)
-    case .failure(let error): return .notKnown("\(error)")
+    case .success(let files): Self.look(thatFound: files)
+    case .failure(let error): .failed("\(error)")
     }
+  }
+
+  private static func look(thatFound files: [SQLiteLostFile]) -> LookAtTheFiles {
+    files.isEmpty ? .eachIsAtItsPath : .lost(files)
   }
 
   /// Looks at the files again and again, so that a file which is replaced and put back between two saves is met too, until
@@ -154,7 +187,8 @@ struct WatchedDatabase: Sendable {
     case .stillOpen(let files): return .lost(files)
     // Not asked again: nobody waits here for a second look, and the log that stays beside its file is read by the next open
     case .stillOpenAsTheLookFailed(let error): return .notKnown("\(error)")
-    case .stillOpenAsAFileIsDamaged(let error): return .damaged(error)
+    // It says so of a database that has lost a file besides too, and names none
+    case .stillOpenAsAFileIsDamaged(let error): return .damaged(error, await lookAtTheFiles())
     }
   }
 }
