@@ -33,8 +33,9 @@ session and cannot read out of the code.
 - A pass says so in the gate's last line, and a failed run's last line names the check it stopped at or the steps that
   failed. What a failed program printed is in the file the log names, on the machine that ran it, kept for some days
   with the run's `.xcresult`; a failed run on GitHub keeps it as an artifact: `gh run download <run>`.
-- `scripts/deploy.sh` is a deploy: run it only when the task is one. A test of it (`DeployScriptTests`) has stand-ins of
-  each program it calls that asks or changes the machine: one that it newly calls gets one there.
+- `scripts/deploy.sh` is a deploy: run it only when the task is one. Its tests,
+  `server/Tests/AcceptanceTests/DeployScriptTests.swift`, have stand-ins of each program it calls that asks or changes the
+  machine: one that it newly calls gets one there.
 - `notes` with no word, and `notes make-new-database`, are the deployed server's, with its database and its port. By hand it
   is run on a database of its own, which `notes make-new-database --trial <database>` makes: `sleep 600 | notes --trial
   <database>`, as a trial stops once its standard input ends, which an agent's shell gives at once.
@@ -90,8 +91,7 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
   store of the user's, no server, no general pasteboard and no screen: `app/Package.swift` leaves out the two files that
   do, and two rules of the gate refuse the rest, with what to write. A test begins with `NotesOnAMac()`, whose
   `screen()` is the app's own notes screen in a window that is never shown; a paste is read from a pasteboard of the
-  test's own name. A new source of the app that calls the system for the user's own things goes on that package's list
-  `outOfReach`. The next point's rules hold here too.
+  test's own name. The next point's rules hold here too.
 - Unit, of the app: `app/NotesTests/`. The tests run beside each other in one process and share its main actor, its log,
   its Keychain and the one window scene. The gate refuses a test that runs alone, is switched off or waits by a clock,
   and its refusal says what to write. What it cannot see:
@@ -112,13 +112,26 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
 
 ## Conventions
 
-- Commit subject `<Area>: <sentence>`, Area one of App, NotesTests, NotesSync, NotesSyncTests, NotesCrypto, NotesAPI,
-  NotesCore, UITests, Acceptance, Server, Gate, Docs.
+- Commit subject `<Area>: <sentence>`, with one Area, which is one of these:
+  - `App`: `app/Notes`, and `app/server-host.sh`, which its build runs.
+  - `NotesTests`, `NotesMacTests`, `UITests`: the folder of `app/` of that name.
+  - `NotesAPI`, `NotesCrypto`, `NotesSync`: the target of `app/NotesCore` of that name; `NotesCrypto` with its tests.
+  - `NotesSyncTests`: that target, and `NotesSyncTestSupport`.
+  - `NotesCore`: `NotesLog`, what several of that package's targets share a change of, and the manifests of the app's side
+    (`app/NotesCore/Package.swift`, `app/Package.swift`, `app/project.yml`).
+  - `Server`: `server/` but for `AcceptanceTests`, `scripts/` and `note-put-cases.json`.
+  - `Acceptance`: both targets of acceptance tests, `server/Tests/AcceptanceTests` and
+    `app/NotesCore/Tests/NotesSyncAcceptanceTests`.
+  - `Gate`: `one-gate.json`, `one-gate.Dockerfile`, `checks/` and `.github/`.
+  - `Docs`: PLAN.md, AGENTS.md and README.md.
+- A commit that changes two areas has the one of the code whose behavior it changes: the tests and the texts that go with
+  it do not count. Where it changes the behavior of two, it has the one that the other had to follow.
 - A comment says why, with a measured number's date. A comment that restates the code or PLAN.md or tells
   the history of a replaced design goes.
-- Text the user reads lives in one place per side: `Message` in `app/Notes/AppModel.swift` for the app's
-  screens, `SyncMessages` in `app/NotesCore/Sources/NotesSync/Status.swift` for sync's. A string PLAN.md quotes
-  changes there too.
+- What the app tells the user has one place per side: the sentences that the model says are in `Message`
+  (`app/Notes/AppModel.swift`), those that sync says in `SyncMessages`
+  (`app/NotesCore/Sources/NotesSync/Status.swift`). A view's own words, as a button's, a title's and a prompt that is
+  always the same, stand in the view. A string PLAN.md quotes changes there too.
 
 ## Traps
 
