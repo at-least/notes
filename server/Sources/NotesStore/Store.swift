@@ -256,7 +256,7 @@ public func makeNewDatabase(at path: String, log: Logger) async throws {
 
 /// The server's database: the notes with their change counter, the revisions written beside each change, and the
 /// keyring. Every write is one transaction, so the counter cannot race.
-public final class Store: Sendable {
+public struct Store: Sendable {
   /// The rows in one page of changes, at most.
   static let mostRowsOfAPage = 500
 

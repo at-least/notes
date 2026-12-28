@@ -654,7 +654,7 @@ private func onAThreadOfItsOwn<Answer: Sendable>(_ call: @escaping @Sendable () 
 ///
 /// Each pointer is into an address, a socket option or a byte buffer that outlives the call it is given to, and
 /// never leaves it.
-final class RawConnection: Sendable {
+struct RawConnection: Sendable {
   private let descriptor: Int32
 
   init(host: String, port: Int) throws {
