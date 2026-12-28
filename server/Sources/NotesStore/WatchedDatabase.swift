@@ -17,6 +17,21 @@ public enum DatabaseTrouble: Error, Equatable, Sendable {
   case damaged(SQLiteError, LookAtTheFiles)
   /// The look itself failed, for this reason.
   case notKnown(String)
+  /// The files are at their paths and no call has met damage, and the database is not what the store left, by what was asked of it
+  /// right before its close.
+  case notAsLeft(WrongAnswer)
+}
+
+/// What the last questions to a database came to where it is not to be closed. A file that was written over in its place, as by `cp`,
+/// is told by these alone.
+public enum WrongAnswer: Equatable, Sendable {
+  /// The highest key of `table` is lower than the highest that was read or confirmed since the open, and no key of it is ever
+  /// taken back.
+  case lowerKey(table: String, found: Int64, noted: Int64)
+  /// The lines of SQLite's check of the pages, but `ok` and those that a whole file gives too.
+  case damagedPages([String])
+  /// They could not be asked, for this reason.
+  case notAsked(String)
 }
 
 /// What one look for the database's three files came to.
@@ -41,6 +56,8 @@ extension DatabaseTrouble: CustomStringConvertible {
     case .damaged(let error, .failed(let reason)):
       "\(error). Besides, \(Self.words(ofALookThatFailed: reason))"
     case .notKnown(let reason): Self.words(ofALookThatFailed: reason)
+    case .notAsLeft(let answer):
+      "\(answer). What to do is in https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
     }
   }
 
@@ -53,12 +70,79 @@ extension DatabaseTrouble: CustomStringConvertible {
   }
 }
 
+extension WrongAnswer: CustomStringConvertible {
+  /// One line, with no end and no link.
+  public var description: String {
+    switch self {
+    case .lowerKey(let table, let found, let noted):
+      "the highest key in the table \(table) is \(found), and it was \(noted) before, which nothing of this server takes back: an "
+        + "older copy was written over the database's file while it was open, as `cp` does"
+    case .damagedPages(let lines):
+      "SQLite's check of the database's pages (PRAGMA quick_check) said: \(Self.first(of: lines)). Another file was written over the "
+        + "database's own while it was open, as `cp` does, or its disk gives other bytes than were written"
+    case .notAsked(let reason):
+      "whether the database is still what this server left could not be asked: \(reason)"
+    }
+  }
+
+  /// The check gives up to a hundred lines, and some have a line break in them.
+  private static func first(of lines: [String]) -> String {
+    let most = 3
+    let named = lines.prefix(most).map { $0.split(whereSeparator: \.isNewline).joined(separator: " ") }
+    return named.joined(separator: "; ")
+      + (lines.count > most ? "; and \(lines.count - most) lines more" : "")
+  }
+}
+
+/// The highest key of each table, 0 where it has no row. Each only grows: no row of `notes` or `revisions` is ever deleted, a save
+/// takes the next `seq` for its note and adds one revision, whose key is SQLite's own `rowid`, and each keyring has the next version.
+struct HighestKeys: Equatable, Sendable {
+  private var notes: Int64
+  private var revisions: Int64
+  private var keyring: Int64
+
+  init(in tx: borrowing SQLiteReadTx) throws {
+    notes = try tx.oneValue("SELECT COALESCE(max(seq), 0) FROM notes")
+    revisions = try tx.oneValue("SELECT COALESCE(max(rowid), 0) FROM revisions")
+    keyring = try tx.oneValue("SELECT COALESCE(max(version), 0) FROM keyring")
+  }
+
+  /// The higher of each two: an older file gives lower ones with no error, which are not to stand in the place of those noted.
+  func raised(by other: HighestKeys) -> HighestKeys {
+    var raised = self
+    raised.notes = max(notes, other.notes)
+    raised.revisions = max(revisions, other.revisions)
+    raised.keyring = max(keyring, other.keyring)
+    return raised
+  }
+
+  /// The first table whose key is lower here than in `noted`.
+  func lower(than noted: HighestKeys) -> WrongAnswer? {
+    for (table, found, noted) in [
+      ("notes", notes, noted.notes), ("revisions", revisions, noted.revisions),
+      ("keyring", keyring, noted.keyring),
+    ] where found < noted {
+      return .lowerKey(table: table, found: found, noted: noted)
+    }
+    return nil
+  }
+}
+
+/// The one owner of the highest keys that were read as the store was opened or were confirmed since.
+private actor NotedKeys {
+  /// Nil before the first, as for a database that was refused, which may have no such table.
+  private(set) var highest: HighestKeys?
+
+  func note(_ keys: HighestKeys) { highest = highest?.raised(by: keys) ?? keys }
+}
+
 /// The database that a store serves, and the store's one way to it. Once a file of it was seen lost, or a call has met a damaged
 /// one, no write is confirmed any more until the program's end, whatever a later look finds: what is written then can be lost
 /// without an error.
 struct WatchedDatabase: Sendable {
   private let database: SQLiteDatabase
   private let lossSeen = LossSeen()
+  private let notedKeys = NotedKeys()
 
   /// `database` is this one's to close from here on.
   init(_ database: SQLiteDatabase) {
@@ -82,24 +166,44 @@ struct WatchedDatabase: Sendable {
     }
   }
 
+  /// One snapshot. Once a call has met a damaged file none is begun, and `StoreError.notRead` is thrown: each read can have SQLite let
+  /// go of pages that this process alone still has, and can give older rows with no error. One that waited for its turn as the
+  /// damage was met does not run its `body`. Over a lost file reads go on, as the files that are open are whole.
   func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
-    try await database.read(body)
+    if let damage = database.damageMet {
+      throw StoreError.notRead(.damaged(damage, await lookAtTheFiles()))
+    }
+    return try await database.read { tx in
+      if let damage = database.damageMet {
+        throw StoreError.notRead(.damaged(damage, Self.look { try tx.lostFiles() }))
+      }
+      return try body(tx)
+    }
   }
+
+  /// Notes the highest keys that a read gave as the store was opened. So a server that wrote nothing since compares with these.
+  func note(_ keys: HighestKeys) async { await notedKeys.note(keys) }
 
   /// One transaction, rolled back where `body` throws, and with `StoreError.notWritten` where there is trouble by its end. One that
   /// is called while trouble is known begins none: it would wait for a lock that another program holds, and each write behind it too.
   ///
   /// What is left is a write that waits already, for its turn or for the lock, as the trouble is met: it may still begin its
   /// transaction, and `body` does not run then.
+  ///
+  /// The highest keys are read in the same transaction and noted once it was confirmed, so before this returns.
   func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
     if let trouble = await troubleWhereSomeIsKnown() { throw StoreError.notWritten(trouble) }
     do {
-      return try await database.write { tx in
+      let (value, keys) = try await database.write { tx in
         if isTroubleKnown { try refuseWhereThereIsTrouble(tx) }
         let value = try body(tx)
+        // Where they cannot be read for a damage, the damage is what is told
+        let keys = Result { try HighestKeys(in: tx) }
         try refuseWhereThereIsTrouble(tx)
-        return value
+        return (value, try keys.get())
       }
+      await notedKeys.note(keys)
+      return value
     } catch SQLiteError.busy(let failure) {
       // The lock is not what a person is to look at then
       if let trouble = await troubleWhereSomeIsKnown() { throw StoreError.notWritten(trouble) }
@@ -138,6 +242,11 @@ struct WatchedDatabase: Sendable {
     }
   }
 
+  /// The look inside a transaction, where one that fails is told with what is known already.
+  private static func look(by lostFiles: () throws -> [SQLiteLostFile]) -> LookAtTheFiles {
+    do { return look(thatFound: try lostFiles()) } catch { return .failed("\(error)") }
+  }
+
   private static func look(thatFound files: [SQLiteLostFile]) -> LookAtTheFiles {
     files.isEmpty ? .eachIsAtItsPath : .lost(files)
   }
@@ -162,9 +271,11 @@ struct WatchedDatabase: Sendable {
   /// left is a loss that is over before OneSQLite's look, and that one of these alone has met: a write that is called after this
   /// was, a `trouble()` that is still under way, or nobody.
   ///
+  /// It reads the whole file before (`whatIsNotAsLeft`), which takes as long as the disk needs for that.
+  ///
   /// `failure` is what the run over the database ended in, where it ended in an error.
-  func close(after failure: (any Error)?) async throws(StoreError) {
-    guard let trouble = await closeOrTellWhyNot() else { return }
+  func close(after failure: (any Error)?, log: Logger) async throws(StoreError) {
+    guard let trouble = await closeOrTellWhyNot(log: log) else { return }
     // OneSQLite closes a database that is let go, after another look at the files: where a lost one is back by then, or that look
     // goes through where the last one failed, it can write the log into the file. So the database is held until the process ends.
     // After damage OneSQLite would keep it open by itself, with a line of its own on the standard error, before or behind the
@@ -174,14 +285,17 @@ struct WatchedDatabase: Sendable {
   }
 
   /// Nil where it closed the database, and why it did not where it is open still.
-  private func closeOrTellWhyNot() async -> DatabaseTrouble? {
+  private func closeOrTellWhyNot(log: Logger) async -> DatabaseTrouble? {
     // Returns once every write called before has ended, one whose caller was cancelled too: what it met is known then. In a task of
     // its own, as in `trouble()`, so that no `CancellationError` comes of it. The one error left is `SQLiteError.closed`, where
     // another close is under way or has ended, and `database.close()` waits for that one and gives its answer. So nothing hangs on
     // the result
     _ = await Task { try await database.pagesWritten() }.result
     // OneSQLite is not asked to close then: it looks at the files as they are now, and would close where a lost one is back
-    if let trouble = await troubleWhereSomeIsKnown() { return trouble }
+    // The look comes before the questions, which are not asked where it finds trouble: they read so many pages that a connection
+    // lets go of those which its memory alone has by then
+    if let trouble = await trouble() { return trouble }
+    if let trouble = await whatIsNotAsLeft(log: log) { return trouble }
     switch await database.close() {
     case .closed: return nil
     case .stillOpen(let files): return .lost(files)
@@ -190,6 +304,48 @@ struct WatchedDatabase: Sendable {
     // It says so of a database that has lost a file besides too, and names none
     case .stillOpenAsAFileIsDamaged(let error): return .damaged(error, await lookAtTheFiles())
     }
+  }
+
+  /// Whether the file is still the one that was read and written, which no look and no call may tell where an older copy was
+  /// written over it in its place: the close would write the log into that copy. Nil where it is, by the highest key of each table
+  /// and then by a check of every page: a save after such a copy makes the keys look right.
+  ///
+  /// Not told are a copy that has the same keys and is whole, and pages that the reader which answers has in its memory from before
+  /// the copy. That memory is let go with each write.
+  private func whatIsNotAsLeft(log: Logger) async -> DatabaseTrouble? {
+    let noted = await notedKeys.highest
+    // In a task of its own, as in `trouble()`
+    let asked = await Task {
+      try await database.read { tx -> (wrong: WrongAnswer?, excused: [String]) in
+        if let noted, let lower = try HighestKeys(in: tx).lower(than: noted) { return (lower, []) }
+        let lines: [String] = try tx.values(#"SELECT "quick_check" FROM pragma_quick_check"#)
+        // An `ok` is the one line of a whole file
+        let said = lines.filter { $0 != "ok" }
+        let damaged = said.filter { !Self.isOfARowThatBreaksARule($0) }
+        return (
+          damaged.isEmpty ? nil : .damagedPages(damaged), said.filter(Self.isOfARowThatBreaksARule)
+        )
+      }
+    }.result
+    switch asked {
+    case .success(let answer):
+      for line in answer.excused {
+        log.warning(
+          "close the database: PRAGMA quick_check said: \(line). The row is there and the file is whole, so the database is closed all the same where nothing else is wrong: look at what wrote the row"
+        )
+      }
+      return answer.wrong.map(DatabaseTrouble.notAsLeft)
+    // Another close is under way or has ended, whose answer `database.close()` gives
+    case .failure(SQLiteError.closed): return nil
+    case .failure(let error):
+      guard database.damageMet == nil else { return await trouble() }
+      return .notAsLeft(.notAsked("\(error)"))
+    }
+  }
+
+  /// The one kind of line that OneSQLite's README excuses and this database can have: it has no full-text index.
+  private static func isOfARowThatBreaksARule(_ line: String) -> Bool {
+    line.hasPrefix("CHECK constraint failed in ") || line.hasPrefix("NULL value in ")
   }
 }
 

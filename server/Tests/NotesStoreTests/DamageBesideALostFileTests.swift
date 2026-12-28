@@ -54,7 +54,7 @@ private func whatIsSaid(by watched: WatchedDatabase) async -> (
   let closed: String
   let endsWith: Int32?
   do throws(StoreError) {
-    try await watched.close(after: nil)
+    try await watched.close(after: nil, log: silentLog)
     closed = "nothing, as the database was closed"
     endsWith = nil
   } catch {
@@ -177,7 +177,7 @@ func aCloseThatIsTheFirstToMeetDamageAndALostFileSaysBoth() async throws {
       }
     }
     for await _ in turns {}
-    let closing = Task { try await watched.close(after: nil) }
+    let closing = Task { try await watched.close(after: nil, log: silentLog) }
     var takesCalls = true
     while takesCalls {
       do { try await made.database.read { _ in } } catch SQLiteError.closed { takesCalls = false }

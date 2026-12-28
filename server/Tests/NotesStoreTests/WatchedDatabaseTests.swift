@@ -72,10 +72,10 @@ func whereThereIsTroubleTheEndChangesNothingAtThePathAndSaysItWithTheErrorOfTheR
       do {
         if met == .notToBeSeen {
           try await refusingTheLookForLostFiles(on: database) {
-            try await watched.close(after: Thrown())
+            try await watched.close(after: Thrown(), log: silentLog)
           }
         } else {
-          try await watched.close(after: Thrown())
+          try await watched.close(after: Thrown(), log: silentLog)
         }
         #expect(met == .nothing, "it was closed")
       } catch StoreError.leftOpen(let trouble, let failure) {
@@ -120,7 +120,7 @@ func aCancelledCallerIsToldAtTheCloseWhatIsSo(isLost: Bool) async throws {
     let closing = Task { () -> (any Error)? in
       unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
       do {
-        try await watched.close(after: nil)
+        try await watched.close(after: nil, log: silentLog)
         return nil
       } catch {
         return error
@@ -171,7 +171,7 @@ func aLossThatAWriteMeetsWhileTheCloseWaitsForItLeavesTheDatabaseOpen(isCancelle
     // It runs up to its first wait before the next line does
     let closing = Task.immediate {
       if isCancelled { unsafe withUnsafeCurrentTask { unsafe $0?.cancel() } }
-      try await watched.close(after: nil)
+      try await watched.close(after: nil, log: silentLog)
     }
     let moved = Result { try FileManager.default.moveItem(atPath: path, toPath: away) }
     writeGoesOn.signal()
@@ -242,7 +242,7 @@ private func fileAndLog(in folder: URL) throws -> [String: Data] {
       }
     }
     #expect(await watched.trouble() == nil)
-    try await watched.close(after: nil)
+    try await watched.close(after: nil, log: silentLog)
   }
 }
 

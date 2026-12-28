@@ -88,6 +88,8 @@ public enum StoreError: Error, Equatable {
   case formNotRead(stamp: Int64, path: String)
   /// A write was rolled back, for a trouble that there was by its end, or was not begun, for one that was known as it was called.
   case notWritten(DatabaseTrouble)
+  /// A read was not begun, as a call had met a damaged file.
+  case notRead(DatabaseTrouble)
   /// What a look at a served database found.
   case notToBeEnded(DatabaseTrouble)
   /// A run over the database is over, and the database was not closed. `runEndedIn` is the error of the run itself, where it
@@ -137,6 +139,7 @@ extension StoreError: CustomStringConvertible {
           + "row in it was changed; look at what wrote it"
     case .notWritten(let trouble):
       "\(trouble). Nothing was written. \(Self.endNothing)"
+    case .notRead(let trouble): "\(trouble). Nothing was read. \(Self.endNothing)"
     case .notToBeEnded(let trouble): "\(trouble). \(Self.endNothing)"
     case .leftOpen(let trouble, let failure):
       "\(trouble). This server has ended and did not close its database, so that it changed nothing at the path by its end. "
@@ -207,7 +210,7 @@ private struct NoUTF8: Error, CustomStringConvertible {
 /// to name. One line of `log` says what was opened.
 ///
 /// While `body` runs, the database's files are looked at each second, by one task that has ended before the store is closed.
-/// Where they were lost under it, or it is damaged, it is not closed: this throws `StoreError.leftOpen`, whatever
+/// Where they were lost under it, or it is damaged, or it is not what the store left, it is not closed: this throws `StoreError.leftOpen`, whatever
 /// `body` came to, and the program is to end with `exitStatus(of:)` that.
 nonisolated(nonsending) public func withStore<T: Sendable>(
   path: String, newOneBy command: String, log: Logger, _ body: (Store) async throws -> T
@@ -228,7 +231,7 @@ nonisolated(nonsending) public func withStore<T: Sendable>(
   watch.cancel()
   await watch.value
   let failure: (any Error)? = if case .failure(let error) = ended { error } else { nil }
-  try await store.close(after: failure)
+  try await store.close(after: failure, log: log)
   return try ended.get()
 }
 
@@ -247,10 +250,10 @@ public func makeNewDatabase(at path: String, log: Logger) async throws {
   do {
     try await Store.makeTables(in: new, by: Store.newDatabase)
   } catch {
-    try await database.close(after: error)
+    try await database.close(after: error, log: log)
     throw error
   }
-  try await database.close(after: nil)
+  try await database.close(after: nil, log: log)
   let took = Int((ContinuousClock.now - started) / .milliseconds(1))
   log.info("made a new, empty database at \(path) in \(took)ms")
 }
@@ -298,7 +301,7 @@ public final class Store: Sendable {
   func whatItHolds(path: String, newOneBy command: String) async throws -> (
     livingNotes: Int64, hasAKeyring: Bool
   ) {
-    try await database.read { tx in
+    let (livingNotes, hasAKeyring, keys) = try await database.read { tx in
       let stamp: Int64 = try tx.oneValue("PRAGMA user_version")
       guard stamp == Store.form else {
         guard stamp == 0 else { throw StoreError.formNotRead(stamp: stamp, path: path) }
@@ -307,10 +310,12 @@ public final class Store: Sendable {
           : .schemaWithoutStamp(path: path, madeBy: command)
       }
       return (
-        try tx.oneValue("SELECT count(*) FROM notes WHERE deleted = 0"),
-        try tx.oneValue("SELECT count(*) > 0 FROM keyring")
+        try tx.oneValue("SELECT count(*) FROM notes WHERE deleted = 0") as Int64,
+        try tx.oneValue("SELECT count(*) > 0 FROM keyring") as Bool, try HighestKeys(in: tx)
       )
     }
+    await database.note(keys)
+    return (livingNotes, hasAKeyring)
   }
 
   /// What makes a new database of an empty file: its tables, then its stamp.
@@ -355,8 +360,8 @@ public final class Store: Sendable {
 
   /// Closes the database: returns once its file is closed and its log file gone, and every later call throws. Where it is not to
   /// be closed it throws (`WatchedDatabase.close`).
-  fileprivate func close(after failure: (any Error)?) async throws {
-    try await database.close(after: failure)
+  fileprivate func close(after failure: (any Error)?, log: Logger) async throws {
+    try await database.close(after: failure, log: log)
   }
 
   fileprivate func watchItsFiles(log: Logger) async {

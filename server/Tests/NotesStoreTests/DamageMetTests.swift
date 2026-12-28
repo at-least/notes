@@ -144,7 +144,7 @@ func onceACallHasMetADamagedFileNoWriteIsConfirmedAndTheDatabaseStaysOpen(damage
 
     let left = try files(in: folder)
     do {
-      try await watched.close(after: nil)
+      try await watched.close(after: nil, log: silentLog)
       Issue.record(
         "close(after: nil) closed the database after a call had met \(damage), wanted StoreError.leftOpen"
       )

@@ -24,7 +24,7 @@ extension StoreError {
   fileprivate var isOfARefusedDatabase: Bool {
     switch self {
     case .noDatabase, .nothingInDatabase, .schemaWithoutStamp, .formNotRead, .notWritten,
-      .notToBeEnded, .leftOpen:
+      .notRead, .notToBeEnded, .leftOpen:
       true
     // `notNew` is of the making of a database, and of no start
     case .emptyBlob, .nothingToPutBack, .otherEpoch, .noNextNumber, .notNew: false
