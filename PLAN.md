@@ -39,7 +39,7 @@ These are settled; do not reopen them in code or in questions.
 | A PUT of a body of 4 MiB took the server some 26 ms in a release build, of which 3 ms were the look for bytes that are no ASCII, and 1.3 s in a debug build, nearly all of it that look | measured 2026-12-24 on Linux, Swift 6.4.3 |
 | The server's memory at its peak was 448 MiB as a client walked 93 MiB of notes in one page of at most 500 rows, and 62 MiB with a page's bytes bounded as well | measured 2026-12-24 on Linux, a debug build of Swift 6.4.3 |
 | A save of a 2 KB note took the server 1.30 ms at the median of 4,000 with the look at the database's files in it, and 1.22 ms without, 4,000 of each in turns; `GET /healthz` 0.085 ms with the look and 0.065 ms without | measured 2026-12-26 on a worker, ext4, release builds of Swift 6.4.3, one client on one connection, at a load of 33 to 50 on 24 cores. With the look of each second beside it, and each write refused once there was trouble, two such runs gave 1.07 and 0.85 ms for a save, against 1.01 and 0.82 ms without the two, and 0.12 and 0.14 ms for `GET /healthz` with them and without, at a load of 31 to 45 |
-| OneSQLite looks once more as it lets a database go whose close it refused, and may write the log into the file then: in 5 of 30 where a lost file was back by then, in 26 of 30 where the look of the close alone had failed, in 0 of 30 where a call had met damage | measured 2026-12-27 for OneSQLite 0.29.0 on the mini; so the server holds such a database until its process ends (`WatchedDatabase.close`) |
+| OneSQLite looks once more as it lets a database go whose close it refused, and may write the log into the file then: in 14 of 30 where a lost file was back by then, in 25 of 30 where the look of the close alone had failed, in 0 of 30 where a call had met damage | measured 2026-12-28 for OneSQLite 0.31.2 on the mini; so the server holds such a database until its process ends (`WatchedDatabase.close`) |
 | Emptying the store's log takes 0.13 ms after one write of a 2 KB note, 4 ms with 975 pages in the log | measured 2026-12-22 for OneSQLite 0.16.0 on the mini; no iPhone was measured |
 | The app's longest read of its store, the one of all notes, takes some 7 ms with 1,000 notes of 2 KB and 40 ms with 10,000 | measured 2026-12-27 for OneSQLite 0.29.0 on the mini, a debug build; no iPhone was measured |
 | An app in the iOS simulator may hold 2,560 files open. The app's 402 unit tests, all begun at once with a store each, reached that: a read of the fake server's file failed with "Too many open files" and ended the app with every test in it. A store holds 11 files open | measured 2026-12-24 on an iPhone 17 Pro simulator of the mini, iOS 27.2 |
@@ -691,7 +691,8 @@ store is lost or damaged no later call of that run of the app can, and the line 
 **The store's files lost under the running app**: the app does not look for it. Where the file is deleted, moved or replaced
 while the app runs, a save is confirmed into a file that no path leads to, and is gone as the app ends, but for what the server
 got by a sync (`aSaveIsConfirmedIntoAFileThatNoPathLeadsTo`). Only the calls that would copy the log see it: a clear and a close
-refuse, by one line in the log.
+refuse, by one line in the log. OneSQLite begins the store's log at its first page again only while every file is found, so from
+the loss on it grows with each save, and nothing bounds it until the app ends or the files are at their paths again.
 
 What it cannot reach: a copy of the files made before (a backup, a snapshot of the file system), and the disk's old
 blocks. A file system and an SSD do not overwrite the blocks they are given back, as those of the emptied log.

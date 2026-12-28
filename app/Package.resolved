@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/at-least/one-sqlite.git",
       "state" : {
-        "revision" : "f35ef8db5b4855942fb68a2219ae425163f33b68",
-        "version" : "0.29.0"
+        "revision" : "ccd1bd8cce018f44686eac62d99945a2c840fb16",
+        "version" : "0.31.2"
       }
     }
   ],

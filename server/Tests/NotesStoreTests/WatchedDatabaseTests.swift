@@ -35,8 +35,8 @@ enum MetByTheEnd: CaseIterable {
 }
 
 /// OneSQLite's close refuses what it finds by its own look, and knows of no loss that is over. A database that nobody holds any
-/// more closes itself by another look, on threads of its own: measured 2026-12-27 for OneSQLite 0.29.0, that copied the log into
-/// the file after 5 of 30 closes that were refused for a file which was back by then, and after 26 of 30 whose look had failed.
+/// more closes itself by another look, on threads of its own: measured 2026-12-28 for OneSQLite 0.31.2, that copied the log into
+/// the file after 14 of 30 closes that were refused for a file which was back by then, and after 25 of 30 whose look had failed.
 /// So whether the database is held is what is asked here, beside the files: `watched` is all that holds it.
 @Test(arguments: MetByTheEnd.allCases)
 func whereThereIsTroubleTheEndChangesNothingAtThePathAndSaysItWithTheErrorOfTheRun(

@@ -19,7 +19,7 @@ let package = Package(
     .library(name: "NotesCore", targets: ["NotesLog", "NotesCrypto", "NotesAPI", "NotesSync"])
   ],
   dependencies: [
-    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.29.0")
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.31.2")
   ],
   targets: [
     .target(name: "NotesLog", swiftSettings: library),
