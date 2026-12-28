@@ -1,0 +1,51 @@
+https://github.com/at-least/notes/actions/runs/52272637785
+-- Linux
+server: tests failed after 13s: all it printed: /home/runner/.cache/one-gate/failures/gate-3373_87835b313351c6-5a33b473/notes-2026-12-28-101225-8E9F.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+f unit-tests-wait-by-no-clock the-users-own-in-files-no-mac-test-holds mac-tests-sta
+server: build passed (81s)
+server: test-list-server passed (0s)
+server: tests: its output holds no warning of its tests
+server: tests failed after 13s: all it printed: /home/runner/.cache/one-gate/failures/gate-3373_87835b313351c6-5a33b473/notes-2026-12-28-101225-8E9F.txt
+(1300 of the 1331 lines printed are left out, 0 of them marked as a failure's)
+✔ Test run with 51 tests in 0 suites passed after 2.303 seconds.
+✔ Test run with 2 tests in 0 suites passed after 0.001 seconds.
+↳ the server's run ended with an error, beside the test's own: RunEnded()
+✘ Test anInputThatCannotBeReadStopsAProgramAsItsEndDoes(redirection:) recorded an issue with 1 argument redirection → "<&-" at RunAndStopTests.swift:147:7: Expectation failed: run.status == 0
+↳ 2026-12-28T10:12:16+0000 info notes: [NotesStore] opened the database at /tmp/og-TENclF/notes-server-test-43CE5AEA-78E9-40E8-B827-52F47D8CD942/notes.db: living notes: 0, keyring: none
+  NotesHTTP/Server.swift:671: Fatal error: the listening socket has no port: its address is not known
+↳ run.status == 0 → false
+↳   run.status → -4
+✘ Test anInputThatCannotBeReadStopsAProgramAsItsEndDoes(redirection:) recorded an issue with 1 argument redirection → "<&-" at RunAndStopTests.swift:149:7: Expectation failed: run.output.contains(" stopped after ")
+↳ 2026-12-28T10:12:16+0000 info notes: [NotesStore] opened the database at /tmp/og-TENclF/notes-server-test-43CE5AEA-78E9-40E8-B827-52F47D8CD942/notes.db: living notes: 0, keyring: none
+  NotesHTTP/Server.swift:671: Fatal error: the listening socket has no port: its address is not known
+↳ run.output.contains(" stopped after ") → false
+↳   run.output → "2026-12-28T10:12:16+0000 info notes: [NotesStore] opened the database at /tmp/og-TENclF/notes-server-test-43CE5AEA-78E9-40E8-B827-52F47D8CD942/notes.db: living notes: 0, keyring: none
+    NotesHTTP/Server.swift:671: Fatal error: the listening socket has no port: its address is not known
+✘ Test anInputThatCannotBeReadStopsAProgramAsItsEndDoes(redirection:) recorded an issue with 1 argument redirection → "<&-" at RunAndStopTests.swift:150:7: Expectation failed: !hasAWriteAheadLog(path)
+↳ the program ended and left its database open
+↳ !hasAWriteAheadLog(path) → true
+↳   hasAWriteAheadLog(path) → false
+↳     path → ()
+✘ Test anInputThatCannotBeReadStopsAProgramAsItsEndDoes(redirection:) with 2 test cases failed after 6.910 seconds with 3 issues.
+↳ /// A closed input's number is taken by the first file the program opens, so what is read there is no input either.
+✘ Suite ServerAcceptance failed after 9.398 seconds with 4 issues (including 1 known issue).
+↳ /// Holds every test of this target but those of `DeployedProgramTests`, which the gate names as a suite of its own and which
+↳ /// has the same limit. A test here waits for a server, a program, an answer or a line for as long as that takes: one whose
+↳ /// wait has no end is cancelled at the limit, and so fails by its name and ends.
+↳ ///
+↳ /// The tests run side by side, so each one's time is nearly that of them all: 16 seconds on a machine with four programs
+↳ /// ready to run for each core (2026-12-25).
+✘ Test run with 128 tests in 2 suites failed after 9.399 seconds with 4 issues (including 1 known issue).
+Note: Some test targets reported failures:
+  - AcceptanceTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, AcceptanceTests 128, DeploymentTests 2, NotesStoreTests 51
+server: release passed (84s)
+server: release-tests: its output holds no warning of its tests
+server: release-tests: 7 tests ran, as swift test list lists them
+server: release-tests passed (3s)
+app: not run here, as it is left to macOS
+gate: failed at server/tests
+gate: its times are noted on 40a039eb1216, refs/notes/gate-times/linux: one-gate times compares them
