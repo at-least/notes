@@ -68,7 +68,8 @@ private func anOlderCopyWrittenOverTheFileOfAnOpenStoreLeavesItOpenAndTheFilesAs
       #expect(found == 2)
       #expect(noted == 20)
     case (.aSave, .leftOpen(.notAsLeft(.damagedPages(let lines)), nil)?):
-      #expect(!lines.isEmpty && !lines.contains("ok"), "\(lines)")
+      #expect(!lines.isEmpty)
+      #expect(!lines.contains("ok"), "\(lines)")
     default:
       Issue.record(
         "the end of a store over an older copy, with \(after) after it, was \(ended.map { "\($0)" } ?? "a close"), wanted StoreError.leftOpen with .notAsLeft, of \(after == .nothing ? "a lower key" : "damaged pages")"
