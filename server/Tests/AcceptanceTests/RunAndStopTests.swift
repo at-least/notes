@@ -12,6 +12,29 @@ private func hasAWriteAheadLog(_ path: String) -> Bool {
   FileManager.default.fileExists(atPath: path + "-wal")
 }
 
+/// Runs what is given to it one piece after the other, in the order it was given.
+private final class OneAtATime: TaskExecutor {
+  private let queue = DispatchQueue(label: "notes.tests.one-at-a-time")
+
+  func enqueue(_ job: consuming ExecutorJob) {
+    let job = UnownedJob(job)
+    // A job is run once, and the executor outlives the run of it
+    queue.async { unsafe job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+  }
+}
+
+/// A task of `wait`, cancelled once it waits: the cancel stands behind it on one executor, so it runs only after the task has
+/// given that up, which `wait` is to do first where it waits.
+private func cancelledOnceItWaits<T: Sendable>(_ wait: @escaping @Sendable () async throws -> T)
+  async
+  -> Task<T, any Error>
+{
+  let executor = OneAtATime()
+  let task = Task(executorPreference: executor) { try await wait() }
+  await withTaskExecutorPreference(executor) { task.cancel() }
+  return task
+}
+
 extension ServerAcceptance {
   /// A program that is told to stop while it starts asks for the stop before its run began. Where that stop is lost, the run
   /// has no end, and the test ends at its limit.
@@ -259,8 +282,7 @@ extension ServerAcceptance {
       let connection = try RawConnection(
         host: "127.0.0.1", port: try #require(served.client.baseURL.port))
       defer { connection.end() }
-      let read = Task { try await connection.readSomeOrTheClose() }
-      read.cancel()
+      let read = await cancelledOnceItWaits { try await connection.readSomeOrTheClose() }
       await #expect(throws: CancellationError.self) { try await theEnd(of: read) }
     }
   }
@@ -271,9 +293,13 @@ extension ServerAcceptance {
     let (nothing, end) = AsyncStream.makeStream(of: Void.self)
     defer { end.finish() }
     let goesOn = Task<Void, any Error> { for await _ in nothing {} }
-    let wait = Task { try await theEnd(of: goesOn) }
-    wait.cancel()
-    await #expect(throws: CancellationError.self) { try await theEnd(of: wait) }
+    let wait = await cancelledOnceItWaits { try await theEnd(of: goesOn) }
+    // Where the wait goes on all the same, the test's limit ends what it waits for, so that this fails and does not hang
+    await withTaskCancellationHandler {
+      _ = await #expect(throws: CancellationError.self) { try await theEnd(of: wait) }
+    } onCancel: {
+      end.finish()
+    }
   }
 
   /// Of this suite's own harness: the server owes an answer to a request that never comes whole, and its stop would wait ten minutes for it.
