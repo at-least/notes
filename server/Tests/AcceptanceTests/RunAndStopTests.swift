@@ -5,6 +5,7 @@ import NIOPosix
 import NotesHTTP
 import NotesStore
 import ServerTestSupport
+import Subprocess
 import Testing
 import UnixSignals
 
@@ -183,6 +184,70 @@ extension ServerAcceptance {
       let said = "\(try #require(error))"
       #expect(said.contains("finished"), "\(said)")
     }
+  }
+
+  /// Of this suite's own harness: nobody takes an order that is given once the program has ended.
+  @Test func aWriteToAProgramThatHasEndedSaysHowItEnded() async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("rehearsal.db").path
+      try await ServerProgram.run("notes-rehearsal", [path, "127.0.0.1"]) {
+        program async throws in
+        #expect(try await program.stop().status == 0)
+        let error = await #expect(throws: DidNot.self) { try await program.write([0]) }
+        let said = error.map { "\($0)" } ?? ""
+        #expect(said.contains("ended with 0 before its input was written, and logged: "), "\(said)")
+        #expect(said.contains(" stopped after "), "the program's log: \(said)")
+      }
+    }
+  }
+
+  /// Of this suite's own harness. The rehearsal's program without `--until-input-ends` reads none of its input, so the first write
+  /// waits once the pipe is full, and the second is not taken: the signal ends the program under both.
+  @Test func aWriteThatWaitsAsTheProgramEndsSaysHowItEnded() async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("rehearsal.db").path
+      let (processes, process) = AsyncStream.makeStream(of: Int32.self)
+      try await ServerProgram.run(
+        "notes-rehearsal", [path, "127.0.0.1"], started: { process.yield($0) }
+      ) { program async throws in
+        let started = try #require(await processes.first { _ in true })
+        // Each runs up to its wait before the next line does
+        let writes = [1 << 20, 1].map { bytes in
+          Task.immediate { try await program.write([UInt8](repeating: 0, count: bytes)) }
+        }
+        #expect(kill(started, SIGTERM) == 0)
+        for write in writes {
+          let error = await #expect(throws: DidNot.self) { try await theEnd(of: write) }
+          let said = error.map { "\($0)" } ?? ""
+          #expect(
+            said.contains("ended with 0 before its input was written, and logged: "), "\(said)")
+        }
+      }
+    }
+  }
+
+  /// Of this suite's own harness: the two ways in which a write meets the end of the program, each made to come alone.
+  @Test(arguments: [
+    // Its input has no reader any more, and it goes on, so nothing but the pipe says it
+    "exec <&-; echo ready; exec sleep 60",
+    // What it started holds its input open and reads none of it, so nothing but its end says it. The shell gives what it starts
+    // in the background an empty input, so it is held by a third descriptor
+    "exec 3<&0; sleep 60 >&- & echo ready",
+  ])
+  func anInputThatNobodyReadsTakesNotAll(_ script: String) async throws {
+    _ = aPipeNobodyReadsIsAnError
+    let ended = try await Subprocess.run(
+      .name("sh"), arguments: ["-c", script], platformOptions: endedWhenCancelled,
+      input: .inputWriter, output: .sequence, error: .discarded
+    ) { execution in
+      var said = execution.standardOutput.makeAsyncIterator()
+      _ = try await said.next()
+      let tookAll = try await execution.standardInputWriter.takesAll(
+        of: [UInt8](repeating: 0, count: 1 << 20))
+      try execution.send(signal: .kill, toProcessGroup: true)
+      return tookAll
+    }
+    #expect(!ended.closureResult, "all was written, and nobody read it")
   }
 
   /// Of this suite's own harness. It starts nothing: on the day the refusal is gone, a start would be the deployed server's.

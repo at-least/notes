@@ -77,10 +77,12 @@ struct ServerProgram: Sendable {
     start.orders.yield(.endInput)
   }
 
-  /// Writes `bytes`, `times` over, on the program's standard input, and returns once all are written.
+  /// Writes `bytes`, `times` over, on the program's standard input, and returns once all are written. Where the program has ended
+  /// before that, or ends in the middle of it, this throws how it ended.
   func write(_ bytes: [UInt8], times: Int = 1) async throws {
     let (written, done) = AsyncStream.makeStream(of: Void.self)
     start.orders.yield(.write(bytes, times: times, done: done))
+    start.finishOnceItHasEnded(done)
     for await _ in written { return }
     let ended = try await start.ended()
     throw DidNot(
@@ -109,11 +111,34 @@ func ownLineOfListening(in log: String) -> Substring? {
     .first { !$0.contains("[HummingbirdCore]") }
 }
 
+/// Has a write into a pipe that nobody reads any more be refused with EPIPE for good, once this is asked for: the system's own
+/// way is SIGPIPE, which ends the whole process of the tests, and Subprocess leaves that as it is. What the tests start is not
+/// changed by it, as Subprocess gives each program the system's own way back for every signal.
+let aPipeNobodyReadsIsAnError: Void = { _ = signal(SIGPIPE, SIG_IGN) }()
+
+extension StandardInputWriter {
+  /// Writes `bytes`, `times` over, and says whether the program's input took them all. It does not where the program ends first,
+  /// which comes in two ways. It throws where the input was ended before, a mistake of the test.
+  func takesAll(of bytes: [UInt8], times: Int = 1) async throws -> Bool {
+    do {
+      for _ in 0..<times {
+        // Fewer are written, with no error, once Subprocess knows of the end
+        guard try await write(bytes) == bytes.count else { return false }
+      }
+      return true
+    } catch let error where error.underlyingError != nil {
+      // The system's refusal: the pipe lost its reader before Subprocess knew of the end. Which error it is can be asked only with
+      // swift-system imported
+      return false
+    }
+  }
+}
+
 /// A program that was started, its log as it comes and its end.
 private struct Start: Sendable {
   enum Order {
     case sendSIGTERM, endInput
-    /// `done` yields once all is written, and is finished without that where it cannot be.
+    /// `done` yields once all is written, and is finished without that where the program took less or has ended.
     case write([UInt8], times: Int, done: AsyncStream<Void>.Continuation)
   }
 
@@ -137,6 +162,7 @@ private struct Start: Sendable {
   /// Foundation's Process is no way to start it: with some 1,350 files open, as the tests side by side have, that of Swift
   /// 6.4.3 reads past the end of its list of them, and now and then the whole test process crashes.
   init(_ name: String, _ words: [String]) throws {
+    _ = aPipeNobodyReadsIsAnError
     self.name = name
     let program = try builtProgram(named: name, toStartWith: words).path
     let (orders, order) = AsyncStream.makeStream(of: Order.self)
@@ -162,8 +188,9 @@ private struct Start: Sendable {
                 case .endInput: try await execution.standardInputWriter.finish()
                 case .write(let bytes, let times, let done):
                   defer { done.finish() }
-                  for _ in 0..<times { _ = try await execution.standardInputWriter.write(bytes) }
-                  done.yield()
+                  if try await execution.standardInputWriter.takesAll(of: bytes, times: times) {
+                    done.yield()
+                  }
                 }
               }
             } catch {
@@ -183,6 +210,14 @@ private struct Start: Sendable {
         }
       }
       return Ended(status: ended.terminationStatus.number, log: ended.closureResult)
+    }
+  }
+
+  /// Finishes `done` once the program has ended, as nobody takes an order then: a stream that is only let go of does not end.
+  func finishOnceItHasEnded(_ done: AsyncStream<Void>.Continuation) {
+    Task {
+      _ = await running.result
+      done.finish()
     }
   }
 
