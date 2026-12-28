@@ -30,9 +30,7 @@ private struct Case: CustomTestStringConvertible {
   /// Every case of `lists` of the file at the repository's root. `put` is kept as the file has it, as a body that is to
   /// be refused decodes as nothing.
   static func all(of lists: [String]) throws -> [Case] {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let file = try Data(contentsOf: root.appendingPathComponent("note-put-cases.json"))
+    let file = try Data(contentsOf: repository.appendingPathComponent("note-put-cases.json"))
     let table = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
     let cases = try lists.flatMap { list in
       let cases = try #require(table[list] as? [[String: Any]], "note-put-cases.json: no \(list)")

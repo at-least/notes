@@ -12,6 +12,29 @@ private func hasAWriteAheadLog(_ path: String) -> Bool {
   FileManager.default.fileExists(atPath: path + "-wal")
 }
 
+/// Runs what is given to it one piece after the other, in the order it was given.
+private final class OneAtATime: TaskExecutor {
+  private let queue = DispatchQueue(label: "notes.tests.one-at-a-time")
+
+  func enqueue(_ job: consuming ExecutorJob) {
+    let job = UnownedJob(job)
+    // A job is run once, and the executor outlives the run of it
+    queue.async { unsafe job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+  }
+}
+
+/// A task of `wait`, cancelled once it waits: the cancel stands behind it on one executor, so it runs only after the task has
+/// given that up, which `wait` is to do first where it waits.
+private func cancelledOnceItWaits<T: Sendable>(_ wait: @escaping @Sendable () async throws -> T)
+  async
+  -> Task<T, any Error>
+{
+  let executor = OneAtATime()
+  let task = Task(executorPreference: executor) { try await wait() }
+  await withTaskExecutorPreference(executor) { task.cancel() }
+  return task
+}
+
 extension ServerAcceptance {
   /// A program that is told to stop while it starts asks for the stop before its run began. Where that stop is lost, the run
   /// has no end, and the test ends at its limit.
@@ -108,6 +131,57 @@ extension ServerAcceptance {
         #expect(try await program.endInput().status == 0)
         #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
       }
+    }
+  }
+
+  /// A closed input's number is taken by the first file the program opens, so what is read there is no input either.
+  @Test(arguments: ["<&-", "< /"])
+  func anInputThatCannotBeReadStopsAProgramAsItsEndDoes(redirection: String) async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("notes.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      let program = try builtProgram(named: "notes", toStartWith: ["--trial", path])
+      let run = try await ended([
+        "sh", "-c", #"exec "$0" --trial "$1" "# + redirection, program.path, path,
+      ])
+      #expect(run.status == 0, "\(run.output)")
+      #expect(run.output.contains(" the standard input could not be read: "), "\(run.output)")
+      #expect(run.output.contains(" stopped after "), "\(run.output)")
+      #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
+    }
+  }
+
+  #if os(Linux)
+    @Test func aProgramThatEndsWithItsInputKeepsNoneOfWhatComesOnIt() async throws {
+      try await withTemporaryFolder { folder in
+        let path = folder.appendingPathComponent("notes.db").path
+        try await makeNewDatabase(at: path, log: silentLog)
+        try await ServerProgram.run(database: path) { program async throws in
+          #expect(try await program.client.send("GET", "/healthz").status == 200)
+          let before = try program.peakMemory()
+          try await program.write([UInt8](repeating: 0, count: 1 << 20), times: 256)
+          let grown = try program.peakMemory() - before
+          #expect(grown < 32 << 20, "256 MiB on its input, and its peak grew by \(grown) bytes")
+          #expect(try await program.endInput().status == 0)
+        }
+      }
+    }
+  #endif
+
+  /// Of this suite's own harness: the rehearsal's program without `--until-input-ends` serves on once its input is closed,
+  /// so only the error of the write after that can end this.
+  @Test func anErrorOfAnOrderToAProgramReachesItsTest() async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("rehearsal.db").path
+      let error = await #expect(throws: (any Error).self) {
+        try await ServerProgram.run("notes-rehearsal", [path, "127.0.0.1"]) {
+          program async throws in
+          program.closeInput()
+          try await program.write([0])
+        }
+      }
+      let said = "\(try #require(error))"
+      #expect(said.contains("finished"), "\(said)")
     }
   }
 
@@ -208,8 +282,7 @@ extension ServerAcceptance {
       let connection = try RawConnection(
         host: "127.0.0.1", port: try #require(served.client.baseURL.port))
       defer { connection.end() }
-      let read = Task { try await connection.readSomeOrTheClose() }
-      read.cancel()
+      let read = await cancelledOnceItWaits { try await connection.readSomeOrTheClose() }
       await #expect(throws: CancellationError.self) { try await theEnd(of: read) }
     }
   }
@@ -220,9 +293,13 @@ extension ServerAcceptance {
     let (nothing, end) = AsyncStream.makeStream(of: Void.self)
     defer { end.finish() }
     let goesOn = Task<Void, any Error> { for await _ in nothing {} }
-    let wait = Task { try await theEnd(of: goesOn) }
-    wait.cancel()
-    await #expect(throws: CancellationError.self) { try await theEnd(of: wait) }
+    let wait = await cancelledOnceItWaits { try await theEnd(of: goesOn) }
+    // Where the wait goes on all the same, the test's limit ends what it waits for, so that this fails and does not hang
+    await withTaskCancellationHandler {
+      _ = await #expect(throws: CancellationError.self) { try await theEnd(of: wait) }
+    } onCancel: {
+      end.finish()
+    }
   }
 
   /// Of this suite's own harness: the server owes an answer to a request that never comes whole, and its stop would wait ten minutes for it.
