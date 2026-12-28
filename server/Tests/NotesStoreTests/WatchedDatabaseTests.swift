@@ -226,13 +226,17 @@ private func fileAndLog(in folder: URL) throws -> [String: Data] {
     let watched = WatchedDatabase(database)
     #expect(await watched.trouble() == nil)
     try await refusingTheLookForLostFiles(on: database) {
-      guard case .notKnown? = await watched.trouble() else {
-        Issue.record("a look that failed was taken for one that found all well")
+      let found = await watched.trouble()
+      guard case .notKnown? = found else {
+        Issue.record(
+          "trouble() gave \(String(describing: found)) for a look that failed, wanted .notKnown")
         return
       }
       do {
         try await watched.write { _ in }
-        Issue.record("a write was confirmed that could not look")
+        Issue.record(
+          "write(_:) was confirmed though its look for lost files failed, wanted that look's SQLiteError"
+        )
       } catch SQLiteError.failed(let failure) {
         #expect(failure.step == .lostFiles)
       }

@@ -121,7 +121,8 @@ func onceACallHasMetADamagedFileNoWriteIsConfirmedAndTheDatabaseStaysOpen(damage
 
     let refusal = await codeOfTheRefusal {
       try await watched.write { _ in
-        _ = Issue.record("the body of a write ran")
+        _ = Issue.record(
+          "write(_:) ran its body after a call had met \(damage), wanted it refused before")
       }
     }
     #expect(refusal == damage.rawValue)
@@ -144,7 +145,9 @@ func onceACallHasMetADamagedFileNoWriteIsConfirmedAndTheDatabaseStaysOpen(damage
     let left = try files(in: folder)
     do {
       try await watched.close(after: nil)
-      Issue.record("it was closed")
+      Issue.record(
+        "close(after: nil) closed the database after a call had met \(damage), wanted StoreError.leftOpen"
+      )
     } catch StoreError.leftOpen(let trouble, let failure) {
       #expect(code(ofDamageIn: trouble) == damage.rawValue)
       #expect(exitStatus(of: StoreError.leftOpen(trouble, runEndedIn: failure)) == 90)
@@ -170,7 +173,9 @@ func aWriteThatWaitsBehindTheOneThatMetTheDamageIsRefused(theErrorIsCaught: Bool
         called.wait()
         do {
           try takeTheNoteOutOfTheIndex(tx)
-          Issue.record("the first write met nothing")
+          Issue.record(
+            "the first write took the note out of the damaged index with no error, wanted SQLite failed (779)"
+          )
         } catch {
           #expect(made.database.damageMet != nil)
           if !theErrorIsCaught { throw error }
@@ -181,7 +186,9 @@ func aWriteThatWaitsBehindTheOneThatMetTheDamageIsRefused(theErrorIsCaught: Bool
     // It runs up to where the call waits for its turn before the next line does
     let second = Task.immediate {
       try await watched.write { _ in
-        _ = Issue.record("the body of the second write ran")
+        _ = Issue.record(
+          "the second write(_:) ran its body after the first had met damage, wanted it refused before"
+        )
       }
     }
     called.signal()

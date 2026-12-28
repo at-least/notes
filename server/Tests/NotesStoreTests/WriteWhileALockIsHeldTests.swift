@@ -86,11 +86,15 @@ func aWriteCalledOnceTroubleIsKnownIsRefusedWithoutAWaitForTheLock(met: MetUnder
       #expect(met.isSaid(by: found), "\(String(describing: found))")
       let called = ContinuousClock.now
       let error = await errorOf {
-        try await watched.write { _ in _ = Issue.record("the body of the write ran") }
+        try await watched.write { _ in
+          _ = Issue.record("write(_:) ran its body once \(met) was known, wanted it refused before")
+        }
       }
       let took = ContinuousClock.now - called
       guard case .notWritten(let trouble)? = error as? StoreError else {
-        Issue.record("it ended in \(String(describing: error)) after \(took)")
+        Issue.record(
+          "write(_:), called once \(met) was known, ended in \(String(describing: error)) after \(took), wanted StoreError.notWritten"
+        )
         return
       }
       #expect(met.isSaid(by: trouble), "\(trouble)")
@@ -110,7 +114,11 @@ func aWriteThatWaitsForTheLockAsTheTroubleIsMetEndsInTheTrouble(met: MetUnderThe
     try await whileAnotherHoldsTheWriteLock(ofDatabaseAt: path) {
       let called = ContinuousClock.now
       let write = try await callWaitingForALock {
-        try await watched.write { _ in _ = Issue.record("the body of the write ran") }
+        try await watched.write { _ in
+          _ = Issue.record(
+            "write(_:) ran its body while another connection held the write lock, wanted it to wait"
+          )
+        }
       }
       let found = try await met.happens(to: made, in: folder, foundBy: watched)
       #expect(met.isSaid(by: found), "\(String(describing: found))")
@@ -123,7 +131,10 @@ func aWriteThatWaitsForTheLockAsTheTroubleIsMetEndsInTheTrouble(met: MetUnderThe
       switch error {
       case SQLiteError.busy?: #expect(met == .nothing, "a lock is named in place of the trouble")
       case StoreError.notWritten(let trouble)?: #expect(met.isSaid(by: trouble), "\(trouble)")
-      default: Issue.record("it ended in \(String(describing: error))")
+      default:
+        Issue.record(
+          "write(_:), waiting for the lock as \(met) was met, ended in \(String(describing: error)), wanted SQLiteError.busy or StoreError.notWritten"
+        )
       }
     }
     await made.database.closeGivingUpLostFiles()
@@ -137,7 +148,11 @@ func aWriteThatWaitsForTheLockAsTheTroubleIsMetEndsInTheTrouble(met: MetUnderThe
     let path = folder.appendingPathComponent("notes.db").path
     try await whileAnotherHoldsTheWriteLock(ofDatabaseAt: path) {
       let write = try await callWaitingForALock {
-        try await watched.write { _ in _ = Issue.record("the body of the write ran") }
+        try await watched.write { _ in
+          _ = Issue.record(
+            "write(_:) ran its body while another connection held the write lock, wanted it to wait until it was cancelled"
+          )
+        }
       }
       let met = MetUnderTheLock.lostFile
       let found = try await met.happens(to: made, in: folder, foundBy: watched)
