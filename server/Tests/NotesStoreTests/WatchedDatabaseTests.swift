@@ -77,7 +77,9 @@ func whereThereIsTroubleTheEndChangesNothingAtThePathAndSaysItWithTheErrorOfTheR
         } else {
           try await watched.close(after: Thrown(), log: silentLog)
         }
-        #expect(met == .nothing, "it was closed")
+        #expect(
+          met == .nothing,
+          "close(after:) closed the database after \(met), wanted StoreError.leftOpen")
       } catch StoreError.leftOpen(let trouble, let failure) {
         #expect(met.isSaid(by: trouble), "\(trouble)")
         #expect(failure == "Thrown()")
@@ -128,11 +130,13 @@ func aCancelledCallerIsToldAtTheCloseWhatIsSo(isLost: Bool) async throws {
     }
     let ended = await closing.value
     guard isLost else {
-      #expect(ended == nil)
+      #expect(ended == nil, "close(after: nil) of a sound database, wanted no error")
       return
     }
     guard case .leftOpen(.lost(let files), runEndedIn: nil)? = ended as? StoreError else {
-      Issue.record("it ended in \(String(describing: ended))")
+      Issue.record(
+        "close(after: nil), called by a cancelled task after the file was removed, ended in \(ended.map { "\($0)" } ?? "a close"), wanted StoreError.leftOpen with .lost"
+      )
       return
     }
     #expect(files.map(\.loss) == [.missing])
@@ -263,7 +267,11 @@ func fileAndLog(in folder: URL) throws -> [String: Data] {
         case 6: try FileManager.default.moveItem(atPath: away, toPath: path)
         default: break
         }
-      } catch { Issue.record(error, "at look \(looks)") }
+      } catch {
+        Issue.record(
+          error,
+          "the move of the file at look \(looks) of watch(log:look:) threw this, wanted no error")
+      }
       if looks == 9 { throw CancellationError() }
     }
     let said = lines.take()
@@ -303,7 +311,9 @@ func fileAndLog(in folder: URL) throws -> [String: Data] {
     #expect(met != nil)
     do {
       try await written
-      Issue.record("it was confirmed")
+      Issue.record(
+        "write(_:), called before another file was at the path, was confirmed after it, wanted StoreError.notWritten(.wasLost)"
+      )
     } catch StoreError.notWritten(.wasLost(let files)) {
       #expect(files.map(\.loss) == [.replaced])
     }

@@ -17,9 +17,12 @@ func aStoreIsClosedOnceWhatItWasOpenedForReturnsOrThrows(throwing: Bool) async t
         #expect(FileManager.default.fileExists(atPath: path + "-wal"))
         if throwing { throw Thrown() }
       }
-      #expect(!throwing, "what was thrown was lost")
+      #expect(
+        !throwing, "withStore returned where its body threw Thrown(), wanted that error thrown")
     } catch is Thrown {}
-    #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "the store was left open")
+    #expect(
+      !FileManager.default.fileExists(atPath: path + "-wal"),
+      "the log is there after withStore ended, wanted the store closed and its log gone")
   }
 }
 
@@ -46,7 +49,9 @@ func aStoreWhoseFileWasLostIsNotClosedOnceWhatItWasOpenedForReturnsOrThrows(thro
       }
     }
     guard case .leftOpen(.lost(let files), let failure)? = error else {
-      Issue.record("it ended in \(String(describing: error))")
+      Issue.record(
+        "withStore, whose file was replaced by a copy in its body, ended in \(error.map { "\($0)" } ?? "no StoreError"), wanted StoreError.leftOpen with .lost and the run's own error"
+      )
       return
     }
     #expect(files.map(\.loss) == [.replaced])
@@ -86,11 +91,14 @@ func aFileThatWasReplacedAndPutBackBetweenTwoSavesIsNoticed() async throws {
         let epoch = Epoch.make()
         let saved = try? await store.putKeyring(
           base: 0, blob: Data("k".utf8), actedOn: epoch, epoch: epoch)
-        #expect(saved == nil)
+        #expect(
+          saved == nil, "putKeyring after a file was replaced and put back, wanted it refused")
       }
     }
     guard case .leftOpen(.wasLost(let files), runEndedIn: nil)? = error else {
-      Issue.record("it ended in \(String(describing: error))")
+      Issue.record(
+        "withStore, whose file was replaced and put back in its body, ended in \(error.map { "\($0)" } ?? "no StoreError"), wanted StoreError.leftOpen with .wasLost and no error of the run"
+      )
       return
     }
     #expect(files.map(\.loss) == [.replaced])

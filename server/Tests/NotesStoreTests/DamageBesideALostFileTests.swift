@@ -87,7 +87,12 @@ func damageMetWhileAFileIsLostIsSaidFirstAndTheLostFileBesides(theDamageIsMetFir
           try await aReadMeetsTheCutLog(in: folder, of: watched)
         default: break
         }
-      } catch { Issue.record(error, "at look \(looks)") }
+      } catch {
+        Issue.record(
+          error,
+          "the damage or the move of the file at look \(looks) of watch(log:look:) threw this, wanted no error"
+        )
+      }
       if looks == 6 { throw CancellationError() }
     }
     var said = lines.take()

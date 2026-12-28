@@ -299,7 +299,12 @@ func aWriteThatWaitsBehindTheOneThatMetTheDamageIsRefused(theErrorIsCaught: Bool
         case 6: try await made.isDamagedForACallThatTellsNobody(.logCut, of: watched)
         default: break
         }
-      } catch { Issue.record(error, "at look \(looks)") }
+      } catch {
+        Issue.record(
+          error,
+          "the damage or the move of the file at look \(looks) of watch(log:look:) threw this, wanted no error"
+        )
+      }
       if looks == 8 { throw CancellationError() }
     }
     let said = lines.take()

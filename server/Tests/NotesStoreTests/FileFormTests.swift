@@ -151,7 +151,10 @@ func aStartThatOneSQLiteRefusesForAnotherReasonSaysItInItsWordsAlone(what: Strin
       #expect(what == "another file")
       #expect(failure.isNotADatabase, "\(failure)")
     case .noFile(_, log: nil): #expect(what == "a path through a file")
-    default: Issue.record("\(refusal)")
+    default:
+      Issue.record(
+        "withStore over \(what) was refused by \(refusal), wanted .logWithoutDatabase, .cannotOpen or .noFile with no log"
+      )
     }
     #expect(!"\(refusal)".contains("\n"), "\(refusal)")
     for (name, bytes) in before { #expect(try files(in: folder)[name] == bytes, "\(name)") }
@@ -178,7 +181,9 @@ func aStartThatLosesAFileBesideTheDatabaseSaysWhatBecameOfItAndTheNextFindsTheSa
       await #expect(throws: SQLiteError.self) { try await withStore(at: left) { _ in } }
     }
     guard case .cannotOpen(_, _, let failure)? = refusal else {
-      Issue.record("refused by \(String(describing: refusal))")
+      Issue.record(
+        "withStore, whose \(lost) was lost during the open, was refused by \(refusal.map { "\($0)" } ?? "no SQLiteError"), wanted SQLiteError.cannotOpen"
+      )
       return
     }
     #expect(exitStatus(of: SQLiteError.cannotOpen(path: left, log: nil, failure)) == 90)

@@ -134,7 +134,8 @@ extension ServerAcceptance {
           #expect(try await everyRow(of: s) == before, "\(test.name): a refused put wrote")
         default:
           Issue.record(
-            "\(test.name): the answer \(test.answer.status) is none of 200, 409, 400 and 412")
+            "\(test.name): the case wants the answer \(test.answer.status), and this test knows 200, 409, 400 and 412 alone: say here what holds after that one"
+          )
         }
       }
     }

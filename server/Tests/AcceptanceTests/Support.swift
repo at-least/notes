@@ -66,9 +66,9 @@ struct Served: Sendable {
     self.running = running
   }
 
-  /// The lines the server and its framework logged since this was last asked. The first time, the start's own are among
+  /// The lines the server and its framework logged since this was last asked, which no later call gives again. The first time, the start's own are among
   /// them: a test that reads a request's lines takes those before it sends it.
-  func loggedLines() -> [String] {
+  func takeLoggedLines() -> [String] {
     lines.take()
   }
 
@@ -97,7 +97,9 @@ struct Served: Sendable {
     do {
       try await stop()
     } catch {
-      Issue.record("the server's run ended with an error, beside the test's own: \(error)")
+      Issue.record(
+        "stop() of the server, after the test threw an error of its own, ended in \(error), wanted its run to end with none"
+      )
     }
   }
 }
@@ -573,7 +575,9 @@ func withOneEventLoop(_ test: (any EventLoopGroup) async throws -> Void) async t
     do {
       try await loop.shutdownGracefully()
     } catch let ending {
-      Issue.record("the event loop did not end, beside the test's own error: \(ending)")
+      Issue.record(
+        "shutdownGracefully() of the event loop, after the test threw an error of its own, ended in \(ending), wanted no error"
+      )
     }
     throw error
   }

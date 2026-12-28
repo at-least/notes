@@ -25,7 +25,7 @@ private func lines(of served: Served, once isThere: ([String]) -> Bool) async th
   var lines: [String] = []
   while !isThere(lines) {
     try await Task.sleep(for: .milliseconds(5))
-    lines += served.loggedLines()
+    lines += served.takeLoggedLines()
   }
   return lines
 }
@@ -76,7 +76,7 @@ extension ServerAcceptance {
           took < ConnectionBounds.served.longestStop, "the stop took the deployed server's bound")
         sending?.cancel()
         if let sending { _ = try? await theEnd(of: sending) }
-        let logged = s.loggedLines()
+        let logged = s.takeLoggedLines()
         #expect(
           logged.last
             == "the run was cancelled with requests unanswered, as a stop does after 1.0 seconds: their connections were closed",
@@ -100,7 +100,7 @@ extension ServerAcceptance {
       defer { for client in clients { client.end() } }
       let body = try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x"))
       try await withTheWriterHeld(of: s) { endTheHold in
-        _ = s.loggedLines()
+        _ = s.takeLoggedLines()
         for (client, id) in zip(clients, [noteA, noteB]) {
           let head =
             "PUT /v1/notes/\(id) HTTP/1.1\r\nHost: localhost\r\nContent-Length: \(body.count)\r\n\r\n"
@@ -109,7 +109,7 @@ extension ServerAcceptance {
         try await puts.wait(for: 2)
         await s.listening.stop()
         try await theEnd(of: s.running)
-        let logged = s.loggedLines()
+        let logged = s.takeLoggedLines()
         #expect(logged.count == 5, "\(logged)")
         #expect(
           logged.count { $0 == "write note: CancellationError()" } == 2, "\(logged)")
@@ -145,7 +145,7 @@ extension ServerAcceptance {
       _ = try await lines(of: s) { answeredChanges($0) == 1 }
       await s.listening.stop()
       try await theEnd(of: s.running)
-      let logged = s.loggedLines()
+      let logged = s.takeLoggedLines()
       #expect(!logged.contains { $0.hasPrefix("the run was cancelled ") }, "\(logged)")
       let taken = try takenOfAnswer(try await client.waitForTheClose())
       #expect(taken.bytes < taken.of)
@@ -259,7 +259,7 @@ extension ServerAcceptance {
     try await withServer(
       bounds: ConnectionBounds(longestIdle: .seconds(600), most: 1, longestStop: .seconds(30))
     ) { s in
-      _ = s.loggedLines()
+      _ = s.takeLoggedLines()
       let first = try connection(to: s)
       try await first.send(healthzRequest)
       #expect(try await first.readResponse().status == 200)
@@ -272,7 +272,7 @@ extension ServerAcceptance {
       }
       first.end()
       #expect(try await second.readResponse().status == 404)
-      let lines = s.loggedLines()
+      let lines = s.takeLoggedLines()
       #expect(lines.first == oneIsTheMost, "\(lines)")
       #expect(lines.filter { $0.hasPrefix("GET /healthz 200 ") }.count == 21, "\(lines)")
       #expect(lines.last?.hasPrefix("GET /v1/second 404 ") == true, "\(lines)")

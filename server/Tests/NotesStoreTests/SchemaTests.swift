@@ -22,7 +22,9 @@ func aRowThatContradictsItselfIsRefusedByTheDatabase(
   ] {
     let refusal = try await refusal(of: insert)
     guard case .constraint(let failure)? = refusal else {
-      Issue.record("\(what), by \(insert): \(refusal.map { "\($0)" } ?? "it was taken")")
+      Issue.record(
+        "\(what), by \(insert): \(refusal.map { "\($0)" } ?? "it was taken"), and a refusal by a CHECK was wanted"
+      )
       continue
     }
     #expect(failure.message.hasPrefix("CHECK constraint failed"), "\(what), by \(insert)")

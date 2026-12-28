@@ -8,5 +8,7 @@ public func closeAndSeeItClosed(
 ) async {
   let answer = await database.close()
   guard answer != .closed else { return }
-  Issue.record("the database stayed open: \(answer)", sourceLocation: sourceLocation)
+  Issue.record(
+    "close() left the test's own database open: \(answer), wanted .closed",
+    sourceLocation: sourceLocation)
 }

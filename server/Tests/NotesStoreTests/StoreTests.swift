@@ -146,7 +146,9 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
         id: noteA, base: base, sameAsBase: true, content: .living(blobOf("v4")),
         actedOn: Epoch("e"), epoch: Epoch("e"), now: now)
       guard case .written(base) = back else {
-        Issue.record("the put back at \(now): \(back)")
+        Issue.record(
+          "putNote(sameAsBase: true) at \(now) gave \(back), wanted .written with the versions of its base, \(base.json)"
+        )
         return
       }
     }
@@ -177,7 +179,9 @@ private func revisions(of note: String, in path: String) async throws -> [Revisi
     let path = folder.appendingPathComponent("missing/notes.db").path
     do {
       try await withStore(at: path) { _ in
-        Issue.record("a store opened a database in a folder that does not exist")
+        Issue.record(
+          "withStore ran its body for \(path), whose folder is not there, wanted an error that names the path"
+        )
       }
     } catch {
       #expect("\(error)".contains(path), "the error names the database's path: \(error)")

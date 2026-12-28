@@ -149,10 +149,10 @@ extension ServerAcceptance {
             try keyringBody(epoch: s.client.epoch, base: 0, blob: blobOf("x"))
           ),
         ] {
-          _ = s.loggedLines()
+          _ = s.takeLoggedLines()
           _ = try await s.client.send(method, path, body: body)
           // The store's line comes first; the request's own line follows it.
-          let lines = s.loggedLines()
+          let lines = s.takeLoggedLines()
           let cause = try #require(lines.first, "\(method) \(path) logged no cause")
           let requestLine = try #require(
             lines.count == 2 ? lines.last : nil, "\(method) \(path) logged \(lines)")
@@ -182,11 +182,11 @@ extension ServerAcceptance {
           try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("y"))
         ),
       ] {
-        _ = s.loggedLines()
+        _ = s.takeLoggedLines()
         let answer = try await s.client.send(method, path, body: body)
         #expect(answer.status == 500, "\(answer.text)")
         #expect(answer.refusal == operation, "\(answer.text)")
-        let lines = s.loggedLines()
+        let lines = s.takeLoggedLines()
         #expect(lines.count == 2, "\(lines)")
         #expect(
           lines.first?.hasPrefix(
@@ -202,9 +202,9 @@ extension ServerAcceptance {
     try await withServer { s in
       #expect(try await s.client.putNote(id: noteA, base: [:], blob: blobOf("x")).status == 200)
       try await statements(s, ["UPDATE notes SET id = CAST(x'61FF' AS TEXT)"])
-      _ = s.loggedLines()
+      _ = s.takeLoggedLines()
       #expect(try await s.client.changes(since: 0).status == 500)
-      let lines = s.loggedLines()
+      let lines = s.takeLoggedLines()
       #expect(
         lines.first
           == "read changes: the row of the note whose id has the bytes 61ff cannot be read, for its column id: it is no UTF-8",
@@ -218,7 +218,7 @@ extension ServerAcceptance {
       let caddy = "203.0.113.7"
       let epoch = s.client.epoch
       // The start's own lines
-      _ = s.loggedLines()
+      _ = s.takeLoggedLines()
       for (forwardedFor, method, path, body, want) in [
         (
           "\(caddy)", "PUT", "/v1/notes/\(noteA)",
@@ -276,7 +276,7 @@ extension ServerAcceptance {
           method, path, body: body.isEmpty ? nil : Data(body.utf8),
           from: forwardedFor.isEmpty ? nil : forwardedFor)
         _ = answer
-        let lines = s.loggedLines()
+        let lines = s.takeLoggedLines()
         let line = try #require(
           lines.count == 1 ? lines.first : nil, "\(method) \(path) logged \(lines)")
         #expect(
@@ -291,7 +291,7 @@ extension ServerAcceptance {
   @Test func aLongPathIsNamedByItsStartInTheAnswerAndInTheLogLine() async throws {
     try await withServer { s in
       let start = "/v1/" + String(repeating: "a", count: 56)
-      _ = s.loggedLines()
+      _ = s.takeLoggedLines()
       for (path, named) in [
         (start, start), (start + "a", "\(start)… (61 characters)"),
         (start + String(repeating: "a", count: 70_000), "\(start)… (70060 characters)"),
@@ -299,7 +299,7 @@ extension ServerAcceptance {
         let answer = try await s.client.sendRaw("GET", path)
         #expect(answer.status == 404)
         #expect(answer.refusal == "GET \(named) was asked for, and this server has no such path")
-        let lines = s.loggedLines()
+        let lines = s.takeLoggedLines()
         #expect(lines.count == 1, "\(lines)")
         #expect(lines.first?.hasPrefix("GET \(named) 404 ") == true, "\(lines)")
       }
@@ -314,7 +314,7 @@ extension ServerAcceptance {
     async throws
   {
     try await withServer { s in
-      _ = s.loggedLines()
+      _ = s.takeLoggedLines()
       let end = Data(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".utf8)
       // The target and the headers' names and values may come to 80 KiB together: the bytes left for a request's own beside
       // the two headers of `end`
@@ -349,7 +349,7 @@ extension ServerAcceptance {
         let answer = try await s.client.sendRaw(request)
         #expect(answer.status == 400, "\(what): \(answer.status) \(answer.text)")
         #expect(answer.body.isEmpty, "\(what): \(answer.text)")
-        #expect(s.loggedLines().isEmpty, "\(what)")
+        #expect(s.takeLoggedLines().isEmpty, "\(what)")
       }
       for (what, request) in [
         (
@@ -369,7 +369,7 @@ extension ServerAcceptance {
         let answer = try await s.client.sendRaw(request)
         #expect(answer.status == 404, "\(what): \(answer.status) \(answer.text)")
         #expect(answer.refusal?.hasSuffix("this server has no such path") == true, "\(what)")
-        #expect(s.loggedLines().count == 1, "\(what)")
+        #expect(s.takeLoggedLines().count == 1, "\(what)")
       }
     }
   }
@@ -377,13 +377,13 @@ extension ServerAcceptance {
   /// The head is handed on before the body is read, so this one is the server's to answer.
   @Test func aBodyHTTPCannotParseIsRefusedByTheServerInOneLogLine() async throws {
     try await withServer { s in
-      _ = s.loggedLines()
+      _ = s.takeLoggedLines()
       let head =
         "PUT /v1/notes/\(noteA) HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
       let answer = try await s.client.sendRaw(Data((head + "zz\r\n").utf8))
       #expect(answer.status == 400, "\(answer.text)")
       #expect(answer.refusal == "the body could not be read to its end", "\(answer.text)")
-      let lines = s.loggedLines()
+      let lines = s.takeLoggedLines()
       #expect(lines.count == 1, "\(lines)")
       #expect(lines.first?.hasPrefix("PUT /v1/notes/\(noteA) 400 ") == true, "\(lines)")
       #expect(
@@ -398,11 +398,11 @@ extension ServerAcceptance {
       try await placeNote(
         s, id: noteA, saveNumber: 5, versions: ["e1": 3, "e2": 5, "e3": 2], deleted: false,
         blob: blobOf("x"))
-      _ = s.loggedLines()
+      _ = s.takeLoggedLines()
       let answer = try await s.client.putNote(
         id: noteA, base: ["e1": 2, "e3": 9, "sentalone": 4], blob: blobOf("y"))
       #expect(answer.status == 409, "\(answer.text)")
-      let lines = s.loggedLines()
+      let lines = s.takeLoggedLines()
       let line = try #require(lines.count == 1 ? lines.first : nil, "logged \(lines)")
       #expect(
         line.hasSuffix(": base is behind the row in e1 (2, the row 3), e2 (none, the row 5)"),
@@ -424,10 +424,10 @@ extension ServerAcceptance {
         (["e2": 1, "e5": 5, "e6": 6], four),
       ]
       for (base, reason) in refused {
-        _ = s.loggedLines()
+        _ = s.takeLoggedLines()
         let answer = try await s.client.putNote(id: noteA, base: base, blob: blobOf("y"))
         #expect(answer.status == 409, "\(answer.text)")
-        let lines = s.loggedLines()
+        let lines = s.takeLoggedLines()
         let line = try #require(lines.count == 1 ? lines.first : nil, "logged \(lines)")
         #expect(line.hasSuffix(": base is behind the row in \(reason)"), "logged \(line)")
       }

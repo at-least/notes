@@ -239,7 +239,11 @@ extension ServerAcceptance {
             process.yield($0)
             while !Task.isCancelled { await Task.yield() }
           }
-        ) { _ in Issue.record("the test ran, though it was cancelled") }
+        ) { _ in
+          Issue.record(
+            "ServerProgram.run ran its test after it was cancelled in `started`, wanted CancellationError before"
+          )
+        }
       }
       let started = await processes.first { _ in true }
       // Where none came, the start says why
@@ -335,7 +339,9 @@ extension ServerAcceptance {
       try await withTheWriterHeld(of: served) { _ in
         let hold = Task {
           try await withTheWriterHeld(of: served) { _ in
-            Issue.record("the test ran, though it was cancelled")
+            Issue.record(
+              "withTheWriterHeld ran its test after it was cancelled in its wait for the writer, wanted CancellationError before"
+            )
           }
         }
         hold.cancel()
