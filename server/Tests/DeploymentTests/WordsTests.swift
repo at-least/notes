@@ -6,6 +6,9 @@ import Testing
   ["--version"], ["/tmp/copy.db"], ["make-new-database", "/tmp/copy.db"], ["--trial"],
   ["make-new-database", "--trial"], ["--trial", "/tmp/copy.db", "make-new-database"],
   ["--trial", "/tmp/copy.db", "/tmp/other.db"], [""],
+  // A flag or nothing is no path: a database of that name would be made or served
+  ["--trial", "--help"], ["--trial", "-h"], ["--trial", "--trial"], ["--trial", ""],
+  ["make-new-database", "--trial", "--help"], ["make-new-database", "--trial", ""],
 ])
 func wordsThatNotesDoesNotKnowAreRefused(words: [String]) {
   #expect(Words(words) == nil)

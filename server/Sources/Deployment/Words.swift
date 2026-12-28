@@ -27,7 +27,10 @@ public struct Words: Sendable {
       makesNewDatabase = true
       rest.removeFirst()
     }
-    if rest.first == "--trial", rest.count == 2 {
+    // A flag or nothing in the place of a path would be the name of a database
+    if rest.first == "--trial", rest.count == 2, let path = rest.last, !path.isEmpty,
+      !path.hasPrefix("-")
+    {
       trialDatabase = rest.removeLast()
       rest.removeFirst()
     }
