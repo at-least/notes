@@ -86,7 +86,7 @@ public enum StoreError: Error, Equatable {
   case schemaWithoutStamp(path: String, madeBy: String)
   /// The file's `PRAGMA user_version` is another than this build's.
   case formNotRead(stamp: Int64, path: String)
-  /// A write was rolled back, for a trouble that there was by its end.
+  /// A write was rolled back, for a trouble that there was by its end, or was not begun, for one that was known as it was called.
   case notWritten(DatabaseTrouble)
   /// What a look at a served database found.
   case notToBeEnded(DatabaseTrouble)

@@ -22,14 +22,15 @@ enum Damage: Int32, CaseIterable {
 private let pageSize = 4096
 
 /// A database opened anew, with a note in its file and a keyring in its log alone, for a test that damages it.
-private struct DatabaseToDamage {
+struct DatabaseToDamage {
   let database: SQLiteDatabase
   private let file: URL
   private let log: URL
   /// The page of the index of the notes' `seq` from before the note was saved, and where it is in the file.
   private let oldPage: (at: Range<Int>, bytes: Data)
 
-  init(in folder: URL) async throws {
+  /// `busyTimeout` is that of `database`: far longer than a test takes, but for one that has a write wait to its end.
+  init(in folder: URL, busyTimeout: Duration = .seconds(10)) async throws {
     file = folder.appendingPathComponent("notes.db")
     log = folder.appendingPathComponent("notes.db-wal")
     try await makeNewDatabase(at: file.path, log: silentLog)
@@ -45,7 +46,8 @@ private struct DatabaseToDamage {
     await closeAndSeeItClosed(first)
     let at = (page - 1) * pageSize..<page * pageSize
     oldPage = (at, withNoNote.subdata(in: at))
-    database = try SQLiteDatabase(path: file.path, file: .mustExist)
+    database = try SQLiteDatabase(
+      path: file.path, file: .mustExist, busyTimeout: busyTimeout)
     try await database.write { tx in
       try tx.execute("INSERT INTO keyring (id, version, blob) VALUES (1, 1, x'01')")
     }
@@ -91,7 +93,7 @@ private func takeTheNoteOutOfTheIndex(_ tx: borrowing SQLiteWriteTx) throws {
 }
 
 /// The code of SQLite's in `trouble`, nil where it is none of damage.
-private func code(ofDamageIn trouble: DatabaseTrouble?) -> Int32? {
+func code(ofDamageIn trouble: DatabaseTrouble?) -> Int32? {
   guard case .damaged(.failed(let failure))? = trouble else { return nil }
   return failure.extendedCode
 }

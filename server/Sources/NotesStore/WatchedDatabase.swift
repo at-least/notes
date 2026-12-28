@@ -59,13 +59,24 @@ struct WatchedDatabase: Sendable {
     try await database.read(body)
   }
 
-  /// One transaction, rolled back where `body` throws, and with `StoreError.notWritten` where there is trouble by its end.
+  /// One transaction, rolled back where `body` throws, and with `StoreError.notWritten` where there is trouble by its end. One that
+  /// is called while trouble is known begins none: it would wait for a lock that another program holds, and each write behind it too.
+  ///
+  /// What is left is a write that waits already, for its turn or for the lock, as the trouble is met: it may still begin its
+  /// transaction, and `body` does not run then.
   func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
-    try await database.write { tx in
-      if known != nil { try refuseWhereThereIsTrouble(tx) }
-      let value = try body(tx)
-      try refuseWhereThereIsTrouble(tx)
-      return value
+    if let trouble = await troubleWhereSomeIsKnown() { throw StoreError.notWritten(trouble) }
+    do {
+      return try await database.write { tx in
+        if known != nil { try refuseWhereThereIsTrouble(tx) }
+        let value = try body(tx)
+        try refuseWhereThereIsTrouble(tx)
+        return value
+      }
+    } catch SQLiteError.busy(let failure) {
+      // The lock is not what a person is to look at then
+      if let trouble = await troubleWhereSomeIsKnown() { throw StoreError.notWritten(trouble) }
+      throw SQLiteError.busy(failure)
     }
   }
 
@@ -76,6 +87,13 @@ struct WatchedDatabase: Sendable {
       throw StoreError.notWritten(.lost(lost))
     }
     if let known { throw StoreError.notWritten(known) }
+  }
+
+  /// What is so now, by a look at the files, where trouble is known already: a file that is still lost is told from one that is back.
+  /// Nil where none is known, and no look is taken then.
+  private func troubleWhereSomeIsKnown() async -> DatabaseTrouble? {
+    guard let known else { return nil }
+    return await trouble() ?? known
   }
 
   /// Nil where all is well. It asks the system for the three files at their paths, and SQLite for no row, no transaction and no
@@ -121,7 +139,7 @@ struct WatchedDatabase: Sendable {
   /// Nil where the database is closed.
   private func troubleThatForbidsTheClose() async -> DatabaseTrouble? {
     // OneSQLite is not asked to close then: it looks at the files as they are now, and would close where a lost one is back
-    if let before = known { return await trouble() ?? before }
+    if let trouble = await troubleWhereSomeIsKnown() { return trouble }
     switch await database.close() {
     case .closed: return nil
     case .stillOpen(let files): return .lost(files)
