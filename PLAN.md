@@ -242,9 +242,9 @@ CREATE TABLE notes (
   updated_at  INTEGER NOT NULL,         -- unix ms, server clock
   CHECK ((blob IS NULL) = (deleted = 1))
 ) STRICT;
-CREATE TABLE revisions (                -- append-only; write-only in v1, read by hand with sqlite3 (a revision is put
-                                        -- back by a PUT, below). Kept because hourly snapshots miss edits made within
-                                        -- the hour.
+CREATE TABLE revisions (                -- append-only; write-only in v1, read by hand with sqlite3 after a look at the
+                                        -- file (Records, "Note writes"; a revision is put back by a PUT, below). Kept
+                                        -- because hourly snapshots miss edits made within the hour.
   note_id     TEXT NOT NULL,
   save_number INTEGER NOT NULL CHECK (save_number >= 1),
   deleted     INTEGER NOT NULL CHECK (deleted IN (0, 1)),
@@ -1398,7 +1398,8 @@ and a change whose tree is recorded is merged on that record.
    3. On boss, before anything opens the copy, `sha256sum notes.db*` in `/srv/db/notes` gives the same names and the same
       sums. Where it does not, every file of the copy is deleted there, and steps 2 and 3 are done again: a `-wal` left
       from one copy would be read into the next. Nothing less than the sums will do: a file with 60 pages of zeros in it
-      can still give the counts of its rows (tried 2026-12-23). What opens the copy, `sqlite3` too, may change its files.
+      can still give the counts of its rows (tried 2026-12-23). What opens the copy, `sqlite3` too, may change its files,
+      and beside an empty file `sqlite3` deletes the log: it is opened only after the look of Records, "Note writes".
    4. On boss the service is started and the lines of this start are read:
       `now=$(date '+%F %T'); sudo systemctl start notes; sleep 15; journalctl -u notes --since "$now" -g 'opened the database|listening|serve:'`.
       A server that listens has found the copy, and its `opened the database` line says how many living notes the copy
@@ -1424,8 +1425,8 @@ and a change whose tree is recorded is merged on that record.
       - Nothing is put from a folder whose keyring has another `keyID` than the server's, or that has no keyring: a blob
         sealed under another master key ends each device's sync. The put's `epoch` is that of the answer in which the
         server's `keyID` was read.
-      - No command for this is kept here, as none would be run before the day it is needed. It is written then, and
-        tried on copies of both files first.
+      - No command for this is kept here, as none would be run before the day it is needed. It is written then, looks at
+        each file before it opens it, as that of Records, "Note writes", does, and is tried on copies of both files first.
 
    What the devices then find is said in the Server contract, "What a restore takes back".
 3. **NotesCore crypto**. Tests in `NotesCore/Tests/NotesCryptoTests`.
@@ -1500,7 +1501,11 @@ dotfiles.
   `serve:` nor `stopped after` was killed or crashed.
   `ssh boss "journalctl -u notes -g 'opened the database|epoch [0-9a-f]+ listening|serve:|stopped after'"`
 - Note writes: every write's row in `revisions`, `created_at` in unix ms.
-  `ssh boss 'sqlite3 -readonly "file:/srv/db/notes/notes.db?mode=ro" "select note_id,save_number,deleted,created_at,length(blob) from revisions order by created_at"'`
+  `ssh boss 'f=/srv/db/notes/notes.db; if test -f "$f" && test -r "$f" && test $(wc -c < "$f") -gt 1; then sqlite3 -readonly "$f" "select note_id,save_number,deleted,created_at,length(blob) from revisions order by created_at"; else echo "$f was not opened: it is not there, is empty, or is not to be read by this user. Look which with sudo ls -l. Where it is not there or empty, end no server and open it with nothing before the steps of PLAN.md, A database that goes back, are taken" >&2; exit 1; fi'`
+  It looks at the file before it opens it, and so does whatever else opens the server's database, or a copy of it, with
+  `sqlite3`: beside an empty file `sqlite3` deletes the log, by `-readonly` and `mode=ro` too, and with it the rows that the log
+  alone has (tried 2026-12-28 with 3.54.0). By `immutable=1` it reads no log, and gives older rows with no error. OneSQLite's
+  README has the look as a function of the shell, `readDatabase`.
 - The running build: the server says the revision it was built from when it starts, in its `listening` line
   (`ssh boss "journalctl -u notes -g 'built from'"`).
 - Gate passes: the full run on each system (AGENTS.md, "Gates") writes a git note of its pass on the commit and pushes it

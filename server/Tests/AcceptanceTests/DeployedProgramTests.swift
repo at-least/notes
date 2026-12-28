@@ -290,6 +290,32 @@ extension ServerAcceptance {
       deploy.matches(of: /\nrefused=(.*)/).map { String($0.1) } == ["\(statusOfARefusedDatabase)"])
   }
 
+  /// sqlite3 deletes the log beside an empty file, by `-readonly` too, and the rows that the log alone has with it. So each
+  /// command of PLAN.md that has sqlite3 open the server's database is run here over such files, without its ssh.
+  @Test(arguments: [true, false])
+  func aCommandOfThePlanThatReadsTheDatabaseOpensNothingWhereItsFileIsEmptyOrGone(isThere: Bool)
+    async throws
+  {
+    let plan = try String(
+      contentsOf: repository.appendingPathComponent("PLAN.md"), encoding: .utf8)
+    let commands = plan.matches(of: /`ssh boss '([^'`]*\bsqlite3 [^'`]*)'`/).map { String($0.1) }
+    try #require(!commands.isEmpty)
+    for command in commands {
+      try await withTemporaryFolder { folder in
+        let path = folder.appendingPathComponent("notes.db").path
+        if isThere { try Data().write(to: URL(fileURLWithPath: path)) }
+        try Data("a log".utf8).write(to: URL(fileURLWithPath: path + "-wal"))
+        let before = try files(in: folder)
+        let ended = try await ended([
+          "sh", "-c", command.replacing("/srv/db/notes/notes.db", with: path),
+        ])
+        #expect(ended.status == 1, "\(ended.output)")
+        #expect(ended.output.hasPrefix("\(path) was not opened: "), "\(ended.output)")
+        #expect(try files(in: folder) == before)
+      }
+    }
+  }
+
   @Test(
     arguments: [
       ([], "no word"), (["/no-such-folder/a.db", "--host"], "\"/no-such-folder/a.db\" \"--host\""),
