@@ -88,7 +88,9 @@ extension WrongAnswer: CustomStringConvertible {
   /// The check gives up to a hundred lines, and some have a line break in them.
   private static func first(of lines: [String]) -> String {
     let most = 3
-    let named = lines.prefix(most).map { $0.split(whereSeparator: \.isNewline).joined(separator: " ") }
+    let named = lines.prefix(most).map {
+      $0.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
     return named.joined(separator: "; ")
       + (lines.count > most ? "; and \(lines.count - most) lines more" : "")
   }
@@ -97,9 +99,12 @@ extension WrongAnswer: CustomStringConvertible {
 /// The highest key of each table, 0 where it has no row. Each only grows: no row of `notes` or `revisions` is ever deleted, a save
 /// takes the next `seq` for its note and adds one revision, whose key is SQLite's own `rowid`, and each keyring has the next version.
 struct HighestKeys: Equatable, Sendable {
-  private var notes: Int64
-  private var revisions: Int64
-  private var keyring: Int64
+  var notes: Int64 = 0
+  var revisions: Int64 = 0
+  var keyring: Int64 = 0
+
+  /// Of no table, as before a write has written a row.
+  init() {}
 
   init(in tx: borrowing SQLiteReadTx) throws {
     notes = try tx.oneValue("SELECT COALESCE(max(seq), 0) FROM notes")
@@ -190,17 +195,20 @@ struct WatchedDatabase: Sendable {
   /// What is left is a write that waits already, for its turn or for the lock, as the trouble is met: it may still begin its
   /// transaction, and `body` does not run then.
   ///
-  /// The highest keys are read in the same transaction and noted once it was confirmed, so before this returns.
-  func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
+  /// `body` sets the key of each table that it wrote a row of, and they are noted once the transaction was confirmed, so before
+  /// this returns. They are not read here: the pages which that takes stay in the memory of the connection that writes, and a later
+  /// write that finds each page there does not meet that its file was written over.
+  func write<T: Sendable>(
+    _ body: @Sendable (SQLiteWriteTx, _ keys: inout HighestKeys) throws -> T
+  ) async throws -> T {
     if let trouble = await troubleWhereSomeIsKnown() { throw StoreError.notWritten(trouble) }
     do {
       let (value, keys) = try await database.write { tx in
         if isTroubleKnown { try refuseWhereThereIsTrouble(tx) }
-        let value = try body(tx)
-        // Where they cannot be read for a damage, the damage is what is told
-        let keys = Result { try HighestKeys(in: tx) }
+        var keys = HighestKeys()
+        let value = try body(tx, &keys)
         try refuseWhereThereIsTrouble(tx)
-        return (value, try keys.get())
+        return (value, keys)
       }
       await notedKeys.note(keys)
       return value
@@ -291,9 +299,9 @@ struct WatchedDatabase: Sendable {
     // another close is under way or has ended, and `database.close()` waits for that one and gives its answer. So nothing hangs on
     // the result
     _ = await Task { try await database.pagesWritten() }.result
-    // OneSQLite is not asked to close then: it looks at the files as they are now, and would close where a lost one is back
-    // The look comes before the questions, which are not asked where it finds trouble: they read so many pages that a connection
-    // lets go of those which its memory alone has by then
+    // Neither the questions nor the close come where there is trouble: the questions read so many pages that a connection lets go of
+    // those which its memory alone has by then, and OneSQLite's close looks at the files as they are now, and would close where a
+    // lost one is back
     if let trouble = await trouble() { return trouble }
     if let trouble = await whatIsNotAsLeft(log: log) { return trouble }
     switch await database.close() {
@@ -314,6 +322,11 @@ struct WatchedDatabase: Sendable {
   /// the copy. That memory is let go with each write.
   private func whatIsNotAsLeft(log: Logger) async -> DatabaseTrouble? {
     let noted = await notedKeys.highest
+    let started = ContinuousClock.now
+    // Not said where nothing is noted, of a database that is being made or was refused at the start: neither was served
+    if noted != nil {
+      log.info("reading every page of the database, to see that it is whole before it is closed")
+    }
     // In a task of its own, as in `trouble()`
     let asked = await Task {
       try await database.read { tx -> (wrong: WrongAnswer?, excused: [String]) in
@@ -327,6 +340,10 @@ struct WatchedDatabase: Sendable {
         )
       }
     }.result
+    if noted != nil {
+      let took = Int((ContinuousClock.now - started) / .milliseconds(1))
+      log.info("the reading before the close ended after \(took)ms")
+    }
     switch asked {
     case .success(let answer):
       for line in answer.excused {

@@ -166,7 +166,8 @@ import Testing
   }
 
   /// As its unit's stop or a machine that shuts down ends it, though the log said not to. A close can write the log into another
-  /// file, or into the one that was emptied, and delete the log at the path.
+  /// file, or into the one that was emptied, and delete the log at the path. No look tells a log that was emptied: what is asked
+  /// of the database before the close meets it.
   @Test(arguments: LostUnderTheServer.allCases)
   func aServerEndedOnceItsFilesWereLostLeavesWhatIsAtThePathByteForByte(lost: LostUnderTheServer)
     async throws
@@ -179,11 +180,18 @@ import Testing
         try lost.happens(toTheDatabaseAt: path)
         let left = try files(in: folder)
         let ended = try await program.stop()
-        #expect(ended.status == (lost.isSeen ? statusOfARefusedDatabase : 0), "\(ended.log)")
-        guard lost.isSeen else { return }
-        #expect(try files(in: folder) == left)
+        #expect(ended.status == statusOfARefusedDatabase, "\(ended.log)")
+        // No row is in the `-shm` file, and each read writes into it, as the one before the close
+        for name in ["notes.db", "notes.db-wal"] + (lost.isSeen ? ["notes.db-shm"] : []) {
+          let now = try files(in: folder)[name]
+          #expect(
+            now == left[name],
+            "\(name) has \(now?.count ?? 0) bytes after the end, wanted the \(left[name]?.count ?? 0) from before byte for byte"
+          )
+        }
         let last = try #require(ended.lines.last)
-        #expect(last.contains(" serve: \(lost.words(path))"), "\(last)")
+        let words = lost.isSeen ? lost.words(path) : "SQLite failed (522): "
+        #expect(last.contains(" serve: \(words)"), "\(last)")
         #expect(
           last.contains(
             "https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"),

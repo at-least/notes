@@ -86,7 +86,7 @@ func aWriteCalledOnceTroubleIsKnownIsRefusedWithoutAWaitForTheLock(met: MetUnder
       #expect(met.isSaid(by: found), "\(String(describing: found))")
       let called = ContinuousClock.now
       let error = await errorOf {
-        try await watched.write { _ in
+        try await watched.write { _, _ in
           _ = Issue.record("write(_:) ran its body once \(met) was known, wanted it refused before")
         }
       }
@@ -114,7 +114,7 @@ func aWriteThatWaitsForTheLockAsTheTroubleIsMetEndsInTheTrouble(met: MetUnderThe
     try await whileAnotherHoldsTheWriteLock(ofDatabaseAt: path) {
       let called = ContinuousClock.now
       let write = try await callWaitingForALock {
-        try await watched.write { _ in
+        try await watched.write { _, _ in
           _ = Issue.record(
             "write(_:) ran its body while another connection held the write lock, wanted it to wait"
           )
@@ -148,7 +148,7 @@ func aWriteThatWaitsForTheLockAsTheTroubleIsMetEndsInTheTrouble(met: MetUnderThe
     let path = folder.appendingPathComponent("notes.db").path
     try await whileAnotherHoldsTheWriteLock(ofDatabaseAt: path) {
       let write = try await callWaitingForALock {
-        try await watched.write { _ in
+        try await watched.write { _, _ in
           _ = Issue.record(
             "write(_:) ran its body while another connection held the write lock, wanted it to wait until it was cancelled"
           )

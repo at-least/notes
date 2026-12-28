@@ -38,7 +38,9 @@ private func wholeReads(in statements: [StatementThatRan]) throws -> [String: [S
             id: "a", base: base, sameAsBase: false, content: content, actedOn: epoch, epoch: epoch,
             now: 1)
           guard case .written(let versions) = put else {
-            Issue.record("the put met a conflict: \(put)")
+            Issue.record(
+              "putNote(base: \(base.json)) with the versions that the last put answered gave \(put), wanted .written"
+            )
             return
           }
           base = versions
@@ -56,6 +58,9 @@ private func wholeReads(in statements: [StatementThatRan]) throws -> [String: [S
         "SCAN notes": ["SELECT count(*) FROM notes WHERE deleted = 0"],
         // The table has one row at most
         "SCAN keyring": ["SELECT count(*) > 0 FROM keyring"],
+        "SEARCH keyring": ["SELECT COALESCE(max(version), 0) FROM keyring"],
+        // The largest key of the table itself, which is at its end: one row is read
+        "SEARCH revisions": ["SELECT COALESCE(max(rowid), 0) FROM revisions"],
       ]
       #expect(
         read == expected,

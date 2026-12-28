@@ -100,64 +100,66 @@ extension ServerAcceptance {
 
   @Test func storeFailuresAnswer500() async throws {
     try await withServer { s in
-      try await breakTheStore(s)
-      for (operation, method, path, body, message) in [
-        ("changes", "GET", "/v1/changes?since=0", nil, "read changes"),
-        (
-          "put note", "PUT", "/v1/notes/\(noteA)",
-          try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x")),
-          "write note"
-        ),
-        ("get keyring", "GET", "/v1/keyring", nil, "read keyring"),
-        (
-          "put keyring", "PUT", "/v1/keyring",
-          try keyringBody(epoch: s.client.epoch, base: 0, blob: blobOf("x")),
-          "write keyring"
-        ),
-      ] {
-        let answer = try await s.client.send(method, path, body: body)
-        #expect(
-          answer.status == 500, "\(operation) on a failed store: \(answer.status) \(answer.text)")
-        #expect(
-          answer.refusal == message,
-          "\(operation) on a failed store: \(answer.status) \(answer.text)"
-        )
-        #expect(
-          !answer.holds(key: "versions"),
-          "\(operation) on a failed store: \(answer.status) \(answer.text)")
+      try await whileTheStoreIsBroken(s) {
+        for (operation, method, path, body, message) in [
+          ("changes", "GET", "/v1/changes?since=0", nil, "read changes"),
+          (
+            "put note", "PUT", "/v1/notes/\(noteA)",
+            try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x")),
+            "write note"
+          ),
+          ("get keyring", "GET", "/v1/keyring", nil, "read keyring"),
+          (
+            "put keyring", "PUT", "/v1/keyring",
+            try keyringBody(epoch: s.client.epoch, base: 0, blob: blobOf("x")),
+            "write keyring"
+          ),
+        ] {
+          let answer = try await s.client.send(method, path, body: body)
+          #expect(
+            answer.status == 500, "\(operation) on a failed store: \(answer.status) \(answer.text)")
+          #expect(
+            answer.refusal == message,
+            "\(operation) on a failed store: \(answer.status) \(answer.text)"
+          )
+          #expect(
+            !answer.holds(key: "versions"),
+            "\(operation) on a failed store: \(answer.status) \(answer.text)")
+        }
       }
     }
   }
 
   @Test func storeFailureIsLoggedWithItsCause() async throws {
     try await withServer { s in
-      try await breakTheStore(s)
-      for (operation, method, path, body) in [
-        ("read changes", "GET", "/v1/changes?since=0", nil),
-        (
-          "write note", "PUT", "/v1/notes/\(noteA)",
-          try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x"))
-        ),
-        (
-          "write note", "PUT", "/v1/notes/\(noteA)",
-          try noteBody(epoch: s.client.epoch, base: [:], deleted: true, blob: nil)
-        ),
-        ("read keyring", "GET", "/v1/keyring", nil),
-        (
-          "write keyring", "PUT", "/v1/keyring",
-          try keyringBody(epoch: s.client.epoch, base: 0, blob: blobOf("x"))
-        ),
-      ] {
-        _ = s.loggedLines()
-        _ = try await s.client.send(method, path, body: body)
-        // The store's line comes first; the request's own line follows it.
-        let lines = s.loggedLines()
-        let cause = try #require(lines.first, "\(method) \(path) logged no cause")
-        let requestLine = try #require(
-          lines.count == 2 ? lines.last : nil, "\(method) \(path) logged \(lines)")
-        #expect(requestLine.hasPrefix(method + " "), "\(method) \(path) logged \(lines)")
-        #expect(cause.hasPrefix(operation + ": "), "logged \(cause)")
-        #expect(cause.count > operation.count + 2, "logged \(cause)")
+      try await whileTheStoreIsBroken(s) {
+        for (operation, method, path, body) in [
+          ("read changes", "GET", "/v1/changes?since=0", nil),
+          (
+            "write note", "PUT", "/v1/notes/\(noteA)",
+            try noteBody(epoch: s.client.epoch, base: [:], deleted: false, blob: blobOf("x"))
+          ),
+          (
+            "write note", "PUT", "/v1/notes/\(noteA)",
+            try noteBody(epoch: s.client.epoch, base: [:], deleted: true, blob: nil)
+          ),
+          ("read keyring", "GET", "/v1/keyring", nil),
+          (
+            "write keyring", "PUT", "/v1/keyring",
+            try keyringBody(epoch: s.client.epoch, base: 0, blob: blobOf("x"))
+          ),
+        ] {
+          _ = s.loggedLines()
+          _ = try await s.client.send(method, path, body: body)
+          // The store's line comes first; the request's own line follows it.
+          let lines = s.loggedLines()
+          let cause = try #require(lines.first, "\(method) \(path) logged no cause")
+          let requestLine = try #require(
+            lines.count == 2 ? lines.last : nil, "\(method) \(path) logged \(lines)")
+          #expect(requestLine.hasPrefix(method + " "), "\(method) \(path) logged \(lines)")
+          #expect(cause.hasPrefix(operation + ": "), "logged \(cause)")
+          #expect(cause.count > operation.count + 2, "logged \(cause)")
+        }
       }
     }
   }

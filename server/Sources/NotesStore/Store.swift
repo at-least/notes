@@ -210,8 +210,8 @@ private struct NoUTF8: Error, CustomStringConvertible {
 /// to name. One line of `log` says what was opened.
 ///
 /// While `body` runs, the database's files are looked at each second, by one task that has ended before the store is closed.
-/// Where they were lost under it, or it is damaged, or it is not what the store left, it is not closed: this throws `StoreError.leftOpen`, whatever
-/// `body` came to, and the program is to end with `exitStatus(of:)` that.
+/// Where they were lost under it, or it is damaged, or it is not what the store left, it is not closed: this throws
+/// `StoreError.leftOpen`, whatever `body` came to, and the program is to end with `exitStatus(of:)` that.
 nonisolated(nonsending) public func withStore<T: Sendable>(
   path: String, newOneBy command: String, log: Logger, _ body: (Store) async throws -> T
 ) async throws -> T {
@@ -419,7 +419,7 @@ public final class Store: Sendable {
     }
     guard actedOn == epoch else { throw StoreError.otherEpoch }
     let (deleted, blob) = Store.columns(of: content)
-    return try await database.write { tx in
+    return try await database.write { tx, keys in
       let stored = try tx.row(
         "SELECT save_number, \(sql: Store.noteColumns) FROM notes WHERE id = \(id)")
       if let current = try stored.map(Store.readNote), !base.covers(current.versions) {
@@ -440,7 +440,8 @@ public final class Store: Sendable {
             versions = excluded.versions, seq = excluded.seq, deleted = excluded.deleted,
             blob = excluded.blob, updated_at = excluded.updated_at
         """)
-      try tx.execute(
+      keys.notes = seq
+      keys.revisions = try tx.insert(
         """
         INSERT INTO revisions (note_id, save_number, deleted, blob, created_at)
           VALUES (\(id), \(saveNumber), \(deleted), \(blob), \(now))
@@ -461,7 +462,7 @@ public final class Store: Sendable {
   {
     guard !blob.isEmpty else { throw StoreError.emptyBlob }
     guard actedOn == epoch else { throw StoreError.otherEpoch }
-    return try await database.write { tx in
+    return try await database.write { tx, keys in
       let stored = try Store.keyring(in: tx)
       guard base == stored?.version ?? 0 else { return .conflict(current: stored) }
       let version = base + 1
@@ -470,6 +471,7 @@ public final class Store: Sendable {
         INSERT INTO keyring (id, version, blob) VALUES (1, \(version), \(blob))
           ON CONFLICT(id) DO UPDATE SET version = excluded.version, blob = excluded.blob
         """)
+      keys.keyring = version
       return .written(version)
     }
   }

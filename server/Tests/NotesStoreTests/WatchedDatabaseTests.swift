@@ -48,7 +48,7 @@ func whereThereIsTroubleTheEndChangesNothingAtThePathAndSaysItWithTheErrorOfTheR
     func openAndClose() async throws -> (isHeld: () -> Bool, left: [String: Data]) {
       let database = try SQLiteDatabase(path: file.path, file: .mustExist)
       let watched = WatchedDatabase(database)
-      try await watched.write { tx in
+      try await watched.write { tx, _ in
         _ = try tx.execute("INSERT INTO keyring (id, version, blob) VALUES (1, 1, x'01')")
       }
       switch met {
@@ -161,7 +161,7 @@ func aLossThatAWriteMeetsWhileTheCloseWaitsForItLeavesTheDatabaseOpen(isCancelle
       }
     }
     let write = Task {
-      try await watched.write { _ in
+      try await watched.write { _, _ in
         turn.yield()
         writeGoesOn.wait()
       }
@@ -213,7 +213,7 @@ func aLossThatAWriteMeetsWhileTheCloseWaitsForItLeavesTheDatabaseOpen(isCancelle
 }
 
 /// The rows are in these two. The `-shm` file has none, and a read under way alone writes into it.
-private func fileAndLog(in folder: URL) throws -> [String: Data] {
+func fileAndLog(in folder: URL) throws -> [String: Data] {
   try files(in: folder).filter { ["notes.db", "notes.db-wal"].contains($0.key) }
 }
 
@@ -233,7 +233,7 @@ private func fileAndLog(in folder: URL) throws -> [String: Data] {
         return
       }
       do {
-        try await watched.write { _ in }
+        try await watched.write { _, _ in }
         Issue.record(
           "write(_:) was confirmed though its look for lost files failed, wanted that look's SQLiteError"
         )
@@ -289,7 +289,7 @@ private func fileAndLog(in folder: URL) throws -> [String: Data] {
     let watched = WatchedDatabase(database)
     let (turns, turn) = AsyncStream.makeStream(of: Void.self)
     let seen = DispatchSemaphore(value: 0)
-    async let written: Void = watched.write { _ in
+    async let written: Void = watched.write { _, _ in
       turn.finish()
       seen.wait()
     }
@@ -318,7 +318,8 @@ func saidWithTheStepsOtherThanOnce(of trouble: DatabaseTrouble) -> [String] {
   let steps = "https://github.com/at-least/one-sqlite#"
   let words = "\(trouble)"
   let sentences = [
-    StoreError.notWritten(trouble), .notToBeEnded(trouble), .leftOpen(trouble, runEndedIn: nil),
+    StoreError.notWritten(trouble), .notRead(trouble), .notToBeEnded(trouble),
+    .leftOpen(trouble, runEndedIn: nil),
   ].map { "\($0)" }
   return (words.contains(steps + "watch-the-files-of-an-open-database") ? [] : [words])
     + sentences.filter { said in
@@ -328,7 +329,7 @@ func saidWithTheStepsOtherThanOnce(of trouble: DatabaseTrouble) -> [String] {
 }
 
 /// The words for damage that a call has met are asked where a file is damaged
-/// (`onceACallHasMetADamagedFileNoWriteIsConfirmedAndTheDatabaseStaysOpen`): without one no test can make that error.
+/// (`onceACallHasMetADamagedFileNothingIsWrittenOrReadAndTheDatabaseStaysOpen`): without one no test can make that error.
 @Test func whatIsSaidOfTroubleHasTheStepsByOneSQLitesWordsAlone() throws {
   let lost = SQLiteLostFile(path: "/d/notes.db", loss: .missing)
   func error(_ code: Int32, _ call: SQLiteFailingCall) throws -> SQLiteError {
@@ -344,7 +345,11 @@ func saidWithTheStepsOtherThanOnce(of trouble: DatabaseTrouble) -> [String] {
   let metBesides = try [
     LookAtTheFiles.lost([lost]), .failed("\(try error(1802, .lostFiles))"),
   ].map { DatabaseTrouble.damaged(try error(522, .close), $0) }
-  for trouble in [.lost([lost]), .wasLost([lost])] + metBefore + notKnown + metBesides {
+  let notAsLeft = [
+    WrongAnswer.lowerKey(table: "notes", found: 1, noted: 2), .damagedPages(["a line"]),
+    .notAsked("a reason"),
+  ].map(DatabaseTrouble.notAsLeft)
+  for trouble in [.lost([lost]), .wasLost([lost])] + metBefore + notKnown + metBesides + notAsLeft {
     #expect(saidWithTheStepsOtherThanOnce(of: trouble) == [])
   }
 }

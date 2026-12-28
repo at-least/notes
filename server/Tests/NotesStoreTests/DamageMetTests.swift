@@ -68,7 +68,7 @@ struct DatabaseToDamage {
     }
     if damage == .oldPageOfAnIndex {
       // The body itself returned: whether its write is confirmed is another test's
-      _ = try? await watched.write { tx in try? takeTheNoteOutOfTheIndex(tx) }
+      _ = try? await watched.write { tx, _ in try? takeTheNoteOutOfTheIndex(tx) }
     } else {
       // SQLite can refuse the end of a read whose body caught the error, and with another code
       _ = try? await watched.read { tx in
@@ -98,19 +98,21 @@ func code(ofDamageIn trouble: DatabaseTrouble?) -> Int32? {
   return failure.extendedCode
 }
 
-/// The code of the damage for which a write was refused, nil where it was confirmed or ended in another error.
-private func codeOfTheRefusal(of write: () async throws -> Void) async -> Int32? {
+/// The code of the damage for which a write or a read was refused, nil where it was confirmed or ended in another error.
+private func codeOfTheRefusal(of call: () async throws -> Void) async -> Int32? {
   do {
-    try await write()
+    try await call()
     return nil
   } catch StoreError.notWritten(let trouble) {
+    return code(ofDamageIn: trouble)
+  } catch StoreError.notRead(let trouble) {
     return code(ofDamageIn: trouble)
   } catch { return nil }
 }
 
 /// The caller of the call that meets it is told nothing, and the files are sound again by the next call.
 @Test(arguments: Damage.allCases)
-func onceACallHasMetADamagedFileNoWriteIsConfirmedAndTheDatabaseStaysOpen(damage: Damage)
+func onceACallHasMetADamagedFileNothingIsWrittenOrReadAndTheDatabaseStaysOpen(damage: Damage)
   async throws
 {
   try await withTemporaryFolder { folder in
@@ -120,12 +122,19 @@ func onceACallHasMetADamagedFileNoWriteIsConfirmedAndTheDatabaseStaysOpen(damage
     try await made.isDamagedForACallThatTellsNobody(damage, of: watched)
 
     let refusal = await codeOfTheRefusal {
-      try await watched.write { _ in
+      try await watched.write { _, _ in
         _ = Issue.record(
           "write(_:) ran its body after a call had met \(damage), wanted it refused before")
       }
     }
     #expect(refusal == damage.rawValue)
+    let refusalOfARead = await codeOfTheRefusal {
+      try await watched.read { _ in
+        _ = Issue.record(
+          "read(_:) ran its body after a call had met \(damage), wanted it refused before")
+      }
+    }
+    #expect(refusalOfARead == damage.rawValue)
     let trouble = await watched.trouble()
     #expect(code(ofDamageIn: trouble) == damage.rawValue)
     #expect(trouble.map(saidWithTheStepsOtherThanOnce) == [])
@@ -168,7 +177,7 @@ func aWriteThatWaitsBehindTheOneThatMetTheDamageIsRefused(theErrorIsCaught: Bool
     let (turns, turn) = AsyncStream.makeStream(of: Void.self)
     let called = DispatchSemaphore(value: 0)
     let first = Task {
-      try await watched.write { tx in
+      try await watched.write { tx, _ in
         turn.finish()
         called.wait()
         do {
@@ -185,7 +194,7 @@ func aWriteThatWaitsBehindTheOneThatMetTheDamageIsRefused(theErrorIsCaught: Bool
     for await _ in turns {}
     // It runs up to where the call waits for its turn before the next line does
     let second = Task.immediate {
-      try await watched.write { _ in
+      try await watched.write { _, _ in
         _ = Issue.record(
           "the second write(_:) ran its body after the first had met damage, wanted it refused before"
         )
@@ -209,7 +218,7 @@ func aWriteThatWaitsBehindTheOneThatMetTheDamageIsRefused(theErrorIsCaught: Bool
     let (turns, turn) = AsyncStream.makeStream(of: Void.self)
     let met = DispatchSemaphore(value: 0)
     let write = Task {
-      try await watched.write { _ in
+      try await watched.write { _, _ in
         turn.finish()
         met.wait()
       }
@@ -222,6 +231,52 @@ func aWriteThatWaitsBehindTheOneThatMetTheDamageIsRefused(theErrorIsCaught: Bool
     met.signal()
     try damaged.get()
     #expect(await codeOfTheRefusal { try await write.value } == 522)
+    await made.database.closeGivingUpLostFiles()
+  }
+}
+
+/// OneSQLite has four connections that read, and each is in a read here as the last read is called. One of them meets the damage
+/// and catches the error, so that the last one gets its turn only after it.
+@Test func aReadThatWaitsForItsTurnAsDamageIsMetIsRefused() async throws {
+  try await withTemporaryFolder { folder in
+    let made = try await DatabaseToDamage(in: folder)
+    let watched = WatchedDatabase(made.database)
+    let (turns, turn) = AsyncStream.makeStream(of: Void.self)
+    let (oneMeetsIt, theOthersEnd) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+    let meets = Task {
+      try await watched.read { tx in
+        turn.yield()
+        oneMeetsIt.wait()
+        _ = try? tx.rows("SELECT blob FROM keyring")
+      }
+    }
+    let others = (1...3).map { _ in
+      Task {
+        try await watched.read { _ in
+          turn.yield()
+          theOthersEnd.wait()
+        }
+      }
+    }
+    var bodies = turns.makeAsyncIterator()
+    for _ in 1...4 { await bodies.next() }
+    // It runs up to where the call waits for its turn before the next line does
+    let last = Task.immediate {
+      try await watched.read { _ in
+        _ = Issue.record(
+          "the read that waited ran its body after damage was met, wanted it refused")
+      }
+    }
+    let damaged = Result {
+      try writeInPlace(Data(), over: folder.appendingPathComponent("notes.db-wal"))
+    }
+    oneMeetsIt.signal()
+    _ = await meets.result
+    let refusal = await codeOfTheRefusal { try await last.value }
+    for _ in others { theOthersEnd.signal() }
+    for other in others { _ = await other.result }
+    try damaged.get()
+    #expect(refusal == Damage.logCut.rawValue)
     await made.database.closeGivingUpLostFiles()
   }
 }

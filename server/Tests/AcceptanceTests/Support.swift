@@ -478,9 +478,15 @@ func everyRow(of served: Served) async throws -> [String] {
   }
 }
 
-/// The tables the server answers from are gone: every store call fails, as on a database that cannot be read.
-func breakTheStore(_ served: Served) async throws {
-  try await statements(served, ["DROP TABLE notes", "DROP TABLE revisions", "DROP TABLE keyring"])
+/// Runs `test` while the tables the server answers from are away: every store call fails, as on a database that cannot be read.
+/// They are back once it returns or throws, as a server that cannot ask them for their highest keys does not close its database.
+func whileTheStoreIsBroken(_ served: Served, _ test: () async throws -> Void) async throws {
+  let tables = ["notes", "revisions", "keyring"]
+  try await statements(served, tables.map { "ALTER TABLE \($0) RENAME TO \($0)_away" })
+  let tested: Result<Void, any Error>
+  do { tested = .success(try await test()) } catch { tested = .failure(error) }
+  try await statements(served, tables.map { "ALTER TABLE \($0)_away RENAME TO \($0)" })
+  try tested.get()
 }
 
 /// Makes every commit of a note's write refused: a trigger on `revisions` inserts a row that breaks a deferred

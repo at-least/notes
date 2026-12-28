@@ -196,8 +196,8 @@ extension ServerAcceptance {
       "a write waits up to 10 seconds for a lock that another process holds (OneSQLite): a stop is to let one that waited so be answered"
     )
     #expect(
-      bounds.longestStop + .seconds(30) < .seconds(90),
-      "systemd kills a service that has not stopped after 90 seconds (its DefaultTimeoutStopSec), and the store closes after the run, which may wait for a lock again"
+      bounds.longestStop + .seconds(3 * 10 + 30) <= .seconds(90),
+      "systemd kills a service that has not stopped after 90 seconds (its DefaultTimeoutStopSec), and after the run a call, the read before the close and the close may each wait 10 seconds for a lock, and that read is to have 30 for the pages of the whole file"
     )
   }
 

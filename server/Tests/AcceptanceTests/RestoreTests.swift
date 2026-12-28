@@ -203,7 +203,9 @@ extension ServerAcceptance {
   /// A backup is written over the file in its place, whose pages and those of the log are of two moments: a save that finds each
   /// page it needs would go through, and the next start may refuse the database as damaged.
   @Test(arguments: MeetsTheDamage.allCases)
-  func aServerThatMetDamageOnceConfirmsNoWriteAnyMore(by meets: MeetsTheDamage) async throws {
+  func aServerThatMetDamageOnceConfirmsNoWriteAndAnswersNoReadAnyMore(by meets: MeetsTheDamage)
+    async throws
+  {
     try await withTemporaryFolder { folder in
       let database = folder.appendingPathComponent("notes.db")
       try await makeNewDatabase(at: database.path, log: silentLog)
@@ -228,6 +230,11 @@ extension ServerAcceptance {
         ] {
           #expect(refused.status == 500, "\(refused.text)")
         }
+        // An emptied file is lost, not damaged: what is open still has its rows
+        for read in [try await c.changes(since: 0), try await c.keyring()] {
+          #expect(read.status == (meets == .aLook ? 200 : 500), "\(read.text)")
+          if meets != .aLook { #expect(read.refusal?.hasPrefix("read ") == true, "\(read.text)") }
+        }
         let log = try await program.stop().log
         let words =
           meets == .aLook
@@ -235,6 +242,9 @@ extension ServerAcceptance {
           : "SQLite failed ("
         #expect(log.contains(" write note: \(words)"), "\(log)")
         #expect(log.contains(". Nothing was written. This server alone may have "), "\(log)")
+        #expect(
+          log.contains(". Nothing was read. This server alone may have ") == (meets != .aLook),
+          "\(log)")
       }
     }
   }

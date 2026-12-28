@@ -45,7 +45,7 @@ private func whatIsSaid(by watched: WatchedDatabase) async -> (
   let looked = await watched.trouble().map { "\($0)" } ?? "nothing"
   let written: String
   do {
-    try await watched.write { _ in
+    try await watched.write { _, _ in
       _ = Issue.record(
         "write(_:) ran its body after a call had met damage, wanted it refused before")
     }
@@ -139,7 +139,7 @@ func damageMetWhileAFileIsLostIsSaidFirstAndTheLostFileBesides(theDamageIsMetFir
     try made.putTheOldPageOfTheIndex()
     try await refusingTheLookForLostFiles(on: made.database) {
       do {
-        try await watched.write { tx in try? takeTheNoteOutOfTheIndex(tx) }
+        try await watched.write { tx, _ in try? takeTheNoteOutOfTheIndex(tx) }
         Issue.record(
           "the write whose look failed after it met damage was confirmed, wanted StoreError.notWritten"
         )

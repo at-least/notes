@@ -209,11 +209,11 @@ func aStartThatLosesAFileBesideTheDatabaseSaysWhatBecameOfItAndTheNextFindsTheSa
     #expect(Array(try files(in: folder).keys) == ["notes.db"], "it was left open")
     #expect(try await formAndSize(of: path).stamp == 1)
     try await withStore(at: path, log: lines.logger(from: .trace)) { store async throws in
+      #expect(
+        lines.take() == ["opened the database at \(path): living notes: 0, keyring: none"])
       #expect(try await store.changes(since: 0).notes.isEmpty)
       #expect(try await store.keyring() == nil)
     }
-    #expect(
-      lines.take() == ["opened the database at \(path): living notes: 0, keyring: none"])
   }
 }
 
@@ -292,8 +292,9 @@ func aNewDatabaseIsMadeOnlyWhereNothingIsAndWhatIsThereIsLeftAsItIs(
         base: 0, blob: Data("k".utf8), actedOn: epoch, epoch: epoch)
     }
     let lines = KeptLines()
-    try await withStore(at: path, log: lines.logger(from: .trace)) { _ in }
-    #expect(lines.take() == ["opened the database at \(path): living notes: 1, keyring: yes"])
+    try await withStore(at: path, log: lines.logger(from: .trace)) { _ in
+      #expect(lines.take() == ["opened the database at \(path): living notes: 1, keyring: yes"])
+    }
   }
 }
 
