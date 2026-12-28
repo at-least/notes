@@ -135,6 +135,13 @@ import Testing
         ended.status == (what.isRefusedForTheDatabase ? statusOfARefusedDatabase : 1),
         "\(ended.log)")
       #expect(ended.log.contains(" serve: \(what.words(path))"), "\(ended.log)")
+      if what == .aDamagedPage {
+        // The words for damage that a call has met do not say which statement met it
+        #expect(
+          ended.log.contains(
+            ". The run itself ended in: SQLite failed (11): database disk image is malformed, for `SELECT "
+          ), "\(ended.log)")
+      }
       if what.isRefusedForTheDatabase {
         let after = try files(in: folder)
         for (name, bytes) in before { #expect(after[name] == bytes, "\(name)") }
@@ -290,28 +297,57 @@ extension ServerAcceptance {
       deploy.matches(of: /\nrefused=(.*)/).map { String($0.1) } == ["\(statusOfARefusedDatabase)"])
   }
 
-  /// sqlite3 deletes the log beside an empty file, by `-readonly` too, and the rows that the log alone has with it. So each
-  /// command of PLAN.md that has sqlite3 open the server's database is run here over such files, without its ssh.
-  @Test(arguments: [true, false])
-  func aCommandOfThePlanThatReadsTheDatabaseOpensNothingWhereItsFileIsEmptyOrGone(isThere: Bool)
+  /// What stands at the path of the server's database as a command of PLAN.md comes to it, a log beside it each time.
+  enum BesideALog: CaseIterable {
+    case noFile, anEmptyFile, aFileOfOneByte, aFileWithBytes
+
+    var bytes: Data? {
+      switch self {
+      case .noFile: nil
+      case .anEmptyFile: Data()
+      case .aFileOfOneByte: Data("x".utf8)
+      case .aFileWithBytes: Data("SQLite format 3".utf8)
+      }
+    }
+  }
+
+  /// sqlite3 deletes the log beside an empty file, by `-readonly` too, and the rows that the log alone has with it; a file of one
+  /// byte it takes for an empty one. So each command of PLAN.md that has sqlite3 open something is run here, without its ssh and
+  /// with a stand-in for sqlite3 that says how it was called.
+  @Test(arguments: BesideALog.allCases)
+  func aCommandOfThePlanHasSqlite3OpenTheDatabaseOnlyWhereItsFileHasBytes(what: BesideALog)
     async throws
   {
     let plan = try String(
       contentsOf: repository.appendingPathComponent("PLAN.md"), encoding: .utf8)
-    let commands = plan.matches(of: /`ssh boss '([^'`]*\bsqlite3 [^'`]*)'`/).map { String($0.1) }
-    try #require(!commands.isEmpty)
-    for command in commands {
+    let prose = plan.replacing(/(?s)\n```.*?\n```/, with: "")
+    let calls = prose.matches(of: /`[^`]*\bsqlite3 [^`]*`/).map { String($0.0) }
+    try #require(!calls.isEmpty)
+    for call in calls {
+      let command = try #require(
+        call.wholeMatch(of: /`ssh boss '([^']*)'`/).map { String($0.1) },
+        "this test can run no command of another form, so nothing holds that this one looks at the file first: \(call)"
+      )
       try await withTemporaryFolder { folder in
         let path = folder.appendingPathComponent("notes.db").path
-        if isThere { try Data().write(to: URL(fileURLWithPath: path)) }
+        try what.bytes?.write(to: URL(fileURLWithPath: path))
         try Data("a log".utf8).write(to: URL(fileURLWithPath: path + "-wal"))
-        let before = try files(in: folder)
-        let ended = try await ended([
-          "sh", "-c", command.replacing("/srv/db/notes/notes.db", with: path),
-        ])
-        #expect(ended.status == 1, "\(ended.output)")
-        #expect(ended.output.hasPrefix("\(path) was not opened: "), "\(ended.output)")
-        #expect(try files(in: folder) == before)
+        let programs = folder.appendingPathComponent("programs")
+        try FileManager.default.createDirectory(at: programs, withIntermediateDirectories: false)
+        let standIn = programs.appendingPathComponent("sqlite3").path
+        try Data("#!/bin/sh\necho \"called with $1 $2\"\n".utf8).write(
+          to: URL(fileURLWithPath: standIn))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: standIn)
+        let ended = try await ended(
+          ["sh", "-c", command.replacing("/srv/db/notes/notes.db", with: path)],
+          environment: ["PATH": "\(programs.path):/usr/bin:/bin"])
+        if what == .aFileWithBytes {
+          #expect(ended.status == 0, "\(ended.output)")
+          #expect(ended.output == "called with -readonly \(path)\n")
+        } else {
+          #expect(ended.status == 1, "\(ended.output)")
+          #expect(ended.output.hasPrefix("\(path) was not opened: "), "\(ended.output)")
+        }
       }
     }
   }

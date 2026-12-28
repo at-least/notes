@@ -142,7 +142,7 @@ extension StoreError: CustomStringConvertible {
       "\(trouble). This server has ended and did not close its database, so that it changed nothing at the path by its end. "
         + "Start nothing on the database, also not by a restart of the machine, and move nothing, before the steps "
         + "linked above are taken"
-        + (failure.flatMap { $0 == "\(trouble)" ? nil : ". The run itself ended in: \($0)" } ?? "")
+        + (failure.map { ". The run itself ended in: \($0)" } ?? "")
     }
   }
 
