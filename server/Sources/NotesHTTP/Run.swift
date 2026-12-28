@@ -12,7 +12,7 @@ import NotesStore
 ///
 /// `newOneBy` is the command that makes a new database at `path`, which the refusal of a missing one names.
 /// `revision` is what the program says it was built from, where it knows it. `endsWithItsInput` has the end of the standard
-/// input stop it too.
+/// input stop it too, as does a read of it that fails.
 public func serveUntilStopped(
   databaseAt path: String, newOneBy command: String, host: String, port: Int,
   builtFrom revision: String?,
@@ -31,8 +31,13 @@ public func serveUntilStopped(
     if endsWithItsInput {
       // A read of it blocks, so it has a thread of its own
       Thread.detachNewThread {
-        while !FileHandle.standardInput.availableData.isEmpty {}
-        log.info("the standard input ended: stopping")
+        do {
+          // What comes is dropped, one bounded read at a time. `availableData` would trap where the read fails
+          while try FileHandle.standardInput.read(upToCount: 65_536)?.isEmpty == false {}
+          log.info("the standard input ended: stopping")
+        } catch {
+          log.error("the standard input could not be read: \(error): stopping")
+        }
         Task { await listening.stop() }
       }
     }

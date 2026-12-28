@@ -68,8 +68,24 @@ struct ServerProgram: Sendable {
 
   /// Ends the program's standard input alone, as the system does where this process is killed, and returns how it ended.
   func endInput() async throws -> Ended {
-    start.orders.yield(.endInput)
+    closeInput()
     return try await start.ended()
+  }
+
+  /// `endInput` for a program that goes on after it: nothing is waited for.
+  func closeInput() {
+    start.orders.yield(.endInput)
+  }
+
+  /// Writes `bytes`, `times` over, on the program's standard input, and returns once all are written.
+  func write(_ bytes: [UInt8], times: Int = 1) async throws {
+    let (written, done) = AsyncStream.makeStream(of: Void.self)
+    start.orders.yield(.write(bytes, times: times, done: done))
+    for await _ in written { return }
+    let ended = try await start.ended()
+    throw DidNot(
+      "the program ended with \(ended.status) before its input was written, and logged: \(ended.log)"
+    )
   }
 
   #if os(Linux)
@@ -95,7 +111,11 @@ func ownLineOfListening(in log: String) -> Substring? {
 
 /// A program that was started, its log as it comes and its end.
 private struct Start: Sendable {
-  enum Order { case sendSIGTERM, endInput }
+  enum Order {
+    case sendSIGTERM, endInput
+    /// `done` yields once all is written, and is finished without that where it cannot be.
+    case write([UInt8], times: Int, done: AsyncStream<Void>.Continuation)
+  }
 
   /// What the program has come to so far: its process, and all it logged.
   private struct Course {
@@ -135,11 +155,21 @@ private struct Start: Sendable {
         course.yield(Course(process: process, log: ""))
         return try await withThrowingTaskGroup(of: Void.self) { group in
           group.addTask {
-            for await order in orders {
-              switch order {
-              case .sendSIGTERM: try execution.send(signal: .terminate)
-              case .endInput: try await execution.standardInputWriter.finish()
+            do {
+              for await order in orders {
+                switch order {
+                case .sendSIGTERM: try execution.send(signal: .terminate)
+                case .endInput: try await execution.standardInputWriter.finish()
+                case .write(let bytes, let times, let done):
+                  defer { done.finish() }
+                  for _ in 0..<times { _ = try await execution.standardInputWriter.write(bytes) }
+                  done.yield()
+                }
               }
+            } catch {
+              // The log is read until the program ends, which the order that failed may have been to bring about
+              await execution.teardown(using: endedWhenCancelled.teardownSequence)
+              throw error
             }
           }
           var log = Data()
@@ -148,6 +178,7 @@ private struct Start: Sendable {
             course.yield(Course(process: process, log: String(decoding: log, as: UTF8.self)))
           }
           group.cancelAll()
+          try await group.waitForAll()
           return String(decoding: log, as: UTF8.self)
         }
       }

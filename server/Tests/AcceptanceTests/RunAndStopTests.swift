@@ -111,6 +111,57 @@ extension ServerAcceptance {
     }
   }
 
+  /// A closed input's number is taken by the first file the program opens, so what is read there is no input either.
+  @Test(arguments: ["<&-", "< /"])
+  func anInputThatCannotBeReadStopsAProgramAsItsEndDoes(redirection: String) async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("notes.db").path
+      try await makeNewDatabase(at: path, log: silentLog)
+      let program = try builtProgram(named: "notes", toStartWith: ["--trial", path])
+      let run = try await ended([
+        "sh", "-c", #"exec "$0" --trial "$1" "# + redirection, program.path, path,
+      ])
+      #expect(run.status == 0, "\(run.output)")
+      #expect(run.output.contains(" the standard input could not be read: "), "\(run.output)")
+      #expect(run.output.contains(" stopped after "), "\(run.output)")
+      #expect(!hasAWriteAheadLog(path), "the program ended and left its database open")
+    }
+  }
+
+  #if os(Linux)
+    @Test func aProgramThatEndsWithItsInputKeepsNoneOfWhatComesOnIt() async throws {
+      try await withTemporaryFolder { folder in
+        let path = folder.appendingPathComponent("notes.db").path
+        try await makeNewDatabase(at: path, log: silentLog)
+        try await ServerProgram.run(database: path) { program async throws in
+          #expect(try await program.client.send("GET", "/healthz").status == 200)
+          let before = try program.peakMemory()
+          try await program.write([UInt8](repeating: 0, count: 1 << 20), times: 256)
+          let grown = try program.peakMemory() - before
+          #expect(grown < 32 << 20, "256 MiB on its input, and its peak grew by \(grown) bytes")
+          #expect(try await program.endInput().status == 0)
+        }
+      }
+    }
+  #endif
+
+  /// Of this suite's own harness: the rehearsal's program without `--until-input-ends` serves on once its input is closed,
+  /// so only the error of the write after that can end this.
+  @Test func anErrorOfAnOrderToAProgramReachesItsTest() async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("rehearsal.db").path
+      let error = await #expect(throws: (any Error).self) {
+        try await ServerProgram.run("notes-rehearsal", [path, "127.0.0.1"]) {
+          program async throws in
+          program.closeInput()
+          try await program.write([0])
+        }
+      }
+      let said = "\(try #require(error))"
+      #expect(said.contains("finished"), "\(said)")
+    }
+  }
+
   /// Of this suite's own harness. It starts nothing: on the day the refusal is gone, a start would be the deployed server's.
   @Test func noTestIsGivenAProgramToStartWithWordsThatComeToTheDeployedDatabaseOrPort() throws {
     let deployed = try #require(Words([]))
