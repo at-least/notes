@@ -269,6 +269,23 @@ import Testing
     }
   }
 
+  /// No unit starts it, so whoever runs it by hand is told by the status alone that it failed. A start over the most of these ends
+  /// with the status of a refused database.
+  @Test(arguments: AtThePath.allCases.filter { $0 != .nothing })
+  func aMakingThatIsRefusedEndsWithTheStatus1WhateverIsAtThePathAndChangesNothing(what: AtThePath)
+    async throws
+  {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("notes.db").path
+      try await what.put(at: path)
+      let before = what.isRefusedForTheDatabase ? try files(in: folder) : [:]
+      let ended = try await ServerProgram.ended("notes", ["make-new-database", "--trial", path])
+      #expect(ended.status == 1, "\(ended.log)")
+      #expect(ended.log.contains(" make-new-database: "), "\(ended.log)")
+      if what.isRefusedForTheDatabase { #expect(try files(in: folder) == before) }
+    }
+  }
+
   /// Which words it refuses, the unit tests of `Words` say. Were the last one here left unread, the words would come to the
   /// deployed database, and the harness would not start the program.
   @Test func itRefusesWordsItDoesNotKnowBeforeItOpensAnything() async throws {
