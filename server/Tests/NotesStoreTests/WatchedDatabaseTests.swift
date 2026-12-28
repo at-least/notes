@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Logging
 import OneSQLite
@@ -136,6 +137,84 @@ func aCancelledCallerIsToldAtTheCloseWhatIsSo(isLost: Bool) async throws {
     }
     #expect(files.map(\.loss) == [.missing])
   }
+}
+
+/// OneSQLite's close forgets a loss that is over by its look, and the write that met it is what remembers it. So the close is to
+/// ask only once that write has ended: it is called while nothing is known, and the file is at its path again before the read
+/// ends, for which OneSQLite's close waits before it looks. A close whose caller is cancelled waits for the write too.
+@Test(arguments: [false, true])
+func aLossThatAWriteMeetsWhileTheCloseWaitsForItLeavesTheDatabaseOpen(isCancelled: Bool)
+  async throws
+{
+  try await withTemporaryFolder { folder in
+    let path = folder.appendingPathComponent("notes.db").path
+    let away = folder.appendingPathComponent("away.db").path
+    let made = try await DatabaseToDamage(in: folder)
+    let watched = WatchedDatabase(made.database)
+    let left = try fileAndLog(in: folder)
+    let (turns, turn) = AsyncStream.makeStream(of: Void.self)
+    let (readGoesOn, writeGoesOn) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+    let read = Task {
+      try await watched.read { _ in
+        turn.yield()
+        readGoesOn.wait()
+      }
+    }
+    let write = Task {
+      try await watched.write { _ in
+        turn.yield()
+        writeGoesOn.wait()
+      }
+    }
+    var bodies = turns.makeAsyncIterator()
+    for _ in 1...2 { await bodies.next() }
+    // It runs up to its first wait before the next line does
+    let closing = Task.immediate {
+      if isCancelled { unsafe withUnsafeCurrentTask { unsafe $0?.cancel() } }
+      try await watched.close(after: nil)
+    }
+    let moved = Result { try FileManager.default.moveItem(atPath: path, toPath: away) }
+    writeGoesOn.signal()
+    let written = await write.result
+    let movedBack = Result { try FileManager.default.moveItem(atPath: away, toPath: path) }
+    readGoesOn.signal()
+    try await read.value
+    let closed = await closing.result
+    try moved.get()
+    try movedBack.get()
+
+    if case .failure(StoreError.notWritten(.lost(let files))) = written {
+      #expect(files.map(\.loss) == [.missing])
+    } else {
+      Issue.record(
+        "the write whose file was moved away in its body ended in \(written), wanted StoreError.notWritten(.lost)"
+      )
+    }
+    switch closed {
+    // By whether the close looked before the file was back. One that is put back in the middle of the look is told as replaced, by
+    // OneSQLite 0.31.2, so which file it was is all that is asked
+    case .failure(StoreError.leftOpen(.lost(let files), runEndedIn: nil)),
+      .failure(StoreError.leftOpen(.wasLost(let files), runEndedIn: nil)):
+      #expect(files.map(\.path) == [path])
+    default:
+      Issue.record(
+        "close(after: nil), called before a write met a lost file, ended in \(closed), wanted StoreError.leftOpen with .lost or .wasLost"
+      )
+    }
+    let now = try fileAndLog(in: folder)
+    for name in ["notes.db", "notes.db-wal"] {
+      #expect(
+        now[name] == left[name],
+        "\(name) has \(now[name].map { "\($0.count) bytes" } ?? "no file") after the close, wanted the \(left[name]?.count ?? 0) from before byte for byte"
+      )
+    }
+    await made.database.closeGivingUpLostFiles()
+  }
+}
+
+/// The rows are in these two. The `-shm` file has none, and a read under way alone writes into it.
+private func fileAndLog(in folder: URL) throws -> [String: Data] {
+  try files(in: folder).filter { ["notes.db", "notes.db-wal"].contains($0.key) }
 }
 
 /// Whoever cannot look does not know that all is well. The next look that goes through says what is so.

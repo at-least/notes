@@ -125,9 +125,13 @@ struct WatchedDatabase: Sendable {
   /// Closes the database once every call has returned. Where there is trouble it does not, and throws `StoreError.leftOpen`: a
   /// close can write the log into another file, or delete the log at the path.
   ///
+  /// A loss that a write meets which was called before this is told, also where the file is back by the end of that write. What is
+  /// left is a loss that is over before OneSQLite's look, and that one of these alone has met: a write that is called after this
+  /// was, a `trouble()` that is still under way, or nobody.
+  ///
   /// `failure` is what the run over the database ended in, where it ended in an error.
   func close(after failure: (any Error)?) async throws(StoreError) {
-    guard let trouble = await troubleThatForbidsTheClose() else { return }
+    guard let trouble = await closeOrTellWhyNot() else { return }
     // OneSQLite closes a database that is let go, after another look at the files: where a lost one is back by then, or that look
     // goes through where the last one failed, it can write the log into the file. So the database is held until the process ends.
     // After damage OneSQLite would keep it open by itself, with a line of its own on the standard error, before or behind the
@@ -136,8 +140,13 @@ struct WatchedDatabase: Sendable {
     throw .leftOpen(trouble, runEndedIn: failure.map { "\($0)" })
   }
 
-  /// Nil where the database is closed.
-  private func troubleThatForbidsTheClose() async -> DatabaseTrouble? {
+  /// Nil where it closed the database, and why it did not where it is open still.
+  private func closeOrTellWhyNot() async -> DatabaseTrouble? {
+    // Returns once every write called before has ended, one whose caller was cancelled too: what it met is known then. In a task of
+    // its own, as in `trouble()`, so that no `CancellationError` comes of it. The one error left is `SQLiteError.closed`, where
+    // another close is under way or has ended, and `database.close()` waits for that one and gives its answer. So nothing hangs on
+    // the result
+    _ = await Task { try await database.pagesWritten() }.result
     // OneSQLite is not asked to close then: it looks at the files as they are now, and would close where a lost one is back
     if let trouble = await troubleWhereSomeIsKnown() { return trouble }
     switch await database.close() {
