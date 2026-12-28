@@ -1,7 +1,7 @@
 import OneSQLite
 
-/// The exit status of a program that ended for its database: it was refused at the start, it is damaged, or its files were lost
-/// under the program. The next start would meet the same, or by then another file at the path, and could lose rows that can
+/// The exit status of a program that ended for its database: it was refused at the start, it is damaged or not what the program
+/// left, or its files were lost under the program. The next start would meet the same, or by then another file at the path, and could lose rows that can
 /// still be saved, so systemd is told not to start the unit again after it (PLAN.md, "2. Deploy").
 public let statusOfARefusedDatabase: Int32 = 90
 

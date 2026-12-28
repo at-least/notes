@@ -17,7 +17,7 @@ import Testing
       try #require(refused.log.contains(" serve: no file is at `\(path)`"), "\(refused.log)")
       try #require(!FileManager.default.fileExists(atPath: path))
       #expect(
-        refused.log.contains(" `notes make-new-database --trial \(path)` is what makes one"),
+        refused.log.contains(" `notes make-new-database --trial '\(path)'` is what makes one"),
         "\(refused.log)")
 
       let make = ["make-new-database", "--trial", path]
@@ -242,6 +242,33 @@ import Testing
     }
   #endif
 
+  /// A person pastes the command that a refusal names. It is run in a shell, with a stand-in for the program that says each of
+  /// its words on a line, as a word that was taken apart could be another path.
+  @Test(arguments: [
+    (program: "notes", before: ["--trial"], wanted: ["make-new-database", "--trial"]),
+    ("notes-rehearsal", [], []),
+  ])
+  func theCommandThatARefusalNamesHasThePathForOneWordOfTheShell(
+    program: String, before: [String], wanted: [String]
+  ) async throws {
+    try await withTemporaryFolder { folder in
+      let path = folder.appendingPathComponent("it's a $HOME.db").path
+      try await AtThePath.aDatabaseWithNothingInIt.put(at: path)
+      let ended = try await ServerProgram.ended(program, before + [path])
+      let command = try #require(
+        ended.log.firstMatch(of: /then `([^`]*)` makes one/).map { String($0.1) },
+        "the command of the refusal: \(ended.log)")
+      let standIn = folder.appendingPathComponent(program).path
+      try Data("#!/bin/sh\nprintf '%s\\n' \"$@\"\n".utf8).write(to: URL(fileURLWithPath: standIn))
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: standIn)
+      let run = try await endedWithItsErrorsApart(
+        ["sh", "-c", command], environment: ["PATH": "\(folder.path):/usr/bin:/bin", "HOME": "/"])
+      #expect(
+        run.output.split(separator: "\n").map(String.init) == wanted + [path],
+        "\(command) in a shell: \(run)")
+    }
+  }
+
   /// Which words it refuses, the unit tests of `Words` say. Were the last one here left unread, the words would come to the
   /// deployed database, and the harness would not start the program.
   @Test func itRefusesWordsItDoesNotKnowBeforeItOpensAnything() async throws {
@@ -373,6 +400,9 @@ extension ServerAcceptance {
       ([], "no word"), (["/no-such-folder/a.db", "--host"], "\"/no-such-folder/a.db\" \"--host\""),
       // Taken for a path, it would be in a folder that is not there, so that no file is left where the tests run
       (["--no-such-folder/a.db"], "\"--no-such-folder/a.db\""),
+      ([""], "\"\""),
+      // As an unset variable of a script gives it. The system would refuse it too, once the database was made
+      (["/no-such-folder/a.db", ""], "\"/no-such-folder/a.db\" \"\""),
     ])
   func theRehearsalsProgramSaysTheWordsItWasGivenAndCannotTake(words: [String], said: String)
     async throws

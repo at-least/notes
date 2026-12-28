@@ -1,3 +1,5 @@
+import NotesStore
+
 /// The one deployment's values, not settings: caddy is the only client, and it reaches the server on the loopback.
 public let listenHost = "127.0.0.1"
 /// These two are reached by a `Words` alone, `Words([])` where the deployed ones are meant: the compiler lets no other module
@@ -42,8 +44,8 @@ public struct Words: Sendable {
   /// The port it listens on; 0 has the system pick one.
   public var port: Int { trialDatabase == nil ? listenPort : 0 }
 
-  /// The words that make a new database where these serve one.
+  /// The command that makes a new database where these words serve one, as a shell takes it.
   public var newDatabaseCommand: String {
-    "notes make-new-database" + (trialDatabase.map { " --trial \($0)" } ?? "")
+    "notes make-new-database" + (trialDatabase.map { " --trial \($0.asOneWordOfTheShell)" } ?? "")
   }
 }

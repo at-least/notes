@@ -56,7 +56,7 @@ let package = Package(
       swiftSettings: strict),
     // The deployed program's words and the values it is deployed with, apart from it: the tests start no program whose words
     // come to those values
-    .target(name: "Deployment", swiftSettings: strict),
+    .target(name: "Deployment", dependencies: ["NotesStore"], swiftSettings: strict),
     .executableTarget(
       name: "notes",
       dependencies: [

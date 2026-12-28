@@ -175,13 +175,9 @@ extension StoreError: CustomStringConvertible {
       ", and once the empty file was moved into a new folder, which is done only where \(noProgramHasOpen(path))"
   }
 
-  /// The condition under which the file at `path` may be moved away, with the command that tells, as a shell takes it.
+  /// The condition under which the file at `path` may be moved away, with the command that tells.
   private static func noProgramHasOpen(_ path: String) -> String {
-    let word =
-      "'" + path.split(separator: "'", omittingEmptySubsequences: false).joined(separator: #"'\''"#)
-      + "'"
-    return
-      "`sudo lsof \(word)` names no program that has it open (it prints nothing then but warnings of other file systems, and "
+    "`sudo lsof \(path.asOneWordOfTheShell)` names no program that has it open (it prints nothing then but warnings of other file systems, and "
       + "ends with the exit status 1; without `sudo` it leaves out the programs of other users and does not say so)"
   }
 }

@@ -17,10 +17,10 @@ func wordsThatNotesDoesNotKnowAreRefused(words: [String]) {
 @Test(arguments: [
   ([], false, "/srv/db/notes/notes.db", 8790, "notes make-new-database"),
   (["make-new-database"], true, "/srv/db/notes/notes.db", 8790, "notes make-new-database"),
-  (["--trial", "/a.db"], false, "/a.db", 0, "notes make-new-database --trial /a.db"),
+  (["--trial", "/a.db"], false, "/a.db", 0, "notes make-new-database --trial '/a.db'"),
   (
     ["make-new-database", "--trial", "/a.db"], true, "/a.db", 0,
-    "notes make-new-database --trial /a.db"
+    "notes make-new-database --trial '/a.db'"
   ),
 ])
 func aTrialsDatabaseIsTheOneThatItsRefusalHasMade(

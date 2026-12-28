@@ -21,8 +21,9 @@ private struct Start {
     database = arguments[0]
     host = arguments.count > 1 ? arguments[1] : "0.0.0.0"
     endsWithItsInput = arguments.count == 3
-    // A flag in the place of a path would be the name of a new database
-    guard !database.hasPrefix("-"), !host.hasPrefix("-"),
+    // A flag in the place of a path would be the name of a new database, and an empty address is refused by the system only once
+    // a database was made
+    guard [database, host].allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") }),
       !endsWithItsInput || arguments[2] == "--until-input-ends"
     else { return nil }
   }
@@ -46,7 +47,8 @@ struct RehearsalServer {
         try await makeNewDatabase(at: start.database, log: log)
       }
       try await serveUntilStopped(
-        databaseAt: start.database, newOneBy: "notes-rehearsal \(start.database)", host: start.host,
+        databaseAt: start.database,
+        newOneBy: "notes-rehearsal \(start.database.asOneWordOfTheShell)", host: start.host,
         port: 0, builtFrom: nil,
         endsWithItsInput: start.endsWithItsInput, on: MultiThreadedEventLoopGroup.singleton,
         log: log)
