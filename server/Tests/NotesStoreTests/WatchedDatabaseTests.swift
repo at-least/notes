@@ -16,18 +16,14 @@ enum MetByTheEnd: CaseIterable {
   case lostSinceTheLastLookAndBackAfterTheClose
   case lost
   case lostAndBack
-  /// By a read of the server's own.
   case damaged
-  /// By a call whose error the server was not told.
-  case damagedAndNotTold
   case notToBeSeen
 
   /// Whether `trouble` is what the end is to say.
   func isSaid(by trouble: DatabaseTrouble) -> Bool {
     switch (self, trouble) {
     case (.lostSinceTheLastLook, .lost), (.lostSinceTheLastLookAndBackAfterTheClose, .lost),
-      (.lost, .lost), (.lostAndBack, .wasLost), (.damaged, .damaged),
-      (.damagedAndNotTold, .damaged), (.notToBeSeen, .notKnown):
+      (.lost, .lost), (.lostAndBack, .wasLost), (.damaged, .damaged), (.notToBeSeen, .notKnown):
       true
     default: false
     }
@@ -62,16 +58,11 @@ func whereThereIsTroubleTheEndChangesNothingAtThePathAndSaysItWithTheErrorOfTheR
         try FileManager.default.moveItem(at: file, to: away)
         #expect(await watched.trouble() != nil)
         if met == .lostAndBack { try FileManager.default.moveItem(at: away, to: file) }
-      case .damaged, .damagedAndNotTold:
+      case .damaged:
         try writeInPlace(Data("x".utf8), over: file)
-        let read: @Sendable (SQLiteReadTx) throws -> Int64 = { tx in
-          try tx.oneValue("SELECT count(*) FROM notes")
-        }
         await #expect(throws: SQLiteError.self) {
-          if met == .damaged {
-            _ = try await watched.read(read)
-          } else {
-            _ = try await database.read(read)
+          _ = try await watched.read { tx -> Int64 in
+            try tx.oneValue("SELECT count(*) FROM notes")
           }
         }
         try writeInPlace(sound, over: file)
@@ -109,7 +100,7 @@ func whereThereIsTroubleTheEndChangesNothingAtThePathAndSaysItWithTheErrorOfTheR
 }
 
 /// Writes `bytes` into `file` in its place, as `cp` does.
-private func writeInPlace(_ bytes: Data, over file: URL) throws {
+func writeInPlace(_ bytes: Data, over file: URL) throws {
   let handle = try FileHandle(forWritingTo: file)
   try handle.truncate(atOffset: 0)
   try handle.write(contentsOf: bytes)
@@ -236,17 +227,27 @@ func aCancelledCallerIsToldAtTheCloseWhatIsSo(isLost: Bool) async throws {
   }
 }
 
-/// The words of OneSQLite in a sentence of the server's name the steps, so the server's own beside them do not again.
-@Test func whatIsSaidOfTroubleHasTheStepsByOneSQLitesWordsAlone() throws {
+/// The words of OneSQLite in a sentence of the server's name the steps, so the server's own beside them do not again. This gives
+/// each text for `trouble` that is not so, none where all are.
+func saidWithTheStepsOtherThanOnce(of trouble: DatabaseTrouble) -> [String] {
   let steps = "https://github.com/at-least/one-sqlite#"
+  let words = "\(trouble)"
+  let sentences = [
+    StoreError.notWritten(trouble), .notToBeEnded(trouble), .leftOpen(trouble, runEndedIn: nil),
+  ].map { "\($0)" }
+  return (words.contains(steps + "watch-the-files-of-an-open-database") ? [] : [words])
+    + sentences.filter { said in
+      !said.hasPrefix(words) || said.dropFirst(words.count).contains(steps)
+        || !said.hasSuffix(" and move nothing, before the steps linked above are taken")
+    }
+}
+
+/// The words for damage that a call has met are asked where a file is damaged
+/// (`onceACallHasMetADamagedFileNoWriteIsConfirmedAndTheDatabaseStaysOpen`): without one no test can make that error.
+@Test func whatIsSaidOfTroubleHasTheStepsByOneSQLitesWordsAlone() throws {
   let lost = SQLiteLostFile(path: "/d/notes.db", loss: .missing)
   func error(_ code: Int32, _ call: SQLiteFailingCall) throws -> SQLiteError {
     try errorOfACall(call, extendedCode: code, onDatabaseAt: "/d/notes.db")
-  }
-  // Every code that is taken for damage, at each call of the server that can meet it; a close names three of them alone
-  let calls: [SQLiteFailingCall] = [.statement("SELECT 1"), .beginRead, .beginWrite, .commit]
-  let met = try [11, 26, 267, 522, 779].flatMap { (code: Int32) in
-    try calls.map { DatabaseTrouble.damaged(try error(code, $0)) }
   }
   let metBefore = try [11, 26, 522].map { (code: Int32) in
     DatabaseTrouble.damaged(try error(code, .close))
@@ -255,18 +256,8 @@ func aCancelledCallerIsToldAtTheCloseWhatIsSo(isLost: Bool) async throws {
   let notKnown = try [10, 1802].map { (code: Int32) in
     DatabaseTrouble.notKnown("\(try error(code, .lostFiles))")
   }
-  for trouble in [.lost([lost]), .wasLost([lost])] + met + metBefore + notKnown {
-    let words = "\(trouble)"
-    #expect(words.contains(lost.addressOfTheSteps), "\(words)")
-    for said in [
-      StoreError.notWritten(trouble), .notToBeEnded(trouble), .leftOpen(trouble, runEndedIn: nil),
-    ] {
-      let said = "\(said)"
-      #expect(said.hasPrefix(words), "\(said)")
-      #expect(!said.dropFirst(words.count).contains(steps), "\(said)")
-      #expect(
-        said.hasSuffix(" and move nothing, before the steps linked above are taken"), "\(said)")
-    }
+  for trouble in [.lost([lost]), .wasLost([lost])] + metBefore + notKnown {
+    #expect(saidWithTheStepsOtherThanOnce(of: trouble) == [])
   }
 }
 

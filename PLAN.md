@@ -293,15 +293,15 @@ keys enforced, every commit synced, and a ten-second wait for a lock another pro
 commit SQLite refuses answers 500 and is rolled back, so the next write succeeds. The last thing in each write is OneSQLite's
 look at the database's files (`tx.lostFiles()`): where one is not at its path any more, or the database's own is empty, the
 write is rolled back and answers 500, so that a device keeps the note as not sent. The server takes the same look each second,
-for as long as it has the database open. Once a look has found a file lost, or a read or a write failed as by a damaged file,
-every write is refused so until the server ends, also where each file is at its path again. What the server does then, and
-what the looks do not see, is in Deploy, "A database that goes back".
+for as long as it has the database open. Once a look has found a file lost, or a call has met a damaged file, every write is
+refused so until the server ends, also where each file is at its path again. OneSQLite keeps what a call has met
+(`db.damageMet`), also where the call caught the error, or ended well all the same. What the server does then, and what the
+looks do not see, is in Deploy, "A database that goes back".
 
 ### Endpoints
 
 `GET /healthz` → 200 `ok`, or 500 where the server is not to be ended: one of its database's files is lost by a look at them
-now, or was by one before, or a read or a write failed as by a damaged file. It asks the system about the three files, and
-reads no row.
+now, or was by one before, or a call has met a damaged file. It asks the system about the three files, and reads no row.
 
 The paths begin with `/v1`, which names the form of the wire. While no server of a form is installed, that form may
 change under its own path; Deploy says whether one is. While one is, a change gets paths of its own, `/v2/…` after
@@ -1352,10 +1352,10 @@ and a change whose tree is recorded is merged on that record.
      saved then would be lost, and `PRAGMA integrity_check` would say `ok`. By the README too what a running program writes after
      such a return is lost ("A file that was replaced during the open"). So where the steps find that nothing was lost, as where
      the folder was shut to the server for a time, the server is ended and started again before it takes a save.
-   - A read or a write failed as by a damaged file: every later save is refused in the same way, also one that would not fail
+   - A read or a write has met a damaged file: every later save is refused in the same way, also one that would not fail
      itself, and `/healthz` is a 500.
    - Not seen are a log that was emptied, and a file or a log that was cut or written over in its place, as by `cp`: saves are
-     confirmed and `/healthz` is `ok`, until a read or a write fails as by a damaged file.
+     confirmed and `/healthz` is `ok`, until a read or a write meets the damage.
    - Not seen either is a file that was lost and is back within the second between two looks. And a file that is lost between a
      write's look and its commit is seen by the next look alone: that one save was confirmed, and is in what the server has open.
 

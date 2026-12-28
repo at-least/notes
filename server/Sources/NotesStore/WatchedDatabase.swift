@@ -10,7 +10,7 @@ public enum DatabaseTrouble: Error, Equatable, Sendable {
   /// By a look before, while the last one found every file at its path again. Another program can have opened the path
   /// meanwhile, and OneSQLite's README has what a program writes after such a return be lost.
   case wasLost([SQLiteLostFile])
-  /// A read or a write failed as by a damaged file.
+  /// A call has met a damaged file since the open, one that told its caller nothing of it too (`SQLiteDatabase.damageMet`).
   case damaged(SQLiteError)
   /// The look itself failed, for this reason.
   case notKnown(String)
@@ -34,65 +34,48 @@ extension DatabaseTrouble: CustomStringConvertible {
   }
 }
 
-/// The database that a store serves, and the store's one way to it. Once a file of it was seen lost, or a read or a write failed
-/// as by a damaged file, no write is confirmed any more until the program's end, whatever a later look finds: what is written
-/// then can be lost without an error.
+/// The database that a store serves, and the store's one way to it. Once a file of it was seen lost, or a call has met a damaged
+/// one, no write is confirmed any more until the program's end, whatever a later look finds: what is written then can be lost
+/// without an error.
 struct WatchedDatabase: Sendable {
   private let database: SQLiteDatabase
-  private let met = TroubleMet()
+  private let lossSeen = LossSeen()
 
   /// `database` is this one's to close from here on.
   init(_ database: SQLiteDatabase) {
     self.database = database
   }
 
+  /// What is known without a look at the files, nil where that is nothing. Damage comes before a loss that is over: that one was
+  /// told by whatever saw it, and of the damage nothing may have been told yet.
+  ///
+  /// OneSQLite notes the damage while SQLite is still in the statement that met it, so before the turn of that write ends and the
+  /// next one's begins.
+  private var known: DatabaseTrouble? {
+    database.damageMet.map(DatabaseTrouble.damaged) ?? lossSeen.first.map(DatabaseTrouble.wasLost)
+  }
+
   func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
-    try await notingDamage { try await database.read(body) }
+    try await database.read(body)
   }
 
   /// One transaction, rolled back where `body` throws, and with `StoreError.notWritten` where there is trouble by its end.
   func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
-    try await notingDamage {
-      try await database.write { tx in
-        if met.first != nil { try refuseWhereThereIsTrouble(tx) }
-        let value: T
-        do {
-          value = try body(tx)
-        } catch {
-          // Before this turn ends: the next write's may begin before the caller of this one goes on
-          noteIfDamage(error)
-          throw error
-        }
-        try refuseWhereThereIsTrouble(tx)
-        return value
-      }
+    try await database.write { tx in
+      if known != nil { try refuseWhereThereIsTrouble(tx) }
+      let value = try body(tx)
+      try refuseWhereThereIsTrouble(tx)
+      return value
     }
   }
 
   private func refuseWhereThereIsTrouble(_ tx: borrowing SQLiteWriteTx) throws {
     let lost = try tx.lostFiles()
     if !lost.isEmpty {
-      met.note(.wasLost(lost))
+      lossSeen.note(lost)
       throw StoreError.notWritten(.lost(lost))
     }
-    if let trouble = met.first { throw StoreError.notWritten(trouble) }
-  }
-
-  private func notingDamage<T: Sendable>(_ call: () async throws -> T) async throws -> T {
-    do {
-      return try await call()
-    } catch {
-      noteIfDamage(error)
-      throw error
-    }
-  }
-
-  /// It takes every error by which OneSQLite counts the file as damaged, and copies its log into it no more until the close.
-  /// The code 267, of a full-text index, is taken too, though OneSQLite does not count it: this database has no such index.
-  private func noteIfDamage(_ error: any Error) {
-    if case SQLiteError.failed(let failure) = error, failure.isOfDamagedFiles {
-      met.note(.damaged(.failed(failure)))
-    }
+    if let known { throw StoreError.notWritten(known) }
   }
 
   /// Nil where all is well. It asks the system for the three files at their paths, and SQLite for no row, no transaction and no
@@ -100,9 +83,9 @@ struct WatchedDatabase: Sendable {
   func trouble() async -> DatabaseTrouble? {
     // In a task of its own: a caller that was cancelled is to be told what is so all the same, and not that it was cancelled
     switch await Task(operation: { try await database.lostFiles() }).result {
-    case .success(let files) where files.isEmpty: return met.first
+    case .success(let files) where files.isEmpty: return known
     case .success(let files):
-      met.note(.wasLost(files))
+      lossSeen.note(files)
       return .lost(files)
     case .failure(let error): return .notKnown("\(error)")
     }
@@ -137,7 +120,7 @@ struct WatchedDatabase: Sendable {
   /// Nil where the database is closed.
   private func troubleThatForbidsTheClose() async -> DatabaseTrouble? {
     // OneSQLite is not asked to close then: it looks at the files as they are now, and would close where a lost one is back
-    if let before = met.first { return await trouble() ?? before }
+    if let before = known { return await trouble() ?? before }
     switch await database.close() {
     case .closed: return nil
     case .stillOpen(let files): return .lost(files)
@@ -148,14 +131,14 @@ struct WatchedDatabase: Sendable {
   }
 }
 
-/// The first trouble that was met, which stays until the program ends.
-private final class TroubleMet: Sendable {
+/// The first files that were seen lost, which stay until the program ends. OneSQLite tells of a loss only as long as it lasts.
+private final class LossSeen: Sendable {
   // one-owner: synchronous-caller: OneSQLite calls a write's body on the writer's thread and waits for it, and the body asks here in its own turn, where it may await nothing
-  private let kept = Mutex<DatabaseTrouble?>(nil)
+  private let kept = Mutex<[SQLiteLostFile]?>(nil)
 
-  var first: DatabaseTrouble? { kept.withLock { $0 } }
+  var first: [SQLiteLostFile]? { kept.withLock { $0 } }
 
-  func note(_ trouble: DatabaseTrouble) {
-    kept.withLock { if $0 == nil { $0 = trouble } }
+  func note(_ files: [SQLiteLostFile]) {
+    kept.withLock { if $0 == nil { $0 = files } }
   }
 }

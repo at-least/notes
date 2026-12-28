@@ -112,7 +112,7 @@ import Testing
       case .aLaterForm: "\(path) is of form 2 "
       case .noDatabase: "cannot open `\(path)`: file is not a database"
       case .aLinkToItself: "SQLite cannot open `\(path)` (14)"
-      case .aDamagedPage: "SQLite failed (11): database disk image is malformed"
+      case .aDamagedPage: "SQLite failed (11): a call on this database has met a damaged file: "
       }
     }
 
