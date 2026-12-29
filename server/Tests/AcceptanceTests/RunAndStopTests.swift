@@ -1,11 +1,13 @@
 import Deployment
 import Foundation
 import Logging
+import NIOCore
 import NIOPosix
 import NotesHTTP
 import NotesStore
 import ServerTestSupport
 import Subprocess
+import Synchronization
 import Testing
 import UnixSignals
 
@@ -36,7 +38,103 @@ private func cancelledOnceItWaits<T: Sendable>(_ wait: @escaping @Sendable () as
   return task
 }
 
+/// Has SIGTERM come to a server's run as it begins to listen, and its listening socket closed by that stop before the run is asked
+/// for the port. The run is given this as its executor and its log lines come here, as the framework's say how far it is:
+/// 1. at the line by which the socket is bound the signal is sent, and the run stands still until the stop has reached the server;
+/// 2. once the server may be stopped, nothing more of the run is begun. The stop is a task of the framework's own, which runs
+///    elsewhere;
+/// 3. once the stop has ended, and the event loop has taken the address from the closed channel, the run goes on.
+///
+/// It is for a process of its own, as the signal is to the whole process. Where the framework says one of the lines in other words,
+/// the run stands still or `heldTheRun` is false.
+private final class StopBeforeThePortIsRead: TaskExecutor, LogHandler {
+  /// Not one after the other: what brings the stop to the server is the run's too, and goes on while the first line's is held
+  private let queue = DispatchQueue(
+    label: "notes.tests.stop-before-the-port-is-read", attributes: .concurrent)
+  private let stopHasReachedTheServer = DispatchSemaphore(value: 0)
+  private let held = Mutex(false)
+  private let eventLoops: any EventLoopGroup
+  private let lines: KeptLines
+
+  init(on eventLoops: any EventLoopGroup, lines: KeptLines) {
+    self.eventLoops = eventLoops
+    self.lines = lines
+  }
+
+  var heldTheRun: Bool { held.withLock { $0 } }
+
+  func enqueue(_ job: consuming ExecutorJob) {
+    let job = UnownedJob(job)
+    // A job is run once, and the executor outlives the run of it
+    queue.async { unsafe job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+  }
+
+  func log(event: LogEvent) {
+    let line = "\(event.message)"
+    lines.logger(from: .trace).log(level: event.level, "\(line)")
+    if line.hasPrefix("Server started and listening on ") {
+      kill(getpid(), SIGTERM)
+      stopHasReachedTheServer.wait()
+    }
+    switch line {
+    case "Triggering graceful shutdown for service": stopHasReachedTheServer.signal()
+    case "Server State: running":
+      queue.suspend()
+      held.withLock { $0 = true }
+    // The loop takes the address away in the turn after the close, which stands before this one
+    case "Server State: shutdown": eventLoops.next().execute { self.queue.resume() }
+    default: break
+    }
+  }
+
+  var logLevel: Logger.Level {
+    get { .trace }
+    set {}
+  }
+
+  var metadata: Logger.Metadata {
+    get { [:] }
+    set {}
+  }
+
+  subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+    get { nil }
+    set {}
+  }
+}
+
 extension ServerAcceptance {
+  /// In a process of its own, as the program's `main` runs it: what this looks for ended the whole process by a trap.
+  @Test func aStopThatClosesTheSocketBeforeItsPortIsReadEndsTheRunAsAnyOther() async throws {
+    await #expect(processExitsWith: .success) {
+      // The time limit of the suite does not end this process (tried 2026-12-29), so one that stands still ends itself, by SIGALRM
+      alarm(50)
+      try await withTemporaryFolder { folder in
+        let path = folder.appendingPathComponent("notes.db").path
+        try await makeNewDatabase(at: path, log: silentLog)
+        let lines = KeptLines()
+        try await withOneEventLoop { loop in
+          let order = StopBeforeThePortIsRead(on: loop, lines: lines)
+          try await withTaskExecutorPreference(order) {
+            try await serveUntilStopped(
+              databaseAt: path, newOneBy: newOneByCommand, host: "127.0.0.1", port: 0,
+              builtFrom: nil, endsWithItsInput: false, on: loop,
+              log: Logger(label: "test", factory: { _ in order }))
+          }
+          #expect(order.heldTheRun, "the run was not held, so this shows nothing")
+        }
+        let said = lines.take()
+        #expect(
+          said.contains {
+            $0.hasPrefix("the listening socket was closed before its port was read, ")
+          }, "\(said)")
+        #expect(!said.contains { $0.hasPrefix("epoch ") }, "a port was told: \(said)")
+        #expect(said.last?.hasPrefix("stopped after ") == true, "\(said)")
+        #expect(!hasAWriteAheadLog(path), "the run ended and left its database open")
+      }
+    }
+  }
+
   /// A program that is told to stop while it starts asks for the stop before its run began. Where that stop is lost, the run
   /// has no end, and the test ends at its limit.
   @Test func aStopAskedForBeforeTheRunBeganEndsTheRun() async throws {

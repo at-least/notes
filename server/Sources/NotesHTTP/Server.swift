@@ -648,7 +648,8 @@ private func named(_ address: SocketAddress?) -> String {
 }
 
 /// Listens for the app's requests on `host:port` (0 for a port the system picks) and answers them from `server`.
-/// `listening` is told the port once it is bound. The connections are read and written on `eventLoops`, in turn, which
+/// `listening` is told the port once it is bound, and is not called where a stop closed the socket before the port was read:
+/// the run then ends as after any other stop. The connections are read and written on `eventLoops`, in turn, which
 /// stay their caller's to end.
 public func listen(
   _ server: Server, host: String, port: Int, on eventLoops: any EventLoopGroup,
@@ -668,11 +669,19 @@ public func listen(
     let response = await server.answer(request, from: named(channel.remoteAddress))
     try await responseWriter.write(response: response.head, body: response.body)
   } onServerRunning: { channel in
-    // What is bound to a host has a port, so there is no way on for a caller without one
-    guard let port = channel.localAddress?.port else {
-      fatalError(
-        "the listening socket has no port: its address is \(channel.localAddress.map { "\($0)" } ?? "not known")"
+    guard let address = channel.localAddress else {
+      // swift-nio takes the address from a channel that is closed, which a stop does as soon as the socket is bound
+      guard !channel.isActive else {
+        fatalError("the listening socket is open and its address is not known")
+      }
+      logger.info(
+        "the listening socket was closed before its port was read, as by a stop that came while the server started: no port is told, as nobody can connect"
       )
+      return
+    }
+    // What is bound to a host has a port, so there is no way on for a caller without one
+    guard let port = address.port else {
+      fatalError("the listening socket has no port: its address is \(address)")
     }
     await listening(port)
   }
