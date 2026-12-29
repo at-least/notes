@@ -36,9 +36,12 @@ let package = Package(
     .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.3"),
   ],
   targets: [
+    // How a path stands in a command that a refusal names, apart from its users, as Deployment takes nothing else
+    .target(name: "ShellWord", swiftSettings: strict),
     .target(
       name: "NotesStore",
       dependencies: [
+        "ShellWord",
         .product(name: "OneSQLite", package: "one-sqlite"),
         .product(name: "Logging", package: "swift-log"),
       ],
@@ -56,7 +59,7 @@ let package = Package(
       swiftSettings: strict),
     // The deployed program's words and the values it is deployed with, apart from it: the tests start no program whose words
     // come to those values
-    .target(name: "Deployment", dependencies: ["NotesStore"], swiftSettings: strict),
+    .target(name: "Deployment", dependencies: ["ShellWord"], swiftSettings: strict),
     .executableTarget(
       name: "notes",
       dependencies: [
@@ -77,7 +80,7 @@ let package = Package(
     .executableTarget(
       name: "RehearsalServer",
       dependencies: [
-        "NotesHTTP", "NotesStore", .product(name: "Logging", package: "swift-log"),
+        "NotesHTTP", "NotesStore", "ShellWord", .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOPosix", package: "swift-nio"),
       ],
       path: "Sources/RehearsalServer",

@@ -3,6 +3,7 @@ import Logging
 import NIOPosix
 import NotesHTTP
 import NotesStore
+import ShellWord
 
 /// What the program was asked for.
 private struct Start {

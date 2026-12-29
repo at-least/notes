@@ -1,6 +1,7 @@
 public import Foundation
 public import Logging
 public import OneSQLite
+import ShellWord
 
 /// What a note's put gives it and its row holds: a living note's blob, or that it is deleted.
 public enum NoteContent: Equatable, Sendable {
