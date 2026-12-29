@@ -576,9 +576,11 @@ public struct ConnectionBounds: Sendable {
   /// - 30 seconds: past the 10 for which a write waits for a lock that another process holds, so one such wait does not
   ///   keep a request from its answer. Writes run one at a time and each may wait so long, so several may: a save that
   ///   still waits by then is refused, and one that has the lock runs to its end, which the run waits for. Behind it come up
-  ///   to three waits of 10 seconds each: of a call that SQLite itself has wait, of the read before the close and of the close.
-  ///   So 30 of the 90 after which systemd kills a service that has not stopped are left for that read, which takes every page:
-  ///   852 MB took 4.6 seconds from an NVMe disk with none of it in the system's cache, and 0.2 with all (2026-12-29).
+  ///   to three waits of 10 seconds each: of a call that SQLite itself has wait, of the reading before the close and of the close.
+  ///   That reading opens the database a second time and asks both, and the first of its calls that waits to the end of
+  ///   its 10 seconds ends it, with the database left open. So 30 of the 90 after which systemd kills a service that has not stopped are
+  ///   left for its one read of every page: 803 MB took 2.2 seconds from an NVMe disk with none of it in the system's cache, and
+  ///   0.2 with all, and the second open and its close 2 milliseconds together (2026-12-29).
   public static let served = ConnectionBounds(
     longestIdle: .seconds(900), most: 64, longestStop: .seconds(30))
 }

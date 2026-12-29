@@ -201,6 +201,122 @@ private func aLowerKeyIsNeverNotedInThePlaceOfAHigherOne(table: KeptTable) async
   }
 }
 
+/// How an older copy that is written over the file was made.
+private enum OlderCopy: CaseIterable {
+  case byItsBytes
+  /// Its first page says that it is no database with a log.
+  case byVacuumInto
+
+  /// The bytes of one of the closed database at `file`.
+  func bytes(of file: URL, in folder: URL) async throws -> Data {
+    guard self == .byVacuumInto else { return try Data(contentsOf: file) }
+    let copy = folder.appendingPathComponent("copy.db")
+    try await asAnotherProgram(at: file.path) { try await $0.writeCopy(to: copy.path) }
+    let bytes = try Data(contentsOf: copy)
+    try FileManager.default.removeItem(at: copy)
+    return bytes
+  }
+}
+
+/// Each connection that reads has the page of the keyring in its memory from before the copy, and gives the later version from there.
+/// The file has the earlier one, in which the last password is not.
+@Test(arguments: OlderCopy.allCases)
+private func anOlderKeyringThatTheMemoryOfTheConnectionsHidesLeavesTheDatabaseOpen(
+  copy: OlderCopy
+) async throws {
+  try await withTemporaryFolder { folder in
+    let file = folder.appendingPathComponent("notes.db")
+    try await withStore(onANewDatabaseAt: file.path) { store in
+      _ = try await store.putKeyring(base: 0, blob: Data([1]), actedOn: epoch, epoch: epoch)
+    }
+    let older = try await copy.bytes(of: file, in: folder)
+    // SQLite's number in the first page for a database with a log, and for one without
+    #expect(older[18] == (copy == .byItsBytes ? 2 : 1))
+
+    var left: [String: Data] = [:]
+    let ended = try await endOfAStore(at: file.path) { store in
+      _ = try await store.putKeyring(base: 1, blob: Data([2]), actedOn: epoch, epoch: epoch)
+      try await asAnotherProgram(at: file.path) { try await $0.emptyWriteAheadLog() }
+      for _ in 1...40 { _ = try await store.keyring() }
+      try writeInPlace(older, over: file)
+      #expect(try await store.keyring()?.version == 2)
+      left = try fileAndLog(in: folder)
+    }
+
+    switch (copy, ended) {
+    case (.byItsBytes, .leftOpen(.notAsLeft(let answer), nil)?):
+      #expect(answer == .lowerKey(table: "keyring", found: 1, noted: 2))
+    case (.byVacuumInto, .leftOpen(.notAsLeft(.notAsked(let reason)), nil)?):
+      #expect(reason.hasPrefix("the database could not be opened a second time, "), "\(reason)")
+    default:
+      Issue.record(
+        "the end of a store over an older keyring, a copy \(copy), was \(ended.map { "\($0)" } ?? "a close"), wanted StoreError.leftOpen with .notAsLeft"
+      )
+    }
+    if let ended { #expect(exitStatus(of: ended) == 90) }
+    #expect(try fileAndLog(in: folder) == left)
+  }
+}
+
+/// Calls `act` as a line that begins with `start` is logged, before the call that logs it goes on.
+private struct ActingLog: LogHandler {
+  let start: String
+  let act: @Sendable () -> Void
+  var logLevel: Logger.Level = .info
+  var metadata: Logger.Metadata = [:]
+
+  func log(event: LogEvent) {
+    if "\(event.message)".hasPrefix(start) { act() }
+  }
+
+  subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+    get { metadata[key] }
+    set { metadata[key] = newValue }
+  }
+}
+
+/// The close reads the pages through a second open of the path, and what comes to the path after its first look is another file to
+/// that one: whole, and with keys that are as high. Closed, it would write the log of the store into it.
+@Test(arguments: [false, true])
+func anotherFileThatComesToThePathBeforeTheSecondOpenLeavesItOpen(theLogIsEmpty: Bool) async throws
+{
+  try await withTemporaryFolder { folder in
+    let file = folder.appendingPathComponent("notes.db")
+    let away = folder.appendingPathComponent("away.db")
+    let other = folder.appendingPathComponent("other.db")
+    try await withStore(onANewDatabaseAt: file.path) { try await save(0..<2, into: $0) }
+    try await withStore(onANewDatabaseAt: other.path) { try await save(0..<9, into: $0) }
+    let its = try Data(contentsOf: other)
+    let handler = ActingLog(start: "reading every page of the database, ") {
+      #expect(throws: Never.self) {
+        try FileManager.default.moveItem(at: file, to: away)
+        try FileManager.default.moveItem(at: other, to: file)
+      }
+    }
+    var left: [String: Data] = [:]
+    let ended = try await endOfAStore(
+      at: file.path, log: Logger(label: "test", factory: { _ in handler })
+    ) { store in
+      try await save(2..<4, into: store)
+      if theLogIsEmpty {
+        try await asAnotherProgram(at: file.path) { try await $0.emptyWriteAheadLog() }
+      }
+      left = try fileAndLog(in: folder)
+    }
+    guard case .leftOpen(.lost(let files), nil)? = ended else {
+      Issue.record(
+        "the end of a store whose file was replaced after the first look was \(ended.map { "\($0)" } ?? "a close"), wanted StoreError.leftOpen with .lost"
+      )
+      return
+    }
+    #expect(files.map(\.path) == [file.path])
+    let now = try ServerTestSupport.files(in: folder)
+    #expect(now["away.db"] == left["notes.db"])
+    #expect(now["notes.db"] == its)
+    #expect(now["notes.db-wal"] == left["notes.db-wal"])
+  }
+}
+
 /// Whoever cannot ask does not know that the file is the one that the store left.
 @Test func aDatabaseThatCannotBeAskedForItsKeysStaysOpen() async throws {
   try await withTemporaryFolder { folder in
