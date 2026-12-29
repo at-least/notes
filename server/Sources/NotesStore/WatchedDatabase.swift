@@ -30,6 +30,9 @@ public enum WrongAnswer: Equatable, Sendable {
   case lowerKey(table: String, found: Int64, noted: Int64)
   /// The lines of SQLite's check of the pages, but `ok` and those that a whole file gives too.
   case damagedPages([String])
+  /// The check came to its bound of lines (`WatchedDatabase.mostLinesOfTheCheck`), each of them one that a whole file gives too. SQLite
+  /// ends it there, so nobody knows what the rest of the file holds.
+  case checkEndedAtItsBound([String])
   /// They could not be asked, for this reason.
   case notAsked(String)
 }
@@ -80,12 +83,16 @@ extension WrongAnswer: CustomStringConvertible {
     case .damagedPages(let lines):
       "SQLite's check of the database's pages (PRAGMA quick_check) said: \(Self.first(of: lines)). Another file was written over the "
         + "database's own while it was open, as `cp` does, or its disk gives other bytes than were written"
+    case .checkEndedAtItsBound(let lines):
+      "SQLite's check of the database's pages (PRAGMA quick_check) ended at its bound of \(lines.count) lines, so the rest of the file was "
+        + "not looked at and can be damaged. The lines are of rows that break a rule of their table: \(Self.first(of: lines)). Look at what wrote "
+        + "these rows"
     case .notAsked(let reason):
       "whether the database is still what this server left could not be asked: \(reason)"
     }
   }
 
-  /// The check gives up to a hundred lines, and some have a line break in them.
+  /// Some lines of the check have a line break in them.
   private static func first(of lines: [String]) -> String {
     let most = 3
     let named = lines.prefix(most).map {
@@ -314,6 +321,9 @@ struct WatchedDatabase: Sendable {
     }
   }
 
+  /// SQLite ends its check at this many lines, and at a hundred where no bound is given. The lines are held in memory.
+  static let mostLinesOfTheCheck = 100
+
   /// Whether the file is still the one that was read and written, which no look and no call may tell where an older copy was
   /// written over it in its place: the close would write the log into that copy. Nil where it is, by the highest key of each table
   /// and then by a check of every page: a save after such a copy makes the keys look right.
@@ -331,13 +341,16 @@ struct WatchedDatabase: Sendable {
     let asked = await Task {
       try await database.read { tx -> (wrong: WrongAnswer?, excused: [String]) in
         if let noted, let lower = try HighestKeys(in: tx).lower(than: noted) { return (lower, []) }
-        let lines: [String] = try tx.values(#"SELECT "quick_check" FROM pragma_quick_check"#)
+        let lines: [String] = try tx.values(
+          #"SELECT "quick_check" FROM pragma_quick_check(\#(Self.mostLinesOfTheCheck))"#)
         // An `ok` is the one line of a whole file
         let said = lines.filter { $0 != "ok" }
         let damaged = said.filter { !Self.isOfARowThatBreaksARule($0) }
-        return (
-          damaged.isEmpty ? nil : .damagedPages(damaged), said.filter(Self.isOfARowThatBreaksARule)
-        )
+        guard damaged.isEmpty else { return (.damagedPages(damaged), []) }
+        guard said.count < Self.mostLinesOfTheCheck else {
+          return (.checkEndedAtItsBound(said), [])
+        }
+        return (nil, said)
       }
     }.result
     if noted != nil {

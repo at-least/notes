@@ -357,6 +357,7 @@ func saidWithTheStepsOtherThanOnce(of trouble: DatabaseTrouble) -> [String] {
   ].map { DatabaseTrouble.damaged(try error(522, .close), $0) }
   let notAsLeft = [
     WrongAnswer.lowerKey(table: "notes", found: 1, noted: 2), .damagedPages(["a line"]),
+    .checkEndedAtItsBound(["a line"]),
     .notAsked("a reason"),
   ].map(DatabaseTrouble.notAsLeft)
   for trouble in [.lost([lost]), .wasLost([lost])] + metBefore + notKnown + metBesides + notAsLeft {

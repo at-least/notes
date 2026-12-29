@@ -221,17 +221,23 @@ private func aLowerKeyIsNeverNotedInThePlaceOfAHigherOne(table: KeptTable) async
   }
 }
 
-/// SQLite's check tells such a row in the same lines as damage, and by OneSQLite's README it is none: the file is whole.
-@Test func aRowThatBreaksARuleOfItsTableIsSaidAndTheDatabaseClosed() async throws {
+/// SQLite's check tells such a row in the same lines as damage, and by OneSQLite's README it is none: the file is whole. The type
+/// is that of the keyring's version, in SQLite's form of a row: 8 for a 0 and 0 for a NULL.
+@Test(arguments: [
+  (UInt8(8), "CHECK constraint failed in keyring"), (0, "NULL value in keyring.version"),
+])
+func aRowThatBreaksARuleOfItsTableIsSaidAndTheDatabaseClosed(type: UInt8, line: String)
+  async throws
+{
   try await withTemporaryFolder { folder in
     let file = folder.appendingPathComponent("notes.db")
     try await withStore(onANewDatabaseAt: file.path) { store in
       _ = try await store.putKeyring(base: 0, blob: Data([1]), actedOn: epoch, epoch: epoch)
     }
-    // SQLite's form of a row: the length of the head, then the types of the values, 9 for the number 1 and 8 for a 0
+    // The length of the head, then the types of the values, 9 for the number 1
     var bytes = try Data(contentsOf: file)
     let version = try #require(bytes.range(of: Data([4, 0, 9, 14, 1])))
-    bytes.replaceSubrange(version, with: Data([4, 0, 8, 14, 1]))
+    bytes.replaceSubrange(version, with: Data([4, 0, type, 14, 1]))
     try bytes.write(to: file)
 
     let lines = KeptLines()
@@ -240,8 +246,106 @@ private func aLowerKeyIsNeverNotedInThePlaceOfAHigherOne(table: KeptTable) async
     let said = lines.take()
     try #require(said.count == 1, "\(said)")
     #expect(
-      said[0].hasPrefix(
-        "close the database: PRAGMA quick_check said: CHECK constraint failed in keyring. "),
-      "\(said)")
+      said[0].hasPrefix("close the database: PRAGMA quick_check said: \(line). "), "\(said)")
+  }
+}
+
+/// A database of 105 notes for the check of its pages, which comes to its lines row by row.
+private struct RowsToDamage {
+  static let notes = 105
+  private(set) var bytes: Data
+  /// Where the head of each note's row begins, in the order in which the check comes to them.
+  private let heads: [Int]
+
+  /// Leaves the sound database closed at `file`.
+  init(at file: URL) async throws {
+    try await makeNewDatabase(at: file.path, log: silentLog)
+    let database = try SQLiteDatabase(path: file.path, file: .mustExist)
+    try await database.write { tx in
+      for row in 1...Self.notes {
+        // An id of 8 bytes and versions of 2, so that each head begins with the same types, which no other table's has
+        let id = "note \(row + 100)"
+        try tx.execute(
+          "INSERT INTO notes (id, save_number, versions, seq, deleted, blob, updated_at) VALUES (\(id), 1, '{}', \(row), 0, x'01', 1)"
+        )
+      }
+    }
+    // Pages that were split hold what was moved out of them until they are written anew
+    try await database.vacuum()
+    await closeAndSeeItClosed(database)
+    bytes = try Data(contentsOf: file)
+    var heads: [Int] = []
+    var from = bytes.startIndex
+    while let head = bytes[from...].range(of: Data([8, 29, 9, 17])) {
+      heads.append(head.lowerBound)
+      from = head.upperBound
+    }
+    try #require(heads.count == Self.notes, "\(heads.count) heads of rows of notes")
+    // SQLite fills a page from its end, and all of the rows are on one page
+    self.heads = heads.reversed()
+  }
+
+  /// The number of the save is 0 in the place of 1, which breaks a rule of the table and leaves the file whole.
+  mutating func breakARule(ofTheFirst rows: Int) {
+    for head in heads.prefix(rows) { bytes[head + 2] = 8 }
+  }
+
+  /// The last row's head is longer than the row.
+  mutating func damageTheLastRow() { bytes[heads[heads.count - 1]] = 127 }
+}
+
+/// SQLite ends its check at its bound of lines, before it comes to the damaged row, and gives only lines that a whole file gives too.
+@Test func aCheckThatEndedAtItsBoundLeavesTheDatabaseOpen() async throws {
+  try await withTemporaryFolder { folder in
+    let file = folder.appendingPathComponent("notes.db")
+    var rows = try await RowsToDamage(at: file)
+    rows.breakARule(ofTheFirst: RowsToDamage.notes - 1)
+    rows.damageTheLastRow()
+    // With room for more lines the check does come to it
+    let damaged = folder.appendingPathComponent("damaged.db")
+    try rows.bytes.write(to: damaged)
+    let asked = try SQLiteDatabase(path: damaged.path, file: .mustExist)
+    let whole: [String] = try await asked.read { tx in
+      try tx.values(#"SELECT "quick_check" FROM pragma_quick_check(200)"#)
+    }
+    #expect(whole.contains("database disk image is malformed"), "\(whole.suffix(2))")
+    await asked.closeGivingUpLostFiles()
+
+    let lines = KeptLines()
+    var left: [String: Data] = [:]
+    let ended = try await endOfAStore(at: file.path, log: lines.logger(from: .warning)) { store in
+      try writeInPlace(rows.bytes, over: file)
+      _ = try await store.putKeyring(base: 0, blob: Data([1]), actedOn: epoch, epoch: epoch)
+      left = try fileAndLog(in: folder)
+    }
+    let rule = "CHECK constraint failed in notes"
+    #expect(
+      ended
+        == .leftOpen(
+          .notAsLeft(.checkEndedAtItsBound(Array(repeating: rule, count: 100))), runEndedIn: nil))
+    if let ended {
+      #expect(exitStatus(of: ended) == 90)
+      #expect(
+        "\(ended)".contains(
+          "ended at its bound of 100 lines, so the rest of the file was not looked at"))
+    }
+    #expect(try fileAndLog(in: folder) == left)
+    // They say that the database is closed all the same
+    #expect(lines.take() == [])
+  }
+}
+
+@Test func aCheckThatEndedOneLineBeforeItsBoundHasTheDatabaseClosed() async throws {
+  try await withTemporaryFolder { folder in
+    let file = folder.appendingPathComponent("notes.db")
+    var rows = try await RowsToDamage(at: file)
+    let broken = WatchedDatabase.mostLinesOfTheCheck - 1
+    rows.breakARule(ofTheFirst: broken)
+    try writeInPlace(rows.bytes, over: file)
+    let lines = KeptLines()
+    let ended = try await endOfAStore(at: file.path, log: lines.logger(from: .warning)) { _ in }
+    #expect(ended == nil)
+    #expect(lines.take().count == broken)
+    #expect(try ServerTestSupport.files(in: folder).keys.sorted() == ["notes.db"])
   }
 }
