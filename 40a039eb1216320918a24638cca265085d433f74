@@ -49,3 +49,6 @@ server: release-tests passed (3s)
 app: not run here, as it is left to macOS
 gate: failed at server/tests
 gate: its times are noted on 40a039eb1216, refs/notes/gate-times/linux: one-gate times compares them
+-- macOS
+one-gate test --all --note --unattended, OneGate 0.59.0, ended 2026-12-30T17:56:32Z
+gate: failed at app/ios-unit
