@@ -83,9 +83,7 @@ builds and tests on macOS alone), on a worker and on GitHub's machine the rules 
 README.md               the one file for people; opens by saying agents write the project
 PLAN.md                 this file
 server/                 Swift package `notes-server`, built and tested on the mini and on a worker
-  Package.swift         OneSQLite, Hummingbird 2's HTTP server without its framework (HummingbirdCore) and what
-                        NotesHTTP takes of its base (swift-nio, swift-http-types), swift-log, swift-service-lifecycle;
-                        every dependency at an exact version
+  Package.swift         the package's targets and its dependencies, with the reason of each dependency beside it
   Sources/NotesStore/   Store.swift: the schema and the queries, over OneSQLite, withStore, which opens the store of a
                         database that is there and closes it, and makeNewDatabase, which alone makes one;
                         WatchedDatabase.swift: the store's one way to its database, by which each write ends with the
