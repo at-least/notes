@@ -22,7 +22,7 @@
         },
         {
           "check": "one-sqlite",
-          "refuse-lines": { "pattern": "import SQLite3", "among": ["app"] },
+          "refuse-lines": { "pattern": "import SQLite3", "among": ["app", "server", "checks"] },
           "fix": "the store's file is reached through OneSQLite alone, not the system's SQLite: import OneSQLite"
         },
         {

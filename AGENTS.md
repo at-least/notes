@@ -77,7 +77,7 @@ What the mini alone can do. Each command is run in the checkout on boss, in the 
     NotesSyncAcceptanceTests`.
   - The server: `server/Tests/AcceptanceTests/`. Alone: `cd server && swift test --filter AcceptanceTests`.
   - The store's file from outside the store (an earlier build's file, a refused write): through OneSQLite, as the store
-    does; no target imports the system's `SQLite3`.
+    does.
   - The app: `app/UITests/NotesUITests.swift`, one source set for both platforms; the gate runs the iOS one.
     A test launches the app with `-uitest-temp-store <dir>`: the in-process fake server and a Keychain service
     of its own, never a real server or the user's master key.
