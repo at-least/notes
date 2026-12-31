@@ -66,3 +66,18 @@ func output(of command: String...) async throws -> String {
   guard ended.status == 0 else { throw DidNot("\(command): \(ended.status) \(ended.output)") }
   return ended.output.hasSuffix("\n") ? String(ended.output.dropLast()) : ended.output
 }
+
+/// Puts a program at `program`, which a script of a test's is to start, from its `text`: this process writes the text to a
+/// file beside it, with no mode, and a child puts the program in place by `install -m 755`. Written by this process and
+/// given its mode here, it failed now and then on Linux with "Text file busy": a child that another test forks at that
+/// moment, a copy of this process, has the file open for writing until its own program begins, and Linux starts no such
+/// file. The child has the tests' own PATH, as a stand-in may be named "install" where the program goes. The text stays
+/// beside the program, so where a test lists or compares that folder, the program is written to another one.
+func putProgram(_ text: String, at program: URL) async throws {
+  let file = URL(fileURLWithPath: program.path + ".text")
+  try Data(text.utf8).write(to: file)
+  let ended = try await ended(["install", "-m", "755", file.path, program.path])
+  guard ended.status == 0 else {
+    throw DidNot("install did not put \(program.path) in place: \(ended.status) \(ended.output)")
+  }
+}

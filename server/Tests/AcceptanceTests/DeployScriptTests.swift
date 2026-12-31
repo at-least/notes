@@ -648,8 +648,7 @@ extension ServerAcceptance {
         for (name, body) in allGoesWell.merging(standIns, uniquingKeysWith: { $1 }) {
           let program = places.programs.appendingPathComponent(name)
           let lines = ["#!/bin/sh", try refusalOfOtherWords(name), body].compactMap { $0 }
-          try Data(lines.map { $0 + "\n" }.joined().utf8).write(to: program)
-          try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+          try await putProgram(lines.map { $0 + "\n" }.joined(), at: program)
         }
         try await test(places)
       }

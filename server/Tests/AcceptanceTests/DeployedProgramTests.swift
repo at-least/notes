@@ -340,10 +340,8 @@ extension ServerAcceptance {
         }
         let programs = folder.appendingPathComponent("programs")
         try FileManager.default.createDirectory(at: programs, withIntermediateDirectories: false)
-        let standIn = programs.appendingPathComponent("sqlite3").path
-        try Data("#!/bin/sh\necho \"called with $1 $2\"\n".utf8).write(
-          to: URL(fileURLWithPath: standIn))
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: standIn)
+        try await putProgram(
+          "#!/bin/sh\necho \"called with $1 $2\"\n", at: programs.appendingPathComponent("sqlite3"))
         let ended = try await endedWithItsErrorsApart(
           ["sh", "-c", command.replacing("/srv/db/notes/notes.db", with: path)],
           environment: ["PATH": "\(programs.path):/usr/bin:/bin"])
