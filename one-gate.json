@@ -200,6 +200,7 @@
           "step": "tests",
           "swift-test": { "package": "server", "targets": ["AcceptanceTests", "NotesStoreTests", "DeploymentTests"] },
           "stops-after": 600,
+          "stops-when-silent": 60,
           "reads": ["server", "note-put-cases.json", "scripts", "one-gate.json", "PLAN.md"]
         },
         {
@@ -218,6 +219,7 @@
           "only-on": "linux",
           "swift-test": { "package": "server", "targets": ["AcceptanceTests"], "suites": ["DeployedProgramTests"] },
           "stops-after": 600,
+          "stops-when-silent": 60,
           "environment": { "NOTES_PROGRAM": "server/.build/deployed/release/notes" },
           "needs": ["release"],
           "reads": ["server", "scripts/build-release.sh"]
